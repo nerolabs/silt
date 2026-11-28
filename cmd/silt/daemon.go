@@ -80,6 +80,8 @@ func cmdDaemon(args []string) error {
 	registryURL := fs.String("registry", "", "registry ref: ID@https://host:port (key-pinned — copy the daemon's 'registry:' line verbatim; a bare http:// or unkeyed https:// is refused)")
 	serveRegistry := fs.String("serve-registry", "", "host the registry at this address (persisted in the store dir)")
 	writerIDsFlag := fs.String("writer-ids", "", "with -writers: comma-separated node IDs that alone may send the kinds only an operator's fixed nodes send — bond and issuer-key registration, consensus, bond audits, repair claims and votes, the credit lanes — so a compromised writer host can still publish but cannot act as a validator or move credit. List every node you run")
+	serveRate := fs.String("serve-rate", "", "most bytes per second this node serves one peer (e.g. 2M); with -writers, non-writers only. Empty: no limit")
+	serveDaily := fs.String("serve-daily", "", "most bytes per UTC day this node serves in all (e.g. 200G); with -writers, non-writers only, so the operator's own fetchers are never cut off. Past it, fetches are answered 'not found'. Empty: no ceiling")
 	writersFlag := fs.String("writers", "", "comma-separated addresses or CIDRs (e.g. 203.0.113.7,10.0.0.0/8) that may WRITE to this node: store a piece, get a publish token, register a bond or issuer key, submit an entry, POST to its registry. Everyone else can still join, look up, fetch, sync the chain and serve what they hold — they cannot write. Empty (the default) lets every peer write. For a network that lets anyone read but only its operator publish")
 	registryRate := fs.Float64("registry-rate", 20, "requests per second the registry serves to one client IP, with a burst of twice that. Raise it when many publishers share an address (a carrier or office NAT), or for a load test whose few machines stand in for many publishers")
 	idSeed := fs.Int64("id-seed", 0, "derive the identity from a seed (default: persistent keyfile) — for scripted demos")
@@ -680,6 +682,26 @@ func cmdDaemon(args []string) error {
 		return fmt.Errorf("-dht-address-reserve %d must be in [K/2, K] = [%d, %d] (research-verified floor; below K/2 the adversary owns a bucket majority for free via honest relays)", *dhtAddressReserve, (cfg.K+1)/2, cfg.K)
 	}
 	tr.SetAddressWidth(*dhtAddressWidth, 32)
+	if *serveRate != "" || *serveDaily != "" {
+		var rate, daily int64
+		var serr error
+		if *serveRate != "" {
+			if rate, serr = parseSize(*serveRate); serr != nil {
+				return fmt.Errorf("-serve-rate: %w", serr)
+			}
+		}
+		if *serveDaily != "" {
+			if daily, serr = parseSize(*serveDaily); serr != nil {
+				return fmt.Errorf("-serve-daily: %w", serr)
+			}
+		}
+		nd.SetServeLimits(rate, daily)
+		who := "every peer"
+		if *writersFlag != "" {
+			who = "peers outside -writers"
+		}
+		fmt.Printf("serve limits: %s per peer per second, %s per UTC day, for %s\n", orNone(*serveRate), orNone(*serveDaily), who)
+	}
 	if writers != nil {
 		tr.SetWriters(writers, openKinds)
 		nd.SetWriterOracle(tr)
@@ -3278,4 +3300,11 @@ func awaitWithProgress(done <-chan struct{}, ceiling, poll time.Duration, progre
 			}
 		}
 	}
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "no limit"
+	}
+	return s
 }

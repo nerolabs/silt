@@ -401,6 +401,9 @@ func evictPeerInfoIfFull[V any](m map[ports.NodeID]V, keep ports.NodeID) {
 
 // Stats are per-node counters the sim reports on.
 type Stats struct {
+	// ServeRefusedRate and ServeRefusedDaily count fetches refused by the serve limits.
+	ServeRefusedRate  int64
+	ServeRefusedDaily int64
 	// ShardsPlaced counts every placement a Distribute landed: a publish's progress, which a
 	// client watches so a large upload is bounded by stalling, not by its size.
 	ShardsPlaced int64
@@ -952,6 +955,8 @@ type Node struct {
 	issuerKeyAsked map[ports.NodeID]ports.Time
 	// writers, when set (-writers), says which peers connect from operator-listed addresses.
 	writers ports.WriterOracle
+	// serveLim bounds what non-writers are served (SetServeLimits).
+	serveLim serveLimits
 	// heldKeys indexes the placement keys this node holds a coded shard under (holdsKey).
 	heldKeys    map[ports.Hash]bool
 	heldKeysAt  ports.Time
@@ -2293,7 +2298,7 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 			return
 		}
 		c, err := n.store.Get(bg(), msg.ChunkID)
-		if err != nil {
+		if err != nil || !n.serveAllowed(from, int64(len(c.Data))) {
 			n.reply(from, msg, ports.Message{Kind: ports.MsgFetchChunkReply, Found: false})
 			return
 		}

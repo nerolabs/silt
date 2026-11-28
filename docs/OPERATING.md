@@ -150,6 +150,18 @@ A connection through a relay is never a writer, because its address is the relay
 status (`writers.refused`) counts what it turned away, and its log names each peer the first
 time it is refused.
 
+## Limiting what you serve
+
+Serving costs you bandwidth, and on a cloud host bandwidth is billed. Two flags put a bound on it:
+
+- `-serve-rate 2M` limits how many bytes a second one peer can fetch from your node.
+- `-serve-daily 200G` caps the total your node serves in a UTC day. Past it, fetches are answered
+  "not found", and the fetcher looks for the piece elsewhere.
+
+With `-writers` set, both apply only to peers outside your writer list. Your own nodes, such as a
+website's gateway node, are never throttled. Without `-writers`, both apply to every peer. The
+node's status counts refusals (`stats.ServeRefusedRate`, `stats.ServeRefusedDaily`).
+
 ## Updates
 
 Maintainers can publish a signed advisory that sets a minimum version. A node below it warns its
