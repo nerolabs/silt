@@ -28,6 +28,23 @@
   <p class="lead">What changed, newest first. There is no binary release; every entry is on the
   <code>main</code> branch, and you build it from source.</p>
 
+  <h2>28 November 2026</h2>
+  <ul>
+    <li>Ranged reads: a node can fetch a byte range of one file, pulling only the pieces that
+    range covers. The node's fetch API answers HTTP <code>Range</code> requests.</li>
+    <li>Large files publish in bounded memory. A 512&nbsp;MB publish peaked at 31&nbsp;MB of RAM,
+    down from 1.3&nbsp;GB.</li>
+    <li><a href="https://flixz.com">flixz.com</a> serves its 36 films from a silt test network,
+    as one file per film per quality: about 100 chain entries instead of one per few seconds of
+    video.</li>
+    <li>A node restarts by reading one index file instead of every stored proof: seconds, where
+    it had taken over an hour on a slow disk.</li>
+    <li>A file stays findable after its provider records expire, because a node that holds a
+    piece answers for it. A node never names itself as a holder of something it is only
+    fetching.</li>
+    <li><code>-writers</code> lets a network accept nodes that read and serve but cannot publish or
+    store their own files.</li>
+  </ul>
   <h2>27 November 2026</h2>
   <ul>
     <li>A live network you can watch: <code>examples/live-network.sh</code> runs validators,
