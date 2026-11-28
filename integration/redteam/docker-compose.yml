@@ -208,6 +208,130 @@ services:
       rt:
         ipv4_address: 10.110.0.23
 
+  # ── Scenario 1b: the COMMITTED complement, on an OBJECTIVE island ────────
+  # The equivocation seats above run -objective=false, and the drain that carries a
+  # queued slash proof into a block runs only on the objective path — so there the
+  # proof can never reach committed state, whatever the product does. This island is
+  # the cloud sheet's 184-equivocation-island shape: four objective launch anchors,
+  # each attesting the other three, one of them (isl-b) the built-in objective
+  # equivocator. A proposal here can carry the proof, so the replicated eviction (F2)
+  # is driven, not assumed.
+  isl-a:
+    <<: *honest
+    profiles: [island]
+    command:
+      - silt
+      - daemon
+      - -id-seed=6101
+      - -listen=0.0.0.0:4001
+      - -advertise=10.110.0.41:4001
+      - -store=/data
+      - -validator
+      - -objective
+      - -min-bond=1M
+      - -min-bond-floor=0
+      - -mature-validators=4
+      - -anchors=${ID_ISL_A:-unset},${ID_ISL_B:-unset},${ID_ISL_C:-unset},${ID_ISL_D:-unset}
+      - -attesters=${ID_ISL_B:-unset},${ID_ISL_C:-unset},${ID_ISL_D:-unset}
+      - -persistent-peers=${ID_ISL_B:-unset}@10.110.0.42:4001,${ID_ISL_C:-unset}@10.110.0.43:4001,${ID_ISL_D:-unset}@10.110.0.44:4001
+      - -quorum=1
+      - -bond=8M
+      - -bond-audit=1s
+      - -capacity=1G
+      - -mdns=false
+      - -debug
+    networks:
+      rt:
+        ipv4_address: 10.110.0.41
+
+  isl-b:
+    <<: *honest
+    profiles: [island]
+    command:
+      - silt
+      - daemon
+      - -id-seed=6102
+      - -listen=0.0.0.0:4001
+      - -advertise=10.110.0.42:4001
+      - -store=/data
+      - -validator
+      - -objective
+      - -min-bond=1M
+      - -min-bond-floor=0
+      - -mature-validators=4
+      - -anchors=${ID_ISL_A:-unset},${ID_ISL_B:-unset},${ID_ISL_C:-unset},${ID_ISL_D:-unset}
+      - -attesters=${ID_ISL_A:-unset},${ID_ISL_C:-unset},${ID_ISL_D:-unset}
+      - -persistent-peers=${ID_ISL_A:-unset}@10.110.0.41:4001,${ID_ISL_C:-unset}@10.110.0.43:4001,${ID_ISL_D:-unset}@10.110.0.44:4001
+      - -quorum=1
+      - -bond=8M
+      - -bond-audit=1s
+      - -capacity=1G
+      - -mdns=false
+      - -debug
+      - -bootstrap=${ID_ISL_A:-unset}@10.110.0.41:4001
+      - -equivocate=objective
+    networks:
+      rt:
+        ipv4_address: 10.110.0.42
+
+  isl-c:
+    <<: *honest
+    profiles: [island]
+    command:
+      - silt
+      - daemon
+      - -id-seed=6103
+      - -listen=0.0.0.0:4001
+      - -advertise=10.110.0.43:4001
+      - -store=/data
+      - -validator
+      - -objective
+      - -min-bond=1M
+      - -min-bond-floor=0
+      - -mature-validators=4
+      - -anchors=${ID_ISL_A:-unset},${ID_ISL_B:-unset},${ID_ISL_C:-unset},${ID_ISL_D:-unset}
+      - -attesters=${ID_ISL_A:-unset},${ID_ISL_B:-unset},${ID_ISL_D:-unset}
+      - -persistent-peers=${ID_ISL_A:-unset}@10.110.0.41:4001,${ID_ISL_B:-unset}@10.110.0.42:4001,${ID_ISL_D:-unset}@10.110.0.44:4001
+      - -quorum=1
+      - -bond=8M
+      - -bond-audit=1s
+      - -capacity=1G
+      - -mdns=false
+      - -debug
+      - -bootstrap=${ID_ISL_A:-unset}@10.110.0.41:4001
+    networks:
+      rt:
+        ipv4_address: 10.110.0.43
+
+  isl-d:
+    <<: *honest
+    profiles: [island]
+    command:
+      - silt
+      - daemon
+      - -id-seed=6104
+      - -listen=0.0.0.0:4001
+      - -advertise=10.110.0.44:4001
+      - -store=/data
+      - -validator
+      - -objective
+      - -min-bond=1M
+      - -min-bond-floor=0
+      - -mature-validators=4
+      - -anchors=${ID_ISL_A:-unset},${ID_ISL_B:-unset},${ID_ISL_C:-unset},${ID_ISL_D:-unset}
+      - -attesters=${ID_ISL_A:-unset},${ID_ISL_B:-unset},${ID_ISL_C:-unset}
+      - -persistent-peers=${ID_ISL_A:-unset}@10.110.0.41:4001,${ID_ISL_B:-unset}@10.110.0.42:4001,${ID_ISL_C:-unset}@10.110.0.43:4001
+      - -quorum=1
+      - -bond=8M
+      - -bond-audit=1s
+      - -capacity=1G
+      - -mdns=false
+      - -debug
+      - -bootstrap=${ID_ISL_A:-unset}@10.110.0.41:4001
+    networks:
+      rt:
+        ipv4_address: 10.110.0.44
+
   # ── Scenarios 2 & 3: FORGED BLOCK and LOW-BOND PROPOSE ───────────────────
   # H3 is a fresh honest target (its own store). The forger and the low-bond
   # proposer each send ONE crafted proposal to H3 and report whether H3 refused
