@@ -291,6 +291,18 @@ exemption excused moves, nobody re-read the rule against what replaced it.
   work around it. Their absence is a limit of the gate, written into its own header.
 
 **5. One command from a clean clone reproduces every gate.** ⚠ *all five causes CLOSED (three were product defects); 11 of 12 gate suites pass locally + 22/22 in cloud; `churn` is undrivable in this environment*
+*2026-11-29 — ALL 18 SUITES ACCOUNTED FOR.* Each suite ran on its own runner (the per-suite
+nightly job): 15 of 18 passed at once; `privacy` and `economy` failed on a client default fixed
+since (a token-quorum floor and `-allow-publisher` carrying both fields), and pass on a clean
+machine. The last one, `redteam`, failed its committed complement by construction: its
+equivocation seats run `-objective=false`, and the drain that carries a queued slash proof is
+objective-only. Scenario 1b now drives the committed slash on an objective four-anchor island
+(the cloud sheet's `184-equivocation-island` shape); the full suite passed twice in a row on a
+clean e2-standard-8. Scenario 1's premise window was widened from 90 to 240 s after a measured
+2-in-8 miss rate that was the same on the previous base and on main — a pre-existing flake,
+not a regression. `retention` failed once inside the full sweep under load and passes 3 of 3
+alone; its sweep budget is 900 s.
+
 *Done:* fresh clone, no credentials, no committed binary → the suite runner builds from
 source and maps each item onto a named suite.
 *Evidence:* a scratch clone with a COLD build cache for the unit and e2e tiers; the whole set
@@ -2678,6 +2690,23 @@ second; it belongs to item 13 and is tracked there.
 **22. Every item has a cloud-harness run.** Each item above named in a cloud scenario, with
 the gaps written down as decisions rather than left as silence.
 *field.*
+
+*2026-11-29 — BOTH SHEETS ON MAIN AFTER TEN CORE MERGES.* Ranged reads, streaming publish,
+provider-record findability and pacing, the proof metadata index, `-writers` and the manifest
+cache all touched the fetch, publish and announce paths, so both sheets were rerun on main
+`1071596d`:
+
+- *Default sheet* `1071596d-…`: **28 pass / 0 gap / 1 fail**. The fail is `13-validator-crash`,
+  which could not aim its kill this time (the row's own premise; intermittent since September).
+- *Opt-in sheet* (`MATURING SYBILS ECONOMY DEEP VERSION_FLOOR`) `1071596d-67689`: **35 pass /
+  2 gap / 2 fail**. `11-unlinkability` now passes (the follower's UI publish carries a token).
+  `12-chain-takedown` still fails, for a new reason: the token gather now succeeds (the unknown
+  signer's key is fetched), but the chain stalls at the height after val-d is relaunched with
+  `-revoke` — rounds 0–4 view-change and no proposal gathers its two prepares — so the takedown
+  never commits within 600 s. The chain recovers later (the handoff drive reached h82). This is
+  an OPEN finding on the maturing topology, recorded rather than closed. `13-validator-crash` is
+  the same intermittent row. The two gaps are unchanged from 27 Nov: the floor box reached no
+  witness provider in 240 s, and the repair economy paid no bounty in 900 s.
 
 *2026-11-27 — THE OPT-IN ROWS RAN, ALL OF THEM.* Sheet `c71e06b1-30404`, with
 `MATURING=1 SYBILS=8 ECONOMY=1 DEEP=1 VERSION_FLOOR=1` on a 29-node, three-region topology: **34 pass
