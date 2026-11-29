@@ -139,6 +139,7 @@ IP addresses for 30 days.
 
 ```
 silt daemon -network-name silt-experiment -capacity 2G -listen 0.0.0.0:4001 \
+  -registry 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@https://34.83.79.67:4100 \
   -bootstrap 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@34.83.79.67:4001,8c40460b988f10ded0c3e99c32981d2cb8fc1b4bb4cea59f785b753a5f006951@34.83.79.67:4004
 ```
 
