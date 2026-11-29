@@ -191,7 +191,7 @@ func TestSybilArm_SyntheticBytesEarnNothing(t *testing.T) {
 // to charge a Sybil for.
 //
 // The design puts demand at the ledger firewall: served demand earns balance-lane credit and never
-// standing (the e2e proof that self-dealt demand buys no standing is #926's). The release-candidate
+// standing (an e2e test drives self-dealt demand end to end and it buys none). The release-candidate
 // list asked for this arm to be "reported UNWIRED rather than denied"; it was relabelled BY DESIGN on
 // 29 Nov 2026, with the reason, because UNWIRED read as a missing defence. The test name keeps the
 // old word so the record's references still resolve.
