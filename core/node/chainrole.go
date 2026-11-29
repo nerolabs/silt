@@ -2617,9 +2617,10 @@ func (n *Node) proposeDrain(early bool) {
 }
 
 // syncTargets is the set of validators to reconcile against this sweep: the
-// explicit seed, the CONFIGURED static consensus tier (-persistent-peers), plus
-// every peer we've learned a storage bond from (a bond is what a validator
-// advertises), minus ourselves. The static tier is included because it IS the
+// explicit seed, the CONFIGURED static consensus tier (-persistent-peers), every
+// peer we've learned a storage bond from (a bond is what a validator
+// advertises), and — once a mature epoch governs — its committed members, minus
+// ourselves. The static tier is included because it IS the
 // consensus set by definition: a validator whose attester seed holds no
 // chain-carrying peer (the cloud sybil cohort — its -attesters are only other
 // sybils) and whose bond gossip hasn't warmed yet otherwise has NO path to the
@@ -2643,6 +2644,20 @@ func (n *Node) syncTargets() []ports.NodeID {
 	for id := range n.peerBonds {
 		if id != n.id {
 			set[id] = true
+		}
+	}
+	// THE GOVERNED EPOCH, FROM THE CHAIN. Once a mature epoch governs, a commit needs >⅔ of its
+	// frozen weight, and its members are committed state. Learned lazily from bond gossip alone,
+	// a validator restarted with only its configured -attesters asked those few for ten minutes
+	// and never reached the weight quorum: the other members' round-changes reached it inside
+	// forwarded certificates, which carry no bond (12-chain-takedown on the maturing sheet,
+	// 29 Nov 2026 — every round "NO PREPARE QUORUM gathered=3 needed=2", attesters=3 of 12).
+	if n.chain != nil {
+		_, next := n.chain.Head()
+		for _, id := range n.chain.GovernedEpochMembers(next) {
+			if id != n.id {
+				set[id] = true
+			}
 		}
 	}
 	out := make([]ports.NodeID, 0, len(set))
