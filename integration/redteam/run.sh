@@ -201,7 +201,11 @@ export ID_H3=$(sid 8001)
 export ID_EQUIV_A=$(sid 6001)
 export ID_EQUIV_X=$(sid 6002)
 export ID_EQUIV_YZ=$(sid 6003)
-for v in ID_H1 ID_H2 ID_H3 ID_EQUIV_A ID_EQUIV_X ID_EQUIV_YZ; do
+export ID_ISL_A=$(sid 6101)
+export ID_ISL_B=$(sid 6102)
+export ID_ISL_C=$(sid 6103)
+export ID_ISL_D=$(sid 6104)
+for v in ID_H1 ID_H2 ID_H3 ID_EQUIV_A ID_EQUIV_X ID_EQUIV_YZ ID_ISL_A ID_ISL_B ID_ISL_C ID_ISL_D; do
   [ -n "${!v}" ] || { echo "FAIL: could not derive $v"; exit 1; }
   printf "  %-11s %s\n" "$v" "${!v}"
 done
@@ -264,7 +268,10 @@ else
 fi
 
 # The adversary retries until it has earned standing with BOTH peers, then reports.
-if wait_log equiv-a 'adversary: equivocation complete \(double-signed height [0-9]+\)' 90; then
+# 240 s, not 90: earning that standing is the drill's PREMISE, not the property under test,
+# and at 90 s it missed in 2 of 8 runs on the same machine (28 Nov 2026), on yesterday's base
+# and today's main alike. Detection and the slash are judged exactly as before.
+if wait_log equiv-a 'adversary: equivocation complete \(double-signed height [0-9]+\)' 240; then
   echo "  adversary double-signed (real: 'adversary: equivocation complete')"
 else
   fail "equivocator never completed the double-sign (could not earn standing with both peers)"
@@ -305,6 +312,28 @@ echo "  equiv-x memory.peak = $(ft_peak_report "${PEAK_X:-}" "$FLOOR_MEM")"
 collect_slash_set equiv-a equiv-x equiv-yz
 
 dc --profile equiv rm -sf equiv-a equiv-x equiv-yz >/dev/null 2>&1 || true
+
+# ─────────────────────────────────────────────────────────────────────────────
+echo ""
+echo "########## SCENARIO 1b — the COMMITTED complement, on an objective island ##########"
+# Scenario 1's seats are non-objective, so the queued slash proof can never ride a block
+# there (the drain is objective-only). The island is four objective anchors, one of them
+# (isl-b) the built-in objective equivocator: an honest anchor detects, queues the proof,
+# and the next committed block carries it — the replicated eviction (F2).
+dc --profile island up -d isl-a isl-b isl-c isl-d
+if wait_log isl-a "chain: slashed equivocator $ID_ISL_B" 240 \
+   || wait_log isl-c "chain: slashed equivocator $ID_ISL_B" 30 \
+   || wait_log isl-d "chain: slashed equivocator $ID_ISL_B" 30; then
+  echo "  SCENARIO 1b: an honest island anchor caught isl-b's double-sign and slashed it"
+  for honest in isl-a isl-c isl-d; do
+    wait_slash_committed "$honest" "$ID_ISL_B" 180 && { echo "  the slash of $ID_ISL_B is COMMITTED on $honest"; break; }
+  done
+else
+  fail "no honest island anchor slashed the objective equivocator isl-b — the island did not drive"
+  dc logs isl-b 2>&1 | tail -12 | sed 's/^/    isl-b: /'
+fi
+collect_slash_set isl-a isl-b isl-c isl-d
+dc --profile island rm -sf isl-a isl-b isl-c isl-d >/dev/null 2>&1 || true
 
 # ─────────────────────────────────────────────────────────────────────────────
 echo ""
@@ -461,7 +490,10 @@ collect_slash_set h1 h2 h3 goodprop forger lowbond
 #               makes every replica evict in lockstep rather than one local
 #               ledger. It can legitimately be empty, and WHY it is empty is the
 #               whole diagnosis, so it is reported rather than asserted blind.
-unexpected() { awk -v ok="$1" '$2 != ok {printf " %s:%s", $1, $2}' "$2"; }
+# The run's two equivocators — scenario 1's and the island's — are the only identities that
+# may appear in either set; anyone else is an honest node slashed.
+EQUIVOCATORS="$ID_EQUIV_A $ID_ISL_B"
+unexpected() { awk -v ok="$1" 'BEGIN{n=split(ok,a," "); for(i=1;i<=n;i++) e[a[i]]=1} !($2 in e) {printf " %s:%s", $1, $2}' "$2"; }
 NARRATED_IDS="$(awk '{print $2}' "$SLASH_NARRATED" | sort -u | wc -l | tr -d ' ')"
 COMMITTED_IDS="$(awk '{print $2}' "$SLASH_SEEN" | sort -u | wc -l | tr -d ' ')"
 echo "  read $SLASH_READS seat(s): $NARRATED_IDS identity(ies) NARRATED as slashed, $COMMITTED_IDS in COMMITTED state"
@@ -472,17 +504,17 @@ if [ "$SLASH_READS" -eq 0 ]; then
   fail "no seat could be read at all — BOTH complements are UNTESTED, not held; a set nobody read cannot be empty"
 elif [ "$NARRATED_IDS" -eq 0 ]; then
   fail "NO seat narrated a slash anywhere in this run, yet scenario 1 reported one — the complement would pass over an empty set and prove nothing. Either the drill did not drive or the journals were not readable"
-elif [ -n "$(unexpected "$ID_EQUIV_A" "$SLASH_NARRATED")" ]; then
-  fail "a node OTHER THAN the equivocator was slashed —$(unexpected "$ID_EQUIV_A" "$SLASH_NARRATED"). Only proven equivocation may slash, and no honest node may ever be slashed (item 9): every safety violation must be attributable to the node that caused it"
+elif [ -n "$(unexpected "$EQUIVOCATORS" "$SLASH_NARRATED")" ]; then
+  fail "a node OTHER THAN the equivocator was slashed —$(unexpected "$EQUIVOCATORS" "$SLASH_NARRATED"). Only proven equivocation may slash, and no honest node may ever be slashed (item 9): every safety violation must be attributable to the node that caused it"
 else
   echo "  COMPLEMENT (narrated): PASS — across $SLASH_READS seat(s), exactly one identity was slashed and it is the equivocator's"
   awk '{printf "    %s slashed %s\n", $1, $2}' "$SLASH_NARRATED" | sort -u
 fi
 
 # ── the committed complement: the replicated half, reported with its premise ──
-if [ -n "$(unexpected "$ID_EQUIV_A" "$SLASH_SEEN")" ]; then
+if [ -n "$(unexpected "$EQUIVOCATORS" "$SLASH_SEEN")" ]; then
   # Whatever the premise, an honest id in COMMITTED state is unconditionally wrong.
-  fail "a node OTHER THAN the equivocator is in the COMMITTED slash set —$(unexpected "$ID_EQUIV_A" "$SLASH_SEEN"). A committed slash evicts that identity on every replica (F2), so this is worse than a local misjudgement"
+  fail "a node OTHER THAN the equivocator is in the COMMITTED slash set —$(unexpected "$EQUIVOCATORS" "$SLASH_SEEN"). A committed slash evicts that identity on every replica (F2), so this is worse than a local misjudgement"
 elif [ "$COMMITTED_IDS" -ge 1 ]; then
   echo "  COMPLEMENT (committed): PASS — the history carries the equivocator and nobody else"
 elif [ "$SLASH_HEAD_MOVED" != yes ]; then
