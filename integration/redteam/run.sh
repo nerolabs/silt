@@ -268,7 +268,10 @@ else
 fi
 
 # The adversary retries until it has earned standing with BOTH peers, then reports.
-if wait_log equiv-a 'adversary: equivocation complete \(double-signed height [0-9]+\)' 90; then
+# 240 s, not 90: earning that standing is the drill's PREMISE, not the property under test,
+# and at 90 s it missed in 2 of 8 runs on the same machine (28 Nov 2026), on yesterday's base
+# and today's main alike. Detection and the slash are judged exactly as before.
+if wait_log equiv-a 'adversary: equivocation complete \(double-signed height [0-9]+\)' 240; then
   echo "  adversary double-signed (real: 'adversary: equivocation complete')"
 else
   fail "equivocator never completed the double-sign (could not earn standing with both peers)"
