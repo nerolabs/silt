@@ -54,3 +54,36 @@ func TestARestartedProposerAsksTheGovernedEpoch(t *testing.T) {
 		t.Fatalf("the restarted maturer's proposal did not commit: done=%v err=%v", done, err)
 	}
 }
+
+// TestARevocationReachesTheGovernedEpoch: the daemon's -revoke hands ProposeRevocation the
+// -attesters flag as it is. Inside a governed mature epoch that list can hold no member with weight
+// (here: the shed launch anchors), and the takedown must still reach the epoch's members and
+// commit. The field shape: val-d's -revoke on the maturing sheet asked its 3 configured attesters of
+// a 14-member epoch and never committed (29 Nov 2026, twice).
+func TestARevocationReachesTheGovernedEpoch(t *testing.T) {
+	nodes, ids, net, _ := matureWorld(t)
+	all := make([]ports.NodeID, len(ids))
+	for i := range ids {
+		all[i] = ids[i].NodeID()
+	}
+	m0 := nodes[4]
+	// Something to take down: a committed root, through the epoch's own members.
+	e := mkEntry("to-revoke")
+	var done bool
+	var err error
+	m0.ProposeEntry(e, all[5:], all, 0, func(x error) { done, err = true, x })
+	drainHeld(t, net, fifo)
+	if !done || err != nil {
+		t.Fatalf("setup: the root to revoke did not commit: done=%v err=%v", done, err)
+	}
+	configured := append([]ports.NodeID(nil), all[:4]...) // -attesters: the shed anchors
+	done, err = false, nil
+	m0.ProposeRevocation([]ports.Hash{e.Root}, nil, configured, configured, 0, func(x error) { done, err = true, x })
+	drainHeld(t, net, fifo)
+	if !done || err != nil {
+		t.Fatalf("a revocation handed only the configured attesters did not commit in the governed epoch: done=%v err=%v", done, err)
+	}
+	if !m0.chain.Revoked(e.Root) {
+		t.Fatal("the revocation committed but the root is not revoked on the proposer's replica")
+	}
+}

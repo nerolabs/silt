@@ -1000,6 +1000,38 @@ var ErrNeedCheckpoint = errors.New("node: behind the weak-subjectivity window an
 // holder in broadcast (validators attest; ALL replicas hear commits).
 // done receives nil once the block is in the LOCAL replica and the
 // broadcast has been attempted; peers that missed it will sync.
+// chainNext is the height this node's replica would propose next.
+func (n *Node) chainNext() uint64 { _, h := n.chain.Head(); return h }
+
+// withGovernedEpoch returns the caller's attesters plus the governed epoch's members at height h
+// (none outside a mature epoch). ProposeRevocation (the daemon's -revoke) passes the -attesters
+// flag as it is;
+// once a mature epoch governs, a commit needs >⅔ of its frozen weight, and on the maturing cloud
+// sheet that flag named three of a fourteen-member epoch, so -revoke never committed
+// (12-chain-takedown, 29 Nov 2026: "NO PREPARE QUORUM gathered=3 needed=2", five rounds, twice).
+// ProposeEntry and the round machinery's callers pass explicit lists whose exact membership is part
+// of their contract (the sim's capture drill asks a cohort only itself), and are left alone.
+func (n *Node) withGovernedEpoch(attesters []ports.NodeID, h uint64) []ports.NodeID {
+	governed := n.chain.GovernedEpochMembers(h)
+	if len(governed) == 0 {
+		return attesters
+	}
+	out := append([]ports.NodeID(nil), attesters...) // never mutate the caller's shared config slice
+	have := make(map[ports.NodeID]bool, len(out)+len(governed))
+	for _, v := range out {
+		have[v] = true
+	}
+	for _, v := range governed {
+		if v != n.id && !have[v] {
+			out = append(out, v)
+			have[v] = true
+		}
+	}
+	n.logf(ports.LogDebug, "propose: asking the governed epoch", "height", h,
+		"configured", len(attesters), "members", len(governed), "asked", len(out))
+	return out
+}
+
 func (n *Node) ProposeEntry(e ports.Entry, attesters, broadcast []ports.NodeID, quorum int, done func(error)) {
 	if n.chain == nil {
 		done(ErrNoChain)
@@ -1041,7 +1073,7 @@ func (n *Node) ProposeRevocation(roots []ports.Hash, auths []chain.TakedownAuth,
 	}
 	prev, height := n.chain.Head()
 	n.proposeBlock(&chain.Block{Version: chain.BlockVersion, Height: height, Prev: prev, Revocations: roots, TakedownAuths: auths},
-		attesters, broadcast, quorum, done)
+		n.withGovernedEpoch(attesters, height), broadcast, quorum, done)
 }
 
 // proposeBlock signs b, gathers attestations to quorum, commits locally,
@@ -1829,6 +1861,9 @@ func (n *Node) proposeAtNewView(rs *heightRounds, round uint64, newView [][]byte
 			attesters = append(attesters, p)
 		}
 	}
+	if g := n.chain.GovernedEpochMembers(n.chainNext()); len(g) > 0 {
+		n.logf(ports.LogDebug, "propose: attester selection", "syncTargets", len(peers), "eligible", len(attesters), "governed", len(g))
+	}
 	if len(attesters) == 0 {
 		return false
 	}
@@ -2597,6 +2632,9 @@ func (n *Node) proposeDrain(early bool) {
 		if n.chain.AttesterEligibleAt(p, height) {
 			attesters = append(attesters, p)
 		}
+	}
+	if g := n.chain.GovernedEpochMembers(n.chainNext()); len(g) > 0 {
+		n.logf(ports.LogDebug, "propose: attester selection", "syncTargets", len(peers), "eligible", len(attesters), "governed", len(g))
 	}
 	if len(attesters) == 0 {
 		return // no qualified co-signer reachable; retry next sweep
