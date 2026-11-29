@@ -791,7 +791,31 @@ func repairEconomyOnTheWire(t *testing.T, forge bool) {
 	var paid, funded, repairs int64
 	payer := ""
 	deadline := time.Now().Add(180 * time.Second)
+	lastCheck := time.Now()
 	for paid == 0 && time.Now().Before(deadline) {
+		// A COPY CAN SURFACE AFTER THE PREMISE. A holder whose provider records converge late
+		// makes the target columns reachable again; the caretaker then rightly repairs nothing
+		// and no bounty is ever due — the test's premise gone, not the loop broken (CI, 29 Nov
+		// 2026: "premise established … 1 holders killed" then the sweep saw 23 of 23 reachable).
+		// Every 20 s without a payment, re-check the caretaker's own view and re-kill a surfaced
+		// holder, under the same n−k bound as the premise rounds.
+		if time.Since(lastCheck) >= 20*time.Second {
+			lastCheck = time.Now()
+			if !caretakerOverSlack() {
+				holders = resolveColHolders()
+				for _, col := range targets {
+					for _, id := range killableHolders(holders, col) {
+						killed[id] = true
+						t.Logf("bounty wait: re-killing surfaced %s (byte-holder of target column %d)", storage[id].name, col)
+						storage[id].cmd.Process.Kill()
+					}
+				}
+				if lost := columnsLost(killed); lost > econParity {
+					t.Fatalf("bounty wait: re-killing a surfaced holder cascaded to %d lost columns (> n−k %d) — "+
+						"stripe below k, unrecoverable:\n%v", lost, econParity, holders)
+				}
+			}
+		}
 		for _, c := range caretakers {
 			s := getStatus(t, c.base, c.token)
 			if s.Durability == nil {
