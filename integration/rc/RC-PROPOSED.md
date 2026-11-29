@@ -56,14 +56,25 @@ standing is decided and reports:
 |---|---|---|
 | bond size | **DENIED** | one sealed plot backing many identities |
 | possession | **DENIED** | synthetic bytes standing in for storage |
-| demand | *UNWIRED* | self-dealt demand buying standing |
-| diversity | *UNWIRED* | massing identities behind one operator or subnet |
+| demand | *BY DESIGN* (ledger firewall) | self-dealt demand buying standing |
+| diversity | *BY DESIGN* (DHT address cap) | massing identities behind one operator or subnet |
 | retention | **DENIED** | coasting on a single one-time proof |
 
 Three of five deny an economy of scale. Consensus standing is gated by the bond axis **and its
 time dimension** — which is a correction to the loose form "the bond axis alone".
 
-*UNWIRED IS A RESULT, NOT A SKIP,* and the arms that report it drive the fact rather than assert
+*2026-11-29 — THE OWNER ACCEPTED FOUR CALLS ON THIS ITEM.* (1) The two verdicts that read UNWIRED
+are relabelled BY DESIGN, each with where the design handles it: demand at the ledger firewall,
+where served demand earns balance-lane credit and never standing (#926 drives self-dealt demand
+end to end and it buys nothing); diversity at the DHT address cap, which bounds eclipse rather than
+standing. (2) The address cap stays in SHADOW mode through the launch; the tallies from real
+joiners decide whether it enforces. So far: 195 would-be refusals across the 25-node field sheet
+with its deliberate Sybils, and 0 for the honest flixz node. (3) Grouping by network operator (AS)
+waits until after the launch, and `ADVERSARY.md` says the cap is /24-only. (4) `VISION.md` no
+longer says an operator earns standing by serving demand; that line contradicted TENETS and the
+code.
+
+*BY DESIGN IS A RESULT, NOT A SKIP* (it was labelled UNWIRED), and the arms that report it drive the fact rather than assert
 it: standing is the bonded size and nothing else, so demand neither earns standing nor can be
 inflated to buy it; and four identities behind one declared domain each hold FULL standing, because
 the domain enters the C2 concentration metric that gates the maturity shed rather than
@@ -74,8 +85,8 @@ fixture made to GRANT standing by removing exactly the attack — because otherw
 whenever anything at all goes wrong. Four ablations, each red for its own reason: remove per-root
 ownership and three identities on one plot all earn standing; stop evicting on the TTL and coasting
 works; skip the space-time verify and synthetic bytes earn standing; and WIRE the diversity axis
-into `idQualifies` and the arm reporting it UNWIRED goes red rather than staying stale — which is
-what stops an UNWIRED verdict rotting into a lie once an axis is connected.
+into `idQualifies` and the arm reporting it BY DESIGN goes red rather than staying stale — which is
+what stops that verdict rotting into a lie if an axis is ever connected.
 
 *A FIXTURE ERROR WORTH KEEPING IN THE RECORD:* the possession arm first drove `apply` directly and
 reported the axis broken. `apply` does not verify a space-time proof — its own comment says a

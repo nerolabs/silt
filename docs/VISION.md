@@ -56,8 +56,8 @@ provider from an **open, multi-provider** tier (any archival or pruning node may
 witnesses; no permissioned few). A witness-less floor box **stalls, never accepts** — safety
 never rides on the tier above. Holding the whole tree survives only as a bigger-box opt-in
 for nodes that choose it, never as the floor default. The operator earns standing by
-providing real, sustained, address-diverse storage and serving real demand — and earns
-balance-lane credit for the bandwidth they relay and for holding a rebuilt replica (the
+providing real, sustained, address-diverse storage. Serving real demand earns balance-lane
+credit, never standing, as do the bandwidth they relay and holding a rebuilt replica (the
 repair bounty is a custody rent to the new holder of a reconstructed shard; reconstruction
 itself is an unpaid caretaker duty). Hot objects self-fund their own repair out of served
 demand; cold data rides a funded durability horizon, re-endowed before it expires. Cheap

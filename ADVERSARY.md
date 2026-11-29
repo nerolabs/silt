@@ -138,6 +138,14 @@ freeze, the activation tallies and the one-way maturity latch in `rotateEpoch` i
 The committed leaf set those decisions are recorded in is `core/chain/statehash.go`. The suites
 are `integration/sybil/` and `integration/redteam/`.
 
+**A known limit, outside this claim: eclipse on the DHT.** Standing is not routing. Separately from
+standing, a node bounds how many peers from one network neighbourhood it keeps in each routing
+bucket (`-dht-address-cap`), to make surrounding a target with cheap identities harder. Today that
+cap groups peers by their observed IPv4 /24 (IPv6 /32), not by network operator (AS), so a farm
+spread across many /24s of one cloud provider is not grouped. It also runs in shadow mode by
+default: it counts what it would refuse and refuses nothing. Grouping by AS, and turning the cap
+on, are decided after the launch from real joiners' data.
+
 ---
 
 ## What counts as a break
