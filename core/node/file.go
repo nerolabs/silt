@@ -834,16 +834,23 @@ func (n *Node) netGetEntry(reg ports.Registry, entry ports.Entry, h link.Handle,
 			c, err := n.store.Get(bg(), id)
 			return err == nil && c.Verify()
 		}
+		// The data columns in parallel, as a ranged read does: each is its own provider
+		// lookup and holder, so a fetch waits for its slowest column, not for the sum of them.
+		// One after another, a stranger 170 ms from the network paid ten lookups in a row —
+		// 24 s for a 15 KB poster on the test network (29 Nov 2026).
 		fetchCols := func(list []int, after func()) {
-			var next func(i int)
-			next = func(i int) {
-				if i == len(list) {
-					after()
-					return
-				}
-				n.fetchColumn(h.Root, list[i], cols[list[i]], func([]ports.ChunkID) { next(i + 1) })
+			if len(list) == 0 {
+				n.clock.AfterFunc(0, after)
+				return
 			}
-			next(0)
+			pending := len(list)
+			for _, c := range list {
+				n.fetchColumn(h.Root, c, cols[c], func([]ports.ChunkID) {
+					if pending--; pending == 0 {
+						after()
+					}
+				})
+			}
 		}
 		dataIDs := m.ChunkIDs()
 		stripes := (len(dataIDs) + m.K - 1) / m.K
