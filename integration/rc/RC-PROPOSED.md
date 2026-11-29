@@ -192,7 +192,7 @@ reaches it. Diversity's mechanism exists as the DHT address cap, which ships in 
 on /24s only, not ASes. Turning it on, AS keying and relabelling the two census verdicts wait on the
 owner (four decisions, in the 2026-11-27 report).
 
-**3. The shipped default is the defended configuration, and the stock binary runs.** ⚠ *the defended half is gated; "reaches serving" is unreachable BY DESIGN and the condition is restated — the restated condition awaits the owner's sign-off; 2026-11-27: an anchor launch no longer needs -mature-validators (derived, 4)*
+**3. The shipped default is the defended configuration, and the stock binary runs.** ✅ *the defended half is gated; "reaches serving" is unreachable BY DESIGN and the condition is restated — the owner SIGNED OFF the restated condition on 2026-11-29; 2026-11-27: an anchor launch no longer needs -mature-validators (derived, 4)*
 *Done:* every defence this list demonstrates runs flagless; the stock EDGE node reaches serving on
 pure defaults; the stock VALIDATOR refuses, for a reason that names what the operator must supply.
 *Evidence:* integration → e2e → field. Gates four other items.
