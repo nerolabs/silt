@@ -53,10 +53,19 @@
   <p>One binary, no runtime. Build it from source; there are no binary releases. You need Go 1.26:</p>
   <pre class="code">git clone https://github.com/nerolabs/silt && cd silt
 <span class="o">go</span> build -o silt ./cmd/silt</pre>
-  <p>There is no public silt network to join. The project runs only a small, closed test
-  network for the flixz.com demo, which stores no one else's files. To try silt, run a whole network on your own
-  machine: <code>./examples/try-a-local-network.sh</code>. To join a network someone else
-  runs, start a node that pledges 2&nbsp;GB of storage and name one of its peers:</p>
+  <p>There is no public silt network yet. AE Laboratories runs one small test network for the
+  flixz.com demo. Anyone may join it to fetch and serve its films; only AE Laboratories publishes
+  to it, so it holds no one else's files. Its nodes keep logs that include peers' IP addresses for
+  30 days. To join it:</p>
+  <pre class="code"><span class="o">silt</span> daemon \
+  -network-name silt-experiment \
+  -capacity 2G \
+  -bootstrap 0fd8d95e7af608af…@34.83.79.67:4001 \
+  -listen 0.0.0.0:4001</pre>
+  <p>The full peer IDs are in <a href="https://github.com/nerolabs/silt/blob/main/docs/OPERATING.md#joining-the-test-network">the operator guide</a>.
+  To try silt on your own, run a whole network on your own machine:
+  <code>./examples/try-a-local-network.sh</code>. To join a network someone else runs, start a node
+  that pledges 2&nbsp;GB of storage and name one of its peers:</p>
   <pre class="code"><span class="o">silt</span> daemon \
   -capacity 2G \
   -bootstrap <span class="g">&lt;PEER-ID&gt;</span>@HOST:4001 \
