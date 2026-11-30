@@ -2268,6 +2268,9 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 				// this, a shard placed on a judge mid-judgment was deleted, proof and all, when
 				// the judgment ended, while the judge kept advertising it (second red team, F4).
 				delete(n.judgeBorrows, msg.ChunkID)
+				// Likewise a fetch's working set: a placement makes the piece hosted, so the
+				// fetch's cleanup must not drop it, and HasChunk may answer for it again.
+				delete(n.workingPulled, msg.ChunkID)
 				newKey := !slices.Contains(n.provs.IDs(key), n.id)
 				n.provs.Add(n.providerRecord(key)) // we are now a provider
 				if newKey && msg.Proof != nil {
