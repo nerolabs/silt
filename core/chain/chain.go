@@ -2188,6 +2188,24 @@ func (c *Chain) effectiveEpochSet(h uint64) map[ports.NodeID]int64 {
 	return c.epochSet
 }
 
+// GovernedEpochMembers lists, in ID order, the validators whose frozen weight decides a commit
+// at height h while a mature epoch governs (the same condition SupportMeetsQuorum applies), and
+// nil otherwise. A proposer must be able to ask all of them: the set is committed, so every
+// replica derives it from the same blocks, whereas the peers a node has heard a bond from since
+// it started is only what gossip has reached it with so far.
+func (c *Chain) GovernedEpochMembers(h uint64) []ports.NodeID {
+	if !(c.cfg.ByzantineQuorum && c.objective() && c.epochsEnabled() && c.matureEpoch) {
+		return nil
+	}
+	set := c.effectiveEpochSet(h)
+	out := make([]ports.NodeID, 0, len(set))
+	for id := range set {
+		out = append(out, id)
+	}
+	sort.Slice(out, func(i, j int) bool { return bytes.Compare(out[i][:], out[j][:]) < 0 })
+	return out
+}
+
 // qualifiedCount is the number of distinct on-chain validators currently eligible
 // to attest in objective mode: a committed bond ≥ MinBond, not slashed. It is the
 // N the Byzantine quorum is sized against, recomputed identically by every replica
