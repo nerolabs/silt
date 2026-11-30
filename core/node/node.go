@@ -2259,6 +2259,11 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 				ok = false
 			} else {
 				n.Stats.ChunksReceived++
+				// A placement of a chunk a repair judgment has only BORROWED makes it kept: the
+				// judgment's cleanup must not drop a store this node has acknowledged. Before
+				// this, a shard placed on a judge mid-judgment was deleted, proof and all, when
+				// the judgment ended, while the judge kept advertising it (second red team, F4).
+				delete(n.judgeBorrows, msg.ChunkID)
 				newKey := !slices.Contains(n.provs.IDs(key), n.id)
 				n.provs.Add(n.providerRecord(key)) // we are now a provider
 				if newKey && msg.Proof != nil {

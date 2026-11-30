@@ -524,6 +524,9 @@ func (n *Node) fetchSurvivors(root ports.Hash, k int, refs []shardRef, done func
 			}
 		}
 		for _, id := range borrowed {
+			if _, still := n.judgeBorrows[id]; !still {
+				continue // placed here for keeping while the judgment ran: no longer a borrow
+			}
 			if n.judgeBorrows[id]--; n.judgeBorrows[id] <= 0 {
 				delete(n.judgeBorrows, id)
 				n.dropHosted(id) // the last judgment to borrow it returns it
