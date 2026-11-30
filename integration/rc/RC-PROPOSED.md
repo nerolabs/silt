@@ -2719,6 +2719,18 @@ cache all touched the fetch, publish and announce paths, so both sheets were rer
   the same intermittent row. The two gaps are unchanged from 27 Nov: the floor box reached no
   witness provider in 240 s, and the repair economy paid no bounty in 900 s.
 
+*2026-11-30 — THE TAKEDOWN STALL WAS A PROPOSER ASKING TOO FEW, AND IT IS FIXED.* Once a mature
+epoch governs, a commit needs more than two-thirds of its frozen weight. The daemon's `-revoke`
+handed `ProposeRevocation` the `-attesters` flag (3 of a 14-member epoch), and a restarted validator
+learned the other members only from bond gossip, which reached it inside forwarded certificates
+that carry no bond. Both now ask the governed epoch (#954: `Chain.GovernedEpochMembers`, used by
+`syncTargets` and by `ProposeRevocation`). A first version fixed only `syncTargets` and the field run
+still failed both rows — recorded because the field caught what the unit test did not. On the
+maturing sheet `60813287-9472`: **36 pass / 2 gap / 0 fail**, `12-chain-takedown` and
+`13-validator-crash` both PASS. The two gaps: `20-floor-box` stalls on a mature-epoch entry block
+("the read set did not close in 32 passes"; diagnosed under #956), and `11-economy-repair` missed
+its premise (the judge relay had not followed the chain).
+
 *2026-11-27 — THE OPT-IN ROWS RAN, ALL OF THEM.* Sheet `c71e06b1-30404`, with
 `MATURING=1 SYBILS=8 ECONOMY=1 DEEP=1 VERSION_FLOOR=1` on a 29-node, three-region topology: **34 pass
 / 2 gap / 3 fail**. Every opt-in row passed: the young→mature handoff (10), the stall and capture
