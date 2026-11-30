@@ -3,6 +3,8 @@ package node
 import (
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/fxamacker/cbor/v2"
 	"github.com/nerolabs/silt/core/chain"
@@ -192,7 +194,16 @@ func (c *witnessCache) store(req witnessReq, r witnessResp) error {
 // maxWitnessPasses bounds the replay. Each pass must add at least one cached answer or the
 // loop ends on its own, so this is a belt against a pathological or hostile server that
 // answers in a way that keeps producing fresh keys — not the normal stopping condition.
-const maxWitnessPasses = 32
+//
+// IT MUST COVER A REAL MATURE EPOCH. A validation discovers its reads one dependent step at a
+// time — a validator's leaf, then the set it belongs to, then the next validator — so the number
+// of passes grows with the governing set. At 32, a floor box on the maturing cloud sheet stalled on
+// every mature-epoch entry block: one miss per pass, alternating validator leaves and the
+// validatorsSeen member set, still discovering at pass 31 (29-30 Nov 2026). 512 keeps the belt —
+// each pass still costs a round trip and must add an answer — and at about two reads per member
+// covers a governing set of roughly 250 validators. A larger set needs reads batched per pass,
+// not a bigger number here.
+const maxWitnessPasses = 512
 
 // ErrWitnessUnreachable is the floor box's verdict when it cannot obtain the witnesses a
 // judgement needs. It is a STALL, and it is the correct outcome: a box that cannot see the
@@ -280,6 +291,26 @@ func (n *Node) witnessPass(box *chain.Box, b chain.Block, w chain.StateRootWitne
 	// The pass stalled on reads we can still go and get. Fetch them, then replay.
 	pending := make([]witnessReq, len(cache.misses))
 	copy(pending, cache.misses)
+	// What each pass asks for, so a box that never closes its read set says which reads keep
+	// appearing (the maturing cloud sheet's 20-floor-box stalled "did not close in 32 passes" on a
+	// mature-epoch block, 29 Nov 2026, with nothing in the log to say why).
+	kinds := map[witnessCall]int{}
+	tags := map[string]bool{}
+	for _, r := range pending {
+		kinds[r.Call]++
+		if r.Tag != "" {
+			tags[r.Tag] = true
+		}
+		if len(r.Key) > 0 && len(r.Key) <= 64 {
+			tags[fmt.Sprintf("leaf:%x", r.Key[:min(len(r.Key), 4)])] = true
+		}
+	}
+	lvl := ports.LogDebug
+	if pass >= maxWitnessPasses-2 { // the last passes before a stall: worth a line at info
+		lvl = ports.LogInfo
+	}
+	n.logf(lvl, "floor box: witness pass", "height", b.Height, "pass", pass,
+		"misses", len(pending), "calls", fmt.Sprint(kinds), "distinct", len(tags), "sample", sampleTags(tags, 6))
 	n.fetchWitnesses(peers, cache, pending, func(fetchErr error) {
 		if fetchErr != nil {
 			done(chain.IndeterminateTrustlessly, fetchErr)
@@ -358,4 +389,17 @@ func (n *Node) askOneProvider(peers []ports.NodeID, i int, req witnessReq, raw [
 		}
 		done(nil)
 	})
+}
+
+// sampleTags returns up to max of a pass's distinct read tags, sorted, for a log line.
+func sampleTags(tags map[string]bool, max int) string {
+	out := make([]string, 0, len(tags))
+	for t := range tags {
+		out = append(out, t)
+	}
+	sort.Strings(out)
+	if len(out) > max {
+		out = out[:max]
+	}
+	return strings.Join(out, ",")
 }
