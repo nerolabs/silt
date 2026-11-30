@@ -2257,6 +2257,13 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 			n.reply(from, msg, ports.Message{Kind: ports.MsgStoreChunkAck, OK: true})
 			return
 		}
+		// HOW THE NODE ALREADY HOLDS IT, read before the write. A store must never weaken that:
+		// a chunk placed to be kept stays kept, whoever pushes it again and with whatever flag.
+		_, wasLeased := n.leases[msg.ChunkID]
+		heldToKeep := false
+		if ok && !wasLeased {
+			heldToKeep, _ = n.store.Has(bg(), msg.ChunkID)
+		}
 		if ok {
 			if err := n.store.Put(bg(), c); err != nil {
 				n.logf(ports.LogWarn, "store put failed", "chunk", msg.ChunkID, "err", err)
@@ -2295,9 +2302,18 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 						n.logf(ports.LogWarn, "proof persist failed", "chunk", msg.ChunkID, "err", err)
 					}
 				}
-				if msg.Lease {
+				switch {
+				case msg.Lease && !heldToKeep:
 					n.takeLease(msg.ChunkID) // demand-driven cache copy: hold, but let it expire
+				case !msg.Lease && wasLeased:
+					// A real placement of a chunk this node held only as a cache copy: it is
+					// now kept, not expiring.
+					delete(n.leases, msg.ChunkID)
 				}
+				// A lease push of a chunk held to keep changes nothing about its keeping. Any
+				// reader has the shard's bytes, so honouring the flag here let any reader make
+				// every holder delete an object a few minutes later, with no takedown and no log
+				// entry (second red team, F1, 30 Nov 2026).
 			}
 		}
 		n.reply(from, msg, ports.Message{Kind: ports.MsgStoreChunkAck, OK: ok})
