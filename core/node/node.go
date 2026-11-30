@@ -2242,6 +2242,22 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 			// asked to care for — and the audit is where the shard is bound to an object.
 			ok = false
 		}
+		if ok && msg.Proof != nil {
+			// THE FIRST PROOF BINDS. A proof is checked only for self-consistency, and any tree
+			// with the shard as a leaf passes, so the sender chooses the root. Letting a re-push
+			// replace the root this node already holds the shard under let any reader re-label a
+			// shard of an innocent object A under a root R of its own: a takedown of R then purged
+			// A's shard, the holder stopped answering for A's column key, and its audit answer for
+			// A failed — all for bytes it really holds (second red team, F2, 30 Nov 2026). A
+			// re-push under the SAME root (a repair, a re-placement) is unaffected. A different
+			// root is refused, so an honest placer of another object that happens to share this
+			// shard moves on to another node and that object gets a holder of its own.
+			if prev, bound := n.proofMeta[msg.ChunkID]; bound && prev.Root != msg.Proof.Root {
+				n.logf(ports.LogDebug, "store refused: chunk already held under another root", "chunk", msg.ChunkID)
+				n.reply(from, msg, ports.Message{Kind: ports.MsgStoreChunkAck, OK: false})
+				return
+			}
+		}
 		if ok && n.liar {
 			// Keep the receipt, ditch the goods: the liar keeps the proof so it
 			// can later form a (doomed) audit answer, but never stores the bytes.
