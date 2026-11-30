@@ -280,6 +280,22 @@ func (n *Node) witnessPass(box *chain.Box, b chain.Block, w chain.StateRootWitne
 	// The pass stalled on reads we can still go and get. Fetch them, then replay.
 	pending := make([]witnessReq, len(cache.misses))
 	copy(pending, cache.misses)
+	// What each pass asks for, so a box that never closes its read set says which reads keep
+	// appearing (the maturing cloud sheet's 20-floor-box stalled "did not close in 32 passes" on a
+	// mature-epoch block, 29 Nov 2026, with nothing in the log to say why).
+	kinds := map[witnessCall]int{}
+	tags := map[string]bool{}
+	for _, r := range pending {
+		kinds[r.Call]++
+		if r.Tag != "" {
+			tags[r.Tag] = true
+		}
+		if len(r.Key) > 0 && len(r.Key) <= 64 {
+			tags[fmt.Sprintf("leaf:%x", r.Key[:min(len(r.Key), 4)])] = true
+		}
+	}
+	n.logf(ports.LogDebug, "floor box: witness pass", "height", b.Height, "pass", pass,
+		"misses", len(pending), "calls", fmt.Sprint(kinds), "distinct", len(tags))
 	n.fetchWitnesses(peers, cache, pending, func(fetchErr error) {
 		if fetchErr != nil {
 			done(chain.IndeterminateTrustlessly, fetchErr)
