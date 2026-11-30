@@ -2729,7 +2729,9 @@ still failed both rows — recorded because the field caught what the unit test 
 maturing sheet `60813287-9472`: **36 pass / 2 gap / 0 fail**, `12-chain-takedown` and
 `13-validator-crash` both PASS. The two gaps: `20-floor-box` stalls on a mature-epoch entry block
 ("the read set did not close in 32 passes"; diagnosed under #956), and `11-economy-repair` missed
-its premise (the judge relay had not followed the chain).
+its premise (the judge relay had not followed the chain). On main after the merge (`762639d7`, with only a
+diagnostic log on top), sheet `102eb1dd-16935`: **39 pass / 1 gap / 0 fail** — the repair economy
+paid this time, and the floor box on a mature-epoch entry block is the one open row.
 
 *2026-11-27 — THE OPT-IN ROWS RAN, ALL OF THEM.* Sheet `c71e06b1-30404`, with
 `MATURING=1 SYBILS=8 ECONOMY=1 DEEP=1 VERSION_FLOOR=1` on a 29-node, three-region topology: **34 pass
