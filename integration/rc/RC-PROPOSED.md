@@ -2731,7 +2731,12 @@ maturing sheet `60813287-9472`: **36 pass / 2 gap / 0 fail**, `12-chain-takedown
 ("the read set did not close in 32 passes"; diagnosed under #956), and `11-economy-repair` missed
 its premise (the judge relay had not followed the chain). On main after the merge (`762639d7`, with only a
 diagnostic log on top), sheet `102eb1dd-16935`: **39 pass / 1 gap / 0 fail** — the repair economy
-paid this time, and the floor box on a mature-epoch entry block is the one open row.
+paid this time, and the floor box on a mature-epoch entry block is the one open row. Its cause, from a
+per-pass log: the box discovers one dependent read per pass (a validator's leaf, then the
+validatorsSeen members), and a mature epoch needs more than the 32-pass belt allowed. With 512
+passes (#956), sheet `e2efbfa6-11340` on the fix: `20-floor-box` **PASS** — ACCEPTED height 61 on a mature
+epoch, by proof. That sheet: 38 pass / 2 gap / 0 fail; the gaps (`11b-economy-skim`, and
+`10b-capture-drill`'s clincher, flagged as possible spot preemption) passed on the sheet before.
 
 *2026-11-27 — THE OPT-IN ROWS RAN, ALL OF THEM.* Sheet `c71e06b1-30404`, with
 `MATURING=1 SYBILS=8 ECONOMY=1 DEEP=1 VERSION_FLOOR=1` on a 29-node, three-region topology: **34 pass
