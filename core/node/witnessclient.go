@@ -3,6 +3,8 @@ package node
 import (
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/fxamacker/cbor/v2"
 	"github.com/nerolabs/silt/core/chain"
@@ -294,8 +296,12 @@ func (n *Node) witnessPass(box *chain.Box, b chain.Block, w chain.StateRootWitne
 			tags[fmt.Sprintf("leaf:%x", r.Key[:min(len(r.Key), 4)])] = true
 		}
 	}
-	n.logf(ports.LogDebug, "floor box: witness pass", "height", b.Height, "pass", pass,
-		"misses", len(pending), "calls", fmt.Sprint(kinds), "distinct", len(tags))
+	lvl := ports.LogDebug
+	if pass >= maxWitnessPasses-2 { // the last passes before a stall: worth a line at info
+		lvl = ports.LogInfo
+	}
+	n.logf(lvl, "floor box: witness pass", "height", b.Height, "pass", pass,
+		"misses", len(pending), "calls", fmt.Sprint(kinds), "distinct", len(tags), "sample", sampleTags(tags, 6))
 	n.fetchWitnesses(peers, cache, pending, func(fetchErr error) {
 		if fetchErr != nil {
 			done(chain.IndeterminateTrustlessly, fetchErr)
@@ -374,4 +380,17 @@ func (n *Node) askOneProvider(peers []ports.NodeID, i int, req witnessReq, raw [
 		}
 		done(nil)
 	})
+}
+
+// sampleTags returns up to max of a pass's distinct read tags, sorted, for a log line.
+func sampleTags(tags map[string]bool, max int) string {
+	out := make([]string, 0, len(tags))
+	for t := range tags {
+		out = append(out, t)
+	}
+	sort.Strings(out)
+	if len(out) > max {
+		out = out[:max]
+	}
+	return strings.Join(out, ",")
 }
