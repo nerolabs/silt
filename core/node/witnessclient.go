@@ -194,7 +194,16 @@ func (c *witnessCache) store(req witnessReq, r witnessResp) error {
 // maxWitnessPasses bounds the replay. Each pass must add at least one cached answer or the
 // loop ends on its own, so this is a belt against a pathological or hostile server that
 // answers in a way that keeps producing fresh keys — not the normal stopping condition.
-const maxWitnessPasses = 32
+//
+// IT MUST COVER A REAL MATURE EPOCH. A validation discovers its reads one dependent step at a
+// time — a validator's leaf, then the set it belongs to, then the next validator — so the number
+// of passes grows with the governing set. At 32, a floor box on the maturing cloud sheet stalled on
+// every mature-epoch entry block: one miss per pass, alternating validator leaves and the
+// validatorsSeen member set, still discovering at pass 31 (29-30 Nov 2026). 512 keeps the belt —
+// each pass still costs a round trip and must add an answer — and at about two reads per member
+// covers a governing set of roughly 250 validators. A larger set needs reads batched per pass,
+// not a bigger number here.
+const maxWitnessPasses = 512
 
 // ErrWitnessUnreachable is the floor box's verdict when it cannot obtain the witnesses a
 // judgement needs. It is a STALL, and it is the correct outcome: a box that cannot see the
