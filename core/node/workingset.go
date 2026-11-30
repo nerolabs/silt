@@ -36,6 +36,7 @@ func (n *Node) releaseWorking(ids []ports.ChunkID) {
 		if n.workingWant[id] <= 1 {
 			delete(n.workingWant, id)
 			delete(n.workOverflow, id)
+			delete(n.workingPulled, id)
 		} else {
 			n.workingWant[id]--
 		}
@@ -45,7 +46,18 @@ func (n *Node) releaseWorking(ids []ports.ChunkID) {
 // putPulled stores a pulled piece. A piece a fetch wants and the full pledge refuses is held in
 // memory for that fetch; every other refusal stands.
 func (n *Node) putPulled(c ports.Chunk) error {
+	wanted := n.workingWant[c.ID] > 0
+	had := false
+	if wanted {
+		had, _ = n.store.Has(bg(), c.ID)
+	}
 	err := n.store.Put(bg(), c)
+	if err == nil && wanted && !had {
+		if n.workingPulled == nil {
+			n.workingPulled = make(map[ports.ChunkID]bool)
+		}
+		n.workingPulled[c.ID] = true
+	}
 	if err == nil || !errors.Is(err, ports.ErrStoreFull) || n.workingWant[c.ID] == 0 {
 		return err
 	}
