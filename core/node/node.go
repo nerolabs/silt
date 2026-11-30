@@ -1104,8 +1104,12 @@ type Node struct {
 	witnessProviders chain.ProviderCache
 	// workingWant and workOverflow hold the pieces an in-flight fetch wants and, when the pledge
 	// is full, the ones held in memory instead (workingset.go).
-	workingWant  map[ports.ChunkID]int
-	workOverflow map[ports.ChunkID][]byte
+	workingWant map[ports.ChunkID]int
+	// workingPulled: pieces a fetch wrote into the store that the node did not hold before it.
+	// They are READ, not hosted, until the fetch settles: HasChunk and FetchChunk answer for them
+	// as absent, the same guard holdsKey applies to provider answers.
+	workingPulled map[ports.ChunkID]bool
+	workOverflow  map[ports.ChunkID][]byte
 	// declaredChainID is the REQUESTER-side network identity an operator declared on a node that
 	// holds no chain (SetNetworkIdentity). It is read ONLY by RequesterChainID, never by chainID —
 	// see core/node/networkidentity.go for why the two must not be collapsed.
@@ -2293,7 +2297,7 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 		}
 		n.reply(from, msg, ports.Message{Kind: ports.MsgStoreChunkAck, OK: ok})
 	case ports.MsgFetchChunk:
-		if n.freeload || n.chunkDenied(msg.ChunkID) {
+		if n.freeload || n.chunkDenied(msg.ChunkID) || n.workingPulled[msg.ChunkID] {
 			n.reply(from, msg, ports.Message{Kind: ports.MsgFetchChunkReply, Found: false})
 			return
 		}
@@ -2322,6 +2326,12 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 		n.reply(from, msg, ports.Message{Kind: ports.MsgFetchChunkReply, Found: true, Data: c.Data})
 	case ports.MsgHasChunk:
 		ok, _ := n.store.Has(bg(), msg.ChunkID)
+		if n.workingPulled[msg.ChunkID] {
+			// Held only because this node is reading the object right now. Answering "yes" would
+			// tell any peer which object this node is fetching — the (fetcher, content) link the
+			// privacy design forbids (second red team, F3, 30 Nov 2026).
+			ok = false
+		}
 		if n.liar {
 			_, ok = n.proofMeta[msg.ChunkID] // "of course I have it"
 		}
