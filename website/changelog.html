@@ -28,6 +28,18 @@
   <p class="lead">What changed, newest first. There is no binary release; every entry is on the
   <code>main</code> branch, and you build it from source.</p>
 
+  <h2>29 November 2026</h2>
+  <ul>
+    <li>The flixz test network is open to read-only joiners: anyone may join to fetch and serve
+    its films, and only AE Laboratories publishes to it.
+    <a href="node.html">How to join</a>.</li>
+    <li>Two new node flags bound what a node serves: <code>-serve-rate</code> per peer and
+    <code>-serve-daily</code> in all. With <code>-writers</code>, they apply only to peers outside
+    the writer list.</li>
+    <li>The Sybil census labels two axes "by design" and names where each is handled: served
+    demand earns credit, never standing; address diversity is handled by the DHT address cap.</li>
+  </ul>
+
   <h2>28 November 2026</h2>
   <ul>
     <li>Ranged reads: a node can fetch a byte range of one file, pulling only the pieces that

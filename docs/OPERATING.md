@@ -117,9 +117,10 @@ The project provides software only. On every network but its own test network, i
 runs no nodes, keeps no denylist and has no takedown authority, so it cannot remove a file from
 anyone's node. It will point you to the operators and curators who can act.
 
-The exception is one closed test network that AE Laboratories runs for the
-[flixz.com](https://flixz.com) demo. It stores only the maintainer's own files, and no one else can
-publish to it or join it. Reports about it follow three rules:
+The exception is one test network that AE Laboratories runs for the
+[flixz.com](https://flixz.com) demo. Anyone may join it to fetch and serve its content; only AE
+Laboratories publishes to it, so it holds only the maintainer's own files. Its nodes keep logs that
+include peers' IP addresses for 30 days, then delete them. Reports about it follow three rules:
 
 - Nobody at the project opens or downloads a reported link, and no automated tool fetches it.
 - Reports of child sexual abuse material go to the NCMEC CyberTipline the same day.
@@ -129,6 +130,22 @@ Report child sexual abuse material to your national hotline as well, such as NCM
 IWF in the UK.
 
 To report a security problem in the software itself, see [`SECURITY.md`](../SECURITY.md).
+
+## Joining the test network
+
+AE Laboratories' test network serves the [flixz.com](https://flixz.com) films. Anyone may join it to
+fetch and serve them; only AE Laboratories publishes to it. Its nodes keep logs that include peers'
+IP addresses for 30 days.
+
+```
+silt daemon -network-name silt-experiment -capacity 2G -listen 0.0.0.0:4001 \
+  -registry 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@https://34.83.79.67:4100 \
+  -bootstrap 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@34.83.79.67:4001,8c40460b988f10ded0c3e99c32981d2cb8fc1b4bb4cea59f785b753a5f006951@34.83.79.67:4004
+```
+
+Each of AE's nodes serves a peer at most 2 MB a second and 10 GB a day in all. A node started with
+`-serve-fetched` keeps the films it fetches and serves them to other viewers. It then announces
+itself as a holder of those films, so other nodes can see which films it has watched.
 
 ## Letting others read but not write
 
