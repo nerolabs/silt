@@ -113,3 +113,31 @@ func (w workingStore) Delete(ctx context.Context, id ports.ChunkID) error {
 	delete(w.n.workOverflow, id)
 	return w.n.store.Delete(ctx, id)
 }
+
+// releasePulled ends a fetch's claim on ids and drops, from the store, the pieces this fetch itself
+// pulled that no other in-flight fetch still wants. It returns the pieces the fetch pulled (for a
+// retaining fetch to host instead). A piece the node held before, or that a real placement stored
+// while the fetch ran, is never dropped: only workingPulled marks a piece as the fetch's own.
+//
+// It replaces a held-before snapshot that dropped anything present at the end and absent at the
+// start, which also dropped a shard placed on this node for keeping in the meantime — the same
+// shape as the judge-borrow defect (second red team, F4 follow-up, 30 Nov 2026).
+func (n *Node) releasePulled(ids []ports.ChunkID, drop bool) (pulled []ports.ChunkID) {
+	seen := make(map[ports.ChunkID]bool, len(ids))
+	for _, id := range ids {
+		if n.workingPulled[id] && !seen[id] {
+			seen[id] = true
+			pulled = append(pulled, id)
+		}
+	}
+	n.releaseWorking(ids)
+	if !drop {
+		return pulled
+	}
+	for _, id := range pulled {
+		if n.workingWant[id] == 0 { // no other fetch still reading it
+			n.dropHosted(id)
+		}
+	}
+	return pulled
+}

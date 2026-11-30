@@ -738,28 +738,13 @@ func (n *Node) netGetEntry(reg ports.Registry, entry ports.Entry, h link.Handle,
 	// settle disposes of the working set (drop, or host+announce on a retained
 	// success), then reports err. leaves is nil on the early error paths.
 	settle := func(m *manifest.Manifest, getErr error, after func(error)) {
-		var pulled []ports.ChunkID
-		candidates := append([]ports.ChunkID(nil), entry.ManifestChunks...)
-		if m != nil {
-			candidates = append(candidates, m.Leaves()...)
-		}
-		for _, id := range candidates {
-			if held[id] {
-				continue
-			}
-			if ok, _ := n.store.Has(bg(), id); ok {
-				pulled = append(pulled, id)
-			}
-		}
-		// The in-memory overflow is never hosted, so it is released whatever happens next.
-		n.releaseWorking(entry.ManifestChunks)
-		n.releaseWorking(wantedLeaves)
-		if retain && getErr == nil && m != nil {
+		// Only the pieces this fetch pulled are its own to drop or retain (releasePulled). The
+		// in-memory overflow is never hosted, so it is released whatever happens next.
+		keep := retain && getErr == nil && m != nil
+		pulled := n.releasePulled(append(append([]ports.ChunkID(nil), entry.ManifestChunks...), wantedLeaves...), !keep)
+		if keep {
 			n.retainPulled(m, h, pulled, func() { after(nil) })
 			return
-		}
-		for _, id := range pulled {
-			n.dropHosted(id)
 		}
 		if len(pulled) > 0 {
 			n.logf(ports.LogDebug, "netget working set dropped", "root", h.Root, "chunks", len(pulled))

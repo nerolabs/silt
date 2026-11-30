@@ -128,12 +128,6 @@ func (n *Node) rangeManifest(entry ports.Entry, h link.Handle, done func(*manife
 		done(m, nil)
 		return
 	}
-	held := map[ports.ChunkID]bool{}
-	for _, id := range entry.ManifestChunks {
-		if ok, _ := n.store.Has(bg(), id); ok {
-			held[id] = true
-		}
-	}
 	n.wantWorking(entry.ManifestChunks)
 	n.fetchAll(entry.ManifestChunks, func(missing []ports.ChunkID) {
 		var m *manifest.Manifest
@@ -143,14 +137,7 @@ func (n *Node) rangeManifest(entry ports.Entry, h link.Handle, done func(*manife
 		} else if m, err = pipeline.LoadFull(bg(), workingStore{n}, entry, h); err == nil && m.Root() != h.Root {
 			err = fmt.Errorf("manifest root %s does not match requested root %s", m.Root(), h.Root)
 		}
-		for _, id := range entry.ManifestChunks {
-			if !held[id] {
-				if ok, _ := n.store.Has(bg(), id); ok {
-					n.dropHosted(id)
-				}
-			}
-		}
-		n.releaseWorking(entry.ManifestChunks)
+		n.releasePulled(entry.ManifestChunks, true)
 		if err != nil {
 			done(nil, err)
 			return
@@ -172,28 +159,14 @@ func (n *Node) netGetRange(m *manifest.Manifest, h link.Handle, off, length int6
 	}
 	dataIDs := m.ChunkIDs()
 
-	// Held-before snapshot, as in netGetEntry: only what this call pulls is dropped.
-	held := map[ports.ChunkID]bool{}
+	// Only what this call pulls is dropped (releasePulled).
 	var wanted []ports.ChunkID
 	want := func(ids []ports.ChunkID) {
-		for _, id := range ids {
-			if ok, _ := n.store.Has(bg(), id); ok {
-				held[id] = true
-			}
-		}
 		wanted = append(wanted, ids...)
 		n.wantWorking(ids)
 	}
 	settle := func(err error) {
-		for _, id := range wanted {
-			if held[id] {
-				continue
-			}
-			if ok, _ := n.store.Has(bg(), id); ok {
-				n.dropHosted(id)
-			}
-		}
-		n.releaseWorking(wanted)
+		n.releasePulled(wanted, true)
 		done(err)
 	}
 	finish := func() {
