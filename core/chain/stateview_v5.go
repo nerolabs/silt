@@ -252,7 +252,7 @@ type StateView interface {
 	// VerifyLayer and VerifyPossession are the injected v6 verifiers, as VerifyBond is for v5.
 	BondInitOf(id ports.NodeID) (BondInitRec, Availability)
 	StackedActive(h uint64) bool
-	VerifyLayer(pk []byte, size int64, layers, layer int, root, below, chal ports.Hash, k int, proof []byte) bool
+	VerifyLayer(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof []byte) bool
 	VerifyPossession(root ports.Hash, size int64, nonce uint64, answer []byte) bool
 
 	// ---- LEGACY: the local reputation view. Not a committed leaf. ----

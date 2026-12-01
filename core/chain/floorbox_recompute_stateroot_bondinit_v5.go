@@ -74,7 +74,7 @@ func (c *Chain) bondInitWrites(prevStateRoot ports.Hash, b Block, witByKey map[s
 		default:
 			return nil, fmt.Errorf("%w: the witness for %x does not verify against the pre-state root", ErrRecomputeBondInit, key)
 		}
-		next, err := bondInitNext(env, rec, exists, e, b.Height)
+		next, err := bondInitNext(env, rec, exists, e, b.Height, b.Prev)
 		if err != nil {
 			continue // mirrors applyBondInits
 		}

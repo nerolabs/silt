@@ -41,9 +41,9 @@ const stackedTestDelay = 50 // VDF squarings: small, the test is about the proto
 // wireStackedVerifiers injects the REAL core/bond verifiers, as the node does.
 func wireStackedVerifiers(c *Chain) {
 	c.SetStackedVerifiers(
-		func(pk []byte, size int64, layers, layer int, root, below, chal ports.Hash, k int, proof []byte) bool {
+		func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof []byte) bool {
 			p, err := bond.DecodeLayerProof(proof)
-			return err == nil && bond.VerifyLayer(pk, size, layers, layer, root, below, chal, k, p)
+			return err == nil && bond.VerifyLayerWithVDF(pk, size, layers, layer, root, below, chalInput, vdfY, vdfPi, k, p, vdf.Default(), stackedTestDelay)
 		},
 		func(root ports.Hash, size int64, nonce uint64, answer []byte) bool {
 			a, err := bond.DecodeAnswer(answer)
@@ -101,21 +101,12 @@ func TestStackedInitializationEndToEnd(t *testing.T) {
 		mustNext(func(b *Block) {
 			b.BondInits = []BondInit{NewBondInitCommit(staker, chainID, size, uint32(j), sp.Roots[j])}
 		})
-		_, h := c.Head()
-		commitH := h - 1
-		first, last := challengeHeights(commitH)
-		for {
-			if _, h := c.Head(); h > last {
-				break
-			}
-			mustNext(nil)
+		rec := c.bondInit[id]
+		vo, err := vdf.Eval(vdf.Default(), StackChallengeInput(rec.ChalSeed, id, uint32(j), rec.Root), stackedTestDelay)
+		if err != nil {
+			t.Fatal(err)
 		}
-		var nonces []uint64
-		for x := first; x <= last; x++ {
-			b := c.BlockAt(x)
-			nonces = append(nonces, BondRegNonce(b.Hash()))
-		}
-		lp, err := sp.ProveLayer(j, stackChallenge(nonces), StackInitK)
+		lp, err := sp.ProveLayer(j, bond.LayerChallenge(vdf.Default(), vo.Y), StackInitK)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,13 +115,13 @@ func TestStackedInitializationEndToEnd(t *testing.T) {
 			bad, _ := sp.ProveLayer(j, ports.Hash{0xEE}, StackInitK)
 			rawBad, _ := bond.EncodeLayerProof(bad)
 			if err := next(func(b *Block) {
-				b.BondInits = []BondInit{NewBondInitProve(staker, chainID, size, uint32(j), rawBad)}
+				b.BondInits = []BondInit{NewBondInitProve(staker, chainID, size, uint32(j), rawBad, vo.Y, vo.Pi)}
 			}); err == nil {
 				t.Fatal("a layer proof for a challenge of the prover's choosing was accepted")
 			}
 		}
 		mustNext(func(b *Block) {
-			b.BondInits = []BondInit{NewBondInitProve(staker, chainID, size, uint32(j), raw)}
+			b.BondInits = []BondInit{NewBondInitProve(staker, chainID, size, uint32(j), raw, vo.Y, vo.Pi)}
 		})
 		if j > 0 {
 			sp.DropLayer(j - 1)
@@ -173,7 +164,7 @@ func stakerID(k ed25519.PrivateKey) [32]byte {
 func TestStackedLayerProofSheds(t *testing.T) {
 	staker := key(77)
 	b := Block{Version: BlockVersionWitnessable, Height: 9, Entries: []ports.Entry{entry(9)},
-		BondInits: []BondInit{NewBondInitProve(staker, ports.Hash{1}, 1<<20, 0, []byte("a heavy layer proof"))}}
+		BondInits: []BondInit{NewBondInitProve(staker, ports.Hash{1}, 1<<20, 0, []byte("a heavy layer proof"), nil, nil)}}
 	setBlockDigests(&b)
 	if b.HeavyProofsShed() || !b.CarriesHeavyProofs() {
 		t.Fatal("a full block reads as shed")

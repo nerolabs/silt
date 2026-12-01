@@ -547,3 +547,21 @@ func DecodeLayerProof(b []byte) (LayerProof, error) {
 	err := cbor.Unmarshal(b, &p)
 	return p, err
 }
+
+// LayerChallenge derives a layer's initialization challenge from its challenge VDF output, through
+// the canonical value (y and N−y give one challenge, as R3-6 requires of every VDF-derived draw).
+// The prover runs vdf.Eval over the chain's challenge input; the verifier checks the VDF and calls
+// this with the same output, so both derive the same challenge.
+func LayerChallenge(p vdf.Params, y []byte) ports.Hash {
+	return sha256.Sum256(append([]byte("silt/bond/v6/layerchal"), vdf.CanonicalY(p, y)...))
+}
+
+// VerifyLayerWithVDF checks a layer proof whose challenge comes from a VDF of delay squarings over
+// chalInput: the VDF first (sequential work over the committed input), then the layer proof under
+// the challenge derived from its output.
+func VerifyLayerWithVDF(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof LayerProof, p vdf.Params, delay uint64) bool {
+	if delay == 0 || !vdf.Verify(p, chalInput, vdf.Proof{Y: vdfY, Pi: vdfPi, T: delay}) {
+		return false
+	}
+	return VerifyLayer(pk, size, layers, layer, root, below, LayerChallenge(p, vdfY), k, proof)
+}

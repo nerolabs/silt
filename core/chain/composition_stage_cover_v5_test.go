@@ -417,7 +417,7 @@ func callsViewMethod(body *ast.BlockStmt, method string) bool {
 // error-message tweak inside validateBondRegs and be turned off within a month; that
 // calibration is the, and its cost (an inline change INSIDE a called stage is unseen) is the
 // stated bound.
-const nodeAcceptPathDigest = "159ff519716d978b42f15214ae947d1e17547c0eb6bfd41826f948fdc14aa333"
+const nodeAcceptPathDigest = "d0f9879dd1e2b42b05c8388d415f211076c31e58b6ec42dc643f561748cd5a3a"
 
 // TestStageCover_ArmB_NodeBodyDigest is a CHANGE DETECTOR, not a cover proof.
 // Ablation: add `&& true` to the P5 clause chain in ValidateProposal ⇒ RED.
@@ -523,7 +523,7 @@ var nodeBodyDigests = map[string]string{
 	"validateVersionFloor":       "6676aa0ede6c5f5ec26537cb5344e970f952ba4905a8fa5bce7d8d1438f19219",
 	"ValidateEntry":              "cef1d4028128af1a32fd2118fd9050e01bd9b02c04af8804ae272ea4691143cf",
 	"RequiredQuorum":             "c3a413ba707abae6cfdd40806fe5c195a79a2c4a7e4fa2939d8ee1cb92257454",
-	"ValidateProposal":           "9fcb1a53ba04de195b9dbc904519e87e143dd784c27991198274f658e4c7172d",
+	"ValidateProposal":           "362f0769ed47b2b04fad5ed93b64081536f503759ff0f6da478ad3a3eb34024a",
 	"attesterQualifiedAt":        "fd5de208dcecba70d1fcaf32172ef185c20b12020413ba7fff0ddd04fef3723f",
 	"collectQuorumSigs":          "c0b0a3aa3f475f6bcd0e7621b07d0005d575a21fadcc7e3f6aa457b0d634e603",
 	"effectiveEpochSet":          "8da6023fc1b8b0e5482b8f8c275ad9d93a7db8edf304750fdd15e6bfca4d292a",

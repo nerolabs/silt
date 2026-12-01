@@ -5,12 +5,16 @@ package chain
 // A v6 bond is a stacked plot (core/bond/stacked.go): L layers, only the last kept. Its labeling
 // is proved once, layer by layer, before the identity may register the final root:
 //
-//	Commit(0, r0) … wait D … Prove(0) … Commit(1, r1) … wait D … Prove(1) … … Prove(L−1)
+//	Commit(0, r0) … VDF … Prove(0) … Commit(1, r1) … VDF … Prove(1) … … Prove(L−1)
 //
-// Each layer's root is committed on chain BEFORE its challenge exists, and the challenge comes
-// from fixed blocks D heights later, so the prover can neither choose it nor grind it by tweaking
-// a root (both MFL Council musts, 1 Dec 2026). A missed step expires the initialization and puts
-// the identity on a cooldown, which bounds how many challenges it can draw. Once the last layer is
+// Each layer's root is committed on chain BEFORE its challenge exists. Applying the Commit fixes
+// a challenge seed from the commit block's parent; the challenge is the output of a VDF of
+// BondVDFDelay squarings over (seed, identity, layer, root), carried and checked with the proof.
+// So the prover cannot choose the challenge, and every attempt to grind it (a tweaked root, or a
+// proposer trying variants of the blocks around its commit) costs a full sequential VDF run (MFL
+// Council musts, 1 Dec 2026; a fixed-block challenge was replaced because a prover that proposes
+// the last challenge block could grind it, and because an idle chain never produced those blocks).
+// A missed step expires the initialization and puts the identity on a cooldown. Once the last layer is
 // proved, the record is Done and its Root is the only root a v6 BondReg for that identity may
 // register. Spec: deploy/redteam-2/R3-7-stacked-plot-design.md, "Chain protocol spec".
 //
@@ -37,12 +41,10 @@ const (
 	// StackInitK is k, the targets opened per layer. ε-inconsistent layers pass a challenge with
 	// probability (1−ε)^k: at ε = 5%, 2.0e-6 per try.
 	StackInitK = 256
-	// stackInitDelay is D: a layer's challenge starts D blocks after its root is committed.
-	stackInitDelay = 2
-	// stackChalBlocks is how many consecutive blocks' nonces feed one challenge.
-	stackChalBlocks = 4
-	// stackProveWindow is W: the Prove must land within W blocks after the challenge is complete.
-	stackProveWindow = 16
+	// stackProveWindow is W: the Prove must land within W blocks of the Commit. It is generous
+	// because the prover must first run the challenge VDF (minutes) and a busy chain can make
+	// many blocks meanwhile; on an idle chain no blocks pass at all.
+	stackProveWindow = 14400
 	// stackSealGrace is G: after a layer is proved, the next layer's Commit must land within this
 	// many blocks (sealing one layer of a large plot takes minutes).
 	stackSealGrace = 600
@@ -61,6 +63,9 @@ type BondInit struct {
 	Proof     []byte     `cbor:"5,keyasint,omitempty"` // Prove: bond.LayerProof, CBOR
 	Sig       []byte     `cbor:"6,keyasint,omitempty"` // over signingBytes
 	ProofHash ports.Hash `cbor:"7,keyasint,omitempty"` // v5 hash preimage: Proof's digest (see v5PreimageBondInits)
+	// Prove only: the challenge VDF's output and proof over StackChallengeInput (core/vdf).
+	VDFY  []byte `cbor:"8,keyasint,omitempty"`
+	VDFPi []byte `cbor:"9,keyasint,omitempty"`
 }
 
 // IsProve reports whether the entry proves a layer rather than committing one.
@@ -80,6 +85,9 @@ func (e BondInit) signingBytes(chainID ports.Hash) []byte {
 	b = append(b, e.Root[:]...)
 	ph := e.proofDigest()
 	b = append(b, ph[:]...)
+	b = binary.BigEndian.AppendUint32(b, uint32(len(e.VDFY)))
+	b = append(b, e.VDFY...)
+	b = append(b, e.VDFPi...)
 	return b
 }
 
@@ -98,9 +106,9 @@ func NewBondInitCommit(signer ed25519.PrivateKey, chainID ports.Hash, size int64
 	return e
 }
 
-// NewBondInitProve builds a signed Prove for layer j.
-func NewBondInitProve(signer ed25519.PrivateKey, chainID ports.Hash, size int64, layer uint32, proof []byte) BondInit {
-	e := BondInit{Validator: append([]byte(nil), signer.Public().(ed25519.PublicKey)...), Size: size, Layer: layer, Proof: proof}
+// NewBondInitProve builds a signed Prove for layer j: the layer proof and the challenge VDF.
+func NewBondInitProve(signer ed25519.PrivateKey, chainID ports.Hash, size int64, layer uint32, proof, vdfY, vdfPi []byte) BondInit {
+	e := BondInit{Validator: append([]byte(nil), signer.Public().(ed25519.PublicKey)...), Size: size, Layer: layer, Proof: proof, VDFY: vdfY, VDFPi: vdfPi}
 	e.Sig = ed25519.Sign(signer, e.signingBytes(chainID))
 	return e
 }
@@ -120,6 +128,9 @@ type BondInitRec struct {
 	// until it completes, so the identity keeps renewing its current bond meanwhile.
 	Final     ports.Hash `cbor:"9,keyasint,omitempty"`
 	FinalSize int64      `cbor:"10,keyasint,omitempty"`
+	// ChalSeed is fixed when the layer's Commit applies, from the commit block's parent: the seed
+	// of the layer's challenge VDF.
+	ChalSeed ports.Hash `cbor:"11,keyasint,omitempty"`
 }
 
 // Done reports whether every layer is proved: Root is then the final root a v6 BondReg binds.
@@ -131,7 +142,7 @@ func (r BondInitRec) deadline() uint64 {
 	if r.Proved {
 		return r.ProvedHeight + stackSealGrace
 	}
-	return r.CommitHeight + stackInitDelay + stackChalBlocks - 1 + stackProveWindow
+	return r.CommitHeight + stackProveWindow
 }
 
 // expiredAt reports whether an unfinished record has expired by height h, and the height its
@@ -143,20 +154,22 @@ func (r BondInitRec) expiredAt(h uint64) (bool, uint64) {
 	return true, r.deadline() + stackCooldown
 }
 
-// challengeHeights is the first and last block whose nonce feeds the challenge for a layer
-// committed at c.
-func challengeHeights(c uint64) (first, last uint64) {
-	first = c + stackInitDelay
-	return first, first + stackChalBlocks - 1
+// chalSeedOf is the challenge seed a Commit fixes: from the parent of the block that carries it.
+func chalSeedOf(prev ports.Hash) ports.Hash {
+	return sha256.Sum256(append([]byte("silt/chain/bondinit/seed/v1"), prev[:]...))
 }
 
-// stackChallenge combines the nonces of the challenge blocks.
-func stackChallenge(nonces []uint64) ports.Hash {
-	b := []byte("silt/chain/bondinit/chal/v1")
-	for _, n := range nonces {
-		b = binary.BigEndian.AppendUint64(b, n)
-	}
-	return sha256.Sum256(b)
+// StackChallengeInput is the challenge VDF's input for a committed layer: the seed the Commit
+// fixed, the identity, the layer and its root. The challenge is derived from the VDF's output
+// (core/bond derives the opened targets from it), so it is unknowable until the sequential work
+// is done.
+func StackChallengeInput(seed ports.Hash, id ports.NodeID, layer uint32, root ports.Hash) []byte {
+	b := []byte("silt/chain/bondinit/chal/v2")
+	b = append(b, seed[:]...)
+	b = append(b, id[:]...)
+	b = binary.BigEndian.AppendUint32(b, layer)
+	b = append(b, root[:]...)
+	return b
 }
 
 // Errors a BondInit is refused with.
@@ -170,20 +183,18 @@ type bondInitEnv struct {
 	chainID      ports.Hash
 	minBond      int64
 	minBondBytes int64
-	// nonceAt returns BondRegNonce of the committed block at height h (h below the block being
-	// validated), or false if it is not available.
-	nonceAt func(h uint64) (uint64, bool)
-	// verifyLayer checks a layer proof (core/bond.VerifyLayer, injected).
-	verifyLayer func(pk []byte, size int64, layers, layer int, root, below, chal ports.Hash, k int, proof []byte) bool
+	// verifyLayer checks a layer proof and its challenge VDF (core/bond + core/vdf, injected).
+	verifyLayer func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof []byte) bool
 	// shed: the step was already verified (at validation, by apply and the floor-box recompute,
 	// which only transition) or its heavy proof was shed below the trust floor. The signature and
 	// the layer proof are not re-checked; every ordering and state rule still is.
 	shed bool
 }
 
-// bondInitNext validates one entry against the identity's record (exists=false: none) at block
-// height h and returns the record after it. It is the ONLY definition of the transition.
-func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h uint64) (BondInitRec, error) {
+// bondInitNext validates one entry against the identity's record (exists=false: none) in a block
+// at height h whose parent is prev, and returns the record after it. It is the ONLY definition of
+// the transition.
+func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h uint64, prev ports.Hash) (BondInitRec, error) {
 	if len(e.Validator) != ed25519.PublicKeySize {
 		return rec, fmt.Errorf("%w: no valid validator key", ErrBondInit)
 	}
@@ -208,7 +219,7 @@ func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h u
 			if e.Size < env.minBond || e.Size < env.minBondBytes {
 				return rec, fmt.Errorf("%w: validator %s size %d below the bond floor", ErrBondInit, id, e.Size)
 			}
-			return BondInitRec{Size: e.Size, Layer: 0, Root: e.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize}, nil
+			return BondInitRec{Size: e.Size, Layer: 0, Root: e.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize, ChalSeed: chalSeedOf(prev)}, nil
 		}
 		if !exists || rec.Layer != e.Layer-1 || !rec.Proved || rec.Size != e.Size || rec.Done() {
 			return rec, fmt.Errorf("%w: validator %s commit of layer %d out of order", ErrBondInit, id, e.Layer)
@@ -216,29 +227,21 @@ func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h u
 		if expired, _ := rec.expiredAt(h); expired {
 			return rec, fmt.Errorf("%w: validator %s initialization expired", ErrBondInit, id)
 		}
-		return BondInitRec{Size: e.Size, Layer: e.Layer, Root: e.Root, Below: rec.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize}, nil
+		return BondInitRec{Size: e.Size, Layer: e.Layer, Root: e.Root, Below: rec.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize, ChalSeed: chalSeedOf(prev)}, nil
 	}
 	// Prove
 	if !exists || rec.Layer != e.Layer || rec.Proved || rec.Size != e.Size {
 		return rec, fmt.Errorf("%w: validator %s proof of layer %d out of order", ErrBondInit, id, e.Layer)
 	}
-	first, last := challengeHeights(rec.CommitHeight)
-	if h <= last {
-		return rec, fmt.Errorf("%w: validator %s layer %d at height %d (challenge complete at %d)", ErrBondInitTooSoon, id, e.Layer, h, last)
+	if h <= rec.CommitHeight {
+		return rec, fmt.Errorf("%w: validator %s layer %d proved in its own commit block", ErrBondInitTooSoon, id, e.Layer)
 	}
 	if expired, _ := rec.expiredAt(h); expired {
 		return rec, fmt.Errorf("%w: validator %s initialization expired", ErrBondInit, id)
 	}
 	if !env.shed {
-		nonces := make([]uint64, 0, stackChalBlocks)
-		for x := first; x <= last; x++ {
-			n, ok := env.nonceAt(x)
-			if !ok {
-				return rec, fmt.Errorf("%w: challenge block %d unavailable", ErrBondInit, x)
-			}
-			nonces = append(nonces, n)
-		}
-		if env.verifyLayer == nil || !env.verifyLayer(e.Validator, e.Size, StackLayers, int(e.Layer), rec.Root, rec.Below, stackChallenge(nonces), StackInitK, e.Proof) {
+		in := StackChallengeInput(rec.ChalSeed, id, e.Layer, rec.Root)
+		if env.verifyLayer == nil || !env.verifyLayer(e.Validator, e.Size, StackLayers, int(e.Layer), rec.Root, rec.Below, in, e.VDFY, e.VDFPi, StackInitK, e.Proof) {
 			return rec, fmt.Errorf("%w: validator %s layer %d proof", ErrBondInit, id, e.Layer)
 		}
 	}
@@ -301,7 +304,7 @@ func stackedActiveAt(activation, h uint64) bool { return activation > 0 && h >= 
 // SetStackedVerifiers injects the stacked-plot checks (core/bond.VerifyLayer and
 // core/bond.VerifyPossession, wrapped by the node), as SetBondVerifier does for v5.
 func (c *Chain) SetStackedVerifiers(
-	layer func(pk []byte, size int64, layers, layer int, root, below, chal ports.Hash, k int, proof []byte) bool,
+	layer func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof []byte) bool,
 	possession func(root ports.Hash, size int64, nonce uint64, answer []byte) bool,
 ) {
 	c.verifyLayer, c.verifyPossession = layer, possession
@@ -313,13 +316,7 @@ func (c *Chain) bondInitEnvAt(h uint64) bondInitEnv {
 		chainID:      c.ChainID(),
 		minBond:      c.cfg.MinBond,
 		minBondBytes: c.cfg.MinBondBytes,
-		nonceAt: func(x uint64) (uint64, bool) {
-			if x >= h || x >= uint64(c.blocks.Len()) {
-				return 0, false
-			}
-			return BondRegNonce(c.blocks.At(int(x)).Hash()), true
-		},
-		verifyLayer: c.verifyLayer,
+		verifyLayer:  c.verifyLayer,
 	}
 }
 
@@ -352,7 +349,7 @@ func (c *Chain) validateBondInits(b *Block) error {
 			return fmt.Errorf("%w: validator %s is slashed", ErrBondInit, id)
 		}
 		rec, ok := c.bondInit[id]
-		if _, err := bondInitNext(env, rec, ok, e, b.Height); err != nil {
+		if _, err := bondInitNext(env, rec, ok, e, b.Height, b.Prev); err != nil {
 			return err
 		}
 	}
@@ -375,7 +372,7 @@ func (c *Chain) applyBondInits(b Block) {
 	for _, e := range es {
 		id := e.ValidatorID()
 		rec, ok := c.bondInit[id]
-		if next, err := bondInitNext(env, rec, ok, e, b.Height); err == nil {
+		if next, err := bondInitNext(env, rec, ok, e, b.Height, b.Prev); err == nil {
 			c.bondInit[id] = next
 		}
 	}
@@ -394,3 +391,16 @@ func (c *Chain) validateStackedBondReg(r BondReg, nonce uint64) error {
 	}
 	return nil
 }
+
+// BondInitOf returns id's committed stacked-plot initialization record.
+func (c *Chain) BondInitOf(id ports.NodeID) (BondInitRec, bool) {
+	rec, ok := c.bondInit[id]
+	return rec, ok
+}
+
+// StackedActiveAt reports whether a block at height h is under stacked-plot rules.
+func (c *Chain) StackedActiveAt(h uint64) bool { return c.stackedActive(h) }
+
+// Expired reports whether an unfinished record has expired by height h, and the height its
+// cooldown ends (when a new initialization may start).
+func (r BondInitRec) Expired(h uint64) (bool, uint64) { return r.expiredAt(h) }

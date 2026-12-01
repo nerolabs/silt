@@ -1673,7 +1673,7 @@ type Chain struct {
 	bonded     map[ports.NodeID]int64
 	verifyBond func(pk []byte, root ports.Hash, size int64, nonce uint64, answer []byte) bool
 	// verifyLayer and verifyPossession are the stacked-plot (v6) checks (SetStackedVerifiers).
-	verifyLayer      func(pk []byte, size int64, layers, layer int, root, below, chal ports.Hash, k int, proof []byte) bool
+	verifyLayer      func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof []byte) bool
 	verifyPossession func(root ports.Hash, size int64, nonce uint64, answer []byte) bool
 	// bondRootOwner enforces, in the OBJECTIVE set, the same per-root dedup
 	// the credit ledger has (credit.rootOwner): a bond Root builds standing
@@ -3537,7 +3537,7 @@ func (c *Chain) ValidateProposal(b *Block) error {
 		return fmt.Errorf("%w: proposer %s has %d, needs %d",
 			ErrLowReputation, b.ProposerID(), c.rep(b.ProposerID()), c.cfg.MinProposerRep)
 	}
-	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil {
+	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
 		return errors.New("chain: empty block")
 	}
 	if err := c.validateTakedowns(b); err != nil {
@@ -4200,7 +4200,7 @@ func (c *Chain) validateStructural(b *Block) error {
 	if !ed25519.Verify(ed25519.PublicKey(b.Proposer), h[:], b.ProposerSig) {
 		return fmt.Errorf("%w: proposer", ErrBadSignature)
 	}
-	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil {
+	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
 		return errors.New("chain: empty block")
 	}
 	if err := c.validateTakedowns(b); err != nil {

@@ -47,6 +47,7 @@ func (n *Node) EnableObjectiveChain() {
 		return
 	}
 	n.chain.SetBondVerifier(SpaceTimeBondVerifier(n.cfg.BondVDFDelay, n.cfg.BondLabelSamples))
+	n.chain.SetStackedVerifiers(StackedVerifiers(n.cfg.BondVDFDelay))
 }
 
 // RegisterBondReg builds this node's signed on-chain bond registration for the
@@ -58,7 +59,10 @@ func (n *Node) RegisterBondReg(prev ports.Hash) (chain.BondReg, bool) {
 	if n.bond == nil || n.signer == nil {
 		return chain.BondReg{}, false
 	}
-	ans, ok := n.bond.AnswerSpaceTime(chain.BondRegNonce(prev), vdf.Default(), n.cfg.BondVDFDelay, n.cfg.BondLabelSamples)
+	if n.stacked != nil && !n.stackedBound() {
+		return chain.BondReg{}, false // a stacked plot registers only once the chain binds its root
+	}
+	ans, ok := n.answerBond(chain.BondRegNonce(prev))
 	if !ok {
 		return chain.BondReg{}, false
 	}

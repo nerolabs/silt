@@ -1120,6 +1120,11 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 			b.BondRegs = append(b.BondRegs, reg)
 		}
 	}
+	// A stacked plot's next initialization step (stackedbond.go): proposing carries it, as
+	// proposing carries the node's own registration.
+	if step, ok := n.ownBondInitStep(b.Height); ok {
+		b.BondInits = append(b.BondInits, step)
+	}
 	// Fold in peer-submitted renewals (H2 /): an attest-only validator can't
 	// propose, so it SUBMITS its fresh BondReg (MsgSubmitBondReg) and whoever
 	// proposes next records it — renewing that validator's TTL clock without
@@ -1339,7 +1344,7 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 	// SMT path) and the signature — makes a workless attempt cost nothing; the as-built
 	// first cut paid PopulateEra4Roots + Sign ~40 times in one round on a designee whose
 	// forward had not landed. Same predicate as chain.go "chain: empty block".
-	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil {
+	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
 		done(fmt.Errorf("propose: nothing to carry (empty block — waiting for forwarded or submitted work)"))
 		return
 	}
@@ -2518,7 +2523,11 @@ func (n *Node) proposeDrain(early bool) {
 	//
 	// It cannot arm an empty proposal: proposeBlock's own empty-block check counts
 	// len(b.Slashes), so a slash-only block is carried, not refused.
-	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !ownDue && !issuerKeysDue && !n.advisoryPending() {
+	// An own stacked-plot initialization step is designee work too: an idle chain would otherwise
+	// never carry it, and the initialization would expire.
+	_, nextH := n.chain.Head()
+	initDue := n.ownBondInitDue(nextH)
+	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !ownDue && !issuerKeysDue && !n.advisoryPending() && !initDue {
 		n.drainWaitSweeps = 0
 		return // nothing pending — stay quiet (B6)
 	}

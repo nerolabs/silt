@@ -1,0 +1,180 @@
+package node
+
+// A node's stacked (v6) bond (core/bond/stacked.go, core/chain/bondinit.go): sealing every layer,
+// walking the chain's layer-by-layer initialization as a proposer, then registering and answering
+// audits with possession proofs of the final layer.
+//
+// Known gap, recorded: a validator that never proposes cannot initialize yet. Its steps ride only
+// its own proposals; the peer-submission path (the MsgSubmitBondReg analogue for BondInits) is
+// not built. Every validator of the launch network proposes.
+
+import (
+	"crypto/ed25519"
+
+	"github.com/nerolabs/silt/core/bond"
+	"github.com/nerolabs/silt/core/chain"
+	"github.com/nerolabs/silt/core/vdf"
+	"github.com/nerolabs/silt/ports"
+)
+
+// stackSealWindow is the in-memory window of the layer being sealed (as the v5 seal's).
+const stackSealWindow = 256 << 20
+
+// StackedVerifiers returns the chain's v6 verifiers (core/bond), for SetStackedVerifiers.
+func StackedVerifiers(delay uint64) (
+	func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof []byte) bool,
+	func(root ports.Hash, size int64, nonce uint64, answer []byte) bool,
+) {
+	layer := func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof []byte) bool {
+		p, err := bond.DecodeLayerProof(proof)
+		return err == nil && bond.VerifyLayerWithVDF(pk, size, layers, layer, root, below, chalInput, vdfY, vdfPi, k, p, vdf.Default(), delay)
+	}
+	possession := func(root ports.Hash, size int64, nonce uint64, answer []byte) bool {
+		a, err := bond.DecodeAnswer(answer)
+		return err == nil && bond.VerifyPossession(root, size, nonce, a, vdf.Default(), delay)
+	}
+	return layer, possession
+}
+
+// EnableStackedBond seals this node's stacked plot: every layer, into stores. All layers are kept
+// until the chain binds the final root (each layer's proof needs it and the one below), then the
+// lower layers are dropped. The final layer becomes the node's bond (n.bond).
+func (n *Node) EnableStackedBond(signer ed25519.PrivateKey, size int64, stores bond.LayerStores) error {
+	if n.signer == nil {
+		n.signer = signer
+	}
+	sp := bond.NewStackedPlot(plotPubKey(signer), size, chain.StackLayers)
+	for j := 0; j < chain.StackLayers; j++ {
+		dst, err := stores.Layer(j)
+		if err != nil {
+			return err
+		}
+		if err := sp.SealLayerInto(j, dst, stackSealWindow); err != nil {
+			return err
+		}
+		n.logf(ports.LogInfo, "stacked bond layer sealed", "layer", j, "of", chain.StackLayers, "root", sp.Roots[j])
+	}
+	n.stacked, n.stackStores = sp, stores
+	n.bond = sp.Final()
+	return nil
+}
+
+// stackedFinal is this node's stacked final root, if it holds a stacked plot.
+func (n *Node) stackedFinal() (ports.Hash, bool) {
+	if n.stacked == nil {
+		return ports.Hash{}, false
+	}
+	return n.stacked.Roots[chain.StackLayers-1], true
+}
+
+// stackedBound reports whether the chain has bound this node's stacked final root.
+func (n *Node) stackedBound() bool {
+	final, ok := n.stackedFinal()
+	if !ok || n.chain == nil {
+		return false
+	}
+	rec, ok := n.chain.BondInitOf(n.id)
+	return ok && rec.Final == final && rec.FinalSize == n.stacked.Size
+}
+
+// ownBondInitStep is the initialization step this node should carry in a block at height h, if
+// any. It reads only committed state, so a proposer recomputes it every block.
+func (n *Node) ownBondInitStep(h uint64) (chain.BondInit, bool) { return n.bondInitStep(h, true) }
+
+// ownBondInitDue reports whether a step is due at h without building it: the proposer's drain
+// check runs often, and building a layer proof reads hundreds of labels from disk.
+func (n *Node) ownBondInitDue(h uint64) bool {
+	_, due := n.bondInitStep(h, false)
+	return due
+}
+
+func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
+	if n.stacked == nil || n.chain == nil || n.signer == nil || !n.chain.StackedActiveAt(h) || n.chain.IsSlashed(n.id) {
+		return chain.BondInit{}, false
+	}
+	sp := n.stacked
+	if n.stackedBound() {
+		if build {
+			n.dropStackedLowerLayers()
+		}
+		return chain.BondInit{}, false
+	}
+	id := n.chain.ChainID()
+	commit := func(j int) (chain.BondInit, bool) {
+		return chain.NewBondInitCommit(n.signer, id, sp.Size, uint32(j), sp.Roots[j]), true
+	}
+	rec, ok := n.chain.BondInitOf(n.id)
+	if !ok || rec.Done() {
+		return commit(0) // first initialization, or a re-plot of a node whose old plot was bound
+	}
+	if expired, until := rec.Expired(h); expired {
+		if h < until {
+			return chain.BondInit{}, false // in cooldown
+		}
+		return commit(0)
+	}
+	j := int(rec.Layer)
+	if rec.Size != sp.Size || rec.Root != sp.Roots[j] {
+		return chain.BondInit{}, false // a record for another plot: let it expire
+	}
+	if rec.Proved {
+		if j+1 < chain.StackLayers {
+			return commit(j + 1)
+		}
+		return chain.BondInit{}, false
+	}
+	if !build {
+		return chain.BondInit{}, true // provable now: the VDF and the proof are built at proposal
+	}
+	// The challenge VDF: delay squarings over the committed input. Run on the event loop, which
+	// is acceptable at the default delay (milliseconds); a production delay of minutes moves it
+	// to a background worker (tracked: R3-7 node follow-up).
+	vp := vdf.Default()
+	vo, err := vdf.Eval(vp, chain.StackChallengeInput(rec.ChalSeed, n.id, rec.Layer, rec.Root), n.cfg.BondVDFDelay)
+	if err != nil {
+		n.logf(ports.LogWarn, "stacked bond: challenge VDF failed", "layer", j, "err", err)
+		return chain.BondInit{}, false
+	}
+	p, err := sp.ProveLayer(j, bond.LayerChallenge(vp, vo.Y), chain.StackInitK)
+	if err != nil {
+		n.logf(ports.LogWarn, "stacked bond: cannot prove layer", "layer", j, "err", err)
+		return chain.BondInit{}, false
+	}
+	raw, err := bond.EncodeLayerProof(p)
+	if err != nil {
+		return chain.BondInit{}, false
+	}
+	return chain.NewBondInitProve(n.signer, id, sp.Size, uint32(j), raw, vo.Y, vo.Pi), true
+}
+
+// dropStackedLowerLayers releases every layer below the final once the chain has bound it.
+func (n *Node) dropStackedLowerLayers() {
+	for j := 0; j < chain.StackLayers-1; j++ {
+		if n.stacked.Layers[j] != nil {
+			n.stacked.DropLayer(j)
+			if err := n.stackStores.Drop(j); err != nil {
+				n.logf(ports.LogWarn, "stacked bond: could not drop a lower layer", "layer", j, "err", err)
+			}
+		}
+	}
+}
+
+// answerBond produces this node's space-time answer for nonce: a v6 possession proof for a stacked
+// plot, else the v5 space-time answer.
+func (n *Node) answerBond(nonce uint64) (bond.Answer, bool) {
+	if n.stacked != nil {
+		return n.bond.AnswerPossession(nonce, vdf.Default(), n.cfg.BondVDFDelay)
+	}
+	return n.bond.AnswerSpaceTime(nonce, vdf.Default(), n.cfg.BondVDFDelay, n.cfg.BondLabelSamples)
+}
+
+// verifyPeerBond checks a peer's audit answer: a possession proof if the chain has bound the
+// peer's advertised root as its stacked final root, else the v5 space-time check.
+func (n *Node) verifyPeerBond(id ports.NodeID, root ports.Hash, size int64, nonce uint64, ans bond.Answer) bool {
+	if n.chain != nil {
+		if rec, ok := n.chain.BondInitOf(id); ok && rec.Final == root && rec.FinalSize == size && root != (ports.Hash{}) {
+			return bond.VerifyPossession(root, size, nonce, ans, vdf.Default(), n.cfg.BondVDFDelay)
+		}
+	}
+	return bond.VerifySpaceTime(ans.PK, root, size, nonce, ans, vdf.Default(), n.cfg.BondVDFDelay, n.cfg.BondLabelSamples)
+}

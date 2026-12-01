@@ -25,10 +25,6 @@ func decodeBondInitRec(raw []byte) (BondInitRec, bool) {
 	return r, true
 }
 
-// stackAncestorWindow is how many ancestors a Prove's challenge can reach back: the challenge
-// blocks are at most stackChalBlocks + stackProveWindow − 1 below the block being validated.
-const stackAncestorWindow = stackChalBlocks + stackProveWindow
-
 // v5ValidateBondInits mirrors Chain.validateBondInits over a StateView.
 func v5ValidateBondInits(v StateView, b *Block) (FloorBoxOutcome, error) {
 	if len(b.BondInits) == 0 {
@@ -37,31 +33,10 @@ func v5ValidateBondInits(v StateView, b *Block) (FloorBoxOutcome, error) {
 	if !v.StackedActive(b.Height) {
 		return Reject, validateBondInitsInactive(b)
 	}
-	var anc []ports.Hash
-	nonceAt := func(x uint64) (uint64, bool) {
-		if x >= b.Height {
-			return 0, false
-		}
-		i := b.Height - 1 - x
-		if i >= uint64(len(anc)) {
-			return 0, false
-		}
-		return BondRegNonce(anc[i]), true
-	}
-	for _, e := range b.BondInits {
-		if e.IsProve() {
-			hs, av := v.Ancestors(stackAncestorWindow)
-			if av != Present {
-				return IndeterminateTrustlessly, stall(fmt.Sprintf("ancestors(%d) (stacked-init challenge)", stackAncestorWindow))
-			}
-			anc = hs
-			break
-		}
-	}
 	p := v.Params()
 	env := bondInitEnv{
 		chainID: v.Head().ChainID, minBond: p.MinBond, minBondBytes: p.MinBondBytes,
-		nonceAt: nonceAt, verifyLayer: v.VerifyLayer,
+		verifyLayer: v.VerifyLayer,
 	}
 	// Shed layer proofs: the same pruned-tolerance rule as v5ValidateBondRegs (the node's
 	// trustFloor rule, read through the view; NoWitness stalls rather than inventing a floor).
@@ -93,7 +68,7 @@ func v5ValidateBondInits(v StateView, b *Block) (FloorBoxOutcome, error) {
 		if av == NoWitness {
 			return IndeterminateTrustlessly, stall("bondInit[" + id.String() + "]")
 		}
-		if _, err := bondInitNext(env, rec, av == Present, e, b.Height); err != nil {
+		if _, err := bondInitNext(env, rec, av == Present, e, b.Height, b.Prev); err != nil {
 			return Reject, err
 		}
 	}
