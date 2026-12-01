@@ -277,6 +277,9 @@ func ValidateProposalV5(v StateView, b *Block) (FloorBoxOutcome, error) {
 	if out, err := v5ValidateBondRegs(v, b); out != Accept {
 		return out, err
 	}
+	if err := validateBondInitsInactive(b); err != nil {
+		return Reject, err
+	}
 	if out, err := v5ValidateSlashes(v, b); out != Accept {
 		return out, err
 	}

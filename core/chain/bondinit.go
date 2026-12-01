@@ -246,3 +246,33 @@ func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h u
 	}
 	return next, nil
 }
+
+// v5PreimageBondInits is the hash preimage of a block's BondInits: each Prove's proof is replaced
+// by its digest, so a block that later sheds its heavy proofs (below the trust floor) keeps its
+// hash, as v5PreimageBondRegs does for a BondReg's Answer.
+func v5PreimageBondInits(in []BondInit) []BondInit {
+	if in == nil {
+		return nil
+	}
+	out := make([]BondInit, len(in))
+	for i, e := range in {
+		if len(e.Proof) > 0 {
+			e.ProofHash = sha256.Sum256(e.Proof)
+		}
+		e.Proof = nil
+		out[i] = e
+	}
+	return out
+}
+
+// validateBondInitsInactive refuses any block carrying BondInits. Stacked-plot initialization is
+// not active in this build: the entries are defined (and hashed) but not yet applied, committed
+// to the state root, or witnessed for floor boxes. Refusing them on every validation path,
+// before any state read, keeps a block that carries one from committing anywhere until that
+// wiring and an activation height land together.
+func validateBondInitsInactive(b *Block) error {
+	if len(b.BondInits) > 0 {
+		return fmt.Errorf("%w: stacked-plot initialization is not active", ErrBondInit)
+	}
+	return nil
+}

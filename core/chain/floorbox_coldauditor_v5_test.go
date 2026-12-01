@@ -158,6 +158,7 @@ func coldAuditorClasses() []coldAuditorClass {
 // table does not drive it. The coverage meta-test requires the union to be EXACTLY Block's
 // exported fields, so a new payload field reddens rather than silently escaping the suite.
 var coldAuditorUndriven = map[string]string{
+	"BondInits":     "refused unconditionally in this build, before any state read, on both the node path (validateBondInitsInactive in validateProposal) and the v5 composition (after P7): stacked-plot initialization is not active yet. It becomes a driven class in the same change that applies it and activates it (R3-7)",
 	"TakedownAuths": "rides the revocations and unrevocations classes, which populate it (one authority per takedown); it is never populated alone, and a block carrying it with no takedown is refused structurally (checkTakedownAuthority) before any state read",
 	// The Height row is written the way it is because its FIRST version was the coverage hole this
 	// list exists to prevent. It said "P1 binds it to the box's OWN head before any other read",
