@@ -2256,7 +2256,7 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 			// re-push under the SAME root (a repair, a re-placement) is unaffected. A different
 			// root is refused, so an honest placer of another object that happens to share this
 			// shard moves on to another node and that object gets a holder of its own.
-			if prev, bound := n.proofMeta[msg.ChunkID]; bound && prev.Root != msg.Proof.Root {
+			if prevRoot, bound := n.boundRoot(msg.ChunkID); bound && prevRoot != msg.Proof.Root {
 				n.logf(ports.LogDebug, "store refused: chunk already held under another root", "chunk", msg.ChunkID)
 				n.reply(from, msg, ports.Message{Kind: ports.MsgStoreChunkAck, OK: false})
 				return
@@ -2570,4 +2570,22 @@ func (w *walk) step() {
 		// Every candidate this round was cooled down — loop to advance the
 		// lookup
 	}
+}
+
+// boundRoot returns the root a held chunk is bound to: its first accepted proof's. The resident
+// index (proofMeta) answers once loaded. Until then, after a restart, it misses, so for a chunk
+// already in the store the persisted proof is read instead. Without this, a re-push under another
+// root that arrived before the reload finished re-labelled the shard durably — F2's fix, bypassed
+// by a restart (third red team, R3-4). A chunk not yet stored has no binding, and pays no read.
+func (n *Node) boundRoot(id ports.ChunkID) (ports.Hash, bool) {
+	if m, ok := n.proofMeta[id]; ok {
+		return m.Root, true
+	}
+	if held, _ := n.store.Has(bg(), id); !held {
+		return ports.Hash{}, false
+	}
+	if p, ok, err := n.proofs.Get(id); err == nil && ok {
+		return p.Root, true
+	}
+	return ports.Hash{}, false
 }
