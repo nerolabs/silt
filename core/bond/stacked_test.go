@@ -1,0 +1,206 @@
+package bond
+
+import (
+	"crypto/sha256"
+	"testing"
+
+	"github.com/nerolabs/silt/ports"
+)
+
+// memLayers is a LayerStores over sliceBlocks, keeping every layer unless dropped.
+type memLayers struct {
+	nb      int
+	layers  map[int]*sliceBlocks
+	keepAll bool
+}
+
+func newMemLayers(size int64, keepAll bool) *memLayers {
+	return &memLayers{nb: NumBlocks(size), layers: map[int]*sliceBlocks{}, keepAll: keepAll}
+}
+
+func (m *memLayers) Layer(j int) (ports.PlotBlocks, error) {
+	s := newSliceBlocks(m.nb)
+	m.layers[j] = s
+	return s, nil
+}
+
+func (m *memLayers) Drop(j int) error {
+	if !m.keepAll {
+		delete(m.layers, j)
+	}
+	return nil
+}
+
+// sealAllLayers seals a stacked plot keeping every layer, as an initializing prover does until
+// each layer is proved.
+func sealAllLayers(t *testing.T, pk []byte, size int64, layers int) *StackedPlot {
+	t.Helper()
+	n := NumLabels(size)
+	sp := &StackedPlot{Size: size, L: layers, Roots: make([]ports.Hash, layers),
+		Layers: make([]*Commitment, layers), pk: pk, seed: stackSeed(pk, n, layers), n: n}
+	st := newMemLayers(size, true)
+	for j := 0; j < layers; j++ {
+		dst, _ := st.Layer(j)
+		var below *Commitment
+		if j > 0 {
+			below = sp.Layers[j-1]
+		}
+		c, err := SealLayer(pk, size, layers, j, below, dst, 64<<10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sp.Layers[j], sp.Roots[j] = c, c.Root
+	}
+	return sp
+}
+
+func chalOf(s string) ports.Hash { return sha256.Sum256([]byte(s)) }
+
+// TestStackedSealIsDeterministicAndDropsLowerLayers: the same (pk, size, L) seals the same
+// plot; SealStacked keeps only the last layer on disk; a different key, size or depth gives a
+// different final root.
+func TestStackedSealIsDeterministicAndDropsLowerLayers(t *testing.T) {
+	pk := []byte("validator-key-A")
+	const size = 256 << 10
+	st := newMemLayers(size, false)
+	a, err := SealStacked(pk, size, 4, st, 64<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.layers) != 1 || st.layers[3] == nil {
+		t.Fatalf("SealStacked left %d layers on disk, want only the last", len(st.layers))
+	}
+	b := sealAllLayers(t, pk, size, 4)
+	if a.Roots != nil && b.Roots[3] != a.Roots[3] {
+		t.Fatal("two seals of the same (pk, size, L) differ")
+	}
+	for name, other := range map[string]*StackedPlot{
+		"another key":   sealAllLayers(t, []byte("validator-key-B"), size, 4),
+		"another depth": sealAllLayers(t, pk, size, 3),
+		"another size":  sealAllLayers(t, pk, size*2, 4),
+	} {
+		if other.Roots[other.L-1] == a.Roots[3] {
+			t.Fatalf("%s produced the same final root", name)
+		}
+	}
+}
+
+// TestStackedLayerProofsVerify: an honest prover's initialization proof for every layer
+// verifies against the committed roots, and fails against the wrong challenge, the wrong root,
+// another layer's number or another key.
+func TestStackedLayerProofsVerify(t *testing.T) {
+	pk := []byte("validator-key-A")
+	const size, L, k = 256 << 10, 4, 40
+	sp := sealAllLayers(t, pk, size, L)
+	for j := 0; j < L; j++ {
+		chal := chalOf("head-" + string(rune('a'+j)))
+		p, err := sp.ProveLayer(j, chal, k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var below ports.Hash
+		if j > 0 {
+			below = sp.Roots[j-1]
+		}
+		if !VerifyLayer(pk, size, L, j, sp.Roots[j], below, chal, k, p) {
+			t.Fatalf("honest proof for layer %d rejected", j)
+		}
+		if VerifyLayer(pk, size, L, j, sp.Roots[j], below, chalOf("another head"), k, p) {
+			t.Fatalf("layer %d proof verified under another challenge", j)
+		}
+		if VerifyLayer([]byte("validator-key-B"), size, L, j, sp.Roots[j], below, chal, k, p) {
+			t.Fatalf("layer %d proof verified under another key", j)
+		}
+		if j > 0 && VerifyLayer(pk, size, L, j, sp.Roots[j], chalOf("not the lower root"), chal, k, p) {
+			t.Fatalf("layer %d proof verified against the wrong lower root", j)
+		}
+	}
+}
+
+// TestStackedLayerProofCatchesAnInconsistentLayer: a prover whose layer j has a fraction of
+// labels that were not computed (zeroed, i.e. free to store) commits that layer and is caught by
+// the initialization opens with probability about 1−(1−ε)^k. With ε = 10% and k = 100 the
+// pass probability is 2.7e-5; the test runs several challenges and requires every one to fail.
+func TestStackedLayerProofCatchesAnInconsistentLayer(t *testing.T) {
+	pk := []byte("validator-key-A")
+	const size, L, k = 256 << 10, 3, 100
+	n := NumLabels(size)
+	sp := sealAllLayers(t, pk, size, L)
+	// Corrupt 10% of layer 1's blocks (zero them) and recommit: the prover now holds a layer
+	// whose committed bytes are not the labeling.
+	src := sp.Layers[1].src.(*sliceBlocks)
+	bad := 0
+	for b := range src.b {
+		if b%10 == 3 {
+			src.b[b] = make([]byte, BlockSize)
+			bad++
+		}
+	}
+	re, err := ReconstructFrom(pk, size, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	re.seed = stackSeed(pk, n, L)
+	sp.Layers[1], sp.Roots[1] = re, re.Root
+	for c := 0; c < 5; c++ {
+		chal := chalOf("challenge-" + string(rune('a'+c)))
+		p, err := sp.ProveLayer(1, chal, k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if VerifyLayer(pk, size, L, 1, sp.Roots[1], sp.Roots[0], chal, k, p) {
+			t.Fatalf("a layer with %d of %d blocks never computed passed initialization (challenge %d)", bad, len(src.b), c)
+		}
+	}
+}
+
+// TestStackedRebuildCostOfOneDroppedLabel measures the space gap's other side: a prover that
+// keeps the last layer but drops some labels, and keeps NOTHING of the lower layers, must rebuild
+// a dropped label from scratch. This counts the distinct labels it must hash to rebuild one
+// last-layer label, for L = 1..6, on a small plot (structure only: no hashing). On v5 (L = 1)
+// with the label's parents kept, the red team's attack cost 1 hash. Here every lower layer is
+// absent, so the count is the label's whole ancestry.
+func TestStackedRebuildCostOfOneDroppedLabel(t *testing.T) {
+	const size = 256 << 10
+	n := NumLabels(size)
+	for L := 1; L <= 6; L++ {
+		seed := stackSeed([]byte("validator-key-A"), n, L)
+		// Cost to rebuild layer-(L-1) label x when the last layer is otherwise intact: its
+		// same-layer parents are stored (1 hash for them: none), but its expander parents need
+		// layer L-2, which is absent entirely, and so on down.
+		total := 0
+		samples := 0
+		for x := n / 3; x < n; x += n / 7 {
+			need := map[[2]int]bool{}
+			var visit func(layer, i int)
+			visit = func(layer, i int) {
+				k := [2]int{layer, i}
+				if need[k] {
+					return
+				}
+				need[k] = true
+				if layer < L-1 { // a lower layer is not stored: its in-layer parents are needed too
+					if i > 0 {
+						visit(layer, i-1)
+						for _, p := range stackParents(seed, i) {
+							visit(layer, p)
+						}
+					}
+				}
+				if layer > 0 {
+					for _, p := range expanderParents(seed, layer, i, n) {
+						visit(layer-1, p)
+					}
+				}
+			}
+			visit(L-1, x)
+			total += len(need)
+			samples++
+		}
+		avg := total / samples
+		t.Logf("L=%d: rebuilding one dropped last-layer label hashes %d labels on average (%.1f%% of one layer, n=%d)", L, avg, 100*float64(avg)/float64(n), n)
+		if L >= 3 && avg < n/4 {
+			t.Errorf("L=%d: rebuilding one label costs only %d hashes (< n/4): the stacking does not force a long rebuild", L, avg)
+		}
+	}
+}
