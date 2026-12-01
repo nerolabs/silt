@@ -22,6 +22,13 @@ func (s *sliceBlocks) ReadBlock(i int, into []byte) error {
 	return nil
 }
 
+func (s *sliceBlocks) BlockRef(i int) []byte {
+	if i < 0 || i >= len(s.b) {
+		return nil
+	}
+	return s.b[i]
+}
+
 func (s *sliceBlocks) WriteBlock(i int, b []byte) error {
 	if i < 0 || i >= len(s.b) {
 		return fmt.Errorf("block %d out of range", i)

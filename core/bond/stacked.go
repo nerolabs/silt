@@ -370,6 +370,15 @@ func VerifyLayer(pk []byte, size int64, layers, j int, root, rootBelow, chal por
 	return true
 }
 
+// BlockRefs is an optional PlotBlocks extension for a store that can hand out a block without
+// copying it: a plot in memory or memory-mapped from disk. Sealing a stacked layer reads
+// ExpanderDegree random labels of the layer below per label, so a copy of a whole block per read
+// dominates sealing time; with BlockRefs a read is one 32-byte copy (and, on an mmap, a page
+// fault the first time).
+type BlockRefs interface {
+	BlockRef(i int) []byte
+}
+
 // blockCache reads labels of a layer through a small cache of recent blocks, for the random
 // expander-parent reads sealing makes into the layer below.
 type blockCache struct {
@@ -387,6 +396,15 @@ func (bc *blockCache) label(x int) (ports.Hash, bool) {
 	var h ports.Hash
 	if bc.c == nil {
 		return h, false
+	}
+	if r, ok := bc.c.src.(BlockRefs); ok && !bc.c.released { // zero-copy: memory or mmap
+		blk := r.BlockRef(x / LabelsPerBlock)
+		if blk == nil {
+			return h, false
+		}
+		off := (x % LabelsPerBlock) * LabelSize
+		copy(h[:], blk[off:off+LabelSize])
+		return h, true
 	}
 	b := x / LabelsPerBlock
 	blk, ok := bc.blks[b]
