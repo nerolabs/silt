@@ -161,6 +161,8 @@ func cmdDaemon(args []string) error {
 	epochBlocks := fs.Uint64("epoch-blocks", 0, "mature-phase validator-set epoch: after the young→mature handoff, the finality quorum, validator qualification, and the weight quorum are read from a SNAPSHOT of the committed bonded set frozen at the last epoch boundary (a finalized block), rotated every this-many blocks — never recomputed live from the churning bond ledger, which would let two conflicting commits finalize against two different sets. The handoff itself waits for the first boundary after the maturity latch, so the anchor→bond handoff is rooted at a finalized base. CONSENSUS-CRITICAL: set it identically across the swarm (like -min-bond). LEFT UNSET it defaults ON for an untrusted objective validator (derived cadence, well under the bond TTL); an explicit 0 disables epochs (live recompute; safe only for a trusted/demo swarm)")
 	era3Activation := fs.Uint64("era3-activation-height", 1, "GENESIS CONFIG: the height at or above which era-3 (v4, the committed state root) is the required block format. Committed into the genesis block (chain.ConsensusParams cbor key 13), so a node that sets it differently computes a DIFFERENT genesis hash and cannot join — divergence is impossible to join with rather than fatal at some later block. 1 (default) starts a NEW network at the highest era from its first block, which is the settled launch posture: there is then no readiness tally and no latch, so the boundary is a genesis constant rather than a value the network votes itself into. 0 = no pre-latch override: era-3 activates only when era-3-aware bonded WEIGHT crosses the >2/3 super-quorum over a frozen epoch, which never fires without -epoch-blocks. TO JOIN AN EXISTING CHAIN, set what its genesis commits — the refusal at start-up names the field and the two values")
 	era4Activation := fs.Uint64("era4-activation-height", 1, "GENESIS CONFIG: the height at or above which era-4 (v5, witnessable transitions) is the required block format. Committed at chain.ConsensusParams cbor key 14, same joining rule as -era3-activation-height, and it MUST be >= it (a v5 block commits a superset of the v4 leaves, so era-4 cannot activate below the era-3 boundary; a misconfigured pair is refused at start-up). 1 (default) = the settled launch posture: every block above the genesis is era-4, so the sub-era-4 interval where a consensus attestation carries NO chain id is EMPTY. That is not only convenience — the era-4 attestation form binds the chain id, and emptying the interval below the boundary is what leaves no height at which a signature harvested from another silt network could be replayed as evidence here. 0 = no pre-latch override (the >2/3 readiness tally, needs -epoch-blocks)")
+	stackedActivation := fs.Uint64("stacked-activation-height", 0, "GENESIS CONFIG: the height from which bonds are stacked plots (format v6: layered, proved once at initialization; third red team R3-7). Committed at chain.ConsensusParams cbor key 23. 0 = never. A new launch network sets 1.")
+	stackInitDelay := fs.Uint64("stack-init-vdf-delay", 0, "GENESIS CONFIG: squarings of a stacked-plot layer's initialization challenge VDF (chain.ConsensusParams key 24), separate from the renewal delay. 0 = the test default (1000). A real network sets 30000000 (about 1 min per layer; decided 1 Dec 2026).")
 	networkName := fs.String("network-name", "", "GENESIS CONFIG: this network's canonical text NAME, committed into the genesis block (chain.ConsensusParams cbor key 18) and reported at start-up beside the genesis hash. It reaches NO validity verdict — nothing in the block-validation path reads it. It exists so a node reports the network it is actually serving by a name read FROM THE CHAIN, instead of reading this flag back to you. THE HASH IS THE IDENTITY AND THE NAME IS A LABEL: name collisions are not preventable and are not meant to be, two networks may both choose \"silt mainnet\", and neither can choose the other's genesis hash — so the name is never displayed without the hash. Empty (default) = an unnamed network, reported as such. Changing it on a chain this node has already joined is REFUSED at start-up")
 	requireTokens := fs.Int("require-tokens", 0, "publisher privacy: require every published entry to carry a publish token blind-signed by this many validators, instead of a Publisher identity. Unset: an untrusted (objective) validator requires the number derived from its launch anchors (at least one honest signer, never fewer than two); every other node requires none. 0 = off (a trusted or demo swarm). Validators issue tokens; publishers acquire them automatically")
 	allowPublisher := fs.Bool("allow-publisher", false, "permit entries that carry a durable Publisher identity (records a PERMANENT Publisher→root link on the append-only chain; off by default for privacy/M0 — only for explicitly trusted deployments)")
@@ -1238,6 +1240,10 @@ func cmdDaemon(args []string) error {
 			NetworkName:          *networkName,
 			Maintainers:          maintainerKeys,
 			MaintainerThreshold:  *maintainerThreshold,
+
+			// Stacked bonds (third red team R3-7): genesis config, committed at ConsensusParams keys 23-24.
+			StackedActivationHeight: *stackedActivation,
+			StackInitVDFDelay:       *stackInitDelay,
 		}, ledger.Reputation)
 		if *allowPublisher {
 			fmt.Println("publisher: durable Publisher entries PERMITTED — publishes may record permanent linkage (trusted deployment)")
@@ -1478,7 +1484,24 @@ func cmdDaemon(args []string) error {
 			nd.SetHonorCurators(curators)
 			fmt.Printf("takedowns: honouring the on-chain takedowns of %d curator(s): %s\n", len(curators), strings.TrimSpace(*honorCuratorsFlag))
 		}
-		if sz, perr := parseSize(*bondSize); perr == nil && sz > 0 {
+		if sz, perr := parseSize(*bondSize); perr == nil && sz > 0 && *stackedActivation > 0 {
+			// A stacked (v6) plot: every layer on disk under <store>/plot/stack-<id>/, memory-mapped
+			// while the next is sealed; the chain walks its initialization through this node's
+			// proposals (core/node/stackedbond.go).
+			st, serr := diskplot.OpenStack(filepath.Join(*storeDir, "plot"), id, bond.NumBlocks(sz))
+			if serr != nil {
+				return fmt.Errorf("stacked bond store: %w", serr)
+			}
+			reloaded, berr := nd.EnableStackedBond(ident.Signer(), sz, st)
+			if berr != nil {
+				return fmt.Errorf("stacked bond: %w", berr)
+			}
+			if reloaded {
+				fmt.Printf("bond: reloaded the %s stacked bond's final layer, bound on chain (no re-seal)\n", *bondSize)
+			} else {
+				fmt.Printf("bond: sealed a %s stacked bond (%d layers); it initializes on chain through this node's proposals\n", *bondSize, chain.StackLayers)
+			}
+		} else if sz, perr := parseSize(*bondSize); perr == nil && sz > 0 {
 			if nd.EnableBond(ident.Signer(), sz) {
 				// Reloaded the existing plot — a restart reuses it, no re-plot
 				// Say so; logging "sealed" would falsely suggest the

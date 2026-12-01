@@ -123,3 +123,19 @@ func (l *layerFile) close() {
 	}
 	l.f.Close()
 }
+
+// Existing opens layer j's file from an earlier run for reading, without truncating it, so a
+// restarted node can reload a final layer the chain has already bound instead of re-sealing.
+func (s *StackStore) Existing(j int) (ports.PlotBlocks, bool) {
+	f, err := os.Open(s.layerPath(j))
+	if err != nil {
+		return nil, false
+	}
+	if st, err := f.Stat(); err != nil || st.Size() != int64(s.blocks)*blockSize {
+		f.Close()
+		return nil, false
+	}
+	l := &layerFile{f: f, n: s.blocks}
+	s.layers[j] = l
+	return l, true
+}

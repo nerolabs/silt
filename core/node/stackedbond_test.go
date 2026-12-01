@@ -59,7 +59,7 @@ func TestAStackedValidatorInitializesAndBondsThroughItsOwnProposals(t *testing.T
 	lg := &levelCaptureLog{}
 	nd.SetLogger(lg)
 	stores := &memLayerStores{nb: bond.NumBlocks(bondSize), dropped: map[int]bool{}}
-	if err := nd.EnableStackedBond(aid.Signer(), bondSize, stores); err != nil {
+	if _, err := nd.EnableStackedBond(aid.Signer(), bondSize, stores); err != nil {
 		t.Fatal(err)
 	}
 	ch := chain.New(cfg, func(ports.NodeID) int64 { return 0 })

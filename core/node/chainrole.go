@@ -608,6 +608,7 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 			}
 			n.pruneOnCommit() // shed heavy proofs below the horizon
 			n.honourTakedowns()
+			n.offerStackedStep()
 			n.retainWitnessHead()
 		}
 		n.reply(from, msg, ports.Message{Kind: ports.MsgCommitAck, OK: ok})
@@ -1641,6 +1642,7 @@ func (n *Node) gatherTwoPhase(b *chain.Block, attesters, broadcast []ports.NodeI
 				}
 				n.pruneOnCommit() // shed heavy proofs below the horizon
 				n.honourTakedowns()
+				n.offerStackedStep()
 				n.retainWitnessHead()
 				n.broadcastCommit(b, broadcast, func() { done(nil) })
 				n.offerProposal()

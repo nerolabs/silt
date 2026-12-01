@@ -838,9 +838,11 @@ type Node struct {
 	bond *bond.Commitment
 	// stacked / stackStores: this node's stacked (v6) plot and its layer store, when it bonds
 	// with one (stackedbond.go). n.bond is then the plot's final layer.
-	stacked     *bond.StackedPlot
-	stackStores bond.LayerStores
-	peerBonds   map[ports.NodeID]bondInfo
+	stacked            *bond.StackedPlot
+	stackStores        bond.LayerStores
+	stackedBoundLogged bool
+	stackedStepArmed   bool
+	peerBonds          map[ports.NodeID]bondInfo
 	// evictionLogged latches the one-time "permanently evicted" warning: once
 	// this node observes its own F2 slash on the committed chain it stops
 	// submitting renewals forever, and the reason is logged once, not every

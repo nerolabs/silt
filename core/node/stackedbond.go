@@ -39,24 +39,41 @@ func StackedVerifiers(delay uint64) (
 // EnableStackedBond seals this node's stacked plot: every layer, into stores. All layers are kept
 // until the chain binds the final root (each layer's proof needs it and the one below), then the
 // lower layers are dropped. The final layer becomes the node's bond (n.bond).
-func (n *Node) EnableStackedBond(signer ed25519.PrivateKey, size int64, stores bond.LayerStores) error {
+func (n *Node) EnableStackedBond(signer ed25519.PrivateKey, size int64, stores bond.LayerStores) (reloaded bool, err error) {
 	if n.signer == nil {
 		n.signer = signer
 	}
-	sp := bond.NewStackedPlot(plotPubKey(signer), size, chain.StackLayers)
+	pk := plotPubKey(signer)
+	sp := bond.NewStackedPlot(pk, size, chain.StackLayers)
+	// A restart after the chain bound this node's final root reloads that layer (re-verified from
+	// its own bytes against the bound root) instead of re-sealing every layer.
+	if ex, ok := stores.(interface {
+		Existing(j int) (ports.PlotBlocks, bool)
+	}); ok && n.chain != nil {
+		if rec, bound := n.chain.BondInitOf(n.id); bound && rec.Final != (ports.Hash{}) && rec.FinalSize == size {
+			if blocks, ok := ex.Existing(chain.StackLayers - 1); ok {
+				if c, rerr := bond.ReconstructFrom(pk, size, blocks); rerr == nil && c.Root == rec.Final {
+					sp.AdoptFinal(c)
+					n.stacked, n.stackStores, n.bond = sp, stores, c
+					return true, nil
+				}
+				n.logf(ports.LogWarn, "stacked bond: the final layer on disk is not the bound root; re-sealing")
+			}
+		}
+	}
 	for j := 0; j < chain.StackLayers; j++ {
 		dst, err := stores.Layer(j)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if err := sp.SealLayerInto(j, dst, stackSealWindow); err != nil {
-			return err
+			return false, err
 		}
 		n.logf(ports.LogInfo, "stacked bond layer sealed", "layer", j, "of", chain.StackLayers, "root", sp.Roots[j])
 	}
 	n.stacked, n.stackStores = sp, stores
 	n.bond = sp.Final()
-	return nil
+	return false, nil
 }
 
 // stackedFinal is this node's stacked final root, if it holds a stacked plot.
@@ -95,6 +112,10 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 	sp := n.stacked
 	if n.stackedBound() {
 		if build {
+			if !n.stackedBoundLogged {
+				n.stackedBoundLogged = true
+				n.logf(ports.LogInfo, "stacked bond: initialization complete, final root bound on chain", "root", sp.Roots[chain.StackLayers-1], "size", sp.Size)
+			}
 			n.dropStackedLowerLayers()
 		}
 		return chain.BondInit{}, false
@@ -168,13 +189,38 @@ func (n *Node) answerBond(nonce uint64) (bond.Answer, bool) {
 	return n.bond.AnswerSpaceTime(nonce, vdf.Default(), n.cfg.BondVDFDelay, n.cfg.BondLabelSamples)
 }
 
-// verifyPeerBond checks a peer's audit answer: a possession proof if the chain has bound the
-// peer's advertised root as its stacked final root, else the v5 space-time check.
+// verifyPeerBond checks a peer's audit answer. On a chain where stacked bonds are active every
+// bond is a stacked plot, so the answer is a possession proof of the advertised final root, whether
+// or not the chain has bound it yet: a validator still initializing holds that root's bytes as much
+// as one already bound (verifying it as a v5 plot failed every initializing peer, sank its local
+// standing, and stalled initialization when that peer dropped out of sync). Elsewhere, the v5
+// space-time check.
 func (n *Node) verifyPeerBond(id ports.NodeID, root ports.Hash, size int64, nonce uint64, ans bond.Answer) bool {
 	if n.chain != nil {
-		if rec, ok := n.chain.BondInitOf(id); ok && rec.Final == root && rec.FinalSize == size && root != (ports.Hash{}) {
-			return bond.VerifyPossession(root, size, nonce, ans, vdf.Default(), n.cfg.BondVDFDelay)
+		if _, next := n.chain.Head(); n.chain.StackedActiveAt(next) {
+			return root != (ports.Hash{}) && bond.VerifyPossession(root, size, nonce, ans, vdf.Default(), n.cfg.BondVDFDelay)
 		}
 	}
 	return bond.VerifySpaceTime(ans.PK, root, size, nonce, ans, vdf.Default(), n.cfg.BondVDFDelay, n.cfg.BondLabelSamples)
+}
+
+// stackedStepDelay is how soon after a commit a due initialization step is offered.
+const stackedStepDelay = 100 * ports.Millisecond
+
+// offerStackedStep runs after every commit: if this node has an initialization step due at the
+// new height, it offers a proposal promptly instead of waiting for the next sync sweep (30 s on
+// a daemon), so an initialization of nine steps takes seconds of chain time, not minutes. Only the
+// height's designee proposes between sweeps (proposeDrain's early rule), so this adds no race.
+func (n *Node) offerStackedStep() {
+	if n.stacked == nil || n.chain == nil || n.stackedStepArmed {
+		return
+	}
+	if _, h := n.chain.Head(); !n.ownBondInitDue(h) {
+		return
+	}
+	n.stackedStepArmed = true
+	n.clock.AfterFunc(stackedStepDelay, func() {
+		n.stackedStepArmed = false
+		n.proposeDrain(true)
+	})
 }

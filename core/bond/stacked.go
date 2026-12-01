@@ -565,3 +565,9 @@ func VerifyLayerWithVDF(pk []byte, size int64, layers, layer int, root, below po
 	}
 	return VerifyLayer(pk, size, layers, layer, root, below, LayerChallenge(p, vdfY), k, proof)
 }
+
+// AdoptFinal installs a reloaded final layer (a restart after the chain bound it): the plot then
+// holds only its final layer, which is all renewals and audits read.
+func (s *StackedPlot) AdoptFinal(c *Commitment) {
+	s.Layers[s.L-1], s.Roots[s.L-1] = c, c.Root
+}
