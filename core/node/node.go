@@ -2366,10 +2366,11 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 		n.reply(from, msg, ports.Message{Kind: ports.MsgFetchChunkReply, Found: true, Data: c.Data})
 	case ports.MsgHasChunk:
 		ok, _ := n.store.Has(bg(), msg.ChunkID)
-		if n.workingPulled[msg.ChunkID] {
-			// Held only because this node is reading the object right now. Answering "yes" would
-			// tell any peer which object this node is fetching — the (fetcher, content) link the
-			// privacy design forbids (second red team, F3, 30 Nov 2026).
+		if n.transient(msg.ChunkID) {
+			// Held only for a moment: a piece this node pulled to read (answering "yes" would tell
+			// any peer which object it is fetching — second red team, F3) or a survivor a repair
+			// judgment borrowed (answering "yes" would make a real loss look healed to the
+			// caretaker that asked). Neither is hosting.
 			ok = false
 		}
 		if n.liar {

@@ -730,6 +730,25 @@ func (n *Node) noteHolders(k bountyPosKey, holders map[ports.NodeID]bool) {
 	if len(holders) == 0 {
 		return
 	}
+	// A COMPLETE REPLACEMENT IS A LOSS. If none of the holders this node last confirmed for the
+	// position holds it now, and only others do, the position was lost and re-placed between
+	// two sweeps — the gap the sweep did not land in. Recorded before the old set is overwritten:
+	// otherwise a repair placed within a sweep's interval left this judge holding only the NEW
+	// holders as "the holders it had before", and the honest claim was denied "no prior loss"
+	// (the repair-bounty CI failures, 28 Nov–1 Dec 2026). A copy of a live shard never looks like
+	// this — its old holders still serve, so the sets overlap.
+	if prev, ok := n.heldBy[k]; ok && len(prev) > 0 {
+		overlap := false
+		for id := range holders {
+			if prev[id] {
+				overlap = true
+				break
+			}
+		}
+		if !overlap {
+			n.noteLoss(k)
+		}
+	}
 	if _, ok := n.heldBy[k]; !ok {
 		if len(n.heldByOrder) >= maxLossSeen {
 			delete(n.heldBy, n.heldByOrder[0])
