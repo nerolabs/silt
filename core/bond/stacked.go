@@ -404,13 +404,12 @@ func (bc *blockCache) label(x int) (ports.Hash, bool) {
 		return h, false
 	}
 	if r, ok := bc.c.src.(BlockRefs); ok && !bc.c.released { // zero-copy: memory or mmap
-		blk := r.BlockRef(x / LabelsPerBlock)
-		if blk == nil {
-			return h, false
+		if blk := r.BlockRef(x / LabelsPerBlock); blk != nil {
+			off := (x % LabelsPerBlock) * LabelSize
+			copy(h[:], blk[off:off+LabelSize])
+			return h, true
 		}
-		off := (x % LabelsPerBlock) * LabelSize
-		copy(h[:], blk[off:off+LabelSize])
-		return h, true
+		// The store could not map (e.g. no mmap on this platform): copy the block instead.
 	}
 	b := x / LabelsPerBlock
 	blk, ok := bc.blks[b]
