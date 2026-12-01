@@ -724,11 +724,12 @@ type Node struct {
 	lossSeen      map[bountyPosKey]ports.Time
 	lossSeenOrder []bountyPosKey
 
-	// heldBy records, per cared position, the peers this node's last sweep confirmed holding
-	// its bytes — the judge's memory of who held a position before a repair, against which
-	// a claim's "the position was lost" is checked (repairclaim.go priorLoss). Bounded at
-	// maxLossSeen positions, oldest first out.
-	heldBy      map[bountyPosKey]map[ports.NodeID]bool
+	// heldBy records, per cared position, every peer this node's sweeps have confirmed holding
+	// its bytes, with when each was first and last confirmed — the judge's memory of who held a
+	// position before a repair, against which a claim's "the position was lost" is checked
+	// (repairclaim.go priorLoss). Bounded at maxLossSeen positions, oldest first out, and at
+	// maxHoldersPerPos holders per position; a holder unconfirmed for heldByAge ages out.
+	heldBy      map[bountyPosKey]map[ports.NodeID]holderSeen
 	heldByOrder []bountyPosKey
 
 	// sweepEpoch counts repair ticks. A corpse whose ladder exhausted during
@@ -1690,7 +1691,7 @@ func New(id ports.NodeID, cfg Config, clock ports.Clock, tr ports.Transport, sto
 		repairConfirm:       make(map[stripeKey]int),
 		bountyPaid:          make(map[bountyPosKey]bool),
 		lossSeen:            make(map[bountyPosKey]ports.Time),
-		heldBy:              make(map[bountyPosKey]map[ports.NodeID]bool),
+		heldBy:              make(map[bountyPosKey]map[ports.NodeID]holderSeen),
 		judgeBorrows:        make(map[ports.ChunkID]int),
 		staticPeers:         make(map[ports.NodeID]bool),
 		reachProbes:         make(map[uint64]*reachProbe),

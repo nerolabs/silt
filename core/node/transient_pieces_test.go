@@ -7,6 +7,7 @@ import (
 	"github.com/nerolabs/silt/adapters/memstore"
 	"github.com/nerolabs/silt/adapters/simclock"
 	"github.com/nerolabs/silt/adapters/simnet"
+	"github.com/nerolabs/silt/core/repairproof"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -65,27 +66,40 @@ func TestABorrowedPieceIsNotCountedAsHeld(t *testing.T) {
 	}
 }
 
-// TestACompleteHolderReplacementIsEvidenceOfLoss: a judge whose sweeps confirmed holders A for a
-// position, and later confirm only B (none of A), has seen the position lost and re-placed even if
-// no sweep landed in the gap. A partial change (A still among the holders) is not a loss.
-func TestACompleteHolderReplacementIsEvidenceOfLoss(t *testing.T) {
+// TestPriorHoldersAreThoseConfirmedBeforeTheClaimedHolder: a judge's record of a position
+// accumulates every holder its sweeps confirmed. The holders a claim must show lost are those
+// first confirmed before the claimed holder.
+//   - honest repair: A held it; a later sweep sees only the rebuilt copies B and C. A is prior.
+//   - a copier during a blip (R3-2): A held it; one sweep misses A and sees only the copy X. A
+//     stays on record and is prior, so the judge asks A, which still serves.
+//   - siblings: B and C, first confirmed in the same sweep, are not each other's prior holder.
+func TestPriorHoldersAreThoseConfirmedBeforeTheClaimedHolder(t *testing.T) {
 	sched := simclock.New()
 	net := simnet.New(sched, 1, simnet.DefaultConfig())
 	id := identity.FromSeed(7601)
 	nd := New(id.NodeID(), DefaultConfig(), sched, net.Endpoint(id.NodeID()), memstore.New())
-	a, b, c := identity.FromSeed(7602).NodeID(), identity.FromSeed(7603).NodeID(), identity.FromSeed(7604).NodeID()
+	a, b, c, x := identity.FromSeed(7602).NodeID(), identity.FromSeed(7603).NodeID(), identity.FromSeed(7604).NodeID(), identity.FromSeed(7605).NodeID()
+	claimant := identity.FromSeed(7606).NodeID()
+	k := bountyPosKey{root: ports.HashBytes([]byte("r")), stripe: 0, pos: 1}
+	claim := func(holder ports.NodeID) repairproof.RepairClaim {
+		return repairproof.RepairClaim{Root: k.root, Stripe: k.stripe, ShardPos: k.pos, Holder: holder}
+	}
+	tick := func() { sched.RunUntil(sched.Now() + ports.Time(60e9)) }
 
-	partial := bountyPosKey{root: ports.HashBytes([]byte("r")), stripe: 0, pos: 1}
-	nd.noteHolders(partial, map[ports.NodeID]bool{a: true})
-	nd.noteHolders(partial, map[ports.NodeID]bool{a: true, b: true}) // a still holds it
-	if _, lost := nd.lossSeen[partial]; lost {
-		t.Fatal("a holder set that still includes the old holder was recorded as a loss")
+	nd.noteHolders(k, map[ports.NodeID]bool{a: true})
+	tick()
+	nd.noteHolders(k, map[ports.NodeID]bool{b: true, c: true}) // A gone; the rebuilt copies
+	if got := nd.priorHolders(k, claim(b), claimant); len(got) != 1 || got[0] != a {
+		t.Fatalf("honest repair onto B: prior holders %v, want just A", got)
 	}
 
-	replaced := bountyPosKey{root: ports.HashBytes([]byte("r")), stripe: 0, pos: 2}
-	nd.noteHolders(replaced, map[ports.NodeID]bool{a: true})
-	nd.noteHolders(replaced, map[ports.NodeID]bool{b: true, c: true}) // a gone, only new holders
-	if _, lost := nd.lossSeen[replaced]; !lost {
-		t.Fatal("a complete replacement of the position's holders was not recorded as a loss")
+	k2 := bountyPosKey{root: k.root, stripe: 0, pos: 2}
+	nd.noteHolders(k2, map[ports.NodeID]bool{a: true})
+	tick()
+	nd.noteHolders(k2, map[ports.NodeID]bool{x: true}) // one sweep misses A, sees only the copy
+	tick()
+	nd.noteHolders(k2, map[ports.NodeID]bool{a: true, x: true}) // A answers again
+	if got := nd.priorHolders(k2, repairproof.RepairClaim{Root: k2.root, Stripe: 0, ShardPos: 2, Holder: x}, claimant); len(got) != 1 || got[0] != a {
+		t.Fatalf("copy X after a blip: prior holders %v, want A (it must be asked)", got)
 	}
 }
