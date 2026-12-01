@@ -29,7 +29,9 @@ func rangeConsumer(r *netgetRig, seed int64) (*Node, *putCounter) {
 	id := identity.FromSeed(seed).NodeID()
 	cfg := DefaultConfig()
 	cfg.Replication = 1
-	nd := New(id, cfg, r.sched, r.net.Endpoint(id), store)
+	nd := New(id, cfg, r.sched, r.net.Endpoint(id), memstore.New())
+	// A fetch pulls into the scratch store (R3-1), so that is where the pulls are counted.
+	nd.SetScratchStore(store)
 	nd.Bootstrap([]ports.NodeID{r.nodes[0].ID(), r.nodes[1].ID(), r.nodes[2].ID()}, func() {})
 	r.sched.Run()
 	return nd, store

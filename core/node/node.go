@@ -1105,11 +1105,12 @@ type Node struct {
 	// workingWant and workOverflow hold the pieces an in-flight fetch wants and, when the pledge
 	// is full, the ones held in memory instead (workingset.go).
 	workingWant map[ports.ChunkID]int
-	// workingPulled: pieces a fetch wrote into the store that the node did not hold before it.
-	// They are READ, not hosted, until the fetch settles: HasChunk and FetchChunk answer for them
-	// as absent, the same guard holdsKey applies to provider answers.
+	// workingPulled: pieces a fetch pulled into the scratch store because the node did not host
+	// them. They are READ, not hosted: nothing that answers peers reads the scratch store.
 	workingPulled map[ports.ChunkID]bool
 	workOverflow  map[ports.ChunkID][]byte
+	// scratch holds the working set's pulled pieces, apart from the hosted store (workingset.go).
+	scratch ports.ChunkStore
 	// declaredChainID is the REQUESTER-side network identity an operator declared on a node that
 	// holds no chain (SetNetworkIdentity). It is read ONLY by RequesterChainID, never by chainID —
 	// see core/node/networkidentity.go for why the two must not be collapsed.
@@ -2291,9 +2292,6 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 				// this, a shard placed on a judge mid-judgment was deleted, proof and all, when
 				// the judgment ended, while the judge kept advertising it (second red team, F4).
 				delete(n.judgeBorrows, msg.ChunkID)
-				// Likewise a fetch's working set: a placement makes the piece hosted, so the
-				// fetch's cleanup must not drop it, and HasChunk may answer for it again.
-				delete(n.workingPulled, msg.ChunkID)
 				newKey := !slices.Contains(n.provs.IDs(key), n.id)
 				n.provs.Add(n.providerRecord(key)) // we are now a provider
 				if newKey && msg.Proof != nil {
@@ -2337,7 +2335,7 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 		}
 		n.reply(from, msg, ports.Message{Kind: ports.MsgStoreChunkAck, OK: ok})
 	case ports.MsgFetchChunk:
-		if n.freeload || n.chunkDenied(msg.ChunkID) || n.workingPulled[msg.ChunkID] {
+		if n.freeload || n.chunkDenied(msg.ChunkID) {
 			n.reply(from, msg, ports.Message{Kind: ports.MsgFetchChunkReply, Found: false})
 			return
 		}
