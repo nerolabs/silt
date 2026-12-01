@@ -417,7 +417,7 @@ func callsViewMethod(body *ast.BlockStmt, method string) bool {
 // error-message tweak inside validateBondRegs and be turned off within a month; that
 // calibration is the, and its cost (an inline change INSIDE a called stage is unseen) is the
 // stated bound.
-const nodeAcceptPathDigest = "cab6f04fa2351af36c998bcb96357df8a0c81c506f09c92740b6bb15a19ea8f0"
+const nodeAcceptPathDigest = "159ff519716d978b42f15214ae947d1e17547c0eb6bfd41826f948fdc14aa333"
 
 // TestStageCover_ArmB_NodeBodyDigest is a CHANGE DETECTOR, not a cover proof.
 // Ablation: add `&& true` to the P5 clause chain in ValidateProposal ⇒ RED.
@@ -523,7 +523,7 @@ var nodeBodyDigests = map[string]string{
 	"validateVersionFloor":       "6676aa0ede6c5f5ec26537cb5344e970f952ba4905a8fa5bce7d8d1438f19219",
 	"ValidateEntry":              "cef1d4028128af1a32fd2118fd9050e01bd9b02c04af8804ae272ea4691143cf",
 	"RequiredQuorum":             "c3a413ba707abae6cfdd40806fe5c195a79a2c4a7e4fa2939d8ee1cb92257454",
-	"ValidateProposal":           "00a279f86c088577d25eca4016528cb29d28c53b094e3f02c730f35ea23140dc",
+	"ValidateProposal":           "9fcb1a53ba04de195b9dbc904519e87e143dd784c27991198274f658e4c7172d",
 	"attesterQualifiedAt":        "fd5de208dcecba70d1fcaf32172ef185c20b12020413ba7fff0ddd04fef3723f",
 	"collectQuorumSigs":          "c0b0a3aa3f475f6bcd0e7621b07d0005d575a21fadcc7e3f6aa457b0d634e603",
 	"effectiveEpochSet":          "8da6023fc1b8b0e5482b8f8c275ad9d93a7db8edf304750fdd15e6bfca4d292a",
@@ -540,9 +540,9 @@ var nodeBodyDigests = map[string]string{
 	"requireProposerPrepare":     "bac6ab02cdbaf5dda5b8af8f68d251c9e31e1c870b4210d002dab9d64bb8313b",
 	"requireQuorumStack":         "b5553c3f61494bdd91506782f56bd25ddb778a7bf522eee10dd6af7932633138",
 	"restoresHeldStanding":       "1dd120f427f6eb4c3f93103afa61770b4bf2f03153c5bfc97596d04e1263d499",
-	"validateBondReg":            "595b695e1d665885b4de70585fe94ed4b09654ce956b6b08fe712665b80f3bf6",
-	"validateBondRegWindow":      "cceaf238101c9a751ebba1bfcb406ce01c90387d03fc62fdd8015b5e98ad7745",
-	"validateBondRegs":           "44a7b37852f162e47a7b409222f86251d846c959163659f07ac2d758fb39c08d",
+	"validateBondReg":            "2504d7cace874cb17836d4db4335ef91a8d771e4ea1eac97532f3966f7f6ee64",
+	"validateBondRegWindow":      "324bfb60afe18c94c035887c697dc1e0cf07563d7bd6cd028508266527418ce8",
+	"validateBondRegs":           "0dbf575cb4fcda21ed6ed45aa7271ee6e8fd5e60608d8b7e02e812951276d6a7",
 	"validateCarrier":            "572daceb9f66a61706b2b1d2696ec94a43d3ba166c32b054cdb37a05c63db09a",
 	"validateEra3Roots":          "a7ec421d2ea91224cec48dc7cfe34f935908fdf0bc46d8e3dcbd8addf6823b92",
 	"validateEra3Version":        "1ff98cdc43e91fb10dc080c41a0c788beb6b8ddc06a87461a7fceea55fe4dc0b",

@@ -94,9 +94,12 @@ type provenView struct {
 	params     Params
 	objective  bool
 	verifyBond func(pub []byte, root ports.Hash, size int64, nonce uint64, answer []byte) bool
-	budget     Budget
-	head       HeadRef
-	src        WitnessSource
+	// verifyLayer / verifyPossession: the v6 verifiers (SetStackedVerifiers), wired like verifyBond.
+	verifyLayer      func(pk []byte, size int64, layers, layer int, root, below, chal ports.Hash, k int, proof []byte) bool
+	verifyPossession func(root ports.Hash, size int64, nonce uint64, answer []byte) bool
+	budget           Budget
+	head             HeadRef
+	src              WitnessSource
 	// predicate is the box's half of P13a — the O(payload) witness recompute of the
 	// StateRoot. nil = not wired: P13a stalls with ErrRecomputeGated.
 	predicate func(b *Block) error
@@ -534,4 +537,33 @@ func decodeUint64Leaf(raw []byte) (uint64, bool) {
 		u = u<<8 | uint64(c)
 	}
 	return u, true
+}
+
+// Stacked-plot initialization reads (bondinit.go).
+
+func (v provenView) BondInitOf(id ports.NodeID) (BondInitRec, Availability) {
+	raw, av := v.resolveLeaf(tagBondInit, id[:])
+	switch av {
+	case Present:
+		rec, ok := decodeBondInitRec(raw)
+		if !ok {
+			return BondInitRec{}, NoWitness
+		}
+		return rec, Present
+	case ProvenAbsent:
+		return BondInitRec{}, ProvenAbsent
+	}
+	return BondInitRec{}, NoWitness
+}
+
+func (v provenView) StackedActive(h uint64) bool {
+	return stackedActivation > 0 && h >= stackedActivation
+}
+
+func (v provenView) VerifyLayer(pk []byte, size int64, layers, layer int, root, below, chal ports.Hash, k int, proof []byte) bool {
+	return v.verifyLayer != nil && v.verifyLayer(pk, size, layers, layer, root, below, chal, k, proof)
+}
+
+func (v provenView) VerifyPossession(root ports.Hash, size int64, nonce uint64, answer []byte) bool {
+	return v.verifyPossession != nil && v.verifyPossession(root, size, nonce, answer)
 }

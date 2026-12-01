@@ -199,6 +199,16 @@ func generateLeafDiffScenarios(t *testing.T) []leafDiffScenario {
 			f.withKeys(t, f.witnessForBlock(t, b), versionFloorReadKeys(b))})
 	}
 
+	// (2d) Class BI — a stacked-plot initialization Commit: the block creates one bondInit record,
+	// absent before. The box derives the leaf from the witnessed (absent) pre-state and the step.
+	{
+		f := buildStateRootFixture(t)
+		b := f.nextERBlock()
+		b.BondInits = []BondInit{NewBondInitCommit(key(55003), f.c.ChainID(), 4<<20, 0, ports.Hash{0x77})}
+		out = append(out, leafDiffScenario{"bond-init-commit", f.c, f.prevRoot, b,
+			f.withKeys(t, f.witnessForBlock(t, b), bondInitReadKeys(b))})
+	}
+
 	// (3) Steady-state E/R block (no maturity change; already-latched chain).
 	{
 		f := buildStateRootFixture(t)

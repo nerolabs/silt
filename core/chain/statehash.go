@@ -66,8 +66,12 @@ const (
 	// (postApplyRoots on a v5 block) includes these leaves. The on-wire byte
 	// layout (tag || rawKey) was fixed in 4a so 4b cannot silently pick a
 	// colliding prefix.
-	tagDueBucket  = "dueBucket\x00"
-	tagQualified  = "qualified\x00"
+	tagDueBucket = "dueBucket\x00"
+	tagQualified = "qualified\x00"
+	// tagBondInit: one leaf per identity with a stacked-plot initialization record, value the
+	// record's canonical CBOR (bondinit.go). No leaf exists before stacked initialization is
+	// active, so no earlier root changes.
+	tagBondInit   = "bondInit\x00"
 	tagEpochStart = "epochStart\x00"
 	// matureSince (v5 only): ONE scalar leaf, one plus the height that began the current
 	// unbroken run of maturity, 0 while not mature (Chain.matureSince). Always emitted, so the
@@ -225,7 +229,7 @@ var stateRootDigestTagsV5 = []string{
 // These are NOT in stateRootTags (the era-3 set), which keeps the v4 root byte-identical
 // to era-3.
 var stateRootTagsV5 = []string{
-	"qualified", "dueBucket", "epochStart", "matureSince", "era4LockedIn", "era4Height", "issuerKeyCommit", "versionFloor",
+	"qualified", "dueBucket", "epochStart", "matureSince", "era4LockedIn", "era4Height", "issuerKeyCommit", "versionFloor", "bondInit",
 }
 
 // stateRootTags is the set of committedSet field names this file commits, used by
@@ -356,6 +360,11 @@ func (c *Chain) boundedLeavesV5() []statehash.Leaf {
 	// shape as bonded/epochSet.
 	for id, w := range c.qualified {
 		add(tagQualified, id[:], statehash.EncodeInt64(w))
+	}
+
+	// bondInit: one leaf per identity, value = the record's canonical CBOR.
+	for id, rec := range c.bondInit {
+		add(tagBondInit, id[:], encodeBondInitRec(rec))
 	}
 
 	// dueBucket: one leaf per occupied due-height, key = uint64BE(height), value =

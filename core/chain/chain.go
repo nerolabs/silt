@@ -1647,6 +1647,9 @@ type Chain struct {
 	// space-time proof (injected so core/chain stays decoupled from core/bond).
 	bonded     map[ports.NodeID]int64
 	verifyBond func(pk []byte, root ports.Hash, size int64, nonce uint64, answer []byte) bool
+	// verifyLayer and verifyPossession are the stacked-plot (v6) checks (SetStackedVerifiers).
+	verifyLayer      func(pk []byte, size int64, layers, layer int, root, below, chal ports.Hash, k int, proof []byte) bool
+	verifyPossession func(root ports.Hash, size int64, nonce uint64, answer []byte) bool
 	// bondRootOwner enforces, in the OBJECTIVE set, the same per-root dedup
 	// the credit ledger has (credit.rootOwner): a bond Root builds standing
 	// for AT MOST ONE identity, so a colluding operator pointing N identities
@@ -1767,6 +1770,11 @@ type Chain struct {
 	// filter(bonded, slashed, MinBond) by construction — the drift guard
 	// (TestQualifiedMaintenanceDriftGuard) is a HARD gate, not a comment.
 	qualified map[ports.NodeID]int64
+	// bondInit is each identity's stacked-plot initialization record (bondinit.go): the layer
+	// it has reached, its roots, and, once complete, the final root a v6 BondReg may register.
+	// Committed under the state root (tagBondInit). Empty until stacked initialization is
+	// active, so it contributes no leaf and no earlier root changes.
+	bondInit map[ports.NodeID]BondInitRec
 	// dueBucket is the era-4 (v5) T-3 due-height index: for each due-height h, the
 	// SET of bonded ids scheduled to expire at h (due height D(id) =
 	// bondRegHeight[id] + BondTTLBlocks + 1). One in-memory bucket per occupied
@@ -1883,6 +1891,7 @@ func New(cfg Config, rep func(ports.NodeID) int64) *Chain {
 		// hooks and the dry-run clone operate on a real map even on a v4-only
 		// chain.
 		qualified: make(map[ports.NodeID]int64),
+		bondInit:  make(map[ports.NodeID]BondInitRec),
 		dueBucket: make(map[uint64]map[ports.NodeID]struct{}),
 		// Per-epoch demand-issuer key binding. Always initialised so apply
 		// and the dry-run clone operate on a real map even on a chain that never
@@ -2543,10 +2552,10 @@ func (c *Chain) ReleaseBlocks(archive BlockArchive) (int, error) {
 // validateBondRegWindow accepts a reg if it validates against ANY nonce in the
 // recent-head window; on failure it returns the CURRENT-head error (the most
 // informative for a genuinely-bad reg, not merely a stale one).
-func (c *Chain) validateBondRegWindow(r BondReg, nonces []uint64) error {
+func (c *Chain) validateBondRegWindow(r BondReg, nonces []uint64, height uint64) error {
 	var firstErr error
 	for i, n := range nonces {
-		err := c.validateBondReg(r, n)
+		err := c.validateBondReg(r, n, height)
 		if err == nil {
 			return nil
 		}
@@ -2680,7 +2689,7 @@ func (c *Chain) validateBondRegs(b *Block) error {
 					ErrRegGate, id, b.Height-regH, c.regMinInterval())
 			}
 		}
-		if err := c.validateBondRegWindow(r, nonces); err != nil {
+		if err := c.validateBondRegWindow(r, nonces, b.Height); err != nil {
 			return err
 		}
 	}
@@ -2692,7 +2701,7 @@ func (c *Chain) validateBondRegs(b *Block) error {
 // binding the claim to that identity, a size clearing MinBond and the anti-
 // release floor, and a space-time proof the injected verifier accepts. Shared by
 // validateBondRegs (whole block) and ValidateBondReg (one peer-submitted renewal).
-func (c *Chain) validateBondReg(r BondReg, nonce uint64) error {
+func (c *Chain) validateBondReg(r BondReg, nonce, height uint64) error {
 	if len(r.Validator) != ed25519.PublicKeySize {
 		return fmt.Errorf("%w: bond registration has no valid validator key", ErrBadBondReg)
 	}
@@ -2704,6 +2713,9 @@ func (c *Chain) validateBondReg(r BondReg, nonce uint64) error {
 	}
 	if r.Size < c.cfg.MinBondBytes {
 		return fmt.Errorf("%w: validator %s size %d below anti-release floor %d", ErrBadBondReg, r.ValidatorID(), r.Size, c.cfg.MinBondBytes)
+	}
+	if c.stackedActive(height) {
+		return c.validateStackedBondReg(r, nonce)
 	}
 	if !c.verifyBond(r.Validator, r.Root, r.Size, nonce, r.Answer) {
 		return fmt.Errorf("%w: validator %s space-time proof", ErrBadBondReg, r.ValidatorID())
@@ -2745,7 +2757,7 @@ func (c *Chain) ValidateBondRegErr(r BondReg) error {
 				ErrRegGate, id, next-regH, c.regMinInterval())
 		}
 	}
-	return c.validateBondRegWindow(r, c.recentBondRegNonces(head))
+	return c.validateBondRegWindow(r, c.recentBondRegNonces(head), next)
 }
 
 // validateSlashes verifies a block's on-chain equivocation records (F2): each
@@ -3506,10 +3518,10 @@ func (c *Chain) ValidateProposal(b *Block) error {
 	if err := c.validateTakedowns(b); err != nil {
 		return err
 	}
-	if err := validateBondInitsInactive(b); err != nil {
+	if err := c.validateBondRegs(b); err != nil {
 		return err
 	}
-	if err := c.validateBondRegs(b); err != nil {
+	if err := c.validateBondInits(b); err != nil {
 		return err
 	}
 	if err := c.validateSlashes(b); err != nil {
@@ -4409,6 +4421,9 @@ func (c *Chain) apply(b Block) {
 	// canonicalize is the fix. The winner is applied in a deterministic id order
 	// so the ownership/displacement writes (bondRootOwner/bondRootProven) are
 	// order-free too.
+	// Stacked-plot initialization steps (bondinit.go). Validated against the parent state, so
+	// a BondReg in this block never sees this block's steps.
+	c.applyBondInits(b)
 	for _, r := range canonicalBondRegs(b.BondRegs) {
 		if len(r.Validator) != ed25519.PublicKeySize {
 			continue
@@ -4970,6 +4985,7 @@ func (c *Chain) Reconcile(fork []Block) (bool, error) {
 	tmp := New(c.cfg, c.rep)
 	tmp.tokenQuorum, tmp.issuerKey = c.tokenQuorum, c.issuerKey
 	tmp.verifyBond = c.verifyBond // so the fork's bond registrations re-verify (F6)
+	tmp.verifyLayer, tmp.verifyPossession = c.verifyLayer, c.verifyPossession
 	tmp.openNodes = c.openNodes
 	adopted := false
 	defer func() {
@@ -5066,6 +5082,7 @@ func (c *Chain) adopt(t *Chain) {
 	c.era4LockedIn = t.era4LockedIn // era-4 (v5) activation is derived the same way:
 	c.era4Height = t.era4Height     // the replayed fork re-ran every rotation (4d)
 	c.bondDomain = t.bondDomain
+	c.bondInit = t.bondInit
 	c.slashed = t.slashed
 	c.everMature = t.everMature // the maturity latch is a function of the adopted history
 	// The epoch machinery is derived state like everything above: the replayed

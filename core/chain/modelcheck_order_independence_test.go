@@ -656,6 +656,11 @@ var era4Fields = []string{"era4LockedIn", "era4Height"}
 // were moved out by twoOrderings; the mature-epoch family (everMature, matureEpoch,
 // epochSet) is now moved out by matureOrderings.
 var orderVacuous = map[string]string{
+	// bondInit: empty in both orderings because stacked initialization is not active in these
+	// worlds. Its apply is order-free by construction (applyBondInits sorts by identity, and a
+	// block may carry at most one step per identity), and that is the property an ordering would
+	// test. A two-ordering world with BondInits lands with activation (R3-7 3d).
+	"bondInit": "inactive in every ordering world (no BondInits apply); applyBondInits is order-free by construction: it sorts by identity and validity allows one step per identity per block",
 	// Bond-registration state (bonded, bondRootOwner, bondRootProven, bondRegHeight,
 	// regVersion, bondDomain) is COVERED by twoOrderings' height-5 bond block whose
 	// BondReg slice order flips (incl. a G3 displacement). The mature-epoch family

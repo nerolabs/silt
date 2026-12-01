@@ -109,7 +109,15 @@ func v5ValidateBondRegs(v StateView, b *Block) (FloorBoxOutcome, error) {
 				}
 			}
 		}
-		if err := v5ValidateBondRegWindow(v, p, r, nonces); err != nil {
+		var stackedRec *BondInitRec
+		if v.StackedActive(b.Height) {
+			rec, av := v.BondInitOf(id)
+			if av == NoWitness {
+				return IndeterminateTrustlessly, stall("bondInit[" + id.String() + "] (v6 reg)")
+			}
+			stackedRec = &rec // zero record when ProvenAbsent: no completed plot, refused below
+		}
+		if err := v5ValidateBondRegWindow(v, p, r, nonces, stackedRec); err != nil {
 			return Reject, err
 		}
 	}
@@ -204,10 +212,10 @@ func v5RestoresHeldStanding(v StateView, id ports.NodeID, root ports.Hash) (bool
 
 // v5ValidateBondRegWindow mirrors Chain.validateBondRegWindow: accept if ANY nonce in the window
 // validates; on failure return the CURRENT-head error.
-func v5ValidateBondRegWindow(v StateView, p Params, r BondReg, nonces []uint64) error {
+func v5ValidateBondRegWindow(v StateView, p Params, r BondReg, nonces []uint64, stackedRec *BondInitRec) error {
 	var firstErr error
 	for i, n := range nonces {
-		err := v5ValidateBondReg(v, p, r, n)
+		err := v5ValidateBondReg(v, p, r, n, stackedRec)
 		if err == nil {
 			return nil
 		}
@@ -219,7 +227,7 @@ func v5ValidateBondRegWindow(v StateView, p Params, r BondReg, nonces []uint64) 
 }
 
 // v5ValidateBondReg mirrors Chain.validateBondReg.
-func v5ValidateBondReg(v StateView, p Params, r BondReg, nonce uint64) error {
+func v5ValidateBondReg(v StateView, p Params, r BondReg, nonce uint64, stackedRec *BondInitRec) error {
 	if len(r.Validator) != ed25519.PublicKeySize {
 		return fmt.Errorf("%w: bond registration has no valid validator key", ErrBadBondReg)
 	}
@@ -231,6 +239,16 @@ func v5ValidateBondReg(v StateView, p Params, r BondReg, nonce uint64) error {
 	}
 	if r.Size < p.MinBondBytes {
 		return fmt.Errorf("%w: validator %s size %d below anti-release floor %d", ErrBadBondReg, r.ValidatorID(), r.Size, p.MinBondBytes)
+	}
+	if stackedRec != nil { // v6: mirrors validateStackedBondReg
+		rec := *stackedRec
+		if rec.Final == (ports.Hash{}) || r.Root != rec.Final || r.Size != rec.FinalSize {
+			return fmt.Errorf("%w: validator %s has no completed stacked plot at root %s", ErrBadBondReg, r.ValidatorID(), r.Root)
+		}
+		if !v.VerifyPossession(r.Root, r.Size, nonce, r.Answer) {
+			return fmt.Errorf("%w: validator %s possession proof", ErrBadBondReg, r.ValidatorID())
+		}
+		return nil
 	}
 	if !v.VerifyBond(r.Validator, r.Root, r.Size, nonce, r.Answer) {
 		return fmt.Errorf("%w: validator %s space-time proof", ErrBadBondReg, r.ValidatorID())

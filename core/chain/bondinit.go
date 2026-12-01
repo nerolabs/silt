@@ -18,11 +18,13 @@ package chain
 // apply, so they cannot disagree.
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/nerolabs/silt/ports"
 )
@@ -173,8 +175,9 @@ type bondInitEnv struct {
 	nonceAt func(h uint64) (uint64, bool)
 	// verifyLayer checks a layer proof (core/bond.VerifyLayer, injected).
 	verifyLayer func(pk []byte, size int64, layers, layer int, root, below, chal ports.Hash, k int, proof []byte) bool
-	// shed: the block's heavy proofs were shed below the trust floor; Prove is trusted, not
-	// re-verified (the same rule as a shed BondReg Answer).
+	// shed: the step was already verified (at validation, by apply and the floor-box recompute,
+	// which only transition) or its heavy proof was shed below the trust floor. The signature and
+	// the layer proof are not re-checked; every ordering and state rule still is.
 	shed bool
 }
 
@@ -185,7 +188,7 @@ func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h u
 		return rec, fmt.Errorf("%w: no valid validator key", ErrBondInit)
 	}
 	id := e.ValidatorID()
-	if !ed25519.Verify(ed25519.PublicKey(e.Validator), e.signingBytes(env.chainID), e.Sig) {
+	if !env.shed && !ed25519.Verify(ed25519.PublicKey(e.Validator), e.signingBytes(env.chainID), e.Sig) {
 		return rec, fmt.Errorf("%w: validator %s signature", ErrBondInit, id)
 	}
 	if e.Layer >= StackLayers {
@@ -273,6 +276,119 @@ func v5PreimageBondInits(in []BondInit) []BondInit {
 func validateBondInitsInactive(b *Block) error {
 	if len(b.BondInits) > 0 {
 		return fmt.Errorf("%w: stacked-plot initialization is not active", ErrBondInit)
+	}
+	return nil
+}
+
+// encodeBondInitRec is a record's committed leaf value: canonical CBOR, so every replica commits
+// the same bytes.
+func encodeBondInitRec(r BondInitRec) []byte {
+	b, err := encModeBuf.Marshal(r)
+	if err != nil {
+		panic(err) // canonical encoding of our own value type cannot fail
+	}
+	return b
+}
+
+// stackedActivation is the height from which bonds are stacked plots: BondInits are valid, and a
+// BondReg must register its identity's completed stacked root with a possession proof. 0 = never.
+//
+// INTERIM, NOT A CONFIG: floor boxes cannot witness stacked initialization yet (the v5 composition
+// still refuses BondInits), so activating it on a real network would split the node path from the
+// floor boxes. It is therefore a package variable only tests set, and it becomes a genesis-
+// committed Config / ConsensusParams field in the same change that wires floor boxes (R3-7 3d).
+var stackedActivation uint64
+
+// stackedActive reports whether height h is at or past stacked-plot activation.
+func (c *Chain) stackedActive(h uint64) bool {
+	return stackedActivation > 0 && h >= stackedActivation
+}
+
+// SetStackedVerifiers injects the stacked-plot checks (core/bond.VerifyLayer and
+// core/bond.VerifyPossession, wrapped by the node), as SetBondVerifier does for v5.
+func (c *Chain) SetStackedVerifiers(
+	layer func(pk []byte, size int64, layers, layer int, root, below, chal ports.Hash, k int, proof []byte) bool,
+	possession func(root ports.Hash, size int64, nonce uint64, answer []byte) bool,
+) {
+	c.verifyLayer, c.verifyPossession = layer, possession
+}
+
+// bondInitEnvAt is the validation environment for a block at height h extending this chain.
+func (c *Chain) bondInitEnvAt(h uint64) bondInitEnv {
+	return bondInitEnv{
+		chainID:      c.ChainID(),
+		minBond:      c.cfg.MinBond,
+		minBondBytes: c.cfg.MinBondBytes,
+		nonceAt: func(x uint64) (uint64, bool) {
+			if x >= h || x >= uint64(c.blocks.Len()) {
+				return 0, false
+			}
+			return BondRegNonce(c.blocks.At(int(x)).Hash()), true
+		},
+		verifyLayer: c.verifyLayer,
+	}
+}
+
+// validateBondInits checks a block's BondInits against the parent state: none before activation,
+// at most one per identity, each a valid step by bondInitNext.
+func (c *Chain) validateBondInits(b *Block) error {
+	if len(b.BondInits) == 0 {
+		return nil
+	}
+	if !c.stackedActive(b.Height) {
+		return validateBondInitsInactive(b)
+	}
+	env := c.bondInitEnvAt(b.Height)
+	seen := make(map[ports.NodeID]bool, len(b.BondInits))
+	for _, e := range b.BondInits {
+		id := e.ValidatorID()
+		if seen[id] {
+			return fmt.Errorf("%w: validator %s has two steps in one block", ErrBondInit, id)
+		}
+		seen[id] = true
+		if c.slashed[id] {
+			return fmt.Errorf("%w: validator %s is slashed", ErrBondInit, id)
+		}
+		rec, ok := c.bondInit[id]
+		if _, err := bondInitNext(env, rec, ok, e, b.Height); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// applyBondInits writes the records a validated block's BondInits produce, in identity order.
+// The proofs were verified at validation, so apply does not re-run them.
+func (c *Chain) applyBondInits(b Block) {
+	if len(b.BondInits) == 0 {
+		return
+	}
+	// Verified at validation; apply only transitions, so it needs only its own bond floors.
+	env := bondInitEnv{minBond: c.cfg.MinBond, minBondBytes: c.cfg.MinBondBytes, shed: true}
+	es := append([]BondInit(nil), b.BondInits...)
+	slices.SortFunc(es, func(x, y BondInit) int {
+		a, b := x.ValidatorID(), y.ValidatorID()
+		return bytes.Compare(a[:], b[:])
+	})
+	for _, e := range es {
+		id := e.ValidatorID()
+		rec, ok := c.bondInit[id]
+		if next, err := bondInitNext(env, rec, ok, e, b.Height); err == nil {
+			c.bondInit[id] = next
+		}
+	}
+}
+
+// validateStackedBondReg is the v6 BondReg rule: the identity's initialization is complete, the
+// reg names its final root and size, and the answer is a possession proof for the nonce.
+func (c *Chain) validateStackedBondReg(r BondReg, nonce uint64) error {
+	id := r.ValidatorID()
+	rec, ok := c.bondInit[id]
+	if !ok || rec.Final == (ports.Hash{}) || r.Root != rec.Final || r.Size != rec.FinalSize {
+		return fmt.Errorf("%w: validator %s has no completed stacked plot at root %s", ErrBadBondReg, id, r.Root)
+	}
+	if c.verifyPossession == nil || !c.verifyPossession(r.Root, r.Size, nonce, r.Answer) {
+		return fmt.Errorf("%w: validator %s possession proof", ErrBadBondReg, id)
 	}
 	return nil
 }

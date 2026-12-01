@@ -53,6 +53,11 @@ func TestBondInitHappyPathBindsTheFinalRoot(t *testing.T) {
 	}
 }
 
+// ADVERSARY-HOLDS: ChosenInitChallenge -- the prover submits a layer proof before its fixed
+// challenge blocks exist (so it would be answering a challenge of its own choosing), out of order,
+// at another size, or signed by another key.
+// CAPABILITY-CONTROL: ChosenInitChallenge -- TestBondInitHappyPathBindsTheFinalRoot: the same
+// proofs at the first height after the challenge blocks are accepted.
 func TestBondInitRefusesOutOfOrderAndEarlyAndForged(t *testing.T) {
 	env := bondInitTestEnv()
 	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{3}, 32))

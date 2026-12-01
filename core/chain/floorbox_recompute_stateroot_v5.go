@@ -431,6 +431,13 @@ func (c *Chain) assembleStateRootRecomputeOps(
 		return nil, iErr
 	}
 	writeSet = append(writeSet, iWrites...)
+	// Class BI (stacked-plot initialization): one bondInit write per identity with a step, each
+	// derived from its witnessed pre-state record (floorbox_recompute_stateroot_bondinit_v5.go).
+	biWrites, biErr := c.bondInitWrites(prevStateRoot, b, witByKey)
+	if biErr != nil {
+		return nil, biErr
+	}
+	writeSet = append(writeSet, biWrites...)
 	// The advisory leaf: the block's advisory and its height, derived from the payload alone.
 	writeSet = append(writeSet, versionFloorWrites(b)...)
 	ops := make([]statehash.FoldOp, 0, len(writeSet)+len(digestOps))

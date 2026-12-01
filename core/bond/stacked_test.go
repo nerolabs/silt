@@ -124,6 +124,11 @@ func TestStackedLayerProofsVerify(t *testing.T) {
 // labels that were not computed (zeroed, i.e. free to store) commits that layer and is caught by
 // the initialization opens with probability about 1−(1−ε)^k. With ε = 10% and k = 100 the
 // pass probability is 2.7e-5; the test runs several challenges and requires every one to fail.
+//
+// ADVERSARY-HOLDS: InconsistentLayer -- the prover commits a layer 10% of whose blocks were never
+// computed (zeroed: free to store) under its real root, and answers every challenge from it.
+// CAPABILITY-CONTROL: InconsistentLayer -- TestStackedLayerProofsVerify: the same prover over an
+// honestly sealed layer passes every challenge, so the inconsistency is what fails it.
 func TestStackedLayerProofCatchesAnInconsistentLayer(t *testing.T) {
 	pk := []byte("validator-key-A")
 	const size, L, k = 256 << 10, 3, 100

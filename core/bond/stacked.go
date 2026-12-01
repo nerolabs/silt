@@ -20,6 +20,8 @@ package bond
 // parents in the layer below. After that the last layer's root is bound to the identity, and
 // renewals and audits prove possession of it only. Design and review:
 // deploy/redteam-2/R3-7-stacked-plot-design.md.
+//
+// ADVERSARY-SHAPE: capability=InconsistentLayer fixture=TestStackedLayerProofCatchesAnInconsistentLayer
 
 import (
 	"crypto/sha256"
@@ -270,6 +272,8 @@ type LayerProof struct {
 // in means the root must be fixed before the challenge is known, and folding the challenge in
 // means the prover cannot pick it. (Choosing WHICH chain value is the challenge is the chain's
 // job: one fixed head D blocks after the root is committed.)
+//
+// ADVERSARY-SHAPE: capability=ChosenInitChallenge fixture=TestBondInitRefusesOutOfOrderAndEarlyAndForged
 func initTargets(seed []byte, layer int, root, chal ports.Hash, n, k int) []int {
 	out := make([]int, k)
 	for t := range out {

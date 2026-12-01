@@ -112,6 +112,7 @@ func (c *Chain) WitnessReadSetV5(b Block) []statehash.ReadEntry {
 	c.readSetSlashes(b, acc)      // slash: slashed write, bonded delete, qualified maintain
 	c.readSetIssuerKeys(b, acc)   // issuer-key reg: the epoch index + every named and every pruned bucket
 	c.readSetVersionFloor(b, acc) // advisory: the advisory in force, present or absent
+	c.readSetBondInits(b, acc)    // stacked init: each stepping identity's record; a v6 reg's record
 
 	// ---- (2) the attestation loop (apply:3293-3298) ----
 	// Per attester in b.Atts that is a qualified non-proposer, the recompute reads the
@@ -853,5 +854,27 @@ func (c *Chain) readSetVersionFloor(b Block, acc *readSetAcc) {
 		acc.addScalar(tagVersionFloor, encodeVersionFloor(*c.versionFloor))
 	} else {
 		acc.addAbsent(tagVersionFloor, nil)
+	}
+}
+
+// readSetBondInits emits the stacked-plot initialization reads: the bondInit record of every
+// identity with a step in the block (validated by bondInitNext and rewritten by apply), and, once
+// stacked initialization is active, the record of every identity registering a bond (a v6 BondReg
+// is checked against its Final root). Each is the pre-apply presence/absence.
+func (c *Chain) readSetBondInits(b Block, acc *readSetAcc) {
+	read := func(id ports.NodeID) {
+		if rec, ok := c.bondInit[id]; ok {
+			acc.addPresent(tagBondInit, id[:], encodeBondInitRec(rec))
+		} else {
+			acc.addAbsent(tagBondInit, id[:])
+		}
+	}
+	for _, e := range b.BondInits {
+		read(e.ValidatorID())
+	}
+	if c.stackedActive(b.Height) {
+		for _, r := range b.BondRegs {
+			read(r.ValidatorID())
+		}
 	}
 }
