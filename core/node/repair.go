@@ -511,7 +511,7 @@ func (n *Node) probeShard(id ports.ChunkID, key ports.Hash, includeLocal bool, d
 	domains := map[uint64]bool{}
 	holders := map[ports.NodeID]bool{} // the PEERS that confirmed the bytes (never this node)
 	found := false
-	if includeLocal {
+	if includeLocal && !n.transient(id) { // a borrowed or fetch-only piece is not a holder
 		if ok, _ := n.store.Has(bg(), id); ok {
 			found = true
 			if n.domainID != 0 {

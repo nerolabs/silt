@@ -141,3 +141,20 @@ func (n *Node) releasePulled(ids []ports.ChunkID, drop bool) (pulled []ports.Chu
 	}
 	return pulled
 }
+
+// transient reports whether this node holds id only for a moment: a piece a fetch pulled to read
+// (workingPulled) or a survivor a repair judgment borrowed (judgeBorrows). Such a piece is not
+// hosting. Counting it as reachable — in this node's own repair sweep, or in its HasChunk answer
+// to a peer's — makes a real loss look healed while a judgment runs: the two-sweep confirmation
+// resets, no repair is claimed, and the loss stays (the repair-bounty CI failures of 28–30 Nov
+// 2026, where a caretaker's reachable count flickered 21 → 23 → 21 after the kill).
+//
+// A demand-driven cache copy (a lease) is transient too. It serves reads (FetchChunk) — that is
+// its purpose — but it expires 180 s after reads stop, so it is not a holder for durability: a
+// position whose only copies are leases is lost, and must be repaired. Counted as held, a lease
+// spread by the very reads that repair judging makes kept a killed position "served", and the
+// judge denied the repair as "no prior loss" (CI, 28 Nov–1 Dec 2026).
+func (n *Node) transient(id ports.ChunkID) bool {
+	_, leased := n.leases[id]
+	return leased || n.workingPulled[id] || n.judgeBorrows[id] > 0
+}
