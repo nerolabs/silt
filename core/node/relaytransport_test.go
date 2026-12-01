@@ -339,7 +339,7 @@ func TestRelayOpenFloodStaysBounded(t *testing.T) {
 	// (1) HARD CAP: fill the table to the cap, then one anchored open is refused.
 	for i := 0; i < relayMaxLiveSessions; i++ {
 		relay.relaySessionSeq++
-		relay.relaySessions[relay.relaySessionSeq] = &RelaySession{admitEpoch: 0, signal: make(chan struct{}, 1)}
+		relay.relaySessions[relay.relaySessionSeq] = &RelaySession{verifier: relaypay.NewVerifier(make([]byte, 32), 8), admitEpoch: 0, signal: make(chan struct{}, 1)}
 	}
 	c, _ := relaypay.BuildChain([]byte("flood-cap-anchored-open-fresh-tip")[:32], 8)
 	e := newEphemeral(70021)
@@ -356,6 +356,7 @@ func TestRelayOpenFloodStaysBounded(t *testing.T) {
 	// now open (the cap refusal recorded nothing and spent nothing), and the stale
 	// sessions are gone.
 	epoch = relayRetentionEpochs + 1
+	advanceRelayClockForTest(relay, relaySessionIdle) // the flood never paid: idle, so reapable (R3-3b)
 	if _, err := relay.OpenRelaySession(e.id, c.Root(), 8, FundingEphemeralBlind, anchors, e.pub, sig); err != nil {
 		t.Fatalf("after the epoch advance the refused-at-cap open did not succeed: %v — the cap refusal spent the anchor or recorded the identity", err)
 	}
