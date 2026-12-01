@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/nerolabs/silt/core/vdf"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -404,4 +405,77 @@ func (bc *blockCache) label(x int) (ports.Hash, bool) {
 	off := (x % LabelsPerBlock) * LabelSize
 	copy(h[:], blk[off:off+LabelSize])
 	return h, true
+}
+
+// PossessionSamples is how many last-layer labels a v6 possession proof opens. With no labeling
+// opens (consistency was proved at initialization), samples are the only check, so there are more
+// of them than v5's 20: a prover missing a fraction f of the last layer must rebuild at least one
+// opened label with probability 1−(1−f)^64 (f = 5% → 96%), and each rebuild walks every lower
+// layer (TestStackedRebuildCostOfOneDroppedLabel).
+const PossessionSamples = 64
+
+// possessionIndices derives the labels a v6 possession proof opens from public data: the final
+// root, n, and the effective nonce (from the VDF output), plus the seed index.
+func possessionIndices(root ports.Hash, n int, effNonce uint64, seedIdx int) []int {
+	set := []int{seedIdx}
+	buf := make([]byte, 0, 64)
+	for j := 0; j < PossessionSamples; j++ {
+		buf = buf[:0]
+		buf = append(buf, "silt/bond/v6/possess"...)
+		buf = append(buf, root[:]...)
+		buf = binary.BigEndian.AppendUint64(buf, effNonce)
+		buf = binary.BigEndian.AppendUint64(buf, uint64(j))
+		h := sha256.Sum256(buf)
+		set = append(set, int(binary.BigEndian.Uint64(h[:8])%uint64(n)))
+	}
+	slices.Sort(set)
+	return slices.Compact(set)
+}
+
+// possessionNonce turns a VDF output into the sampling nonce, through the canonical value so y
+// and N−y draw the same samples (R3-6).
+func possessionNonce(p vdf.Params, y []byte) uint64 {
+	h := sha256.Sum256(append([]byte("silt/bond/v6/st"), vdf.CanonicalY(p, y)...))
+	return binary.BigEndian.Uint64(h[:8])
+}
+
+// AnswerPossession is the v6 proof of space-time over the final layer: read the seed label,
+// run delay sequential squarings from it, then open PossessionSamples labels drawn from the VDF
+// output. It carries no labeling opens. delay must be positive: a v6 proof is always space-time.
+func (c *Commitment) AnswerPossession(nonce uint64, p vdf.Params, delay uint64) (Answer, bool) {
+	if delay == 0 {
+		return Answer{}, false
+	}
+	si := seedIndex(c.Root, c.n, nonce)
+	seedLabel, ok := c.label(si)
+	if !ok {
+		return Answer{}, false
+	}
+	proof, err := vdf.Eval(p, challengeSeedST(c.Root, nonce, seedLabel[:]), delay)
+	if err != nil {
+		return Answer{}, false
+	}
+	labels, sib, ok := c.open(possessionIndices(c.Root, c.n, possessionNonce(p, proof.Y), si))
+	if !ok {
+		return Answer{}, false
+	}
+	return Answer{PK: c.pk, Labels: labels, Siblings: sib, VDFY: proof.Y, VDFPi: proof.Pi, VDFT: proof.T}, true
+}
+
+// VerifyPossession checks a v6 possession proof against the final layer's root, which the chain
+// bound to the identity at initialization: the VDF attests exactly delay squarings seeded from the
+// opened seed label, and every sampled label folds to the root.
+func VerifyPossession(root ports.Hash, size int64, nonce uint64, a Answer, p vdf.Params, delay uint64) bool {
+	if delay == 0 || a.VDFT != delay {
+		return false
+	}
+	n := NumLabels(size)
+	si := seedIndex(root, n, nonce)
+	idx := possessionIndices(root, n, possessionNonce(p, a.VDFY), si)
+	labels, ok := checkOpened(root, n, idx, a)
+	if !ok {
+		return false
+	}
+	j, _ := slices.BinarySearch(idx, si)
+	return vdf.Verify(p, challengeSeedST(root, nonce, labels[j][:]), vdf.Proof{Y: a.VDFY, Pi: a.VDFPi, T: a.VDFT})
 }

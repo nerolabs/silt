@@ -2,7 +2,10 @@ package bond
 
 import (
 	"crypto/sha256"
+	"math/big"
 	"testing"
+
+	"github.com/nerolabs/silt/core/vdf"
 
 	"github.com/nerolabs/silt/ports"
 )
@@ -202,5 +205,55 @@ func TestStackedRebuildCostOfOneDroppedLabel(t *testing.T) {
 		if L >= 3 && avg < n/4 {
 			t.Errorf("L=%d: rebuilding one label costs only %d hashes (< n/4): the stacking does not force a long rebuild", L, avg)
 		}
+	}
+}
+
+// TestStackedPossessionProofs: the final layer's possession proof verifies against its root;
+// fails with another delay, another root or nonce; and a prover whose final layer was released
+// cannot answer.
+func TestStackedPossessionProofs(t *testing.T) {
+	pk := []byte("validator-key-A")
+	const size, L = 256 << 10, 3
+	sp, err := SealStacked(pk, size, L, newMemLayers(size, false), 64<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	final := sp.Final()
+	p := vdf.Default()
+	const delay = 200
+	a, ok := final.AnswerPossession(7, p, delay)
+	if !ok {
+		t.Fatal("an honest holder could not answer")
+	}
+	if !VerifyPossession(sp.Roots[L-1], size, 7, a, p, delay) {
+		t.Fatal("an honest possession proof was rejected")
+	}
+	if VerifyPossession(sp.Roots[L-1], size, 7, a, p, delay+1) {
+		t.Fatal("a proof of fewer squarings than required verified")
+	}
+	if VerifyPossession(sp.Roots[L-1], size, 8, a, p, delay) {
+		t.Fatal("a proof for another nonce verified")
+	}
+	if VerifyPossession(sp.Roots[0], size, 7, a, p, delay) {
+		t.Fatal("a proof verified against another layer's root")
+	}
+	final.ReleaseBlocks()
+	if _, ok := final.AnswerPossession(9, p, delay); ok {
+		t.Fatal("a prover that released its final layer still answered")
+	}
+}
+
+// TestPossessionNonceIsTheSameForYAndNMinusY (R3-6): both y and N−y verify for one VDF input, so
+// the sampling nonce is derived from the canonical value: the second output draws nothing new.
+func TestPossessionNonceIsTheSameForYAndNMinusY(t *testing.T) {
+	p := vdf.Default()
+	proof, err := vdf.Eval(p, []byte("any seed"), 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	y := new(big.Int).SetBytes(proof.Y)
+	alt := new(big.Int).Sub(p.Modulus, y).Bytes()
+	if possessionNonce(p, proof.Y) != possessionNonce(p, alt) {
+		t.Fatal("y and N−y draw different possession samples (R3-6)")
 	}
 }
