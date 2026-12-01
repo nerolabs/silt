@@ -247,6 +247,12 @@ var configDecls = map[string]configDecl{
 		binding: genesisBind,
 		readIn:  []string{regimeObjective},
 	},
+	"StackInitVDFDelay": {
+		class:   classConsensusCritical,
+		why:     "The squarings a stacked-plot layer's challenge VDF must attest (bondinit.go). Divergence means replicas disagree about whether a layer proof's VDF is valid, a fork of the validity rule.",
+		binding: genesisBind,
+		readIn:  []string{regimeObjective},
+	},
 	"MatureWindowBlocks": {
 		class:   classConsensusCritical,
 		why:     "How long maturity must hold before the latch; same regime-selection failure as MatureValidators.",
@@ -446,6 +452,7 @@ var configMemberships = map[string]configMembership{
 	"MatureBondedBytes":       {carriedAs: "MatureBondedBytes"},
 	"MatureWindowBlocks":      {carriedAs: "MatureWindowBlocks"},
 	"StackedActivationHeight": {carriedAs: "StackedActivationHeight"},
+	"StackInitVDFDelay":       {carriedAs: "StackInitVDFDelay"},
 	"OperatorMargin":          {carriedAs: "OperatorMargin"},
 	"MinBond":                 {carriedAs: "MinBond"},
 	"MinBondBytes":            {carriedAs: "MinBondBytes"},
@@ -538,6 +545,8 @@ func perturbConfig(cfg Config, field string) (Config, bool) {
 		cfg.MatureValidators += 9
 	case "MatureWindowBlocks":
 		cfg.MatureWindowBlocks = 1 << 40 // a window no fixture outlasts
+	case "StackInitVDFDelay":
+		cfg.StackInitVDFDelay = 7 // a delay no honest fixture proof uses
 	case "StackedActivationHeight":
 		cfg.StackedActivationHeight = 1 // stacked from height 1: every v5-format bond reg is refused
 	case "MatureBondedBytes":

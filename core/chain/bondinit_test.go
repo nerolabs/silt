@@ -15,7 +15,7 @@ func bondInitTestEnv() bondInitEnv {
 		chainID:      ports.Hash{1},
 		minBond:      1 << 20,
 		minBondBytes: 1 << 20,
-		verifyLayer: func(_ []byte, _ int64, layers, _ int, _, _ ports.Hash, _, _, _ []byte, k int, proof []byte) bool {
+		verifyLayer: func(_ []byte, _ int64, layers, _ int, _, _ ports.Hash, _, _, _ []byte, _ uint64, k int, proof []byte) bool {
 			return layers == StackLayers && k == StackInitK && bytes.Equal(proof, []byte("good"))
 		},
 	}

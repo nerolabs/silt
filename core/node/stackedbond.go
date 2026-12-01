@@ -22,10 +22,10 @@ const stackSealWindow = 256 << 20
 
 // StackedVerifiers returns the chain's v6 verifiers (core/bond), for SetStackedVerifiers.
 func StackedVerifiers(delay uint64) (
-	func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof []byte) bool,
+	func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool,
 	func(root ports.Hash, size int64, nonce uint64, answer []byte) bool,
 ) {
-	layer := func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof []byte) bool {
+	layer := func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool {
 		p, err := bond.DecodeLayerProof(proof)
 		return err == nil && bond.VerifyLayerWithVDF(pk, size, layers, layer, root, below, chalInput, vdfY, vdfPi, k, p, vdf.Default(), delay)
 	}
@@ -130,7 +130,7 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 	// is acceptable at the default delay (milliseconds); a production delay of minutes moves it
 	// to a background worker (tracked: R3-7 node follow-up).
 	vp := vdf.Default()
-	vo, err := vdf.Eval(vp, chain.StackChallengeInput(rec.ChalSeed, n.id, rec.Layer, rec.Root), n.cfg.BondVDFDelay)
+	vo, err := vdf.Eval(vp, chain.StackChallengeInput(rec.ChalSeed, n.id, rec.Layer, rec.Root), n.chain.StackInitVDFDelay())
 	if err != nil {
 		n.logf(ports.LogWarn, "stacked bond: challenge VDF failed", "layer", j, "err", err)
 		return chain.BondInit{}, false

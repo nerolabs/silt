@@ -135,6 +135,8 @@ type ConsensusParams struct {
 	// StackedActivationHeight is the stacked-plot (bond v6) activation height (Config). omitempty:
 	// a genesis that does not set it encodes exactly as before, so no existing chain id changes.
 	StackedActivationHeight uint64 `cbor:"23,keyasint,omitempty"`
+	// StackInitVDFDelay is the stacked-plot init challenge VDF delay (Config). omitempty, as key 23.
+	StackInitVDFDelay uint64 `cbor:"24,keyasint,omitempty"`
 }
 
 // SortedAnchors renders an anchor set as the canonical sorted slice this struct commits.
@@ -188,6 +190,7 @@ func ParamsFromConfig(cfg Config, bondLabelSamples int, bondVDFDelay uint64) Con
 		MatureBondedBytes:       cfg.MatureBondedBytes,
 		MatureWindowBlocks:      cfg.MatureWindowBlocks,
 		StackedActivationHeight: cfg.StackedActivationHeight,
+		StackInitVDFDelay:       cfg.StackInitVDFDelay,
 	}
 }
 
@@ -215,6 +218,7 @@ func (p ConsensusParams) Diff(q ConsensusParams) []string {
 	add("era3-activation-height", p.Era3ActivationHeight, q.Era3ActivationHeight)
 	add("era4-activation-height", p.Era4ActivationHeight, q.Era4ActivationHeight)
 	add("stacked-activation-height", p.StackedActivationHeight, q.StackedActivationHeight)
+	add("stack-init-vdf-delay", p.StackInitVDFDelay, q.StackInitVDFDelay)
 	add("-allow-publisher", p.AllowPublisher, q.AllowPublisher)
 	add("-bond-label-k", p.BondLabelSamples, q.BondLabelSamples)
 	// NOT a flag: node.Config.BondVDFDelay is a compiled default (core/node/node.go), so a

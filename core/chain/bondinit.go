@@ -184,7 +184,9 @@ type bondInitEnv struct {
 	minBond      int64
 	minBondBytes int64
 	// verifyLayer checks a layer proof and its challenge VDF (core/bond + core/vdf, injected).
-	verifyLayer func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof []byte) bool
+	verifyLayer func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool
+	// initDelay is the init challenge VDF's squarings (StackInitVDFDelayOf), genesis-committed.
+	initDelay uint64
 	// shed: the step was already verified (at validation, by apply and the floor-box recompute,
 	// which only transition) or its heavy proof was shed below the trust floor. The signature and
 	// the layer proof are not re-checked; every ordering and state rule still is.
@@ -241,7 +243,7 @@ func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h u
 	}
 	if !env.shed {
 		in := StackChallengeInput(rec.ChalSeed, id, e.Layer, rec.Root)
-		if env.verifyLayer == nil || !env.verifyLayer(e.Validator, e.Size, StackLayers, int(e.Layer), rec.Root, rec.Below, in, e.VDFY, e.VDFPi, StackInitK, e.Proof) {
+		if env.verifyLayer == nil || !env.verifyLayer(e.Validator, e.Size, StackLayers, int(e.Layer), rec.Root, rec.Below, in, e.VDFY, e.VDFPi, env.initDelay, StackInitK, e.Proof) {
 			return rec, fmt.Errorf("%w: validator %s layer %d proof", ErrBondInit, id, e.Layer)
 		}
 	}
@@ -304,7 +306,7 @@ func stackedActiveAt(activation, h uint64) bool { return activation > 0 && h >= 
 // SetStackedVerifiers injects the stacked-plot checks (core/bond.VerifyLayer and
 // core/bond.VerifyPossession, wrapped by the node), as SetBondVerifier does for v5.
 func (c *Chain) SetStackedVerifiers(
-	layer func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof []byte) bool,
+	layer func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool,
 	possession func(root ports.Hash, size int64, nonce uint64, answer []byte) bool,
 ) {
 	c.verifyLayer, c.verifyPossession = layer, possession
@@ -317,6 +319,7 @@ func (c *Chain) bondInitEnvAt(h uint64) bondInitEnv {
 		minBond:      c.cfg.MinBond,
 		minBondBytes: c.cfg.MinBondBytes,
 		verifyLayer:  c.verifyLayer,
+		initDelay:    StackInitVDFDelayOf(c.cfg.StackInitVDFDelay),
 	}
 }
 
@@ -404,3 +407,19 @@ func (c *Chain) StackedActiveAt(h uint64) bool { return c.stackedActive(h) }
 // Expired reports whether an unfinished record has expired by height h, and the height its
 // cooldown ends (when a new initialization may start).
 func (r BondInitRec) Expired(h uint64) (bool, uint64) { return r.expiredAt(h) }
+
+// DefaultStackInitVDFDelay is the init challenge VDF's squarings when genesis leaves
+// StackInitVDFDelay unset. It is small, for tests and sims; a real network sets the parameter at
+// genesis, sized against the fastest VDF hardware an attacker could use (design note).
+const DefaultStackInitVDFDelay = 1000
+
+// StackInitVDFDelayOf resolves the configured init VDF delay (0 = the default).
+func StackInitVDFDelayOf(cfg uint64) uint64 {
+	if cfg == 0 {
+		return DefaultStackInitVDFDelay
+	}
+	return cfg
+}
+
+// StackInitVDFDelay is this chain's init challenge VDF delay, for the prover.
+func (c *Chain) StackInitVDFDelay() uint64 { return StackInitVDFDelayOf(c.cfg.StackInitVDFDelay) }

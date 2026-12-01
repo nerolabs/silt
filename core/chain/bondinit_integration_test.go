@@ -41,9 +41,9 @@ const stackedTestDelay = 50 // VDF squarings: small, the test is about the proto
 // wireStackedVerifiers injects the REAL core/bond verifiers, as the node does.
 func wireStackedVerifiers(c *Chain) {
 	c.SetStackedVerifiers(
-		func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof []byte) bool {
+		func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool {
 			p, err := bond.DecodeLayerProof(proof)
-			return err == nil && bond.VerifyLayerWithVDF(pk, size, layers, layer, root, below, chalInput, vdfY, vdfPi, k, p, vdf.Default(), stackedTestDelay)
+			return err == nil && bond.VerifyLayerWithVDF(pk, size, layers, layer, root, below, chalInput, vdfY, vdfPi, k, p, vdf.Default(), delay)
 		},
 		func(root ports.Hash, size int64, nonce uint64, answer []byte) bool {
 			a, err := bond.DecodeAnswer(answer)
@@ -102,7 +102,7 @@ func TestStackedInitializationEndToEnd(t *testing.T) {
 			b.BondInits = []BondInit{NewBondInitCommit(staker, chainID, size, uint32(j), sp.Roots[j])}
 		})
 		rec := c.bondInit[id]
-		vo, err := vdf.Eval(vdf.Default(), StackChallengeInput(rec.ChalSeed, id, uint32(j), rec.Root), stackedTestDelay)
+		vo, err := vdf.Eval(vdf.Default(), StackChallengeInput(rec.ChalSeed, id, uint32(j), rec.Root), c.StackInitVDFDelay())
 		if err != nil {
 			t.Fatal(err)
 		}

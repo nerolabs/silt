@@ -317,6 +317,10 @@ type Config struct {
 	// stacked root with a possession proof. 0 = never. Genesis-committed (ConsensusParams key 23,
 	// omitempty so every genesis that does not set it keeps its encoding and chain id).
 	StackedActivationHeight uint64
+	// StackInitVDFDelay is the squarings of a stacked-plot layer's challenge VDF (bondinit.go),
+	// separate from BondVDFDelay so renewals do not pay it. 0 = DefaultStackInitVDFDelay (tests).
+	// Genesis-committed (ConsensusParams key 24, omitempty).
+	StackInitVDFDelay uint64
 	// NetworkName is this network's CANONICAL TEXT NAME, committed into the genesis block.
 	//
 	// WHY IT IS COMMITTED AND NOT A FLAG. The owner's requirement is that a node report its
@@ -1673,7 +1677,7 @@ type Chain struct {
 	bonded     map[ports.NodeID]int64
 	verifyBond func(pk []byte, root ports.Hash, size int64, nonce uint64, answer []byte) bool
 	// verifyLayer and verifyPossession are the stacked-plot (v6) checks (SetStackedVerifiers).
-	verifyLayer      func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof []byte) bool
+	verifyLayer      func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool
 	verifyPossession func(root ports.Hash, size int64, nonce uint64, answer []byte) bool
 	// bondRootOwner enforces, in the OBJECTIVE set, the same per-root dedup
 	// the credit ledger has (credit.rootOwner): a bond Root builds standing

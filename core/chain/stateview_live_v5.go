@@ -230,8 +230,8 @@ func (v liveView) BondInitOf(id ports.NodeID) (BondInitRec, Availability) {
 
 func (v liveView) StackedActive(h uint64) bool { return v.c.stackedActive(h) }
 
-func (v liveView) VerifyLayer(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof []byte) bool {
-	return v.c.verifyLayer != nil && v.c.verifyLayer(pk, size, layers, layer, root, below, chalInput, vdfY, vdfPi, k, proof)
+func (v liveView) VerifyLayer(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool {
+	return v.c.verifyLayer != nil && v.c.verifyLayer(pk, size, layers, layer, root, below, chalInput, vdfY, vdfPi, delay, k, proof)
 }
 
 func (v liveView) VerifyPossession(root ports.Hash, size int64, nonce uint64, answer []byte) bool {

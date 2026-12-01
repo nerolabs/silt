@@ -95,7 +95,7 @@ type provenView struct {
 	objective  bool
 	verifyBond func(pub []byte, root ports.Hash, size int64, nonce uint64, answer []byte) bool
 	// verifyLayer / verifyPossession: the v6 verifiers (SetStackedVerifiers), wired like verifyBond.
-	verifyLayer      func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof []byte) bool
+	verifyLayer      func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool
 	verifyPossession func(root ports.Hash, size int64, nonce uint64, answer []byte) bool
 	budget           Budget
 	head             HeadRef
@@ -560,8 +560,8 @@ func (v provenView) StackedActive(h uint64) bool {
 	return stackedActiveAt(v.params.StackedActivationHeight, h)
 }
 
-func (v provenView) VerifyLayer(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof []byte) bool {
-	return v.verifyLayer != nil && v.verifyLayer(pk, size, layers, layer, root, below, chalInput, vdfY, vdfPi, k, proof)
+func (v provenView) VerifyLayer(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool {
+	return v.verifyLayer != nil && v.verifyLayer(pk, size, layers, layer, root, below, chalInput, vdfY, vdfPi, delay, k, proof)
 }
 
 func (v provenView) VerifyPossession(root ports.Hash, size int64, nonce uint64, answer []byte) bool {

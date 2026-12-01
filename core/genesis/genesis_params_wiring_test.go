@@ -143,6 +143,10 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	//	 representativeParams a value for it. The production genesis did NOT move: omitempty
 	//	 keeps every genesis that leaves it unset byte-identical.
 	//
+	//	7f647b39…4bb1 -> 9d581675…f12d, 2026-12-01: the stacked init VDF delay (R3-7): ConsensusParams
+	//	 gained StackInitVDFDelay at cbor key 24 (omitempty), separate from BondVDFDelay so renewals
+	//	 do not pay it; representativeParams a value for it. The production genesis did NOT move.
+	//
 	// WHY IT IS PAID ONCE PER MOVE. Block.Hash covers Params and (*Chain).ChainID is
 	// blocks[0].Hash, so every field added here — and every byte of every Entry — re-mints
 	// every genesis and re-runs the graded set. Era 4 is open, no live network exists, and the
@@ -155,7 +159,7 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	// and a block-format change have different prices; all three of these are the first kind.
 	const (
 		wantParamless  = "c445f7e05700cd330c7b4936cb6d017c6f586049c80cc56790f0908e3b9037e5"
-		wantWithParams = "7f647b39c7e5b52504879608554502ce5bb90c1a0c89e898a295ace3e33a4bb1"
+		wantWithParams = "9d58167545cd0c3a81eaef1a1efef8252325bf29d6e0faf8e03dfec45c59f12d"
 	)
 	p := representativeParams()
 	withParams, _, _, err := genesis.Build(memstore.New(), &p)
@@ -211,5 +215,6 @@ func representativeParams() chain.ConsensusParams {
 		MatureBondedBytes:       16 << 40,
 		MatureWindowBlocks:      128,
 		StackedActivationHeight: 4242,
+		StackInitVDFDelay:       31337,
 	}
 }
