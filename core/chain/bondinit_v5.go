@@ -63,6 +63,18 @@ func v5ValidateBondInits(v StateView, b *Block) (FloorBoxOutcome, error) {
 		chainID: v.Head().ChainID, minBond: p.MinBond, minBondBytes: p.MinBondBytes,
 		nonceAt: nonceAt, verifyLayer: v.VerifyLayer,
 	}
+	// Shed layer proofs: the same pruned-tolerance rule as v5ValidateBondRegs (the node's
+	// trustFloor rule, read through the view; NoWitness stalls rather than inventing a floor).
+	if b.HeavyProofsShed() {
+		tolerated, av := v.PrunedTolerated(b.Height)
+		if av != Present {
+			return IndeterminateTrustlessly, fmt.Errorf("%w: pruned block at height %d, no view of the pruned-tolerance rule", ErrViewNoWitness, b.Height)
+		}
+		if !tolerated {
+			return Reject, fmt.Errorf("%w: pruned block at height %d", ErrPrunedAboveHorizon, b.Height)
+		}
+		env.shed = true
+	}
 	seen := make(map[ports.NodeID]bool, len(b.BondInits))
 	for _, e := range b.BondInits {
 		id := e.ValidatorID()

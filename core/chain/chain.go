@@ -312,6 +312,11 @@ type Config struct {
 	// New rather than minting one. TODO: the mainnet activation height is a
 	// consensus value the human sets before mainnet — no default is picked here.
 	Era4ActivationHeight uint64
+	// StackedActivationHeight is the height from which bonds are stacked plots (format v6;
+	// bondinit.go): BondInits are valid, and a BondReg must register its identity's completed
+	// stacked root with a possession proof. 0 = never. Genesis-committed (ConsensusParams key 23,
+	// omitempty so every genesis that does not set it keeps its encoding and chain id).
+	StackedActivationHeight uint64
 	// NetworkName is this network's CANONICAL TEXT NAME, committed into the genesis block.
 	//
 	// WHY IT IS COMMITTED AND NOT A FLAG. The owner's requirement is that a node report its
@@ -1139,6 +1144,11 @@ func (b *Block) HeavyProofsShed() bool {
 			return true
 		}
 	}
+	for i := range b.BondInits {
+		if e := &b.BondInits[i]; len(e.Proof) == 0 && e.ProofHash != (ports.Hash{}) {
+			return true // a layer proof shed to its digest (bondinit.go)
+		}
+	}
 	return false
 }
 
@@ -1168,6 +1178,16 @@ func (b Block) Prune() Block {
 		for i, r := range b.BondRegs {
 			r.Answer = nil // drop the heavy proof; keep the light fields (AnswerDigest included)
 			out.BondRegs[i] = r
+		}
+	}
+	if len(b.BondInits) > 0 {
+		out.BondInits = make([]BondInit, len(b.BondInits))
+		for i, e := range b.BondInits {
+			if len(e.Proof) > 0 { // shed a layer proof to its digest, which the preimage folds
+				e.ProofHash = sha256.Sum256(e.Proof)
+				e.Proof = nil
+			}
+			out.BondInits[i] = e
 		}
 	}
 	if b.Version >= BlockVersionWitnessable {
@@ -1203,6 +1223,11 @@ func (b *Block) CarriesHeavyProofs() bool { return b.hasHeavyBondProof() }
 func (b *Block) hasHeavyBondProof() bool {
 	for i := range b.BondRegs {
 		if b.BondRegs[i].Answer != nil {
+			return true
+		}
+	}
+	for i := range b.BondInits {
+		if len(b.BondInits[i].Proof) > 0 {
 			return true
 		}
 	}

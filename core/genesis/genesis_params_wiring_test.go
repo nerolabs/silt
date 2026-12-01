@@ -138,6 +138,11 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	//	 representativeParams a value for it. The paramless
 	//	 literal did NOT move: a params change.
 	//
+	//	67c1a8a7…d8f7 -> 7f647b39…4bb1, 2026-12-01: stacked-plot activation (R3-7): ConsensusParams
+	//	 gained StackedActivationHeight at cbor key 23 (omitempty), and
+	//	 representativeParams a value for it. The production genesis did NOT move: omitempty
+	//	 keeps every genesis that leaves it unset byte-identical.
+	//
 	// WHY IT IS PAID ONCE PER MOVE. Block.Hash covers Params and (*Chain).ChainID is
 	// blocks[0].Hash, so every field added here — and every byte of every Entry — re-mints
 	// every genesis and re-runs the graded set. Era 4 is open, no live network exists, and the
@@ -150,7 +155,7 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	// and a block-format change have different prices; all three of these are the first kind.
 	const (
 		wantParamless  = "c445f7e05700cd330c7b4936cb6d017c6f586049c80cc56790f0908e3b9037e5"
-		wantWithParams = "67c1a8a761a0d23bd818cd721a9939b9f482f888aa8d0716d635b0867f99d8f7"
+		wantWithParams = "7f647b39c7e5b52504879608554502ce5bb90c1a0c89e898a295ace3e33a4bb1"
 	)
 	p := representativeParams()
 	withParams, _, _, err := genesis.Build(memstore.New(), &p)
@@ -200,10 +205,11 @@ func representativeParams() chain.ConsensusParams {
 		// fixture would have moved if it were left at "" — which is precisely why the zero-value
 		// sweep above refuses a zero here. A value-equality pin is blind to any field its fixture
 		// leaves at zero, and a committed field nothing exercises is how an inert half ships green.
-		NetworkName:         "the fixture network",
-		Maintainers:         [][]byte{bytes.Repeat([]byte{0xa1}, 32), bytes.Repeat([]byte{0xb2}, 32)},
-		MaintainerThreshold: 2,
-		MatureBondedBytes:   16 << 40,
-		MatureWindowBlocks:  128,
+		NetworkName:             "the fixture network",
+		Maintainers:             [][]byte{bytes.Repeat([]byte{0xa1}, 32), bytes.Repeat([]byte{0xb2}, 32)},
+		MaintainerThreshold:     2,
+		MatureBondedBytes:       16 << 40,
+		MatureWindowBlocks:      128,
+		StackedActivationHeight: 4242,
 	}
 }

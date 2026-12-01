@@ -290,19 +290,13 @@ func encodeBondInitRec(r BondInitRec) []byte {
 	return b
 }
 
-// stackedActivation is the height from which bonds are stacked plots: BondInits are valid, and a
-// BondReg must register its identity's completed stacked root with a possession proof. 0 = never.
-//
-// INTERIM, NOT A CONFIG: floor boxes cannot witness stacked initialization yet (the v5 composition
-// still refuses BondInits), so activating it on a real network would split the node path from the
-// floor boxes. It is therefore a package variable only tests set, and it becomes a genesis-
-// committed Config / ConsensusParams field in the same change that wires floor boxes (R3-7 3d).
-var stackedActivation uint64
-
 // stackedActive reports whether height h is at or past stacked-plot activation.
 func (c *Chain) stackedActive(h uint64) bool {
-	return stackedActivation > 0 && h >= stackedActivation
+	return stackedActiveAt(c.cfg.StackedActivationHeight, h)
 }
+
+// stackedActiveAt is the activation rule, shared by the chain and the floor-box views.
+func stackedActiveAt(activation, h uint64) bool { return activation > 0 && h >= activation }
 
 // SetStackedVerifiers injects the stacked-plot checks (core/bond.VerifyLayer and
 // core/bond.VerifyPossession, wrapped by the node), as SetBondVerifier does for v5.
@@ -339,6 +333,14 @@ func (c *Chain) validateBondInits(b *Block) error {
 		return validateBondInitsInactive(b)
 	}
 	env := c.bondInitEnvAt(b.Height)
+	// A shed block (layer proofs pruned to their digests) is trusted only strictly below this
+	// node's finalized anchor, exactly as a shed BondReg Answer is (validateBondRegs).
+	if b.HeavyProofsShed() {
+		if b.Height >= c.trustFloor() {
+			return fmt.Errorf("%w: pruned block at height %d", ErrPrunedAboveHorizon, b.Height)
+		}
+		env.shed = true
+	}
 	seen := make(map[ports.NodeID]bool, len(b.BondInits))
 	for _, e := range b.BondInits {
 		id := e.ValidatorID()

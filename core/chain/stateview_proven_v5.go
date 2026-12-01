@@ -557,7 +557,7 @@ func (v provenView) BondInitOf(id ports.NodeID) (BondInitRec, Availability) {
 }
 
 func (v provenView) StackedActive(h uint64) bool {
-	return stackedActivation > 0 && h >= stackedActivation
+	return stackedActiveAt(v.params.StackedActivationHeight, h)
 }
 
 func (v provenView) VerifyLayer(pk []byte, size int64, layers, layer int, root, below, chal ports.Hash, k int, proof []byte) bool {

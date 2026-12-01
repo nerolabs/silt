@@ -29,6 +29,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/fxamacker/cbor/v2"
+
 	"github.com/nerolabs/silt/core/vdf"
 	"github.com/nerolabs/silt/ports"
 )
@@ -500,4 +502,49 @@ func VerifyPossession(root ports.Hash, size int64, nonce uint64, a Answer, p vdf
 	}
 	j, _ := slices.BinarySearch(idx, si)
 	return vdf.Verify(p, challengeSeedST(root, nonce, labels[j][:]), vdf.Proof{Y: a.VDFY, Pi: a.VDFPi, T: a.VDFT})
+}
+
+// NewStackedPlot starts a stacked plot for key pk, size and depth, to be sealed layer by layer
+// with SealLayerInto: the initializing node's flow, which proves each layer on chain before
+// dropping the one below it.
+func NewStackedPlot(pk []byte, size int64, layers int) *StackedPlot {
+	n := NumLabels(size)
+	return &StackedPlot{Size: size, L: layers, Roots: make([]ports.Hash, layers),
+		Layers: make([]*Commitment, layers), pk: append([]byte(nil), pk...), seed: stackSeed(pk, n, layers), n: n}
+}
+
+// SealLayerInto seals layer j into dst. Layer j−1 must still be held (for j > 0).
+func (s *StackedPlot) SealLayerInto(j int, dst ports.PlotBlocks, window int) error {
+	if j < 0 || j >= s.L {
+		return fmt.Errorf("bond: layer %d of %d", j, s.L)
+	}
+	var below *Commitment
+	if j > 0 {
+		if below = s.Layers[j-1]; below == nil {
+			return fmt.Errorf("bond: sealing layer %d needs layer %d, which was dropped", j, j-1)
+		}
+	}
+	c, err := SealLayer(s.pk, s.Size, s.L, j, below, dst, window)
+	if err != nil {
+		return err
+	}
+	s.Layers[j], s.Roots[j] = c, c.Root
+	return nil
+}
+
+// DropLayer releases layer j once it is no longer needed (its proof and the next layer's seal
+// are done). The final layer is the plot and is never dropped this way.
+func (s *StackedPlot) DropLayer(j int) {
+	if j >= 0 && j < s.L-1 {
+		s.Layers[j] = nil
+	}
+}
+
+// EncodeLayerProof / DecodeLayerProof serialize a layer proof for a BondInit's Proof field.
+func EncodeLayerProof(p LayerProof) ([]byte, error) { return cbor.Marshal(p) }
+
+func DecodeLayerProof(b []byte) (LayerProof, error) {
+	var p LayerProof
+	err := cbor.Unmarshal(b, &p)
+	return p, err
 }

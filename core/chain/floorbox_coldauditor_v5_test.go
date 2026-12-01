@@ -143,6 +143,17 @@ func coldAuditorClasses() []coldAuditorClass {
 			wantAccept: true,
 		},
 		{
+			// The fixture's genesis does not activate stacked bonds (StackedActivationHeight 0), so
+			// the honest twin is REFUSED by both the node and the box, before any state read, with
+			// the same sentinel. The active regime is driven by the leaf-diff scenario
+			// bond-init-commit and TestStackedInitializationEndToEnd.
+			name: "bondinits", blockField: "BondInits", nodeAccept: false,
+			mutate: func(t *testing.T, f structFixture, b *Block) {
+				b.BondInits = []BondInit{NewBondInitCommit(f.keys[0], f.c.ChainID(), 4<<20, 0, ports.Hash{0x7B})}
+			},
+			wantSentry: ErrBondInit,
+		},
+		{
 			name: "carrier", blockField: "LastCommit", nodeAccept: true,
 			mutate: func(t *testing.T, f structFixture, b *Block) {
 				// The carrier republishes the PARENT's precommits, and the parent is the block the
@@ -158,7 +169,6 @@ func coldAuditorClasses() []coldAuditorClass {
 // table does not drive it. The coverage meta-test requires the union to be EXACTLY Block's
 // exported fields, so a new payload field reddens rather than silently escaping the suite.
 var coldAuditorUndriven = map[string]string{
-	"BondInits":     "refused before any state read wherever stacked initialization is inactive, which is every real network: activation (bondinit.go stackedActivation) is a test-only variable until it becomes genesis-committed config. When active it is validated by v5ValidateBondInits through the same bondInitNext as the node path, and recomputed by class BI (leaf-diff scenario bond-init-commit; read-set corpus h13). A driven cold-auditor class lands with the genesis-committed activation (R3-7)",
 	"TakedownAuths": "rides the revocations and unrevocations classes, which populate it (one authority per takedown); it is never populated alone, and a block carrying it with no takedown is refused structurally (checkTakedownAuthority) before any state read",
 	// The Height row is written the way it is because its FIRST version was the coverage hole this
 	// list exists to prevent. It said "P1 binds it to the box's OWN head before any other read",
