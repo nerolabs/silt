@@ -86,6 +86,7 @@ func (n *Node) handleRelayPay(from ports.NodeID, msg ports.Message) {
 		deny()
 		return
 	}
+	sess.lastActive = n.clock.Now() // a verified Pay keeps the session from the idle reap (R3-3b)
 	n.reply(from, msg, ports.Message{Kind: ports.MsgRelayPayAck, OK: true, Height: uint64(sess.Count())})
 }
 
@@ -152,10 +153,11 @@ func (n *Node) ResolveRelayAuthorizer(fetcher ports.NodeID, handle uint64) (*Rel
 	reply := make(chan result, 1)
 	n.clock.AfterFunc(0, func() {
 		sess, ok := n.relaySessions[handle]
-		if !ok || sess.ephID != fetcher {
-			reply <- result{nil, false}
+		if !ok || sess.ephID != fetcher || sess.bound {
+			reply <- result{nil, false} // unknown, not the fetcher's, or already bound to a splice (R3-3)
 			return
 		}
+		sess.bound = true
 		reply <- result{sess, true}
 	})
 	r := <-reply
