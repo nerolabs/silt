@@ -745,6 +745,8 @@ const (
 // missed a position's original holders (a restart wave, a judge's own connectivity blip) left
 // the record naming only a copier's copy, the judge stopped asking the originals, and a bonded
 // claimant drew a bounty for "repairing" a shard that was never lost.
+//
+// ADVERSARY-SHAPE: capability=CopyDuringHolderBlip fixture=TestABriefOutageOfTheOriginalHoldersDoesNotPayForALiveCopy
 func (n *Node) noteHolders(k bountyPosKey, holders map[ports.NodeID]bool) {
 	if len(holders) == 0 {
 		return
@@ -790,6 +792,8 @@ func (n *Node) noteHolders(k bountyPosKey, holders map[ports.NodeID]bool) {
 // claimant and this node are never among them. A holder first confirmed in the same sweep as the
 // claimed one, or later, is a sibling of the repair (a rebuilt shard goes to several holders at
 // once), not a prior holder. Sorted, for a deterministic walk.
+//
+// ADVERSARY-SHAPE: capability=SiblingAsPriorHolder fixture=TestPriorHoldersAreThoseConfirmedBeforeTheClaimedHolder
 func (n *Node) priorHolders(k bountyPosKey, claim repairproof.RepairClaim, claimant ports.NodeID) []ports.NodeID {
 	rec := n.heldBy[k]
 	cut := ports.Time(math.MaxInt64)
