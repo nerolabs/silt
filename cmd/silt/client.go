@@ -105,6 +105,11 @@ func cmdClient(args []string) error {
 	}
 
 	nd := node.New(id, clientNodeConfig(), walltime.New(loop), tr, store)
+	scratch, err := openScratch(*storeDir)
+	if err != nil {
+		return err
+	}
+	nd.SetScratchStore(scratch)
 	// Sign self-certifying provider records: clientNodeConfig turns on
 	// RequireSignedProviders (H5-B), which needs this node's key to produce its
 	// OWN signed records — without a signer a contributing client would announce

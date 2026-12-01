@@ -56,7 +56,7 @@ func TestAPeerCannotLearnWhatANodeIsFetchingByAskingForAPiece(t *testing.T) {
 		}
 		for _, id := range ids {
 			if fetcher.workingWant[id] > 0 {
-				if ok, _ := fetcher.Store().Has(bg(), id); ok {
+				if ok, _ := (workingStore{fetcher}).Has(bg(), id); ok {
 					reading = id
 					break
 				}
