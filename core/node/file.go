@@ -468,7 +468,7 @@ func (n *Node) fetchFrom(id ports.ChunkID, provs []ports.NodeID, done func(bool)
 	attempt := 0
 	var sweep func()
 	sweep = func() {
-		if ok, _ := n.store.Has(bg(), id); ok || n.overflowed(id) {
+		if ok, _ := (workingStore{n}).Has(bg(), id); ok {
 			// Defer: the first sweep runs on the caller's stack, so an
 			// inline done here recurses a per-column chain O(ids) deep when the
 			// column is already held.
@@ -554,7 +554,7 @@ func (n *Node) fetchFrom(id ports.ChunkID, provs []ports.NodeID, done func(bool)
 // by its own id (manifest chunks and uncoded files). Column shards are
 // fetched via fetchColumn instead.
 func (n *Node) FetchChunk(id ports.ChunkID, done func(error)) {
-	if ok, _ := n.store.Has(bg(), id); ok {
+	if ok, _ := (workingStore{n}).Has(bg(), id); ok { // hosted, or already pulled into scratch
 		// Defer the held fast path through the loop: fetchAll /
 		// fetchColumn advance their chains from this callback, so an inline
 		// return here recurses O(ids) deep over a fully-held list.
@@ -816,7 +816,7 @@ func (n *Node) netGetEntry(reg ports.Registry, entry ports.Entry, h link.Handle,
 		// redesign filed as; correctness first, the cheaper shape second.
 		cols := columnsOf(m)
 		present := func(id ports.ChunkID) bool {
-			c, err := n.store.Get(bg(), id)
+			c, err := workingStore{n}.Get(bg(), id) // hosted, scratch, or overflow
 			return err == nil && c.Verify()
 		}
 		// The data columns in parallel, as a ranged read does: each is its own provider
@@ -940,7 +940,8 @@ func (n *Node) retainPulled(m *manifest.Manifest, h link.Handle, pulled []ports.
 	seen := make(map[ports.Hash]bool)
 	var keys []ports.ChunkID
 	for _, id := range pulled {
-		c, err := n.store.Get(bg(), id)
+		c, err := n.scratchStore().Get(bg(), id)
+		n.dropScratch(id) // hosted below, or not at all: the scratch copy is done either way
 		if err != nil {
 			continue
 		}

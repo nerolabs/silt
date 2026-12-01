@@ -348,6 +348,7 @@ func TestReapedSessionStopsLivePump(t *testing.T) {
 	// Advance the epoch past the retention window and trigger the sweep. The reaper
 	// must reap this stale session AND stop its pump.
 	epoch = relayRetentionEpochs + 1
+	advanceRelayClockForTest(n, relaySessionIdle) // the fetcher vanished: the session is idle (R3-3b)
 	n.sweepRelaySeen(epoch)
 
 	if _, ok := n.relaySessions[handle]; ok {

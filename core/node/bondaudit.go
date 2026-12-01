@@ -8,6 +8,7 @@ package node
 import (
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/binary"
 
 	"github.com/nerolabs/silt/core/bond"
 	"github.com/nerolabs/silt/core/vdf"
@@ -257,7 +258,7 @@ func (n *Node) bondAuditOnce(now uint64) {
 			n.FetchIssuerKey(t.id, func(error) {})
 		}
 		n.rid++
-		nonce := n.rid
+		nonce := n.auditNonce(n.rid)
 		id, info := t.id, t.info
 		sent := n.clock.Now() // for the reply-latency gate (BREAK 1 / A5)
 		n.request(id, ports.Message{Kind: ports.MsgBondChallenge, Nonce: nonce},
@@ -602,3 +603,22 @@ func (n *Node) allowIssuerKeySubmit(from ports.NodeID) bool {
 	r.count++
 	return true
 }
+
+// auditNonce derives a bond challenge's nonce from the request counter, keyed by this node's
+// signing key: an ed25519 signature is deterministic (so sims replay) and unpredictable to anyone
+// without the key. The nonce used to BE the counter, which every request carries as its RID, so a
+// challenged peer could predict its next challenge and precompute the answer, contradicting the
+// chain's "unpredictable audit nonce" (third red team, observation). A node with no signer (a sim)
+// keeps the counter.
+func (n *Node) auditNonce(rid uint64) uint64 {
+	if len(n.signer) != ed25519.PrivateKeySize {
+		return rid
+	}
+	var msg [8 + len(auditNonceDomain)]byte
+	copy(msg[:], auditNonceDomain)
+	binary.BigEndian.PutUint64(msg[len(auditNonceDomain):], rid)
+	h := sha256.Sum256(ed25519.Sign(n.signer, msg[:]))
+	return binary.BigEndian.Uint64(h[:8])
+}
+
+const auditNonceDomain = "silt/bond-audit/nonce/v1"

@@ -200,11 +200,18 @@ func (n *Node) sweepRelaySeen(epoch uint64) {
 	if epoch > relayRetentionEpochs {
 		newFloor = epoch - relayRetentionEpochs
 	}
-	// Monotonic: the floor only moves forward, never backward on a reorg.
-	if newFloor <= n.relayEvictionFloor {
-		return // nothing new to evict; the floor did not advance
+	// Monotonic: the floor only moves forward, never backward on a reorg. The seen maps are
+	// swept only when it advances; the session reap below runs every time, because whether a
+	// session is idle depends on the clock, not the epoch.
+	if newFloor > n.relayEvictionFloor {
+		n.relayEvictionFloor = newFloor
+		n.evictRelaySeen(newFloor)
 	}
-	n.relayEvictionFloor = newFloor
+	n.reapIdleRelaySessions(n.relayEvictionFloor)
+}
+
+// evictRelaySeen drops seen-identity and seen-root entries below the eviction floor.
+func (n *Node) evictRelaySeen(newFloor uint64) {
 	for id, e := range n.relaySeenEph {
 		if e < newFloor {
 			delete(n.relaySeenEph, id)
@@ -215,6 +222,10 @@ func (n *Node) sweepRelaySeen(epoch uint64) {
 			delete(n.relaySeenRoot, root)
 		}
 	}
+}
+
+// reapIdleRelaySessions settles and removes sessions admitted below floor that are idle.
+func (n *Node) reapIdleRelaySessions(newFloor uint64) {
 	// Reap stale unsettled sessions on the same monotonic floor. Batch-3 wired the
 	// daemon control-frame binding, so a reaped session may have a LIVE pump
 	// goroutine blocked in paidPump on auth.Wait, waiting for a ceiling the
@@ -224,12 +235,17 @@ func (n *Node) sweepRelaySeen(epoch uint64) {
 	// later SettleRelaySession close on the same handle is harmless; but the
 	// delete here removes the handle, so the normal-close settle finds it absent
 	// and cannot double-settle (design §3b). A reaped-but-unsettled session
-	// forwarded only up to its authorized ceiling, so dropping it without a settle
-	// forfeits no owed credit beyond what an unclaimed session already forfeits.
+	// forwarded only up to its authorized ceiling.
+	//
+	// A session is reaped only when its admit epoch is stale AND it has been idle for
+	// relaySessionIdle, and it is SETTLED, not dropped: the fetcher has revealed preimages for
+	// every increment the relay forwarded, and the relay is owed them. Before this, any open,
+	// even a stranger's refused one, reaped every long-lived session unsettled, paying the relay
+	// nothing for work done and cutting live transfers (third red team, R3-3b).
+	now := n.clock.Now()
 	for handle, sess := range n.relaySessions {
-		if sess.admitEpoch < newFloor {
-			sess.closeSession() // stop the now-live pump before dropping the entry
-			delete(n.relaySessions, handle)
+		if sess.admitEpoch < newFloor && now-sess.lastActive >= ports.Time(relaySessionIdle) {
+			n.SettleRelaySession(handle) // closes the pump, removes the entry, pays what was revealed
 		}
 	}
 }
@@ -257,6 +273,14 @@ type RelaySession struct {
 	// epoch-tied sweep, and the hard cap bounds growth between sweeps.
 	admitEpoch uint64
 
+	// bound marks a handle a splice has resolved. A paid handle authorizes ONE splice: before
+	// this, K connect frames with the same handle each ran a pump against the session's single
+	// byte ceiling, and one paid increment delivered K increments (third red team, R3-3).
+	// lastActive is when the session last opened or verified a Pay; the sweep reaps only a
+	// session idle for relaySessionIdle. Both are loop-only.
+	bound      bool
+	lastActive ports.Time
+
 	// authorizer bridge (design §2 Option A: the node drives, the adapter gates).
 	// authBytes is the forward-byte ceiling the paid pump may deliver up to; it
 	// rises to count × RelayIncrementBytes on each verified Pay. signal wakes the
@@ -270,6 +294,11 @@ type RelaySession struct {
 // newRelaySession builds a live session from a fresh verifier and its M0-verified
 // identity/budget. The signal channel is buffered depth-1 so a Pay that raises the
 // ceiling never blocks on a pump that is mid-forward.
+// relaySessionIdle is how long a session with a stale admit epoch must go without a verified
+// Pay before the sweep reaps (and settles) it. A live transfer pays an increment every 512 KiB,
+// far more often than this.
+const relaySessionIdle = 120 * ports.Second
+
 func newRelaySession(v *relaypay.Verifier, ephID ports.NodeID, budget int64) *RelaySession {
 	return &RelaySession{verifier: v, ephID: ephID, budget: budget, signal: make(chan struct{}, 1)}
 }
@@ -452,6 +481,7 @@ func (n *Node) OpenRelaySession(ephID ports.NodeID, root []byte, S int, funding 
 	n.relaySeenEph[ephID] = epoch
 	n.relaySeenRoot[rootKey] = epoch
 	sess := newRelaySession(relaypay.NewVerifier(root, S), ephID, face)
+	sess.lastActive = n.clock.Now()
 	sess.admitEpoch = epoch // stamp for the session sweep (sweepRelaySeen)
 	return sess, nil
 }

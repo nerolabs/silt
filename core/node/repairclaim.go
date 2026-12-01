@@ -55,7 +55,10 @@
 package node
 
 import (
+	"bytes"
 	"fmt"
+	"math"
+	"slices"
 
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
@@ -725,90 +728,146 @@ func (n *Node) noteLoss(k bountyPosKey) {
 	n.lossSeen[k] = n.clock.Now()
 }
 
-// noteHolders records the peers a sweep just confirmed holding a cared position.
+// holderSeen is when a judge's sweeps first and last confirmed a peer holding a position.
+type holderSeen struct{ first, last ports.Time }
+
+// heldByAge is how long a holder no sweep has re-confirmed stays in a judge's record, and
+// maxHoldersPerPos bounds the record per position. A day outlasts any restart wave or
+// connectivity blip, which is what a judge must see through (R3-2); a real holder that is gone
+// longer than that is not evidence the position is live anyway.
+const (
+	heldByAge        = 24 * 3600 * ports.Second
+	maxHoldersPerPos = 32
+)
+
+// noteHolders records the peers a sweep just confirmed holding a cared position. It ADDS to the
+// record; it never replaces it. Replacing it was the third red team's R3-2: one sweep that
+// missed a position's original holders (a restart wave, a judge's own connectivity blip) left
+// the record naming only a copier's copy, the judge stopped asking the originals, and a bonded
+// claimant drew a bounty for "repairing" a shard that was never lost.
+//
+// ADVERSARY-SHAPE: capability=CopyDuringHolderBlip fixture=TestABriefOutageOfTheOriginalHoldersDoesNotPayForALiveCopy
 func (n *Node) noteHolders(k bountyPosKey, holders map[ports.NodeID]bool) {
 	if len(holders) == 0 {
 		return
 	}
-	// A COMPLETE REPLACEMENT IS A LOSS. If none of the holders this node last confirmed for the
-	// position holds it now, and only others do, the position was lost and re-placed between
-	// two sweeps — the gap the sweep did not land in. Recorded before the old set is overwritten:
-	// otherwise a repair placed within a sweep's interval left this judge holding only the NEW
-	// holders as "the holders it had before", and the honest claim was denied "no prior loss"
-	// (the repair-bounty CI failures, 28 Nov–1 Dec 2026). A copy of a live shard never looks like
-	// this — its old holders still serve, so the sets overlap.
-	if prev, ok := n.heldBy[k]; ok && len(prev) > 0 {
-		overlap := false
-		for id := range holders {
-			if prev[id] {
-				overlap = true
-				break
-			}
-		}
-		if !overlap {
-			n.noteLoss(k)
-		}
-	}
-	if _, ok := n.heldBy[k]; !ok {
+	now := n.clock.Now()
+	rec, ok := n.heldBy[k]
+	if !ok {
 		if len(n.heldByOrder) >= maxLossSeen {
 			delete(n.heldBy, n.heldByOrder[0])
 			n.heldByOrder = n.heldByOrder[1:]
 		}
 		n.heldByOrder = append(n.heldByOrder, k)
+		rec = make(map[ports.NodeID]holderSeen, len(holders))
+		n.heldBy[k] = rec
 	}
-	cp := make(map[ports.NodeID]bool, len(holders))
 	for id := range holders {
-		cp[id] = true
+		hs, seen := rec[id]
+		if !seen {
+			hs.first = now
+		}
+		hs.last = now
+		rec[id] = hs
 	}
-	n.heldBy[k] = cp
+	for id, hs := range rec {
+		if now-hs.last > ports.Time(heldByAge) {
+			delete(rec, id)
+		}
+	}
+	for len(rec) > maxHoldersPerPos { // drop the least recently confirmed
+		var oldest ports.NodeID
+		first := true
+		for id, hs := range rec {
+			if first || hs.last < rec[oldest].last || (hs.last == rec[oldest].last && bytes.Compare(id[:], oldest[:]) < 0) {
+				oldest, first = id, false
+			}
+		}
+		delete(rec, oldest)
+	}
+}
+
+// priorHolders returns the peers this node's sweeps confirmed for the position BEFORE they first
+// confirmed the claimed holder: the holders a real repair replaced. The claimed holder, the
+// claimant and this node are never among them. A holder first confirmed in the same sweep as the
+// claimed one, or later, is a sibling of the repair (a rebuilt shard goes to several holders at
+// once), not a prior holder. Sorted, for a deterministic walk.
+//
+// ADVERSARY-SHAPE: capability=SiblingAsPriorHolder fixture=TestPriorHoldersAreThoseConfirmedBeforeTheClaimedHolder
+func (n *Node) priorHolders(k bountyPosKey, claim repairproof.RepairClaim, claimant ports.NodeID) []ports.NodeID {
+	rec := n.heldBy[k]
+	cut := ports.Time(math.MaxInt64)
+	if hs, ok := rec[claim.Holder]; ok {
+		cut = hs.first
+	}
+	var out []ports.NodeID
+	for id, hs := range rec {
+		if id == n.id || id == claim.Holder || id == claimant || hs.first >= cut {
+			continue
+		}
+		out = append(out, id)
+	}
+	slices.SortFunc(out, func(a, b ports.NodeID) int { return bytes.Compare(a[:], b[:]) })
+	return out
 }
 
 // priorLoss reports whether the claimed position was lost before the repair the claim is for.
-// Either of two facts is evidence:
 //
-//   - this node's own sweep found the position unreachable within lossEvidenceWindow;
-//   - right now, none of the holders this node's sweeps last confirmed for the position still
-//     serves its bytes (each current provider confirmed with a HasChunk round-trip). A repair
-//     places the rebuilt shard on new holders — one or several — so an honest claim passes even
-//     when the judge's sweep has not reached the stripe since the loss; a copy of a live shard
-//     fails, because the holders the judge saw serving it still do. A judge with no record of
-//     the position falls back to the strict form: no holder but the claimed one and the
+//   - If this node's sweeps confirmed holders for the position before the claimed holder
+//     appeared, the claim stands only if NONE of those prior holders still serves the bytes.
+//     Each is asked directly with a HasChunk round-trip, whether or not the DHT still lists it.
+//     This holds even when this node's own sweep recorded the position lost: a sweep that
+//     missed every original holder for a moment is not proof they lost it (R3-2).
+//   - With no prior holder on record, a loss this node's sweep observed within
+//     lossEvidenceWindow is the evidence.
+//   - With neither, the strict form: no current provider but the claimed holder and the
 //     claimant may serve it.
 //
 // The judge's own store never counts: judging other claims pulls survivors into it, so its
 // copy says nothing about the swarm.
 func (n *Node) priorLoss(claim repairproof.RepairClaim, claimant ports.NodeID, done func(bool)) {
 	k := bountyPosKey{root: claim.Root, stripe: claim.Stripe, pos: claim.ShardPos}
+	if prior := n.priorHolders(k, claim, claimant); len(prior) > 0 {
+		n.noneServes(claim, prior, done)
+		return
+	}
 	if at, ok := n.lossSeen[k]; ok && n.clock.Now()-at <= ports.Time(lossEvidenceWindow) {
 		done(true)
 		return
 	}
-	before, known := n.heldBy[k]
 	n.resolveProviders(colKey(claim.Root, claim.ShardPos), func(provs []ports.NodeID) {
-		var try func(i int)
-		try = func(i int) {
-			if i >= len(provs) {
-				done(true)
-				return
+		var others []ports.NodeID
+		for _, pr := range provs {
+			if pr != n.id && pr != claim.Holder && pr != claimant {
+				others = append(others, pr)
 			}
-			pr := provs[i]
-			if pr == n.id || pr == claim.Holder || pr == claimant || (known && !before[pr]) {
-				try(i + 1) // a holder the judge never saw before the repair does not show the shard was live
-				return
-			}
-			n.request(pr, ports.Message{Kind: ports.MsgHasChunk, ChunkID: claim.ShardID},
-				func(resp ports.Message, err error) {
-					if err == nil && resp.Found {
-						n.logf(ports.LogDebug, "repair claim: position still served by a prior holder",
-							"root", claim.Root, "pos", claim.ShardPos, "by", pr)
-						done(false)
-						return
-					}
-					try(i + 1)
-				})
 		}
-		try(0)
+		n.noneServes(claim, others, done)
 	})
+}
+
+// noneServes asks each of peers, in order, whether it holds the claimed shard, and reports true
+// only if none does.
+func (n *Node) noneServes(claim repairproof.RepairClaim, peers []ports.NodeID, done func(bool)) {
+	var try func(i int)
+	try = func(i int) {
+		if i >= len(peers) {
+			done(true)
+			return
+		}
+		pr := peers[i]
+		n.request(pr, ports.Message{Kind: ports.MsgHasChunk, ChunkID: claim.ShardID},
+			func(resp ports.Message, err error) {
+				if err == nil && resp.Found {
+					n.logf(ports.LogDebug, "repair claim: position still served by a prior holder",
+						"root", claim.Root, "pos", claim.ShardPos, "by", pr)
+					done(false)
+					return
+				}
+				try(i + 1)
+			})
+	}
+	try(0)
 }
 
 // reportFalseRepair turns a signed claim the manifest refutes into on-chain slash

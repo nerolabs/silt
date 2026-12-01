@@ -724,11 +724,12 @@ type Node struct {
 	lossSeen      map[bountyPosKey]ports.Time
 	lossSeenOrder []bountyPosKey
 
-	// heldBy records, per cared position, the peers this node's last sweep confirmed holding
-	// its bytes — the judge's memory of who held a position before a repair, against which
-	// a claim's "the position was lost" is checked (repairclaim.go priorLoss). Bounded at
-	// maxLossSeen positions, oldest first out.
-	heldBy      map[bountyPosKey]map[ports.NodeID]bool
+	// heldBy records, per cared position, every peer this node's sweeps have confirmed holding
+	// its bytes, with when each was first and last confirmed — the judge's memory of who held a
+	// position before a repair, against which a claim's "the position was lost" is checked
+	// (repairclaim.go priorLoss). Bounded at maxLossSeen positions, oldest first out, and at
+	// maxHoldersPerPos holders per position; a holder unconfirmed for heldByAge ages out.
+	heldBy      map[bountyPosKey]map[ports.NodeID]holderSeen
 	heldByOrder []bountyPosKey
 
 	// sweepEpoch counts repair ticks. A corpse whose ladder exhausted during
@@ -1105,11 +1106,12 @@ type Node struct {
 	// workingWant and workOverflow hold the pieces an in-flight fetch wants and, when the pledge
 	// is full, the ones held in memory instead (workingset.go).
 	workingWant map[ports.ChunkID]int
-	// workingPulled: pieces a fetch wrote into the store that the node did not hold before it.
-	// They are READ, not hosted, until the fetch settles: HasChunk and FetchChunk answer for them
-	// as absent, the same guard holdsKey applies to provider answers.
+	// workingPulled: pieces a fetch pulled into the scratch store because the node did not host
+	// them. They are READ, not hosted: nothing that answers peers reads the scratch store.
 	workingPulled map[ports.ChunkID]bool
 	workOverflow  map[ports.ChunkID][]byte
+	// scratch holds the working set's pulled pieces, apart from the hosted store (workingset.go).
+	scratch ports.ChunkStore
 	// declaredChainID is the REQUESTER-side network identity an operator declared on a node that
 	// holds no chain (SetNetworkIdentity). It is read ONLY by RequesterChainID, never by chainID —
 	// see core/node/networkidentity.go for why the two must not be collapsed.
@@ -1690,7 +1692,7 @@ func New(id ports.NodeID, cfg Config, clock ports.Clock, tr ports.Transport, sto
 		repairConfirm:       make(map[stripeKey]int),
 		bountyPaid:          make(map[bountyPosKey]bool),
 		lossSeen:            make(map[bountyPosKey]ports.Time),
-		heldBy:              make(map[bountyPosKey]map[ports.NodeID]bool),
+		heldBy:              make(map[bountyPosKey]map[ports.NodeID]holderSeen),
 		judgeBorrows:        make(map[ports.ChunkID]int),
 		staticPeers:         make(map[ports.NodeID]bool),
 		reachProbes:         make(map[uint64]*reachProbe),
@@ -2256,7 +2258,7 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 			// re-push under the SAME root (a repair, a re-placement) is unaffected. A different
 			// root is refused, so an honest placer of another object that happens to share this
 			// shard moves on to another node and that object gets a holder of its own.
-			if prev, bound := n.proofMeta[msg.ChunkID]; bound && prev.Root != msg.Proof.Root {
+			if prevRoot, bound := n.boundRoot(msg.ChunkID); bound && prevRoot != msg.Proof.Root {
 				n.logf(ports.LogDebug, "store refused: chunk already held under another root", "chunk", msg.ChunkID)
 				n.reply(from, msg, ports.Message{Kind: ports.MsgStoreChunkAck, OK: false})
 				return
@@ -2291,9 +2293,6 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 				// this, a shard placed on a judge mid-judgment was deleted, proof and all, when
 				// the judgment ended, while the judge kept advertising it (second red team, F4).
 				delete(n.judgeBorrows, msg.ChunkID)
-				// Likewise a fetch's working set: a placement makes the piece hosted, so the
-				// fetch's cleanup must not drop it, and HasChunk may answer for it again.
-				delete(n.workingPulled, msg.ChunkID)
 				newKey := !slices.Contains(n.provs.IDs(key), n.id)
 				n.provs.Add(n.providerRecord(key)) // we are now a provider
 				if newKey && msg.Proof != nil {
@@ -2337,7 +2336,7 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 		}
 		n.reply(from, msg, ports.Message{Kind: ports.MsgStoreChunkAck, OK: ok})
 	case ports.MsgFetchChunk:
-		if n.freeload || n.chunkDenied(msg.ChunkID) || n.workingPulled[msg.ChunkID] {
+		if n.freeload || n.chunkDenied(msg.ChunkID) {
 			n.reply(from, msg, ports.Message{Kind: ports.MsgFetchChunkReply, Found: false})
 			return
 		}
@@ -2570,4 +2569,22 @@ func (w *walk) step() {
 		// Every candidate this round was cooled down — loop to advance the
 		// lookup
 	}
+}
+
+// boundRoot returns the root a held chunk is bound to: its first accepted proof's. The resident
+// index (proofMeta) answers once loaded. Until then, after a restart, it misses, so for a chunk
+// already in the store the persisted proof is read instead. Without this, a re-push under another
+// root that arrived before the reload finished re-labelled the shard durably — F2's fix, bypassed
+// by a restart (third red team, R3-4). A chunk not yet stored has no binding, and pays no read.
+func (n *Node) boundRoot(id ports.ChunkID) (ports.Hash, bool) {
+	if m, ok := n.proofMeta[id]; ok {
+		return m.Root, true
+	}
+	if held, _ := n.store.Has(bg(), id); !held {
+		return ports.Hash{}, false
+	}
+	if p, ok, err := n.proofs.Get(id); err == nil && ok {
+		return p.Root, true
+	}
+	return ports.Hash{}, false
 }

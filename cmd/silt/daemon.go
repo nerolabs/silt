@@ -668,6 +668,11 @@ func cmdDaemon(args []string) error {
 	}
 	clk := walltime.New(loop)
 	nd := node.New(id, cfg, clk, tr, store)
+	scratch, err := openScratch(*storeDir)
+	if err != nil {
+		return err
+	}
+	nd.SetScratchStore(scratch)
 	nd.SetSigner(ident.Signer()) // sign self-certifying provider records (H5), not just chain blocks
 	nd.SetFloorNotice(func(line string) { fmt.Println(line) })
 	// The DHT eclipse cap reads the transport's observed (class, group) per peer
@@ -3258,6 +3263,30 @@ func parseCurators(s string, self ports.NodeID) ([]ports.NodeID, error) {
 // system temp directory is often a small RAM-backed tmpfs: a 2.5 GB film failed there with
 // "disk quota exceeded", and a smaller one would quietly have cost RAM instead of disk.
 // Leftovers from a crash are ciphertext, and are removed here.
+// openScratch opens the store a fetch's working set is pulled into: <store>/working/<pid>. Pieces
+// a node only READS never enter its hosted store, so a crash mid-fetch leaves nothing that a
+// restart would answer for, serve or announce (third red team, R3-1, 1 Dec 2026). The hosted store
+// lists only <store>/objects, so this directory is invisible to it. Each process has its own
+// directory, because two client commands can share ~/.silt; at start, a process removes the
+// directories of processes that are gone. That cleanup is housekeeping only: nothing reads scratch
+// to answer a peer, whether or not it is cleaned.
+func openScratch(storeDir string) (ports.ChunkStore, error) {
+	base := filepath.Join(storeDir, "working")
+	if entries, err := os.ReadDir(base); err == nil {
+		for _, e := range entries {
+			pid, perr := strconv.Atoi(e.Name())
+			if perr != nil || pid <= 0 || !processAlive(pid) {
+				_ = os.RemoveAll(filepath.Join(base, e.Name()))
+			}
+		}
+	}
+	dir := filepath.Join(base, strconv.Itoa(os.Getpid()))
+	if err := os.RemoveAll(dir); err != nil {
+		return nil, fmt.Errorf("clearing %s: %w", dir, err)
+	}
+	return diskstore.Open(dir)
+}
+
 func useStoreTempDir(storeDir string) error {
 	if os.Getenv("TMPDIR") != "" {
 		return nil

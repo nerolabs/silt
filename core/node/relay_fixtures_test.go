@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
+	"github.com/nerolabs/silt/adapters/simclock"
 	"github.com/nerolabs/silt/core/blindtoken"
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/demand"
@@ -135,4 +136,9 @@ func openAnchored(t *testing.T, n *Node, ephSeed int64, root []byte, S int) (*Re
 	t.Helper()
 	_, sess, err := openAnchoredWith(t, n, ephSeed, root, S, FundingEphemeralBlind)
 	return sess, err
+}
+
+// advanceRelayClockForTest moves a relay test node's simulated clock forward by d.
+func advanceRelayClockForTest(n *Node, d ports.Duration) {
+	n.clock.(*simclock.Scheduler).RunUntil(n.clock.Now() + ports.Time(d))
 }
