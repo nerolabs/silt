@@ -842,6 +842,7 @@ type Node struct {
 	stackStores        bond.LayerStores
 	stackedBoundLogged bool
 	stackedStepArmed   bool
+	stackVDF           *stackVDFJob
 	peerBonds          map[ports.NodeID]bondInfo
 	// evictionLogged latches the one-time "permanently evicted" warning: once
 	// this node observes its own F2 slash on the committed chain it stops
