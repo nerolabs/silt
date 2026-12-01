@@ -22,6 +22,12 @@ import (
 	"github.com/nerolabs/silt/ports"
 )
 
+// ADVERSARY-HOLDS: CopyDuringHolderBlip -- the copier is granted a real copy of a live shard
+// (bytes and proof), a bonded claimant, and one judge sweep in which every original holder is
+// unreachable from the judge; it may keep the copy quiet until that sweep or announce it openly.
+// CAPABILITY-CONTROL: CopyDuringHolderBlip -- TestClaimWithNoLossIsDenied runs the same copy
+// attack WITHOUT the blip (the originals answer every sweep) and is denied before and after this
+// fix; only the blip made the attack pay on the old code (12 credits), so the blip is load-bearing.
 func TestABriefOutageOfTheOriginalHoldersDoesNotPayForALiveCopy(t *testing.T) {
 	// quiet: the copy is placed after the judge first records the holders, so the outage sweep
 	// sees a complete replacement. open: the copy is confirmed beside the originals first, so

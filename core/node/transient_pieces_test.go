@@ -73,6 +73,10 @@ func TestABorrowedPieceIsNotCountedAsHeld(t *testing.T) {
 //   - a copier during a blip (R3-2): A held it; one sweep misses A and sees only the copy X. A
 //     stays on record and is prior, so the judge asks A, which still serves.
 //   - siblings: B and C, first confirmed in the same sweep, are not each other's prior holder.
+// ADVERSARY-HOLDS: SiblingAsPriorHolder -- a copy first confirmed during an outage of the
+// original holder, and holders first confirmed in the same sweep as the claimed one.
+// CAPABILITY-CONTROL: SiblingAsPriorHolder -- the honest-repair arm of this test: B and C are
+// first confirmed in the same sweep, and only A (confirmed earlier) is a prior holder of B.
 func TestPriorHoldersAreThoseConfirmedBeforeTheClaimedHolder(t *testing.T) {
 	sched := simclock.New()
 	net := simnet.New(sched, 1, simnet.DefaultConfig())
