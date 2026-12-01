@@ -34,6 +34,7 @@
 package vdf
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -178,6 +179,13 @@ func Verify(p Params, seed []byte, proof Proof) bool {
 	pi := new(big.Int).SetBytes(proof.Pi)
 	// Reject non-canonical / out-of-range group elements.
 	if y.Sign() <= 0 || y.Cmp(N) >= 0 || pi.Sign() <= 0 || pi.Cmp(N) >= 0 {
+		return false
+	}
+	// ONE ENCODING PER VALUE. SetBytes ignores leading zeros, so 0x00‖y verified for every
+	// padding length — and the bond proof hashes these bytes into its label-sampling nonce, so
+	// each padding was a fresh, free draw of which labels are opened (third red team, R3-5).
+	// Prove emits the minimal big-endian form; that is the only one accepted.
+	if !bytes.Equal(proof.Y, y.Bytes()) || !bytes.Equal(proof.Pi, pi.Bytes()) {
 		return false
 	}
 	ell := hashToPrime(N, x, y, proof.T)
