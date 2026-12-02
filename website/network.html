@@ -52,7 +52,7 @@
   <h2>What you need</h2>
   <ul>
     <li>Silt built from source: <code>go build ./cmd/silt</code> (see <a href='/docs'>Docs</a>).</li>
-    <li>Two or three machines for the anchors, each with a public address and about 2 GiB of free disk
+    <li>Two or three machines for the anchors, each with a public address, 2 GB of RAM and 2 GB of free disk
       for its storage bond. An untrusted network refuses to start with fewer than two anchors, so no
       single machine can commit blocks alone. Three keep the network running while one is down.</li>
   </ul>
@@ -77,12 +77,13 @@
   the same on all of them. With the default rules, each validator's storage bond is a <b>stacked
   bond</b>, which stops any identity claiming more storage than it holds by more than about 5%. On
   first start each anchor seals its bond before blocks commit, then proves it on chain layer by layer:
-  in a test of three anchors on one machine, the first block came after about five minutes and all
-  three were bonded after about ten.</p>
+  in a test of three anchors on one desktop machine, the first block came after 30 seconds and all
+  three were bonded after two and a half minutes. On a small shared-core cloud machine expect about
+  40 minutes.</p>
   <p><b>5. Publish the joining command and the tag.</b> Give people this, with your values in it:</p>
   <pre><code>silt daemon -join -bootstrap ID_A@HOST:4001 -expect-network 974c0f88ad62 \
   -store /var/lib/silt -capacity 50G</code></pre>
-  <p>A validator adds <code>-validator -bond 2G</code>. Its stacked bond is sealed and proved like
+  <p>A validator adds <code>-validator</code>; its bond defaults to the network's floor, 256 MiB. Its stacked bond is sealed and proved like
   an anchor's; until it proposes blocks itself, the validators it syncs with carry its steps.</p>
 
   <h2>Joining is one step</h2>

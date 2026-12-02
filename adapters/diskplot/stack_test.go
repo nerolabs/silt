@@ -88,7 +88,7 @@ func TestStackStoreSealTimeMeasure(t *testing.T) {
 }
 
 // TestStackedFloorBondMeasure seals a 1.08 GB stacked bond (4 layers) through the on-disk store
-// and runs one 30M-squaring init challenge VDF, reporting time and peak heap. Set
+// and runs one 10M-squaring init challenge VDF, reporting time and peak heap. Set
 // SILT_MEASURE_FLOOR=1 to run (about 10-15 minutes on one core).
 func TestStackedFloorBondMeasure(t *testing.T) {
 	if os.Getenv("SILT_MEASURE_FLOOR") == "" {
@@ -127,8 +127,8 @@ func TestStackedFloorBondMeasure(t *testing.T) {
 	}
 	t.Logf("all 4 layers: %v; peak heap %d MiB; disk while initializing: %d MiB", time.Since(total).Round(time.Second), peak>>20, 4*size>>20)
 	start := time.Now()
-	if _, err := vdf.Eval(vdf.Default(), []byte("challenge input"), 30_000_000); err != nil {
+	if _, err := vdf.Eval(vdf.Default(), []byte("challenge input"), 10_000_000); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("one 30M-squaring init VDF: %v (four per initialization)", time.Since(start).Round(time.Second))
+	t.Logf("one 10M-squaring init VDF: %v (four per initialization)", time.Since(start).Round(time.Second))
 }
