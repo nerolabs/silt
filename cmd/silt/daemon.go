@@ -19,7 +19,6 @@ import (
 	"runtime/pprof"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/nerolabs/silt/adapters/cachestore"
@@ -252,7 +251,9 @@ func cmdDaemon(args []string) error {
 		// SIGUSR1 => write a heap profile to the store dir, for cloud nodes with
 		// no reachable debug port (SSH in, `kill -USR1`, scp the file out).
 		sig := make(chan os.Signal, 1)
-		signal.Notify(sig, syscall.SIGUSR1)
+		if hs := heapDumpSignals(); len(hs) > 0 { // none on Windows, which has no SIGUSR1
+			signal.Notify(sig, hs...)
+		}
 		go func() {
 			for range sig {
 				path := filepath.Join(*storeDir, fmt.Sprintf("heap-%d.pprof", os.Getpid()))
