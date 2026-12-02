@@ -3,10 +3,12 @@ package diskplot
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/nerolabs/silt/core/bond"
+	"github.com/nerolabs/silt/core/vdf"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -83,4 +85,50 @@ func TestStackStoreSealTimeMeasure(t *testing.T) {
 	}
 	t1 := time.Since(start)
 	t.Logf("64 MiB on disk: layer 0 %v, layer 1 (mmap reads of layer 0) %v", t0, t1)
+}
+
+// TestStackedFloorBondMeasure seals a 1.08 GB stacked bond (4 layers) through the on-disk store
+// and runs one 30M-squaring init challenge VDF, reporting time and peak heap. Set
+// SILT_MEASURE_FLOOR=1 to run (about 10-15 minutes on one core).
+func TestStackedFloorBondMeasure(t *testing.T) {
+	if os.Getenv("SILT_MEASURE_FLOOR") == "" {
+		t.Skip("measurement: set SILT_MEASURE_FLOOR=1")
+	}
+	pk := []byte("validator-key-A")
+	size := int64(1080 << 20)
+	if v := os.Getenv("SILT_MEASURE_MB"); v != "" {
+		var mb int64
+		fmt.Sscan(v, &mb)
+		size = mb << 20
+	}
+	st, err := OpenStack(t.TempDir(), ports.NodeID{9}, bond.NumBlocks(size))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var peak uint64
+	sample := func() {
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		if m.HeapInuse > peak {
+			peak = m.HeapInuse
+		}
+	}
+	sp := bond.NewStackedPlot(pk, size, 4)
+	total := time.Now()
+	for j := 0; j < 4; j++ {
+		dst, _ := st.Layer(j)
+		start := time.Now()
+		if err := sp.SealLayerInto(j, dst, 256<<20); err != nil {
+			t.Fatal(err)
+		}
+		sample()
+		t.Logf("layer %d sealed in %v (heap in use %d MiB)", j, time.Since(start).Round(time.Second), peak>>20)
+	}
+	t.Logf("all 4 layers: %v; peak heap %d MiB; disk while initializing: %d MiB", time.Since(total).Round(time.Second), peak>>20, 4*size>>20)
+	start := time.Now()
+	if _, err := vdf.Eval(vdf.Default(), []byte("challenge input"), 30_000_000); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("one 30M-squaring init VDF: %v (four per initialization)", time.Since(start).Round(time.Second))
 }
