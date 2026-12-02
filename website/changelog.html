@@ -41,6 +41,9 @@
     <a href="network.html">Create a new silt network</a>.</li>
     <li><b>One-step join.</b> <code>silt daemon -join</code> reads a network's name and rules
     from the network itself, so joining needs only a bootstrap address.</li>
+    <li>A new network's validators need only 2 GB of RAM: the default bond is 256 MiB, and its
+    initialization takes about 40 minutes on a small cloud machine and a few minutes on a
+    desktop. A 1 GiB stacked bond could not be sealed on a 2 GB machine at all.</li>
     <li>A validator that joins a network later can bond: until it proposes blocks itself, the
     validators it syncs with carry its bond's initialization. They accept its first step only
     after their bond audit has seen it hold a plot of that size.</li>
