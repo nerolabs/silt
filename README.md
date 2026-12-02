@@ -213,11 +213,14 @@ Run a node:
 # desktop app: serves and consumes, opens a browser UI
 silt client [-store DIR] [-capacity 5G] [-bootstrap ID@ADDR,...] [-ui ADDR]
 
-# headless swarm node
-silt daemon [-listen ADDR] [-store DIR] [-capacity 2G] [-bootstrap ID@ADDR,...]
+# headless node joining a network: adopts its name and rules from its genesis
+silt daemon -join -bootstrap ID@ADDR [-expect-network TAG] [-store DIR] [-capacity 2G]
 
-# as a validator
-silt daemon -validator -bond 8M -quorum Q -attesters ID[,...]
+# the same, as a validator (the bond must meet the network's floor, about 1 GiB by default)
+silt daemon -join -bootstrap ID@ADDR -validator -bond 2G
+
+# create a new network: see docs/NETWORKS.md
+silt daemon -network-name "NAME" -validator -anchors ID,ID,ID -attesters ID,ID -persistent-peers ID@HOST:4001,...
 ```
 
 Work against a real swarm, and inspect:
