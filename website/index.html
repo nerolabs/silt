@@ -84,8 +84,9 @@
         <div><div class="k">Governed by earned standing</div><h3>A validator's seat is earned, not bought</h3></div>
         <p>The registry is a chain the validators keep together. A file is registered
         when a quorum of validators commits it, and a validator earns its seat by
-        proving it holds real storage — an <b>identity-bound proof-of-space-time
-        bond</b>, challenged and re-proved, that costs real disk. Nothing is bought.
+        proving it holds real storage — an <b>identity-bound storage bond</b>, sealed in
+        layers and proved on chain when it joins, then challenged again and again. It costs
+        real disk. Nothing is bought.
         <b>Anyone can publish:</b> each publish carries a blind token signed by the
         validators, designed so <b>the record names no one</b> and can't be linked to who
         made it. That's a claim under test: see the <a href="https://github.com/nerolabs/silt#break-it">red-team table</a>.</p>
@@ -170,8 +171,8 @@
       <span class="dim">silt has no binary release and has not been audited. Don't keep
       your only copy of anything in it, and don't use it where being identified could put
       you at risk: it does not hide your IP address from the nodes you talk to. It has
-      been through one blind red team; every finding is fixed, but not yet re-tested by anyone
-      else, and a second, independent red team runs before version 1.0. Please read the
+      been through three red-team passes, each an AI agent given only the repository, and every
+      finding is fixed. No human security audit has been done. Please read the
       <a href="https://github.com/nerolabs/silt/blob/main/ADVERSARY.md">threat model</a>
       — finding a way to break a promise it makes is exactly the review we most
       want.</span>

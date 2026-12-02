@@ -29,6 +29,38 @@
   <p class="lead">What changed, newest first. There is no binary release; every entry is on the
   <code>main</code> branch, and you build it from source.</p>
 
+  <h2>2 December 2026</h2>
+  <ul>
+    <li><b>Stacked storage bonds.</b> A validator's bond is now sealed in four layers and proved
+    on chain once, layer by layer, when it joins; audits then check it still holds the last layer.
+    No identity can claim more storage than it holds by more than about 5%. Every new network
+    uses them. This closes the last two findings of the second red team.</li>
+    <li><b>Many networks, each with a name.</b> Every command, the web UI and every link show which
+    network they are on, as its name with a short tag from its genesis hash. A link from one
+    network is refused on another, and the message names both.
+    <a href="network.html">Create a new silt network</a>.</li>
+    <li><b>One-step join.</b> <code>silt daemon -join</code> reads a network's name and rules
+    from the network itself, so joining needs only a bootstrap address.</li>
+    <li>Silt builds for Windows again.</li>
+    <li>A registry that refuses a publish gives the reason, instead of reporting itself
+    unavailable.</li>
+  </ul>
+
+  <h2>1 December 2026</h2>
+  <ul>
+    <li>Fixes for the second red team's findings:
+      <ul>
+        <li>A file a node is only fetching never enters the store it serves from, even after a
+        crash.</li>
+        <li>A repair is paid only when the file's earlier holders are really gone.</li>
+        <li>A paid relay session covers one connection, and an idle one is settled, not dropped.</li>
+        <li>A node holds the first storage proof it accepted for a piece, even straight after a
+        restart.</li>
+        <li>A bond audit's challenge cannot be predicted by the node being audited.</li>
+      </ul>
+    </li>
+  </ul>
+
   <h2>29 November 2026</h2>
   <ul>
     <li>The flixz test network is open to read-only joiners: anyone may join to fetch and serve
