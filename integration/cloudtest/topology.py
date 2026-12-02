@@ -612,7 +612,8 @@ def main():
 
     meta = {
         "swarm_port": SWARM_PORT, "relay_port": RELAY_PORT, "registry_port": REGISTRY_PORT,
-        "bond_mode": BOND_MODE, "n_val": n_val, "quorum": quorum, "bootstrap": bootstrap,
+        # The sheet's header prints this: a stacked run (STACKED=1) says so beside the bond size.
+        "bond_mode": BOND_MODE + (" + stacked (30M init VDF)" if stacked == "1" else ""), "n_val": n_val, "quorum": quorum, "bootstrap": bootstrap,
         "sybils": sybils, "n_syb": n_syb, "syb_quorum": syb_quorum, "syb_domain": "sybilnet",
         "maturers": maturers, "n_mat": n_mat,
         "island": island, "island_anchors": island_anchors, "island_boot": island_boot,
