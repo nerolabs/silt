@@ -122,7 +122,11 @@ def main():
 
     # -request-timeout 8s belt for the multi-node run (the product size-scales the
     # deadline for the one-time ~1.5MB bond-registration block, this leaves extra margin).
-    common = f"-listen 0.0.0.0:{SWARM_PORT} -store {STORE} -mdns=false -log info -request-timeout 8s"
+    # Stacked bonds (R3-7) are the daemon's default for a new network. The field sheets were derived
+    # for single-layer bonds that bond in seconds, so they opt out (STACKED=0) until they are
+    # re-derived for a stacked initialization; the release run sets STACKED=1.
+    stacked = os.environ.get("STACKED", "0")
+    common = f"-listen 0.0.0.0:{SWARM_PORT} -store {STORE} -mdns=false -log info -request-timeout 8s -stacked-activation-height {'1' if stacked == '1' else '0'} -stack-init-vdf-delay {'30000000' if stacked == '1' else '1000'}"
 
     # ── argv: IDENTICAL to the GCP topology.py (the silt command line is the same on
     #  any substrate). Kept in lock-step deliberately — if it diverges, the two clouds

@@ -40,6 +40,8 @@ services:
     command:
       - silt
       - daemon
+      - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
+      - -stack-init-vdf-delay=1000
       - -id-seed=1
       - -listen=0.0.0.0:4001
       - -store=/data
@@ -69,6 +71,8 @@ services:
     command:
       - silt
       - daemon
+      - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
+      - -stack-init-vdf-delay=1000
       - -id-seed=2
       - -listen=0.0.0.0:4001
       - -store=/data
@@ -109,6 +113,8 @@ services:
     command:
       - silt
       - daemon
+      - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
+      - -stack-init-vdf-delay=1000
       - -id-seed=9
       - -listen=0.0.0.0:4001
       - -store=/data

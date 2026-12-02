@@ -429,7 +429,11 @@ def main():
     # automatically), but a generous base leaves margin on a truly bad transcontinental
     # path. Uniform across all roles so a config mismatch can't perturb objective quorum
     # math on a fresh network. holder-fetch keeps its own tighter deadline.
-    common = f"-listen 0.0.0.0:{SWARM_PORT} -store {STORE} -mdns=false -log {LOG_LEVEL} -request-timeout 8s{LOOP_BUDGET}{DIAG}"
+    # Stacked bonds (R3-7) are the daemon's default for a new network. The field sheets were derived
+    # for single-layer bonds that bond in seconds, so they opt out (STACKED=0) until they are
+    # re-derived for a stacked initialization; the release run sets STACKED=1.
+    stacked = os.environ.get("STACKED", "0")
+    common = f"-listen 0.0.0.0:{SWARM_PORT} -store {STORE} -mdns=false -log {LOG_LEVEL} -request-timeout 8s{LOOP_BUDGET}{DIAG} -stacked-activation-height {'1' if stacked == '1' else '0'} -stack-init-vdf-delay {'30000000' if stacked == '1' else '1000'}"
     # Validators log at VALIDATOR_LOG_LEVEL (debug by default — see the constant above).
     common_validator = common.replace(f"-log {LOG_LEVEL}", f"-log {VALIDATOR_LOG_LEVEL}", 1)
 

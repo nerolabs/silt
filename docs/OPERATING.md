@@ -138,10 +138,14 @@ fetch and serve them; only AE Laboratories publishes to it. Its nodes keep logs 
 IP addresses for 30 days.
 
 ```
-silt daemon -network-name silt-experiment -capacity 2G -listen 0.0.0.0:4001 \
+silt daemon -network-name silt-experiment -stacked-activation-height=0 -stack-init-vdf-delay=0 \
+  -capacity 2G -listen 0.0.0.0:4001 \
   -registry 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@https://34.83.79.67:4100 \
   -bootstrap 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@34.83.79.67:4001,8c40460b988f10ded0c3e99c32981d2cb8fc1b4bb4cea59f785b753a5f006951@34.83.79.67:4004
 ```
+
+The two `-stack…` flags match this network's genesis, which predates stacked bonds; a new network
+uses the defaults (see "Starting your own network" once the launch network replaces this one).
 
 Each of AE's nodes serves a peer at most 2 MB a second and 10 GB a day in all. A node started with
 `-serve-fetched` keeps the films it fetches and serves them to other viewers. It then announces
