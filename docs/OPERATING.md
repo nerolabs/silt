@@ -190,3 +190,9 @@ Maintainers can publish a signed advisory that sets a minimum version. A node be
 operator in its log. Update when you see one. At the advisory's enforce tier, after its grace
 period, the network refuses consensus messages from nodes below the floor. An old node keeps
 storing, serving and fetching; it stops counting in consensus.
+
+To update, stop the daemon, replace the binary and start it again with the same flags. A
+validator stopped in the middle of a vote rejoins consensus within about two minutes. If the
+network was waiting for its vote, blocks pause meanwhile: validators move to a new voting round
+only after two quiet sync sweeps (30 seconds each), which keeps validators whose clocks drift
+apart from starting new rounds out of step.
