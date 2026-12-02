@@ -161,7 +161,7 @@ func cmdDaemon(args []string) error {
 	era3Activation := fs.Uint64("era3-activation-height", 1, "GENESIS CONFIG: the height at or above which era-3 (v4, the committed state root) is the required block format. Committed into the genesis block (chain.ConsensusParams cbor key 13), so a node that sets it differently computes a DIFFERENT genesis hash and cannot join — divergence is impossible to join with rather than fatal at some later block. 1 (default) starts a NEW network at the highest era from its first block, which is the settled launch posture: there is then no readiness tally and no latch, so the boundary is a genesis constant rather than a value the network votes itself into. 0 = no pre-latch override: era-3 activates only when era-3-aware bonded WEIGHT crosses the >2/3 super-quorum over a frozen epoch, which never fires without -epoch-blocks. TO JOIN AN EXISTING CHAIN, set what its genesis commits — the refusal at start-up names the field and the two values")
 	era4Activation := fs.Uint64("era4-activation-height", 1, "GENESIS CONFIG: the height at or above which era-4 (v5, witnessable transitions) is the required block format. Committed at chain.ConsensusParams cbor key 14, same joining rule as -era3-activation-height, and it MUST be >= it (a v5 block commits a superset of the v4 leaves, so era-4 cannot activate below the era-3 boundary; a misconfigured pair is refused at start-up). 1 (default) = the settled launch posture: every block above the genesis is era-4, so the sub-era-4 interval where a consensus attestation carries NO chain id is EMPTY. That is not only convenience — the era-4 attestation form binds the chain id, and emptying the interval below the boundary is what leaves no height at which a signature harvested from another silt network could be replayed as evidence here. 0 = no pre-latch override (the >2/3 readiness tally, needs -epoch-blocks)")
 	stackedActivation := fs.Uint64("stacked-activation-height", 1, "GENESIS CONFIG: the height from which bonds are stacked plots (format v6: layered, proved once at initialization; third red team R3-7). Committed at chain.ConsensusParams cbor key 23. Default 1: a new network starts with the current safe rules. 0 = never (legacy single-layer bonds, for test harnesses and networks founded before stacked bonds).")
-	stackInitDelay := fs.Uint64("stack-init-vdf-delay", 30000000, "GENESIS CONFIG: squarings of a stacked-plot layer's initialization challenge VDF (chain.ConsensusParams key 24), separate from the renewal delay. Default 30000000 (about 1 min per layer on commodity hardware; decided 1 Dec 2026). Test harnesses set a small value.")
+	stackInitDelay := fs.Uint64("stack-init-vdf-delay", 10000000, "GENESIS CONFIG: squarings of a stacked-plot layer's initialization challenge VDF (chain.ConsensusParams key 24), separate from the renewal delay. Default 10000000 (about 20 s per layer on a desktop core, about 7 min on a 2 GB shared-core cloud VM; decided 2 Dec 2026). Test harnesses set a small value.")
 	joinFlag := fs.Bool("join", false, "ONE-STEP JOIN: read the network's genesis from a -bootstrap peer and adopt every GENESIS CONFIG rule it commits (its name included), instead of repeating the founder's flags. The genesis is saved in -store, so restarts need no peer. Refuses typed genesis flags that disagree, and refuses to start unless the genesis this node builds is the network's")
 	expectNetwork := fs.String("expect-network", "", "with -join: the network's tag (12 hex characters, as every surface shows it beside the name) or full genesis hash; refuse to join any other")
 	networkName := fs.String("network-name", "", "GENESIS CONFIG: this network's canonical text NAME, committed into the genesis block (chain.ConsensusParams cbor key 18) and reported at start-up beside the genesis hash. It reaches NO validity verdict — nothing in the block-validation path reads it. It exists so a node reports the network it is actually serving by a name read FROM THE CHAIN, instead of reading this flag back to you. THE HASH IS THE IDENTITY AND THE NAME IS A LABEL: name collisions are not preventable and are not meant to be, two networks may both choose \"silt mainnet\", and neither can choose the other's genesis hash — so the name is never displayed without the hash. Empty (default) = an unnamed network, reported as such. Changing it on a chain this node has already joined is REFUSED at start-up")
@@ -508,6 +508,8 @@ func cmdDaemon(args []string) error {
 	// NOT the transport -request-timeout — build-immutable #3/#4), else it can be
 	// released and recomputed just-in-time. At bond.PlotSealThroughput (~270 MB/s)
 	// and the ~2s compute window that is ~540 MiB, so the default carries ~2x margin.
+	// On a network whose every bond is a stacked plot the floor is DerivedStackedBondFloor
+	// (256 MiB): recomputing a stacked plot is sequential through every layer.
 	floorSet, ttlSet, byzSet, marginSet, epochSet, quorumSet := false, false, false, false, false, false
 	bondSet, tokensSet, grantSet, matureBondedSet, matureWindowSet := false, false, false, false, false
 	matureValidatorsSet := false
@@ -560,7 +562,7 @@ func cmdDaemon(args []string) error {
 	// so it would stall on every block and never say why in terms an operator could
 	// act on.
 	objectivePath := (*validator || *floorBox || follow) && *objective && *minRep > 0
-	effFloor, defaulted := effectiveBondFloor(floorSet, explicitFloor, objectivePath)
+	effFloor, defaulted := effectiveBondFloor(floorSet, explicitFloor, objectivePath, *stackedActivation == 1)
 	var matureBondedBytes int64
 	if matureBondedSet && strings.TrimSpace(*matureBonded) == "0" {
 		// The documented "no floor": parseSize refuses a zero size (a zero pledge or bond is a
@@ -2838,6 +2840,34 @@ const AntiReleaseComputeWindow = 2 * time.Second
 // measured seal rate bond.PlotSealThroughput: 2s × ~270 MB/s ≈ 540 MiB × 2 ≈ 1 GiB.
 const DerivedBondFloor = int64(2) * (int64(AntiReleaseComputeWindow/time.Second) * bond.PlotSealThroughput)
 
+// StackedAttackerSpeedup is how much faster than this repository's sealing code an attacker is
+// assumed to recompute a stacked plot: tuned SHA-256 (SHA-NI) code is about 2× faster, and a faster
+// core about 2× again. Sealing within a layer is sequential, so the speedup is per core, not
+// parallelism.
+const StackedAttackerSpeedup = 4
+
+// stackedFloorFormula is DerivedBondFloor's rule applied to a stacked plot: the smallest plot an
+// attacker StackedAttackerSpeedup× faster than bond.StackedSealThroughput cannot recompute inside
+// AntiReleaseComputeWindow, with the same 2× margin. About 198 MB.
+const stackedFloorFormula = StackedAttackerSpeedup * int64(2) * (int64(AntiReleaseComputeWindow/time.Second) * bond.StackedSealThroughput)
+
+// DerivedStackedBondFloor is the anti-release floor on a network whose every bond is a stacked plot
+// (stacked bonds active from height 1): stackedFloorFormula rounded up to 256 MiB.
+//
+// What it buys: an attacker 4× faster than this code recomputes 256 MiB in about 5.4 s (this code:
+// 21.7 s in memory), against the 1.5 s -bond-answer-latency at which a validator that answers late
+// every time is flagged (sustained-latency suspicion: soft and disclosed, as with the single-layer
+// floor) and the 2 s compute window. The MFL Council reviewed the derivation on 2 December 2026
+// (a full sequential recompute is the right threat model; keeping part of the final layer saves
+// about 1/(2L); cheaper routes come only from inconsistent labels, which the ε bound prices).
+//
+// Why not the single-layer floor (~1 GiB): measured the same day, a 1 GiB stacked plot cannot be
+// sealed on a 2 GB machine (the layer below and the layer being written share the page cache, and
+// random parent reads stall for hours); 256 MiB seals in 11 minutes on an e2-small. If this margin
+// ever looks thin, add layers rather than bytes: recompute time grows with layers × size, but the
+// memory sealing needs grows only with size.
+const DerivedStackedBondFloor = int64(256 << 20)
+
 // MinObjectiveAnchors is the smallest launch set an untrusted objective validator may
 // start from.
 //
@@ -2945,11 +2975,17 @@ func effectiveBondSize(bondSet bool, explicit int64, objectivePath bool, floor i
 	return floor, true
 }
 
-func effectiveBondFloor(floorSet bool, explicit int64, objectivePath bool) (floor int64, defaulted bool) {
+// allStacked: stacked bonds are active from height 1, so every bond on the network is a stacked
+// plot and the stacked floor prices its release. A network that activates them later holds
+// single-layer bonds first, so it keeps the single-layer floor.
+func effectiveBondFloor(floorSet bool, explicit int64, objectivePath, allStacked bool) (floor int64, defaulted bool) {
 	if floorSet {
 		return explicit, false // an explicit choice always wins, including 0 (opt out)
 	}
 	if objectivePath {
+		if allStacked {
+			return DerivedStackedBondFloor, true
+		}
 		return DerivedBondFloor, true
 	}
 	return explicit, false

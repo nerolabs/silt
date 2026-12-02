@@ -49,7 +49,7 @@ import (
 // derived floor exceeds a challenge-window re-plot — are covered in
 // bondfloor_default_test.go; this row is the Invariant-B enumeration's S1 entry.)
 func TestInvariantB_S1_AntiReleaseFloorOnByDefault(t *testing.T) {
-	floor, defaulted := effectiveBondFloor(false /*floorSet*/, 0 /*explicit*/, true /*objectivePath*/)
+	floor, defaulted := effectiveBondFloor(false /*floorSet*/, 0 /*explicit*/, true /*objectivePath*/, false)
 	if !defaulted || floor != DerivedBondFloor {
 		t.Fatalf("Invariant B (S1) violated: the untrusted default must impose the anti-release floor, "+
 			"got floor=%d defaulted=%v want %d/true — a mechanism shipped off-by-default is not shipped", floor, defaulted, DerivedBondFloor)

@@ -110,6 +110,16 @@ const (
 	// 40% of this rate (BenchmarkSeal), so a floor derived from this constant is
 	// larger than the formula requires.
 	PlotSealThroughput = 270 * 1000 * 1000 // ~270 MB/s
+	// StackedSealThroughput is the measured rate of recomputing a whole STACKED plot (all
+	// StackLayers, in order) with every layer held in memory, in plot bytes per second: 256 MiB in
+	// 21.7 s on one Apple M-series core, 2 December 2026 (TestStackedSealRateInMemory). It is the
+	// rate of a validator that released its plot and recomputes it to answer an audit: a
+	// possession audit samples the final layer, which needs essentially every layer below it,
+	// sealed in order, and within a layer each label waits on the one before (in-layer DRSample
+	// parents), so more cores do not buy speed. An honest node seals from disk and is slower
+	// (4.3 MB/s on the same core, far slower on a 2 GB machine); the attacker's in-memory rate is
+	// the one the stacked anti-release floor is priced against (cmd/silt DerivedStackedBondFloor).
+	StackedSealThroughput = 12400 * 1000 // ~12.4 MB/s
 	// Samples is how many independent labels one challenge probes for POSSESSION.
 	// A prover missing a fraction f of its plot slips through with probability
 	// (1-f)^Samples, so 20 samples makes even a 10%-short plot fail ~88% of the

@@ -3,7 +3,9 @@ package bond
 import (
 	"crypto/sha256"
 	"math/big"
+	"os"
 	"testing"
+	"time"
 
 	"github.com/nerolabs/silt/core/vdf"
 
@@ -261,4 +263,23 @@ func TestPossessionNonceIsTheSameForYAndNMinusY(t *testing.T) {
 	if possessionNonce(p, proof.Y) != possessionNonce(p, alt) {
 		t.Fatal("y and N−y draw different possession samples (R3-6)")
 	}
+}
+
+// TestStackedSealRateInMemory measures the whole-plot stacked seal rate with every layer held in
+// memory: the rate an attacker who released a plot recomputes it at, which the stacked
+// anti-release floor is priced against (cmd/silt DerivedStackedBondFloor). It runs this package's
+// sealing code; tuned code could be faster, which StackedAttackerSpeedup prices. Set
+// SILT_MEASURE_STACKED_RAM=1 to run (about a minute at 256 MiB on one core).
+func TestStackedSealRateInMemory(t *testing.T) {
+	if os.Getenv("SILT_MEASURE_STACKED_RAM") == "" {
+		t.Skip("measurement: set SILT_MEASURE_STACKED_RAM=1")
+	}
+	size := int64(256 << 20)
+	start := time.Now()
+	if _, err := SealStacked([]byte("validator-key-A"), size, 4, newMemLayers(size, false), 256<<20); err != nil {
+		t.Fatal(err)
+	}
+	d := time.Since(start)
+	t.Logf("stacked seal in memory: %d MiB, 4 layers, %v: %.1f MB/s of plot, %.2f µs per label",
+		size>>20, d.Round(time.Millisecond), float64(size)/d.Seconds()/1e6, d.Seconds()*1e6/float64(4*size/LabelSize))
 }
