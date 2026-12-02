@@ -406,6 +406,11 @@ func swarmAdd(args []string) error {
 	}
 	defer e.close()
 	legs.mark("join")
+	// A declared -chain-id must be the network these peers serve: a link or a publish meant for
+	// one network must not quietly land on another with a different name and rules.
+	if chainIDDeclared && e.networkOK && e.network.ID != declaredChainID {
+		return fmt.Errorf("-chain-id %s is not the network these peers serve: %s", declaredChainID, e.network.Display)
+	}
 	if serr := declareNetworkIdentity(run, e.nd, declaredChainID, chainIDDeclared); serr != nil {
 		return serr
 	}

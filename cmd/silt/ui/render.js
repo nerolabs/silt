@@ -252,7 +252,23 @@
         Number(ps.coverage || 0).toFixed(2) + ")" + (ps.epoch ? " · " + ps.epoch : "") };
   }
 
-  return { fmtB, fmtDur, withheld, statusCards, prereleaseBanner, observatoryTotals, servedCell, libraryGetCell,
+  // networkLine is which network this node is on, "name [tag] (genesis hash)", from the status
+  // document's networkIdentity; empty until it is known (a client learns it from a peer).
+  function networkLine(s) {
+    return (s && s.networkIdentity) ? "network: " + s.networkIdentity : "";
+  }
+
+  // showNetwork writes networkLine into the page's #networkid line, if the page has one.
+  function showNetwork(s) {
+    if (typeof document === "undefined") return;
+    const el = document.getElementById("networkid");
+    if (!el) return;
+    const line = networkLine(s);
+    el.textContent = line;
+    el.hidden = !line;
+  }
+
+  return { fmtB, fmtDur, withheld, statusCards, prereleaseBanner, networkLine, showNetwork, observatoryTotals, servedCell, libraryGetCell,
     solvencyCell, economyObjects, marginCard, selfFundingCard, washCard, gossipCell,
     tierShareCell, edgeShareCell, WITHHELD_HINT, LINK_WITHHELD_HINT };
 });

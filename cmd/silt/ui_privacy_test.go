@@ -420,9 +420,12 @@ func TestPrivacyWithheldDocumentsCarryOnlyAllowedKeys(t *testing.T) {
 	status := privacyGet(t, s, s.apiStatus, "/api/status", "", "")
 	allowedStatus := map[string]bool{"id": true, "peer": true, "uptimeSec": true, "capUsed": true, "capTotal": true,
 		"chunks": true, "peers": true, "network": true, "validator": true, "reachability": true, "chain": true,
-		"floorBox":   true, // consensus facts only: heights and verdicts, nothing about who fetched what
-		"writers":    true, // -writers: one aggregate count of refused writes; says nothing about any reader
-		"durability": true, "addressCap": true, "countersWithheld": true, "privacy": true, "serveMintWithheld": true,
+		// Which network this node is on (name, tag, genesis hash): public by nature, since any peer
+		// learns it at the first exchange and the genesis is served to anyone who asks.
+		"networkIdentity": true,
+		"floorBox":        true, // consensus facts only: heights and verdicts, nothing about who fetched what
+		"writers":         true, // -writers: one aggregate count of refused writes; says nothing about any reader
+		"durability":      true, "addressCap": true, "countersWithheld": true, "privacy": true, "serveMintWithheld": true,
 		"snapshotTakenAtUnix": true, "snapshotAgeSec": true, "snapshotIntervalSec": true}
 	for k := range status {
 		if !allowedStatus[k] {

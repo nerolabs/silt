@@ -41,6 +41,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nerolabs/silt/adapters/eventloop"
@@ -60,6 +61,9 @@ var uiFiles embed.FS
 type uiServer struct {
 	loop *eventloop.Loop
 	nd   *node.Node
+	// network is the identity a chainless node learned from a peer (setNetwork); a node with a
+	// chain reports its own.
+	network atomic.Value // string
 	// registryValidators are the validators behind -registry, asked for the network's publish
 	// requirements by a daemon that holds no chain of its own.
 	registryValidators []ports.NodeID
@@ -552,13 +556,16 @@ type chainInfo struct {
 // statusInfo is the GET /api/status document. It is a NAMED type because it is cached:
 // see statusSnapshotInterval for why, and computeStatus/apiStatus for how.
 type statusInfo struct {
-	ID        string `json:"id"`
-	Peer      string `json:"peer"`
-	UptimeSec int64  `json:"uptimeSec"`
-	CapUsed   int64  `json:"capUsed"`
-	CapTotal  int64  `json:"capTotal"`
-	Chunks    int    `json:"chunks"`
-	Peers     int    `json:"peers"`
+	// NetworkIdentity is the network this node is on, "name [tag] (genesis hash)" (the name never
+	// without its tag): from its own chain, or, for a node that holds none, from a peer's genesis.
+	NetworkIdentity string `json:"networkIdentity,omitempty"`
+	ID              string `json:"id"`
+	Peer            string `json:"peer"`
+	UptimeSec       int64  `json:"uptimeSec"`
+	CapUsed         int64  `json:"capUsed"`
+	CapTotal        int64  `json:"capTotal"`
+	Chunks          int    `json:"chunks"`
+	Peers           int    `json:"peers"`
 	// Stats is the WHOLE node.Stats block, or absent with countersWithheld when the
 	// privacy clause fires for an unauthenticated reader. The whole block, on purpose,
 	// and this over-withholds relative to's letter ("stats.bytesServed"): node.Stats
@@ -993,6 +1000,11 @@ func (s *uiServer) invalidateStatus() {
 // once per request.
 func (s *uiServer) computeStatus(now time.Time) *statusInfo {
 	out := &statusInfo{}
+	if ch := s.nd.Chain(); ch != nil && ch.Len() > 0 {
+		out.NetworkIdentity = ch.NetworkIdentity()
+	} else if v, ok := s.network.Load().(string); ok {
+		out.NetworkIdentity = v
+	}
 	out.ID = s.nd.ID().String()
 	out.Peer = s.selfPeer
 	uptime := now.Sub(s.started)
@@ -2163,3 +2175,7 @@ func (s *uiServer) publishToken(e *ephemeral, run func(fn func(done func())) err
 
 // canonicalIssuers caps the canonical issuer list a UI publish ranks its token signers from.
 const canonicalIssuers = 32
+
+// setNetwork records the network identity a chainless node learned from a peer, for the status
+// document and the page header.
+func (s *uiServer) setNetwork(display string) { s.network.Store(display) }

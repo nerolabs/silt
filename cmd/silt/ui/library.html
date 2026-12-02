@@ -21,6 +21,7 @@
   <div id="banner" class="banner" hidden></div>
   <p id="linknote" class="dim" hidden></p>
   <h1>Your library</h1>
+  <p id="networkid" class="netid" hidden></p>
   <p class="dim" style="margin-bottom:1rem">
     Files you hold a <b>link</b> for. The network hosts many more identifiers,
     but a link is a key — without one, a file is noise you can see the shape
@@ -46,6 +47,7 @@ const fmtB = b => !b ? "—" : b >= 1<<20 ? (b/(1<<20)).toFixed(1)+" MB"
 async function refresh() {
   try {
     const s = await (await fetch("/api/status")).json();
+    siltRender.showNetwork(s);
     const banner = document.getElementById("banner");
     if (banner) { const b = siltRender.prereleaseBanner(s); banner.textContent = b; banner.hidden = !b; }
     document.getElementById("contrib").textContent =

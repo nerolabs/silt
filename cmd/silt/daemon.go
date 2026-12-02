@@ -2687,6 +2687,10 @@ type ephemeral struct {
 	loop     *eventloop.Loop
 	tr       *tcpnet.Transport
 	stageDir string // the client's on-disk staging store, removed by close
+	// network is the network the peers serve, from their genesis (FetchNetworkIdentity); ok is
+	// false when no peer answered.
+	network   node.PeerNetwork
+	networkOK bool
 }
 
 func joinSwarm(peers string, replication int) (*ephemeral, func(fn func(done func())) error, error) {
@@ -2765,6 +2769,22 @@ func joinSwarm(peers string, replication int) (*ephemeral, func(fn func(done fun
 	if err := run(func(done func()) { nd.Bootstrap(seeds, func() { done() }) }); err != nil {
 		e.close()
 		return nil, nil, err
+	}
+	// Which network these peers are on: their genesis names it, and its hash is its identity.
+	// Printed on stderr so a command's stdout (a link, a listing) stays what scripts parse.
+	if err := run(func(done func()) {
+		nd.FetchNetworkIdentity(seeds, func(pn node.PeerNetwork, ferr error) {
+			if ferr == nil {
+				e.network, e.networkOK = pn, true
+			}
+			done()
+		})
+	}); err == nil {
+		if e.networkOK {
+			fmt.Fprintln(os.Stderr, "network: "+e.network.Display)
+		} else {
+			fmt.Fprintln(os.Stderr, "network: unknown — no peer served the genesis block")
+		}
 	}
 	return e, run, nil
 }
