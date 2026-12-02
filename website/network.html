@@ -74,10 +74,11 @@
   address. Every rule (each flag marked <code>GENESIS CONFIG</code> in <code>silt daemon -h</code>)
   must be identical on every anchor, or that anchor creates a different network.</p>
   <p><b>4. Check that they agree.</b> Each anchor prints its network on start-up, and the tag must be
-  the same on all of them. Then blocks start to commit. With the default rules, each validator's
-  storage bond is a <b>stacked bond</b>, sealed and proved once, layer by layer. On first start this
-  takes several minutes. It stops any identity claiming more storage than it holds by more than
-  about 5%.</p>
+  the same on all of them. With the default rules, each validator's storage bond is a <b>stacked
+  bond</b>, which stops any identity claiming more storage than it holds by more than about 5%. On
+  first start each anchor seals its bond before blocks commit, then proves it on chain layer by layer:
+  in a test of three anchors on one machine, the first block came after about five minutes and all
+  three were bonded after about ten.</p>
   <p><b>5. Publish the joining command and the tag.</b> Give people this, with your values in it:</p>
   <pre><code>silt daemon -join -bootstrap ID_A@HOST:4001 -expect-network 974c0f88ad62 \
   -store /var/lib/silt -capacity 50G</code></pre>

@@ -68,13 +68,13 @@ The genesis cannot be edited. Changing a network's rules means creating a new ne
    network: Example: The Harbour Archive [974c0f88ad62] (genesis 974c0f88ad62d405…)
    ```
 
-   The tag must be the same on every anchor. Then blocks start to commit
-   (`chain: committed block 1`, `2`, …).
+   The tag must be the same on every anchor.
 
-   With the default rules, each validator's storage bond is a **stacked bond**: it is sealed and
-   then proved once, layer by layer. On first start this takes several minutes (about six for the
-   default 1 GiB bond on a developer machine). It is what stops any identity claiming more storage
-   than it holds by more than about 5%.
+   With the default rules, each validator's storage bond is a **stacked bond**. It is what stops any
+   identity claiming more storage than it holds by more than about 5%. On first start, each anchor
+   seals its bond before blocks commit, then proves it on chain layer by layer. In a test of three
+   anchors on one machine with the default 1 GiB bond, the first block committed after about five
+   minutes (`chain: committed block 1`), and all three anchors were bonded after about ten.
 
 5. **Publish the joining command and the tag.** Give people this, with your values filled in:
 
