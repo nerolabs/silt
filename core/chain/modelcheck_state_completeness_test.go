@@ -162,6 +162,10 @@ var stateClass = map[string]struct {
 	// these, so the era-3 root stays byte-identical. They are set-valued derived
 	// state, so they classify committedSet: adopt swaps them, the dry-run clone copies
 	// them, and the v5 marshaller commits them. ----
+	"bondInit": {committedSet, "stacked-plot initialization records (bondinit.go): the layer each " +
+		"identity has reached, its roots, and the final root a v6 BondReg may register. Read by " +
+		"`validateBondInits` and `validateStackedBondReg`. v5 leaf (`tagBondInit`), empty until " +
+		"stacked initialization is active."},
 	"qualified": {committedSet, "era-4 4b (E-2) — live materialization of `liveQualifiedSet`; " +
 		"the boundary-computation accelerator `rotateEpoch` copies into the frozen `epochSet`. " +
 		"v5-only leaf (`tagQualified`)."},
@@ -247,6 +251,11 @@ var stateClass = map[string]struct {
 		"PEER-POPULATED cache (node.peerIssuerKeys), and `ValidateEntry` reads it on the " +
 		"block-validity path. So it is injected AND divergent; this row states that rather " +
 		"than inheriting a uniformity premise the wiring contradicts."},
+	"verifyLayer": {injected, "injected stacked-plot layer verifier (core/bond.VerifyLayer), " +
+		"set by `SetStackedVerifiers`. Its parameters (StackLayers, StackInitK) are chain constants, " +
+		"so it is uniform across nodes."},
+	"verifyPossession": {injected, "injected stacked-plot possession verifier " +
+		"(core/bond.VerifyPossession), set by `SetStackedVerifiers`; uniform like verifyBond."},
 	"verifyBond": {injected, "injected bond verifier, set by `SetBondVerifier`. Uniform in " +
 		"the way that decides verdicts: its two divergent inputs (BondLabelSamples, " +
 		"BondVDFDelay) are carried in ConsensusParams and claimed by core/node's " +
@@ -402,6 +411,7 @@ func populateCommitted(c *Chain) {
 	c.dueBucket = map[uint64]map[ports.NodeID]struct{}{43: {id: struct{}{}}}
 	// per-epoch demand-issuer key binding: epoch -> issuer -> fingerprint.
 	c.issuerKeyCommit = map[uint64]map[ports.NodeID]ports.Hash{2: {id: ports.Hash{0xAB}}}
+	c.bondInit = map[ports.NodeID]BondInitRec{id: {Size: 1 << 21, Layer: 2, Root: ports.Hash{0xB1}, Below: ports.Hash{0xB0}, CommitHeight: 7, Proved: true, ProvedHeight: 12}}
 	c.versionFloor = &versionFloorState{Advisory: advisory.Advisory{Seq: 1, Floor: 2, Tier: advisory.TierNotice}, CommittedAt: 3}
 
 	rl := translog.New()

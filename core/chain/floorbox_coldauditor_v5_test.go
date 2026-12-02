@@ -143,6 +143,17 @@ func coldAuditorClasses() []coldAuditorClass {
 			wantAccept: true,
 		},
 		{
+			// The fixture's genesis does not activate stacked bonds (StackedActivationHeight 0), so
+			// the honest twin is REFUSED by both the node and the box, before any state read, with
+			// the same sentinel. The active regime is driven by the leaf-diff scenario
+			// bond-init-commit and TestStackedInitializationEndToEnd.
+			name: "bondinits", blockField: "BondInits", nodeAccept: false,
+			mutate: func(t *testing.T, f structFixture, b *Block) {
+				b.BondInits = []BondInit{NewBondInitCommit(f.keys[0], f.c.ChainID(), 4<<20, 0, ports.Hash{0x7B})}
+			},
+			wantSentry: ErrBondInit,
+		},
+		{
 			name: "carrier", blockField: "LastCommit", nodeAccept: true,
 			mutate: func(t *testing.T, f structFixture, b *Block) {
 				// The carrier republishes the PARENT's precommits, and the parent is the block the
@@ -209,13 +220,16 @@ var coldAuditorUndriven = map[string]string{
 // reason column is required and asserted non-empty, because an allow-list of names with no reasons
 // is exactly the prose-excuse failure the Height row was rewritten to close.
 var stateViewClass3 = map[string]string{
-	"Params":          "the view's own consensus configuration; class 3 by definition",
-	"Objective":       "the view's own mode; a node-local fact, not a committed leaf",
-	"VerifyBond":      "the view's own injected capability, not a read at all",
-	"WitnessBudget":   "the box's own ceiling; NewBox refuses an unset one and ∞ is not expressible",
-	"Head":            "the view's own position, derived from the parent block the box holds",
-	"CommittedRoots":  "a VERDICT (FloorBoxOutcome, error), not a read — three-valued in its own vocabulary",
-	"sealedStateView": "the unexported seal; no results, no reads",
+	"Params":           "the view's own consensus configuration; class 3 by definition",
+	"Objective":        "the view's own mode; a node-local fact, not a committed leaf",
+	"VerifyBond":       "the view's own injected capability, not a read at all",
+	"VerifyLayer":      "the view's own injected v6 capability (core/bond.VerifyLayer), not a read at all; threaded like VerifyBond",
+	"VerifyPossession": "the view's own injected v6 capability (core/bond.VerifyPossession), not a read at all; threaded like VerifyBond",
+	"StackedActive":    "the build's own stacked-plot activation height compared with h (bondinit.go stackedActivation); never witnessed, like Params",
+	"WitnessBudget":    "the box's own ceiling; NewBox refuses an unset one and ∞ is not expressible",
+	"Head":             "the view's own position, derived from the parent block the box holds",
+	"CommittedRoots":   "a VERDICT (FloorBoxOutcome, error), not a read — three-valued in its own vocabulary",
+	"sealedStateView":  "the unexported seal; no results, no reads",
 }
 
 // coldAuditorFixture is the struct fixture with one extra committed block, so the pre-state holds a

@@ -600,6 +600,16 @@ func buildV5ReadSetCorpus(t *testing.T) ([]v5ReadSetCorpusBlock, *Chain) {
 	Sign(b12, a)
 	record(b12, "h12 version-floor", "version-floor")
 
+	// h13: a stacked-plot initialization step (class BI) by a: a layer-0 Commit, which creates a's
+	// bondInit record, so the keyspace enters the ground truth. Applied directly, as every corpus
+	// block is, so activation is not needed here (apply only transitions; validation is driven in
+	// bondinit_test.go).
+	prev = b12.Hash()
+	b13 := &Block{Version: 1, Height: 13, Prev: prev, Entries: []ports.Entry{entry(13)},
+		BondInits: []BondInit{NewBondInitCommit(a, c.ChainID(), 4<<20, 0, ports.Hash{0x41})}}
+	Sign(b13, a)
+	record(b13, "h13 bond-init", "bond-init")
+
 	return corpus, snap
 }
 
@@ -1209,8 +1219,8 @@ func allV5GuardCorpora(t *testing.T) []v5GuardCorpus {
 // guard exists to kill.
 func TestWitnessReadSetV5AllKeyspacesRedOnDrop(t *testing.T) {
 	tags := v5CommittedKeyspaceTags()
-	if len(tags) != 28 {
-		t.Fatalf("expected 28 committed keyspaces, got %d — the completeness proof must cover the full set", len(tags))
+	if len(tags) != 29 {
+		t.Fatalf("expected 29 committed keyspaces, got %d — the completeness proof must cover the full set", len(tags))
 	}
 	for _, tag := range tags {
 		tag := tag
@@ -1382,18 +1392,19 @@ func keyspaceReddensOnDrop(t *testing.T, tag string) bool {
 	return false
 }
 
-// v5CommittedKeyspaceTags is the closed set of the 28 committed v5 keyspaces the drift guard
+// v5CommittedKeyspaceTags is the closed set of the 29 committed v5 keyspaces the drift guard
 // iterates: the tag constants of statehash.go MINUS the five whole-set digest roots (which
 // allDigestRootLeafKeys covers). tagRevLogSize joined with freeze-manifest item 1; tagIssuerKey
 // and tagIssuerKeyEpochs when the box began reproducing issuer-key registrations (class I);
-// tagVersionFloor with the version-floor advisory; tagMatureSince with the maturity window.
+// tagVersionFloor with the version-floor advisory; tagMatureSince with the maturity window;
+// tagBondInit with stacked-plot initialization (class BI).
 func v5CommittedKeyspaceTags() []string {
 	return []string{
 		tagByRoot, tagSpent, tagRevoked, tagSlashed, tagValidatorsSeen, tagBonded, tagEpochSet,
 		tagBondRootOwner, tagBondRootProven, tagBondRegHeight, tagRegVersion, tagBondDomain,
 		tagQualified, tagDueBucket, tagEverMature, tagMatureEpoch, tagGateLockedIn, tagGateHeight,
 		tagEra3LockedIn, tagEra3Height, tagEpochStart, tagEra4LockedIn, tagEra4Height, tagRevLogSize,
-		tagIssuerKey, tagIssuerKeyEpochs, tagVersionFloor, tagMatureSince,
+		tagIssuerKey, tagIssuerKeyEpochs, tagVersionFloor, tagMatureSince, tagBondInit,
 	}
 }
 

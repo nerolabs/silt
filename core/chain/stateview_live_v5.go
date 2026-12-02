@@ -217,3 +217,23 @@ func (v liveView) CommittedRoots(b *Block) (FloorBoxOutcome, error) {
 	}
 	return Accept, nil
 }
+
+// Stacked-plot initialization reads (bondinit.go).
+
+func (v liveView) BondInitOf(id ports.NodeID) (BondInitRec, Availability) {
+	rec, ok := v.c.bondInit[id]
+	if !ok {
+		return BondInitRec{}, ProvenAbsent
+	}
+	return rec, Present
+}
+
+func (v liveView) StackedActive(h uint64) bool { return v.c.stackedActive(h) }
+
+func (v liveView) VerifyLayer(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool {
+	return v.c.verifyLayer != nil && v.c.verifyLayer(pk, size, layers, layer, root, below, chalInput, vdfY, vdfPi, delay, k, proof)
+}
+
+func (v liveView) VerifyPossession(root ports.Hash, size int64, nonce uint64, answer []byte) bool {
+	return v.c.verifyPossession != nil && v.c.verifyPossession(root, size, nonce, answer)
+}

@@ -51,6 +51,7 @@ const (
 	o3tClassAttestation        o3tVerifyClass = "attestation"           // MUST be verifyAtt or signedBlock
 	o3tClassProposerSig        o3tVerifyClass = "proposer-sig"          // bare hash IS the proposer scheme
 	o3tClassBondRegSig         o3tVerifyClass = "bondreg-sig"           // r.signingBytes(nonce)
+	o3tClassBondInitSig        o3tVerifyClass = "bondinit-sig"          // e.signingBytes(chainID)
 	o3tClassIssuerKeySig       o3tVerifyClass = "issuerkey-sig"         // issuerKeyRegMsg(...)
 	o3tClassCuratorSig         o3tVerifyClass = "curator-sig"           // TakedownSigBytes(chainID, op, root)
 	o3tClassRoundChangeSig     o3tVerifyClass = "roundchange-sig"       // core/node: the view-change envelope, rc.sigBytes
@@ -100,6 +101,8 @@ var o3tVerifyAllowlist = map[o3tVerifySite]o3tVerifyRow{
 		Why: "bare hash is the proposer scheme (genesis proposer)"},
 	{"chain", "chain.go", "validateBondReg"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassBondRegSig},
 		Why: "BondReg signature over r.signingBytes(nonce)"},
+	{"chain", "bondinit.go", "bondInitNext"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassBondInitSig},
+		Why: "BondInit (stacked-plot initialization step) signature over e.signingBytes(chainID): a payload signature, like BondReg's, not an attestation"},
 	{"chain", "issuerkey.go", "VerifyIssuerKeyReg"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassIssuerKeySig},
 		Why: "IssuerKey registration signature over issuerKeyRegMsg(id, epoch, fp)"},
 	{"chain", "curator.go", "verify"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassCuratorSig},

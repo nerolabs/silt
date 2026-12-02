@@ -221,6 +221,10 @@ func (p *WitnessProvider) bundleKeys(b Block, post map[string][]byte) [][]byte {
 	for _, k := range issuerKeyReadKeys(b) {
 		add(k)
 	}
+	// Class BI reads (and writes) each stepping identity's bondInit record.
+	for _, k := range bondInitReadKeys(b) {
+		add(k)
+	}
 	// The advisory leaf: read for the sequence check, and written by the block.
 	for _, k := range versionFloorReadKeys(b) {
 		add(k)

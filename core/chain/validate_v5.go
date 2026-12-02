@@ -137,7 +137,7 @@ var nodeStages = []nodeStage{
 	{ID: "P2", Node: "", Mirror: ""},                           // proposer key size
 	{ID: "P3", Node: "", Mirror: ""},                           // proposer signature over b.Hash
 	{ID: "P4", Node: "", Mirror: "v5RequireProposerQualified"}, // proposerQualifiedAt (+ the branches, P4a)
-	{ID: "P5", Node: "", Mirror: ""},                           // non-empty block, SEVEN clauses
+	{ID: "P5", Node: "", Mirror: ""},                           // non-empty block, EIGHT clauses
 	{ID: "P6", Node: "validateTakedowns", Mirror: "v5ValidateTakedowns"},
 	{ID: "P7", Node: "validateBondRegs", Mirror: "v5ValidateBondRegs", Nested: []nodeStage{
 		{Node: "validateBondRegWindow", Mirror: "v5ValidateBondRegWindow", Nested: []nodeStage{
@@ -262,9 +262,11 @@ func ValidateProposalV5(v StateView, b *Block) (FloorBoxOutcome, error) {
 		return out, err
 	}
 
-	// ---- 4. P5 non-empty block — SEVEN clauses (IssuerKeys the sixth, Advisory the seventh). ----
+	// ---- 4. P5 non-empty block — EIGHT clauses (IssuerKeys the sixth, Advisory the seventh,
+	// BondInits the eighth: a stacked-plot initialization step is work, as a registration is). ----
 	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 &&
-		len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil {
+		len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil &&
+		len(b.BondInits) == 0 {
 		return Reject, errors.New("chain: empty block")
 	}
 
@@ -275,6 +277,9 @@ func ValidateProposalV5(v StateView, b *Block) (FloorBoxOutcome, error) {
 
 	// ---- 5. P7 bond registrations, P8 slashes, P8b issuer keys — the node's order. ----
 	if out, err := v5ValidateBondRegs(v, b); out != Accept {
+		return out, err
+	}
+	if out, err := v5ValidateBondInits(v, b); out != Accept {
 		return out, err
 	}
 	if out, err := v5ValidateSlashes(v, b); out != Accept {

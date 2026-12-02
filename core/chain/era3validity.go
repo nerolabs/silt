@@ -177,6 +177,8 @@ func (c *Chain) cloneForDryRun() *Chain {
 		cfg:                c.cfg,
 		rep:                c.rep,
 		verifyBond:         c.verifyBond,
+		verifyLayer:        c.verifyLayer,
+		verifyPossession:   c.verifyPossession,
 		tokenQuorum:        c.tokenQuorum,
 		issuerKey:          c.issuerKey,
 		trustFloorOverride: c.trustFloorOverride,
@@ -235,6 +237,10 @@ func (c *Chain) cloneForDryRun() *Chain {
 	s.bondDomain = make(map[ports.NodeID]uint64, len(c.bondDomain))
 	for k, v := range c.bondDomain {
 		s.bondDomain[k] = v
+	}
+	s.bondInit = make(map[ports.NodeID]BondInitRec, len(c.bondInit))
+	for k, v := range c.bondInit {
+		s.bondInit[k] = v // BondInitRec is a value type: no shared backing
 	}
 	// ---- committedLog: the RFC-6962 transparency log, deep-copied so apply's
 	// Append hits the clone's log, not the live one ----

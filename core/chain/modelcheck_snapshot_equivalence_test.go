@@ -1792,6 +1792,8 @@ func TestSnapshotBootMatchesReplayBoot(t *testing.T) {
 	check(qualifiedC, []probe{qualifiedRootProbe(t, qualifiedC)})
 	check(dueBucketC, []probe{dueBucketRootProbe(t, dueBucketC)})
 	check(issuerKeyC, []probe{issuerKeyRootProbe(t, issuerKeyC)})
+	bondInitC := v5RootWorld(t)
+	check(bondInitC, []probe{bondInitRootProbe(t, bondInitC)})
 	check(versionFloorC, []probe{versionFloorProbe(versionFloorReplay)})
 	check(matureSinceC, []probe{matureSinceProbe(matureSinceC)})
 }
@@ -1862,6 +1864,12 @@ func v5RootWorld(t *testing.T) *Chain {
 	// first-write-wins, pruning) is driven separately in issuerkey_test.go.
 	c.issuerKeyCommit = map[uint64]map[ports.NodeID]ports.Hash{
 		0: {ports.HashBytes([]byte("v5RootWorld-issuer")): ports.Hash{0x5A}},
+	}
+	// populate one stacked-plot initialization record so bondInitRootProbe is not vacuous. Set
+	// DIRECTLY for the same reason as issuerKeyCommit: the probe asks whether the committed ROOT
+	// depends on the field; the write path is driven in bondinit_test.go.
+	c.bondInit = map[ports.NodeID]BondInitRec{
+		ports.HashBytes([]byte("v5RootWorld-stacker")): {Size: 1 << 21, Layer: 1, Root: ports.Hash{0x6B}, CommitHeight: 1},
 	}
 	return c
 }
@@ -1958,6 +1966,21 @@ func issuerKeyRootProbe(t *testing.T, c *Chain) probe {
 			"recomputes the same field-less root and wrongly ACCEPTS it, losing the " +
 			"anti-fingerprinting E->key_E binding",
 		detect: []string{"issuerKeyCommit"},
+		ask:    func(c *Chain) string { return verdict(c.validateEra3Roots(forged)) },
+	}
+}
+
+// bondInitRootProbe is the sibling for `bondInit`: a v5 block whose committed StateRoot omits
+// the stacked-plot initialization records must be REJECTED; a snapshot that lost bondInit
+// recomputes the same record-less root and wrongly ACCEPTS it, and with it would accept a v6 bond
+// registration for a root no initialization proved.
+func bondInitRootProbe(t *testing.T, c *Chain) probe {
+	forged := forgedV5Block(t, c, "bondInit")
+	return probe{
+		name: "a v5 block whose committed StateRoot omits the bondInit leaves must be REJECTED " +
+			"(ErrEra3StateRootMismatch); a snapshot that lost bondInit recomputes the same " +
+			"field-less root and wrongly ACCEPTS it",
+		detect: []string{"bondInit"},
 		ask:    func(c *Chain) string { return verdict(c.validateEra3Roots(forged)) },
 	}
 }
@@ -2168,6 +2191,7 @@ func buildLeaveOneOutWorlds(t *testing.T) []worldGroup {
 	qualifiedC := v5RootWorld(t)
 	dueBucketC := v5RootWorld(t)
 	issuerKeyC := v5RootWorld(t)
+	bondInitC := v5RootWorld(t)
 	versionFloorC, versionFloorReplay := versionFloorWorld(t)
 	matureSinceC := matureSinceWorld(t)
 
@@ -2191,6 +2215,7 @@ func buildLeaveOneOutWorlds(t *testing.T) []worldGroup {
 		{"v5-qualified-root", func(*testing.T) *Chain { return qualifiedC }, []probe{qualifiedRootProbe(t, qualifiedC)}},
 		{"v5-duebucket-root", func(*testing.T) *Chain { return dueBucketC }, []probe{dueBucketRootProbe(t, dueBucketC)}},
 		{"v5-issuerkey-root", func(*testing.T) *Chain { return issuerKeyC }, []probe{issuerKeyRootProbe(t, issuerKeyC)}},
+		{"v5-bondinit-root", func(*testing.T) *Chain { return bondInitC }, []probe{bondInitRootProbe(t, bondInitC)}},
 		{"v5-version-floor", func(*testing.T) *Chain { return versionFloorC }, []probe{versionFloorProbe(versionFloorReplay)}},
 		{"maturity-window", func(*testing.T) *Chain { return matureSinceC }, []probe{matureSinceProbe(matureSinceC)}},
 	}

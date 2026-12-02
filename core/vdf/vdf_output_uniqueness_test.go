@@ -12,8 +12,9 @@ import (
 // value hashed from the output has two draws. The standard remedy is to work in the
 // group Z_N^*/{±1}, mapping every element to min(y, N-y).
 func TestVerifyAcceptsOnlyOneOutputPerInput(t *testing.T) {
-	t.Skip("R3-6: y and N−y are folded into one nonce in the next bond-proof format version, " +
-		"with the stacked plot (R3-7); changing it in place would break replay of registered bonds")
+	t.Skip("R3-6: Verify keeps accepting y and N−y (changing it would break replay of registered " +
+		"bonds); the v6 bond proof derives its nonce from vdf.CanonicalY, so the second output draws " +
+		"nothing new — see core/bond TestPossessionNonceIsTheSameForYAndNMinusY")
 	p := Default()
 	N := p.Modulus
 	seed := []byte("one input")

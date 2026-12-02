@@ -11,7 +11,6 @@ import (
 	"encoding/binary"
 
 	"github.com/nerolabs/silt/core/bond"
-	"github.com/nerolabs/silt/core/vdf"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -276,7 +275,7 @@ func (n *Node) bondAuditOnce(now uint64) {
 				// unsound on the open internet (it read network jitter/loss as a cheat).
 				ok := info.size >= n.cfg.MinBondBytes && derr == nil &&
 					sha256.Sum256(ans.PK) == id &&
-					bond.VerifySpaceTime(ans.PK, info.root, info.size, nonce, ans, vdf.Default(), n.cfg.BondVDFDelay, n.cfg.BondLabelSamples)
+					n.verifyPeerBond(id, info.root, info.size, nonce, ans)
 				// Replied-but-can't-prove is a FAIL (a liar advertising a bond it doesn't
 				// hold) → standing zeroed; a valid answer earns it. The root binds standing
 				// to the plot: a shared root credits only its first owner (credit dedup),
@@ -557,7 +556,7 @@ func (n *Node) answerBondChallenge(from ports.NodeID, msg ports.Message) ports.M
 	if !n.allowBondChallenge(from) {
 		return reply // per-challenger rate-limited — refuse WITHOUT the VDF-eval
 	}
-	ans, ok := n.bond.AnswerSpaceTime(msg.Nonce, vdf.Default(), n.cfg.BondVDFDelay, n.cfg.BondLabelSamples)
+	ans, ok := n.answerBond(msg.Nonce)
 	if !ok {
 		return reply
 	}

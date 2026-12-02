@@ -398,7 +398,10 @@ func (n *Node) maybeAdvanceRound() {
 	// and a proposal carrying it needs a round to be proposed in. Without this the
 	// pacemaker sleeps on a height the eviction still has to reach, so the drain
 	// could arm and then find its sign slot marked with no round advance coming.
-	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !n.advisoryPending() && !n.bondDrainInFlight && !rs.Armed {
+	// An own stacked-plot initialization step is owed work too (stackedbond.go): when the
+	// height's designee has nothing to carry, only a round change brings it to this node.
+	_, nextH := n.chain.Head()
+	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !n.advisoryPending() && !n.bondDrainInFlight && !rs.Armed && !n.ownBondInitDue(nextH) {
 		return // truly idle — quiesce (B6), counter held
 	}
 	rs.Sweeps++
@@ -654,6 +657,9 @@ func (n *Node) mempoolSig() uint64 {
 	}
 	if n.bond != nil && n.chain.BondRenewalDue(n.id) {
 		sig |= 2
+	}
+	if _, h := n.chain.Head(); n.ownBondInitDue(h) {
+		sig |= 2 // bond work: a stacked-plot initialization step
 	}
 	return sig
 }

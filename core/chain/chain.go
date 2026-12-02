@@ -312,6 +312,15 @@ type Config struct {
 	// New rather than minting one. TODO: the mainnet activation height is a
 	// consensus value the human sets before mainnet — no default is picked here.
 	Era4ActivationHeight uint64
+	// StackedActivationHeight is the height from which bonds are stacked plots (format v6;
+	// bondinit.go): BondInits are valid, and a BondReg must register its identity's completed
+	// stacked root with a possession proof. 0 = never. Genesis-committed (ConsensusParams key 23,
+	// omitempty so every genesis that does not set it keeps its encoding and chain id).
+	StackedActivationHeight uint64
+	// StackInitVDFDelay is the squarings of a stacked-plot layer's challenge VDF (bondinit.go),
+	// separate from BondVDFDelay so renewals do not pay it. 0 = DefaultStackInitVDFDelay (tests).
+	// Genesis-committed (ConsensusParams key 24, omitempty).
+	StackInitVDFDelay uint64
 	// NetworkName is this network's CANONICAL TEXT NAME, committed into the genesis block.
 	//
 	// WHY IT IS COMMITTED AND NOT A FLAG. The owner's requirement is that a node report its
@@ -809,6 +818,9 @@ type Block struct {
 	// the i-th entry authorizes the i-th takedown, every revocation then every un-revocation. Nil
 	// on every block with no takedown, so omitempty keeps their encoding and hash unchanged.
 	TakedownAuths []TakedownAuth `cbor:"22,keyasint,omitempty"`
+	// BondInits carries stacked-plot initialization steps (bondinit.go). Nil on every block
+	// without one, so omitempty keeps their encoding and hash unchanged.
+	BondInits []BondInit `cbor:"23,keyasint,omitempty"`
 
 	// hashMemo caches Hash. A block's hashed content is immutable once minted
 	// (Sign computes the hash it signs) or decoded, but Hash re-marshaled the
@@ -1080,13 +1092,13 @@ func (b *Block) bodyHash() ports.Hash {
 		// sha256 of its content — so coverage of Answer/Slashes on v5 is TRANSITIVE through that
 		// rule, not direct. Mutating either makes the block INVALID rather than differently
 		// hashed, which is the property the era-aware runtime pin encodes.
-		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: v5PreimageBondRegs(b.BondRegs), Slashes: nil, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths}
+		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: v5PreimageBondRegs(b.BondRegs), Slashes: nil, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: v5PreimageBondInits(b.BondInits)}
 	} else {
 		// pre-v5: BYTE-IDENTICAL to before the digests landed. AnswerDigest and SlashesDigest are POINTERS and
 		// are nil on every pre-v5 block (validity refuses a pre-v5 block that carries either), so
 		// omitempty omits them and no committed v2/v4 hash moves. That is the frozen-format
 		// immutable, and TestCarrierHashDriftGuard's WITH-a-bond-reg cases are what hold it.
-		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: b.BondRegs, Slashes: b.Slashes, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths}
+		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: b.BondRegs, Slashes: b.Slashes, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: b.BondInits}
 	}
 	buf := hashBufPool.Get().(*bytes.Buffer)
 	buf.Reset()
@@ -1136,6 +1148,11 @@ func (b *Block) HeavyProofsShed() bool {
 			return true
 		}
 	}
+	for i := range b.BondInits {
+		if e := &b.BondInits[i]; len(e.Proof) == 0 && e.ProofHash != (ports.Hash{}) {
+			return true // a layer proof shed to its digest (bondinit.go)
+		}
+	}
 	return false
 }
 
@@ -1165,6 +1182,16 @@ func (b Block) Prune() Block {
 		for i, r := range b.BondRegs {
 			r.Answer = nil // drop the heavy proof; keep the light fields (AnswerDigest included)
 			out.BondRegs[i] = r
+		}
+	}
+	if len(b.BondInits) > 0 {
+		out.BondInits = make([]BondInit, len(b.BondInits))
+		for i, e := range b.BondInits {
+			if len(e.Proof) > 0 { // shed a layer proof to its digest, which the preimage folds
+				e.ProofHash = sha256.Sum256(e.Proof)
+				e.Proof = nil
+			}
+			out.BondInits[i] = e
 		}
 	}
 	if b.Version >= BlockVersionWitnessable {
@@ -1200,6 +1227,11 @@ func (b *Block) CarriesHeavyProofs() bool { return b.hasHeavyBondProof() }
 func (b *Block) hasHeavyBondProof() bool {
 	for i := range b.BondRegs {
 		if b.BondRegs[i].Answer != nil {
+			return true
+		}
+	}
+	for i := range b.BondInits {
+		if len(b.BondInits[i].Proof) > 0 {
 			return true
 		}
 	}
@@ -1644,6 +1676,9 @@ type Chain struct {
 	// space-time proof (injected so core/chain stays decoupled from core/bond).
 	bonded     map[ports.NodeID]int64
 	verifyBond func(pk []byte, root ports.Hash, size int64, nonce uint64, answer []byte) bool
+	// verifyLayer and verifyPossession are the stacked-plot (v6) checks (SetStackedVerifiers).
+	verifyLayer      func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool
+	verifyPossession func(root ports.Hash, size int64, nonce uint64, answer []byte) bool
 	// bondRootOwner enforces, in the OBJECTIVE set, the same per-root dedup
 	// the credit ledger has (credit.rootOwner): a bond Root builds standing
 	// for AT MOST ONE identity, so a colluding operator pointing N identities
@@ -1764,6 +1799,11 @@ type Chain struct {
 	// filter(bonded, slashed, MinBond) by construction — the drift guard
 	// (TestQualifiedMaintenanceDriftGuard) is a HARD gate, not a comment.
 	qualified map[ports.NodeID]int64
+	// bondInit is each identity's stacked-plot initialization record (bondinit.go): the layer
+	// it has reached, its roots, and, once complete, the final root a v6 BondReg may register.
+	// Committed under the state root (tagBondInit). Empty until stacked initialization is
+	// active, so it contributes no leaf and no earlier root changes.
+	bondInit map[ports.NodeID]BondInitRec
 	// dueBucket is the era-4 (v5) T-3 due-height index: for each due-height h, the
 	// SET of bonded ids scheduled to expire at h (due height D(id) =
 	// bondRegHeight[id] + BondTTLBlocks + 1). One in-memory bucket per occupied
@@ -1880,6 +1920,7 @@ func New(cfg Config, rep func(ports.NodeID) int64) *Chain {
 		// hooks and the dry-run clone operate on a real map even on a v4-only
 		// chain.
 		qualified: make(map[ports.NodeID]int64),
+		bondInit:  make(map[ports.NodeID]BondInitRec),
 		dueBucket: make(map[uint64]map[ports.NodeID]struct{}),
 		// Per-epoch demand-issuer key binding. Always initialised so apply
 		// and the dry-run clone operate on a real map even on a chain that never
@@ -2540,10 +2581,10 @@ func (c *Chain) ReleaseBlocks(archive BlockArchive) (int, error) {
 // validateBondRegWindow accepts a reg if it validates against ANY nonce in the
 // recent-head window; on failure it returns the CURRENT-head error (the most
 // informative for a genuinely-bad reg, not merely a stale one).
-func (c *Chain) validateBondRegWindow(r BondReg, nonces []uint64) error {
+func (c *Chain) validateBondRegWindow(r BondReg, nonces []uint64, height uint64) error {
 	var firstErr error
 	for i, n := range nonces {
-		err := c.validateBondReg(r, n)
+		err := c.validateBondReg(r, n, height)
 		if err == nil {
 			return nil
 		}
@@ -2677,7 +2718,7 @@ func (c *Chain) validateBondRegs(b *Block) error {
 					ErrRegGate, id, b.Height-regH, c.regMinInterval())
 			}
 		}
-		if err := c.validateBondRegWindow(r, nonces); err != nil {
+		if err := c.validateBondRegWindow(r, nonces, b.Height); err != nil {
 			return err
 		}
 	}
@@ -2689,7 +2730,7 @@ func (c *Chain) validateBondRegs(b *Block) error {
 // binding the claim to that identity, a size clearing MinBond and the anti-
 // release floor, and a space-time proof the injected verifier accepts. Shared by
 // validateBondRegs (whole block) and ValidateBondReg (one peer-submitted renewal).
-func (c *Chain) validateBondReg(r BondReg, nonce uint64) error {
+func (c *Chain) validateBondReg(r BondReg, nonce, height uint64) error {
 	if len(r.Validator) != ed25519.PublicKeySize {
 		return fmt.Errorf("%w: bond registration has no valid validator key", ErrBadBondReg)
 	}
@@ -2701,6 +2742,9 @@ func (c *Chain) validateBondReg(r BondReg, nonce uint64) error {
 	}
 	if r.Size < c.cfg.MinBondBytes {
 		return fmt.Errorf("%w: validator %s size %d below anti-release floor %d", ErrBadBondReg, r.ValidatorID(), r.Size, c.cfg.MinBondBytes)
+	}
+	if c.stackedActive(height) {
+		return c.validateStackedBondReg(r, nonce)
 	}
 	if !c.verifyBond(r.Validator, r.Root, r.Size, nonce, r.Answer) {
 		return fmt.Errorf("%w: validator %s space-time proof", ErrBadBondReg, r.ValidatorID())
@@ -2742,7 +2786,7 @@ func (c *Chain) ValidateBondRegErr(r BondReg) error {
 				ErrRegGate, id, next-regH, c.regMinInterval())
 		}
 	}
-	return c.validateBondRegWindow(r, c.recentBondRegNonces(head))
+	return c.validateBondRegWindow(r, c.recentBondRegNonces(head), next)
 }
 
 // validateSlashes verifies a block's on-chain equivocation records (F2): each
@@ -3497,13 +3541,16 @@ func (c *Chain) ValidateProposal(b *Block) error {
 		return fmt.Errorf("%w: proposer %s has %d, needs %d",
 			ErrLowReputation, b.ProposerID(), c.rep(b.ProposerID()), c.cfg.MinProposerRep)
 	}
-	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil {
+	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
 		return errors.New("chain: empty block")
 	}
 	if err := c.validateTakedowns(b); err != nil {
 		return err
 	}
 	if err := c.validateBondRegs(b); err != nil {
+		return err
+	}
+	if err := c.validateBondInits(b); err != nil {
 		return err
 	}
 	if err := c.validateSlashes(b); err != nil {
@@ -4157,7 +4204,7 @@ func (c *Chain) validateStructural(b *Block) error {
 	if !ed25519.Verify(ed25519.PublicKey(b.Proposer), h[:], b.ProposerSig) {
 		return fmt.Errorf("%w: proposer", ErrBadSignature)
 	}
-	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil {
+	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
 		return errors.New("chain: empty block")
 	}
 	if err := c.validateTakedowns(b); err != nil {
@@ -4403,6 +4450,9 @@ func (c *Chain) apply(b Block) {
 	// canonicalize is the fix. The winner is applied in a deterministic id order
 	// so the ownership/displacement writes (bondRootOwner/bondRootProven) are
 	// order-free too.
+	// Stacked-plot initialization steps (bondinit.go). Validated against the parent state, so
+	// a BondReg in this block never sees this block's steps.
+	c.applyBondInits(b)
 	for _, r := range canonicalBondRegs(b.BondRegs) {
 		if len(r.Validator) != ed25519.PublicKeySize {
 			continue
@@ -4964,6 +5014,7 @@ func (c *Chain) Reconcile(fork []Block) (bool, error) {
 	tmp := New(c.cfg, c.rep)
 	tmp.tokenQuorum, tmp.issuerKey = c.tokenQuorum, c.issuerKey
 	tmp.verifyBond = c.verifyBond // so the fork's bond registrations re-verify (F6)
+	tmp.verifyLayer, tmp.verifyPossession = c.verifyLayer, c.verifyPossession
 	tmp.openNodes = c.openNodes
 	adopted := false
 	defer func() {
@@ -5060,6 +5111,7 @@ func (c *Chain) adopt(t *Chain) {
 	c.era4LockedIn = t.era4LockedIn // era-4 (v5) activation is derived the same way:
 	c.era4Height = t.era4Height     // the replayed fork re-ran every rotation (4d)
 	c.bondDomain = t.bondDomain
+	c.bondInit = t.bondInit
 	c.slashed = t.slashed
 	c.everMature = t.everMature // the maturity latch is a function of the adopted history
 	// The epoch machinery is derived state like everything above: the replayed

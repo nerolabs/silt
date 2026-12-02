@@ -179,12 +179,14 @@ func (s *Box) Head() HeadRef { return s.head }
 // class-2 read Resolves against head.StateRoot through the source.
 func (s *Box) view() provenView {
 	return provenView{
-		params:     liveView{s.c}.Params(),
-		objective:  s.c.objective(),
-		verifyBond: s.c.verifyBond,
-		budget:     s.budget,
-		head:       s.head,
-		src:        s.src,
+		params:           liveView{s.c}.Params(),
+		objective:        s.c.objective(),
+		verifyBond:       s.c.verifyBond,
+		verifyLayer:      s.c.verifyLayer,
+		verifyPossession: s.c.verifyPossession,
+		budget:           s.budget,
+		head:             s.head,
+		src:              s.src,
 	}
 }
 

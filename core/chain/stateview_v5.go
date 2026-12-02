@@ -247,6 +247,13 @@ type StateView interface {
 	// self-authenticating and NOT a class-4 fact. NoWitness ⇒ the composition stalls on any
 	// block carrying BondRegs.
 	Ancestors(k int) ([]ports.Hash, Availability)
+	// BondInitOf is the identity's stacked-plot initialization record (tagBondInit); a
+	// ProvenAbsent read returns the zero record. StackedActive mirrors Chain.stackedActive.
+	// VerifyLayer and VerifyPossession are the injected v6 verifiers, as VerifyBond is for v5.
+	BondInitOf(id ports.NodeID) (BondInitRec, Availability)
+	StackedActive(h uint64) bool
+	VerifyLayer(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool
+	VerifyPossession(root ports.Hash, size int64, nonce uint64, answer []byte) bool
 
 	// ---- LEGACY: the local reputation view. Not a committed leaf. ----
 	// The node's liveView answers (c.rep(id), Present); the box's provenView answers (0,

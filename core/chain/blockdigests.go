@@ -91,6 +91,15 @@ func validateBlockDigests(b *Block) error {
 		}
 	}
 
+	// A layer proof carried beside a digest must match it: the preimage folds sha256(Proof) when
+	// the proof is present, so a disagreeing digest would be a second, unbound claim.
+	for i := range b.BondInits {
+		e := &b.BondInits[i]
+		if len(e.Proof) > 0 && e.ProofHash != (ports.Hash{}) && e.ProofHash != sha256.Sum256(e.Proof) {
+			return fmt.Errorf("%w: bondinit %d (validator %s) ProofHash does not match its proof", ErrBlockDigestMismatch, i, e.ValidatorID())
+		}
+	}
+
 	// v5: Slashes is committed by exactly one digest, present iff the payload is.
 	switch {
 	case len(b.Slashes) == 0 && b.SlashesDigest != nil:

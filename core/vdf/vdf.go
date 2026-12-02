@@ -249,3 +249,16 @@ func writeLenPrefixed(h interface{ Write([]byte) (int, error) }, b []byte) {
 	h.Write(lb[:])
 	h.Write(b)
 }
+
+// CanonicalY returns min(y, N−y) in minimal big-endian form: one value for the pair {y, N−y}.
+// Verify works in Z_N^* without quotienting by ±1, so for each input both y and N−y verify (with
+// different proofs). Anything derived from the output (the stacked bond proof's sampling nonce)
+// must use this canonical value, or each input yields two independent draws (third red team, R3-6).
+func CanonicalY(p Params, y []byte) []byte {
+	v := new(big.Int).SetBytes(y)
+	alt := new(big.Int).Sub(p.Modulus, v)
+	if alt.Sign() > 0 && alt.Cmp(v) < 0 {
+		return alt.Bytes()
+	}
+	return v.Bytes()
+}
