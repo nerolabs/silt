@@ -82,7 +82,8 @@
   <p><b>5. Publish the joining command and the tag.</b> Give people this, with your values in it:</p>
   <pre><code>silt daemon -join -bootstrap ID_A@HOST:4001 -expect-network 974c0f88ad62 \
   -store /var/lib/silt -capacity 50G</code></pre>
-  <p>A validator adds <code>-validator -bond 2G</code>.</p>
+  <p>A validator adds <code>-validator -bond 2G</code>. Its stacked bond is sealed and proved like
+  an anchor's; until it proposes blocks itself, the validators it syncs with carry its steps.</p>
 
   <h2>Joining is one step</h2>
   <p><code>-join</code> reads the network's genesis from the bootstrap peer and adopts every rule it

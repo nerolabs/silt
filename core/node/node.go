@@ -842,8 +842,16 @@ type Node struct {
 	stackStores        bond.LayerStores
 	stackedBoundLogged bool
 	stackedStepArmed   bool
-	stackVDF           *stackVDFJob
-	peerBonds          map[ports.NodeID]bondInfo
+	// pendingBondInits: peers' verified initialization steps for this node's next proposals;
+	// ownInitSubmit*: this node's own due step as submitted to peers (stackedsubmit.go).
+	pendingBondInits  []chain.BondInit
+	ownInitSubmitKey  string
+	ownInitSubmitRaw  []byte
+	ownInitSubmitAcks map[ports.NodeID]bool
+	ownInitSubmitGen  uint64 // bumped per new step, so a pending retry of an old one stops
+	peerStepArmed     bool   // a prompt proposal is armed for a queued peer step
+	stackVDF          *stackVDFJob
+	peerBonds         map[ports.NodeID]bondInfo
 	// evictionLogged latches the one-time "permanently evicted" warning: once
 	// this node observes its own F2 slash on the committed chain it stops
 	// submitting renewals forever, and the reason is logged once, not every
@@ -927,7 +935,11 @@ type Node struct {
 	// sender per ChainSyncInterval window, charged BEFORE decode+verify (the
 	// CPU-DoS floor). See allowBondSubmit in bondaudit.go.
 	bondSubmitRate map[ports.NodeID]*challengerRate
-	roundCertRate  map[ports.NodeID]*challengerRate // MsgRoundCert per-sender window budget
+	// bondInitSubmitRate is the separate gate for MsgSubmitBondInit: a joiner's initialization
+	// sends its steps in quick succession, and sharing the registration budget starved the
+	// registration that follows it.
+	bondInitSubmitRate map[ports.NodeID]*challengerRate
+	roundCertRate      map[ports.NodeID]*challengerRate // MsgRoundCert per-sender window budget
 	// porChallengeRate caps the PoR proofs computed per challenger per window —
 	// answering reads the whole shard back and aggregates it on the single loop,
 	// and MsgChallenge is unsigned. See allowPorChallenge for why a refusal is a
@@ -1712,6 +1724,7 @@ func New(id ports.NodeID, cfg Config, clock ports.Clock, tr ports.Transport, sto
 		peerRate:            make(map[ports.NodeID]*peerPath),
 		bondChallengeRate:   make(map[ports.NodeID]*challengerRate),
 		bondSubmitRate:      make(map[ports.NodeID]*challengerRate),
+		bondInitSubmitRate:  make(map[ports.NodeID]*challengerRate),
 		roundCertRate:       make(map[ports.NodeID]*challengerRate),
 		porChallengeRate:    make(map[ports.NodeID]*challengerRate),
 		repairClaimRate:     make(map[ports.NodeID]*challengerRate),

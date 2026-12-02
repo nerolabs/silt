@@ -798,6 +798,17 @@ func (l *Ledger) RecordBondChallenge(prover ports.NodeID, root ports.Hash, prove
 	a.bondFails++
 }
 
+// ProvenBondBytes is the storage bond prover has most recently proved to this ledger's auditor (0
+// after a failed challenge, or when its root already backs another identity). A validator
+// admitting a peer's first stacked-initialization step reads it: starting an initialization costs
+// a real plot, not just a fresh key.
+func (l *Ledger) ProvenBondBytes(prover ports.NodeID) int64 {
+	if a, ok := l.accounts[prover]; ok {
+		return a.bondedBytes
+	}
+	return 0
+}
+
 // equivocationSlash is the reputation penalty per proven double-sign — large
 // enough to bury any conceivable earned standing, so an equivocator is barred
 // from proposing and attesting and its attestations stop counting toward any

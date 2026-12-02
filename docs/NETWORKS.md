@@ -86,6 +86,12 @@ The genesis cannot be edited. Changing a network's rules means creating a new ne
    A validator adds `-validator -bond 2G`. The bond must be at least the network's floor, which
    the daemon prints if it is too small.
 
+   A joining validator's stacked bond is sealed and proved the same way as an anchor's. It does
+   not propose blocks yet, so it hands each initialization step to the validators it syncs with,
+   and whichever proposes next carries it. They accept its first step once their bond audit (every
+   minute by default) has seen it hold a plot of that size. After that, each of the four layers
+   takes about a minute of computation on the default rules.
+
 ## How joining works
 
 `-join` reads the network's genesis from the `-bootstrap` peer and adopts every rule it commits,

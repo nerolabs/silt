@@ -4,9 +4,7 @@ package node
 // walking the chain's layer-by-layer initialization as a proposer, then registering and answering
 // audits with possession proofs of the final layer.
 //
-// Known gap, recorded: a validator that never proposes cannot initialize yet. Its steps ride only
-// its own proposals; the peer-submission path (the MsgSubmitBondReg analogue for BondInits) is
-// not built. Every validator of the launch network proposes.
+// A validator that does not propose submits its steps for a proposer to carry (stackedsubmit.go).
 
 import (
 	"bytes"
@@ -228,12 +226,27 @@ const stackedStepDelay = 100 * ports.Millisecond
 // a daemon), so an initialization of nine steps takes seconds of chain time, not minutes. Only the
 // height's designee proposes between sweeps (proposeDrain's early rule), so this adds no race.
 func (n *Node) offerStackedStep() {
-	if n.stacked == nil || n.chain == nil || n.stackedStepArmed {
+	n.prunePeerBondInits()
+	if n.stacked == nil || n.chain == nil {
+		return
+	}
+	// The commit that binds this node's final root: say so, release the lower layers, and submit
+	// the registration now rather than at the next sync sweep. A node that does not propose never
+	// builds a step once bound, so this is the only place it learns it.
+	if !n.stackedBoundLogged && n.stackedBound() {
+		n.stackedBoundLogged = true
+		n.logf(ports.LogInfo, "stacked bond: initialization complete, final root bound on chain", "root", n.stacked.Roots[chain.StackLayers-1], "size", n.stacked.Size)
+		n.dropStackedLowerLayers()
+		n.SubmitBondRenewal(n.syncTargets())
+		return
+	}
+	if n.stackedStepArmed {
 		return
 	}
 	if _, h := n.chain.Head(); !n.ownBondInitDue(h) {
 		return
 	}
+	n.submitOwnBondInit(n.syncTargets()) // carried by a proposer if this node is not the designee
 	n.stackedStepArmed = true
 	n.clock.AfterFunc(stackedStepDelay, func() {
 		n.stackedStepArmed = false

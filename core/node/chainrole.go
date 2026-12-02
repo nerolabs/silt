@@ -326,7 +326,7 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		switch msg.Kind {
 		case ports.MsgProposeBlock, ports.MsgPrepareQC, ports.MsgRoundChange, ports.MsgRoundCert,
 			ports.MsgHaveBondReg, ports.MsgSubmitBondReg, ports.MsgSubmitIssuerKeyReg, ports.MsgSubmitEntry,
-			ports.MsgSubmitSlash, ports.MsgSubmitAdvisory:
+			ports.MsgSubmitSlash, ports.MsgSubmitAdvisory, ports.MsgSubmitBondInit:
 			n.reply(from, msg, ports.Message{Kind: replyKind(msg.Kind), OK: false})
 			return true
 		}
@@ -337,6 +337,9 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		return true
 	case ports.MsgSubmitAdvisory:
 		n.handleSubmitAdvisory(from, msg)
+		return true
+	case ports.MsgSubmitBondInit:
+		n.handleSubmitBondInit(from, msg)
 		return true
 	case ports.MsgProposeBlock:
 		// PREPARE phase. Attest only what we would
@@ -843,6 +846,8 @@ func replyKind(k ports.MsgKind) ports.MsgKind {
 		return ports.MsgWitnessReply
 	case ports.MsgSubmitEntry:
 		return ports.MsgSubmitEntryAck
+	case ports.MsgSubmitBondInit:
+		return ports.MsgSubmitBondInitAck
 	default:
 		return ports.MsgChainReply
 	}
@@ -1126,6 +1131,8 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 	if step, ok := n.ownBondInitStep(b.Height); ok {
 		b.BondInits = append(b.BondInits, step)
 	}
+	// And peers' steps: a validator that does not propose yet submits its own (stackedsubmit.go).
+	n.foldPeerBondInits(b)
 	// Fold in peer-submitted renewals (H2 /): an attest-only validator can't
 	// propose, so it SUBMITS its fresh BondReg (MsgSubmitBondReg) and whoever
 	// proposes next records it — renewing that validator's TTL clock without
@@ -1538,8 +1545,13 @@ func (n *Node) gatherTwoPhase(b *chain.Block, attesters, broadcast []ports.NodeI
 	//
 	// Encoded ONCE rather than per peer. The choice below is per peer; the two
 	// encodings are not.
+	//
+	// NOT WHEN THE BLOCK CARRIES A LAYER PROOF. Prune sheds a stacked bond's initialization proofs as
+	// well, and a receiver refills only registration proofs (reconstructShedProofs), so it judged such
+	// a block "pruned" and refused it: the chain stalled on the first block that carried a peer's
+	// initialization step beside a relayed registration. Carried whole, it is judged whole.
 	var shedEnv []byte
-	if len(b.BondRegs) > 0 && b.Version >= chain.BlockVersionWitnessable {
+	if len(b.BondRegs) > 0 && b.Version >= chain.BlockVersionWitnessable && !carriesLayerProof(b) {
 		shed := b.Prune()
 		if se, serr := cbor.Marshal(proposeEnv{Raw: chain.Encode(&shed), Round: round, NewView: newView}); serr == nil {
 			shedEnv = se
@@ -2440,7 +2452,8 @@ func (n *Node) chainSyncTick() {
 		// so an attest-only validator sustains its TTL-bound standing.
 		// No-op off the objective path or with no bond.
 		n.SubmitBondRenewal(peers)
-		n.prunePeerIssuerKeys() // collect dead peer slots on every sweep that has peers, proposer or not
+		n.submitOwnBondInit(peers) // a stacked bond's due initialization step, for a proposer to carry
+		n.prunePeerIssuerKeys()    // collect dead peer slots on every sweep that has peers, proposer or not
 		// likewise submit our staged, still-uncommitted demand-issuer key
 		// registrations to the same validator set, so an attest-only validator's
 		// key is committed by whoever proposes next. Retried every sweep until
@@ -2529,7 +2542,7 @@ func (n *Node) proposeDrain(early bool) {
 	// never carry it, and the initialization would expire.
 	_, nextH := n.chain.Head()
 	initDue := n.ownBondInitDue(nextH)
-	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !ownDue && !issuerKeysDue && !n.advisoryPending() && !initDue {
+	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !ownDue && !issuerKeysDue && !n.advisoryPending() && !initDue && !n.peerBondInitsDue() {
 		n.drainWaitSweeps = 0
 		return // nothing pending — stay quiet (B6)
 	}
