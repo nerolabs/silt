@@ -43,7 +43,7 @@ var floorConsensusKinds = map[ports.MsgKind]bool{
 	ports.MsgCommitBlock: true,
 	ports.MsgRoundChange: true, ports.MsgRoundCert: true,
 	ports.MsgSubmitBondReg: true, ports.MsgHaveBondReg: true, ports.MsgSubmitIssuerKeyReg: true,
-	ports.MsgSubmitSlash: true, ports.MsgSubmitAdvisory: true,
+	ports.MsgSubmitSlash: true, ports.MsgSubmitAdvisory: true, ports.MsgSubmitBondInit: true,
 }
 
 // floorEnforced returns the floor this node enforces at its head, or 0 when none: an

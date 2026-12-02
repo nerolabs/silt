@@ -395,6 +395,37 @@ func (c *Chain) validateStackedBondReg(r BondReg, nonce uint64) error {
 	return nil
 }
 
+// ValidateBondInitStep checks one initialization step as a block at height h on prev would carry
+// it: the same transition validateBondInits applies, against this chain's committed records. A
+// proposer holding a peer's submitted step re-checks it with this for the exact block it builds,
+// so a step the chain has moved past (or a forged one) never enters a proposal.
+func (c *Chain) ValidateBondInitStep(e BondInit, h uint64, prev ports.Hash) error {
+	if !c.stackedActive(h) {
+		return fmt.Errorf("%w: stacked bonds are not active at height %d", ErrBondInit, h)
+	}
+	id := e.ValidatorID()
+	if c.slashed[id] {
+		return fmt.Errorf("%w: validator %s is slashed", ErrBondInit, id)
+	}
+	rec, ok := c.bondInit[id]
+	_, err := bondInitNext(c.bondInitEnvAt(h), rec, ok, e, h, prev)
+	return err
+}
+
+// BondInitStepInOrder reports whether e is the next step its validator's committed record admits
+// at height h, without checking its signature or proof: a cheap test for pruning held steps the
+// chain has moved past. ValidateBondInitStep is the full check.
+func (c *Chain) BondInitStepInOrder(e BondInit, h uint64, prev ports.Hash) bool {
+	if !c.stackedActive(h) || c.slashed[e.ValidatorID()] {
+		return false
+	}
+	rec, ok := c.bondInit[e.ValidatorID()]
+	env := c.bondInitEnvAt(h)
+	env.shed = true
+	_, err := bondInitNext(env, rec, ok, e, h, prev)
+	return err == nil
+}
+
 // BondInitOf returns id's committed stacked-plot initialization record.
 func (c *Chain) BondInitOf(id ports.NodeID) (BondInitRec, bool) {
 	rec, ok := c.bondInit[id]

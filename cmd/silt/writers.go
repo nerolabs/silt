@@ -48,7 +48,7 @@ var openKinds = func() []ports.MsgKind {
 // and the credit lanes. A compromised writer host can then still publish (its throwaway
 // identities are indistinguishable), but cannot act as a validator or move credit.
 var pinnedKinds = []ports.MsgKind{
-	ports.MsgSubmitBondReg, ports.MsgSubmitIssuerKeyReg, ports.MsgHaveBondReg,
+	ports.MsgSubmitBondReg, ports.MsgSubmitIssuerKeyReg, ports.MsgHaveBondReg, ports.MsgSubmitBondInit,
 	ports.MsgProposeBlock, ports.MsgPrepareQC, ports.MsgCommitBlock, ports.MsgRoundChange, ports.MsgRoundCert,
 	ports.MsgBondChallenge, ports.MsgRepairClaim, ports.MsgRepairVote,
 	ports.MsgDeliveryReceipt, ports.MsgDeliveryOpen, ports.MsgDeliveryFund, ports.MsgDeliverySettle,
