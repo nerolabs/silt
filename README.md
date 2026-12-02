@@ -35,13 +35,17 @@ can be removed by its hash, but never everywhere at once and never by targeting 
 standing in the network can't be farmed more cheaply than honest work earns it. The project counts
 itself finished only when someone other than its author tries to break all three and fails.
 
-| Claim | Last red-team result | Status |
+| Claim | Last red-team result (second blind red team, 1 December 2026) | Status |
 |---|---|---|
-| Privacy | Two findings, November 2026 (blind Claude red team) | Both fixed (#904, #906) |
-| Accountability | Not broken; the review found that any validator could propose a takedown | Fixed: takedowns are curator-signed, paid and single-use (#915) |
-| Sybil resistance | One finding on "no quiet capture", November 2026 | Fixed: the launch anchors shed only after enough bonded storage holds for a sustained window (#912, #913) |
+| Privacy | Broken: a node that crashed mid-fetch kept the pieces it was reading, then served them and announced itself as their holder | Fixed: a fetch's working set never enters the hosted store (#967) |
+| Accountability | Broken narrowly: the "first proof binds" rule did not hold in the window after a slow restart | Fixed: the binding holds before the proof index reloads (#970) |
+| Sybil resistance | Broken: the bond proof accepted a plot about 27% smaller than declared, and its VDF output could be re-encoded to re-roll the audit | Fixed: stacked bonds bound the discount to about 5%, and each VDF output has one encoding (#971, #972) |
 
-Every finding above is fixed but not yet re-tested by anyone else. A second, independent red team runs before version 1.0, and this table will carry its results.
+Every red team so far has been an AI agent given only the repository: Codex in September, then
+two blind Claude passes, in November and on 1 December. The December pass re-tested the November
+pass's four fixes: two held and two were bypassed (the privacy and accountability rows above). It also found two faults outside the three claims, in the
+repair bounty and relay payment (#968, #969). Every finding is fixed; the fixes have not yet been
+re-tested by anyone else, and no human security audit has been done.
 
 Found something? See [`SECURITY.md`](SECURITY.md). To report abuse of the network, write to
 abuse@silthq.com; the [operator guide](docs/OPERATING.md#reporting-abuse) says what happens next.
@@ -209,11 +213,14 @@ Run a node:
 # desktop app: serves and consumes, opens a browser UI
 silt client [-store DIR] [-capacity 5G] [-bootstrap ID@ADDR,...] [-ui ADDR]
 
-# headless swarm node
-silt daemon [-listen ADDR] [-store DIR] [-capacity 2G] [-bootstrap ID@ADDR,...]
+# headless node joining a network: adopts its name and rules from its genesis
+silt daemon -join -bootstrap ID@ADDR [-expect-network TAG] [-store DIR] [-capacity 2G]
 
-# as a validator
-silt daemon -validator -bond 8M -quorum Q -attesters ID[,...]
+# the same, as a validator (the bond must meet the network's floor, about 1 GiB by default)
+silt daemon -join -bootstrap ID@ADDR -validator -bond 2G
+
+# create a new network: see docs/NETWORKS.md
+silt daemon -network-name "NAME" -validator -anchors ID,ID,ID -attesters ID,ID -persistent-peers ID@HOST:4001,...
 ```
 
 Work against a real swarm, and inspect:
