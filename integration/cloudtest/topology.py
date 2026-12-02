@@ -433,7 +433,7 @@ def main():
     # for single-layer bonds that bond in seconds, so they opt out (STACKED=0) until they are
     # re-derived for a stacked initialization; the release run sets STACKED=1.
     stacked = os.environ.get("STACKED", "0")
-    common = f"-listen 0.0.0.0:{SWARM_PORT} -store {STORE} -mdns=false -log {LOG_LEVEL} -request-timeout 8s{LOOP_BUDGET}{DIAG} -stacked-activation-height {'1' if stacked == '1' else '0'} -stack-init-vdf-delay {'30000000' if stacked == '1' else '1000'}"
+    common = f"-listen 0.0.0.0:{SWARM_PORT} -store {STORE} -mdns=false -log {LOG_LEVEL} -request-timeout 8s{LOOP_BUDGET}{DIAG} -stacked-activation-height {'1' if stacked == '1' else '0'} -stack-init-vdf-delay {'10000000' if stacked == '1' else '1000'}"
     # Validators log at VALIDATOR_LOG_LEVEL (debug by default — see the constant above).
     common_validator = common.replace(f"-log {LOG_LEVEL}", f"-log {VALIDATOR_LOG_LEVEL}", 1)
 

@@ -28,9 +28,12 @@ The genesis cannot be edited. Changing a network's rules means creating a new ne
 ## What you need
 
 - Silt built from source: `go build ./cmd/silt` (see the [README](../README.md)).
-- Two or three machines for the anchors, each with a public address and about 2 GiB of free disk
-  for its storage bond. An untrusted network refuses to start with fewer than two anchors, so no
-  single machine can commit blocks alone. Three anchors keep the network running while one is down.
+- Two or three machines for the anchors, each with a public address, 2 GB of RAM and 2 GB of free
+  disk. A validator's default storage bond is 256 MiB; while it initializes, its four layers take
+  1 GiB of disk. A bigger bond (`-bond`) needs more memory to seal: about 1.5 GB plus twice the
+  bond (a 1 GiB bond needs a 4 GB machine; on a 2 GB machine it never finishes sealing).
+- An untrusted network refuses to start with fewer than two anchors, so no single machine can
+  commit blocks alone. Three anchors keep the network running while one is down.
 
 ## Create the network
 
@@ -73,8 +76,10 @@ The genesis cannot be edited. Changing a network's rules means creating a new ne
    With the default rules, each validator's storage bond is a **stacked bond**. It is what stops any
    identity claiming more storage than it holds by more than about 5%. On first start, each anchor
    seals its bond before blocks commit, then proves it on chain layer by layer. In a test of three
-   anchors on one machine with the default 1 GiB bond, the first block committed after about five
-   minutes (`chain: committed block 1`), and all three anchors were bonded after about ten.
+   anchors on one desktop machine with the default rules, the first block committed after 30
+   seconds (`chain: committed block 1`) and all three anchors were bonded after two and a half
+   minutes. On a small shared-core cloud machine (2 GB, half a core) expect about 40 minutes:
+   11 to seal, then about 7 for each layer's challenge.
 
 5. **Publish the joining command and the tag.** Give people this, with your values filled in:
 
@@ -83,14 +88,15 @@ The genesis cannot be edited. Changing a network's rules means creating a new ne
      -store /var/lib/silt -capacity 50G
    ```
 
-   A validator adds `-validator -bond 2G`. The bond must be at least the network's floor, which
-   the daemon prints if it is too small.
+   A validator adds `-validator`. Its bond defaults to the network's floor (256 MiB on a new
+   network); a larger `-bond` needs more memory, as above.
 
    A joining validator's stacked bond is sealed and proved the same way as an anchor's. It does
    not propose blocks yet, so it hands each initialization step to the validators it syncs with,
    and whichever proposes next carries it. They accept its first step once their bond audit (every
    minute by default) has seen it hold a plot of that size. After that, each of the four layers
-   takes about a minute of computation on the default rules.
+   waits on a challenge computation (a VDF): about 20 seconds on a desktop core, about 7 minutes
+   on a small shared-core cloud machine.
 
 ## How joining works
 

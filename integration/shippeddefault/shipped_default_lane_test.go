@@ -269,15 +269,23 @@ func TestShippedDefaultLane_StockEdgeNodeStarts(t *testing.T) {
 // response cannot satisfy it as a tautology: the refusal is the daemon's observed
 // run-time behaviour; the `-bond` default is read from the flag's own declaration
 // through the binary's flag table, never from prose; and the floor is re-derived
-// here from core/bond.PlotSealThroughput.
+// here from core/bond.StackedSealThroughput (a new network's bonds are stacked from height 1,
+// so it arms the stacked floor).
 func TestShippedDefaultLane_StockValidatorRefusesForTheRightReason(t *testing.T) {
-	// (a) The independent derivation of the floor.
+	// (a) The independent derivation of the floor. A new network's bonds are stacked plots from
+	// height 1, so the daemon arms the stacked floor: the formula (a 4× faster attacker, the 2 s
+	// window, a 2× margin, the in-memory stacked seal rate) rounded up to 256 MiB.
 	const antiReleaseComputeWindowSeconds = 2
 	const derivedFloorMargin = 2
-	wantFloor := int64(derivedFloorMargin) * (int64(antiReleaseComputeWindowSeconds) * bond.PlotSealThroughput)
-	if wantFloor != 1_080_000_000 {
-		t.Fatalf("the derived anti-release floor re-computes to %d B, pinned at 1,080,000,000 B. "+
-			"bond.PlotSealThroughput or the window changed; re-derive before touching this test", wantFloor)
+	const attackerSpeedup = 4
+	formula := int64(attackerSpeedup) * int64(derivedFloorMargin) * (int64(antiReleaseComputeWindowSeconds) * bond.StackedSealThroughput)
+	if formula != 198_400_000 {
+		t.Fatalf("the stacked anti-release formula re-computes to %d B, pinned at 198,400,000 B. "+
+			"bond.StackedSealThroughput or the window changed; re-derive before touching this test", formula)
+	}
+	wantFloor := int64(256 << 20) // the formula rounded up; a 2 GB machine can seal it
+	if wantFloor < formula {
+		t.Fatalf("the shipped stacked floor %d B is under its formula %d B", wantFloor, formula)
 	}
 
 	// (b) The shipped -bond default, read from the flag declaration itself. It is

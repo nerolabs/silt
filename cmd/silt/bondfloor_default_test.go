@@ -33,7 +33,7 @@ func TestAntiReleaseFloorIsComputeSourcedNotTransport(t *testing.T) {
 func TestAntiReleaseFloorDefaultsOnForUntrustedValidator(t *testing.T) {
 	// The stock untrusted-validator posture (no -min-bond-floor passed): the floor
 	// is derived, not left off.
-	got, defaulted := effectiveBondFloor(false, 0, true)
+	got, defaulted := effectiveBondFloor(false, 0, true, false)
 	if !defaulted || got != DerivedBondFloor {
 		t.Fatalf("G4-residual regression: an untrusted validator that sets no floor must GET one: got %d (defaulted=%v), want %d", got, defaulted, DerivedBondFloor)
 	}
@@ -50,16 +50,39 @@ func TestAntiReleaseFloorDefaultsOnForUntrustedValidator(t *testing.T) {
 	}
 
 	// An EXPLICIT choice always wins — including 0, the trusted/demo opt-out.
-	if got, defaulted := effectiveBondFloor(true, 0, true); got != 0 || defaulted {
+	if got, defaulted := effectiveBondFloor(true, 0, true, false); got != 0 || defaulted {
 		t.Fatalf("an explicit -min-bond-floor 0 must opt out of the floor: got %d (defaulted=%v)", got, defaulted)
 	}
-	if got, _ := effectiveBondFloor(true, 2<<30, true); got != 2<<30 {
+	if got, _ := effectiveBondFloor(true, 2<<30, true, false); got != 2<<30 {
 		t.Fatalf("an explicit floor must be honored verbatim: got %d", got)
 	}
 
 	// A TRUSTED swarm (or any non-objective path) is unaffected: no floor is
 	// imposed, so demos and single-box deployments keep working.
-	if got, defaulted := effectiveBondFloor(false, 0, false); got != 0 || defaulted {
+	if got, defaulted := effectiveBondFloor(false, 0, false, false); got != 0 || defaulted {
 		t.Fatalf("a trusted/non-objective node must get no imposed floor: got %d (defaulted=%v)", got, defaulted)
+	}
+}
+
+// TestAStackedNetworkFloorIsDerivedFromTheStackedSealRate: on a network whose every bond is a
+// stacked plot, the default floor is the stacked one. It must cover the formula re-derived here from
+// its parts, and stay small enough that a 2 GB machine can seal it (a 1 GiB stacked plot could not
+// be sealed on one, measured 2 Dec 2026; 256 MiB sealed in 11 minutes).
+func TestAStackedNetworkFloorIsDerivedFromTheStackedSealRate(t *testing.T) {
+	formula := int64(StackedAttackerSpeedup) * 2 * int64(AntiReleaseComputeWindow/time.Second) * bond.StackedSealThroughput
+	if stackedFloorFormula != formula {
+		t.Fatalf("stackedFloorFormula = %d, want %d from its parts", stackedFloorFormula, formula)
+	}
+	if DerivedStackedBondFloor < formula {
+		t.Fatalf("the stacked floor %d B is under its own formula's %d B", DerivedStackedBondFloor, formula)
+	}
+	if DerivedStackedBondFloor > 300<<20 {
+		t.Fatalf("the stacked floor %d B is over 300 MiB: a 2 GB machine may no longer be able to seal it", DerivedStackedBondFloor)
+	}
+	if got, defaulted := effectiveBondFloor(false, 0, true, true); !defaulted || got != DerivedStackedBondFloor {
+		t.Fatalf("an all-stacked untrusted network did not default to the stacked floor: %d (defaulted %v)", got, defaulted)
+	}
+	if got, _ := effectiveBondFloor(false, 0, true, false); got != DerivedBondFloor {
+		t.Fatalf("a network without stacked bonds from height 1 must keep the single-layer floor, got %d", got)
 	}
 }
