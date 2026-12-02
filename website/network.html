@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Start your own silt network</title>
-<meta name="description" content="A silt network is defined by its genesis: a name, the rules it runs under, and a hash that is its identity. How to found one, how others join, and what everyone sees.">
+<title>Create a new silt network</title>
+<meta name="description" content="Anyone can create a silt network with its own name and rules. How to found one, how others join it in one step, and how everyone checks they are on the same network.">
 <link rel="canonical" href="https://silthq.com/network.html">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -17,7 +17,7 @@
   <span class="spacer"></span>
   <a href="/#how" class="hide-sm">How it works</a>
   <a href='/node'>Run a node</a>
-  <a href='/network'>Your own network</a>
+  <a href='/network'>New network</a>
   <a href='/docs'>Docs</a>
   <a class='hide-sm' href='/roadmap'>Roadmap</a>
   <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
@@ -25,69 +25,92 @@
 
 <div class="doc">
   <p class="eyebrow">Networks</p>
-  <h1>Start your own silt network</h1>
+  <h1>Create a new silt network</h1>
   <div style="margin:0 0 1.4rem;padding:1rem 1.2rem;border:1px solid var(--ochre);border-radius:8px">
     <b style="color:var(--ochre)">Experimental — pre-V1.</b>
-    <span class="dim">Silt is a source build with no official release. A network you found today is a
+    <span class="dim">Silt is a source build with no official release. A network you create today is a
     test network: expect format changes, and read the
     <a href="https://github.com/nerolabs/silt/blob/main/ADVERSARY.md">threat model</a> first.</span>
   </div>
-  <p class="lead">Silt is not one network. Anyone can found one, with its own name and its own rules.
-  We expect one large network with many rules and many smaller ones run their own way: a family
+  <p class="lead">Silt is not one network. Anyone can create one, with its own name and its own rules.
+  We expect one large network with many rules, and many smaller ones run their own way: a family
   archive, a research group, a community library.</p>
 
   <h2>A network is its genesis</h2>
-  <p>The first block of every silt network, its <b>genesis</b>, fixes three things for good:</p>
+  <p>The first block of every network, its <b>genesis</b>, fixes three things for good:</p>
   <ul>
-    <li><b>Its name</b>, the label people see, like <i>Aslan: The Silt Demo Network</i>.</li>
-    <li><b>Its rules</b>: who may validate at first (the anchors), how many votes commit a block,
-      how much storage a validator must bond, how bonds are proved, and who may publish.</li>
-    <li><b>Its identity</b>: the genesis block's hash. Two nodes on different geneses refuse each
-      other, so no node can mix up two networks.</li>
+    <li><b>Its name</b>, the label people see, such as <i>Aslan: The Silt Demo Network</i>.</li>
+    <li><b>Its rules</b>: the founding validators (the <i>anchors</i>), how many votes commit a block,
+      the smallest storage bond a validator may hold, how bonds are proved, and more.</li>
+    <li><b>Its identity</b>: the genesis block's hash. Nodes on different geneses refuse each other.</li>
   </ul>
-  <p>Names can collide; hashes cannot. So silt never shows a network's name alone. Everywhere you
-  meet a network, the name comes with a short tag from its hash:</p>
-  <pre><code>network: Aslan: The Silt Demo Network [ade981ac91cd] (genesis ade981ac91cddc23…)</code></pre>
-  <p>Changing a network's rules later means founding a new network: the genesis cannot be edited.</p>
+  <p>Names can collide; hashes cannot. So silt never shows a network's name alone. Every command, the
+  web UI and every link show the name with a <b>tag</b>, the first 12 characters of the genesis hash:</p>
+  <pre><code>network: Example: The Harbour Archive [974c0f88ad62] (genesis 974c0f88ad62d405…)</code></pre>
+  <p>The genesis cannot be edited. Changing a network's rules means creating a new network.</p>
 
-  <h2>Found one</h2>
-  <p>Build silt from source (see <a href='/docs'>Docs</a>), then start the first validator with a
-  name. Every flag marked <code>GENESIS CONFIG</code> in <code>silt daemon -h</code> is written into
-  the genesis.</p>
-  <pre><code>silt daemon -network-name "Example: The Harbour Archive" \
-  -validator -bond 2G -listen 0.0.0.0:4001 -serve-registry 0.0.0.0:4100</code></pre>
-  <p>The defaults are the current safe rules for a new network, including <b>stacked storage
-  bonds</b>: a validator's bonded storage is proved once when it joins, in about one minute per layer,
-  so no identity can claim more storage than it holds by more than about 5%. Leave them unless you
-  have a reason.</p>
-  <p>On start-up the daemon prints the network it founded, name and tag. Share the tag along with
-  the name, since the tag is how people check they are on your network.</p>
+  <h2>What you need</h2>
+  <ul>
+    <li>Silt built from source: <code>go build ./cmd/silt</code> (see <a href='/docs'>Docs</a>).</li>
+    <li>Two or three machines for the anchors, each with a public address and about 2 GiB of free disk
+      for its storage bond. An untrusted network refuses to start with fewer than two anchors, so no
+      single machine can commit blocks alone. Three keep the network running while one is down.</li>
+  </ul>
 
-  <h2>How others join</h2>
-  <p>A joining node must start from the <b>same genesis</b>. Today that means the same
-  <code>GENESIS CONFIG</code> flags as the founder (name included), plus a bootstrap address:</p>
-  <pre><code>silt daemon -network-name "Example: The Harbour Archive" \
-  -bootstrap &lt;founder-id&gt;@&lt;host&gt;:4001 -capacity 50G</code></pre>
-  <p>A node started with different rules founds a different network, so publish your exact joining
-  command. A one-step join that reads the rules from the network itself is on the
-  <a href='/roadmap'>roadmap</a>.</p>
+  <h2>Create the network</h2>
+  <p><b>1. Choose the name.</b> Pick one people will recognise. It is permanent.</p>
+  <p><b>2. Get each anchor's node ID.</b> On each anchor machine run this, and collect every anchor's
+  ID and address:</p>
+  <pre><code>silt id -store /var/lib/silt</code></pre>
+  <p><b>3. Start every anchor with the same rules.</b> On each anchor, with <code>ID_A</code>,
+  <code>ID_B</code>, <code>ID_C</code> the three IDs and <code>HOST</code> this machine's address:</p>
+  <pre><code>silt daemon -store /var/lib/silt \
+  -network-name "Example: The Harbour Archive" \
+  -validator -anchors ID_A,ID_B,ID_C \
+  -attesters &lt;the other two anchors' IDs&gt; \
+  -persistent-peers &lt;the other two anchors as ID@HOST:4001&gt; \
+  -listen 0.0.0.0:4001 -advertise HOST:4001</code></pre>
+  <p>Add <code>-serve-registry 0.0.0.0:4100</code> on at least one anchor; publishers use that
+  address. Every rule (each flag marked <code>GENESIS CONFIG</code> in <code>silt daemon -h</code>)
+  must be identical on every anchor, or that anchor creates a different network.</p>
+  <p><b>4. Check that they agree.</b> Each anchor prints its network on start-up, and the tag must be
+  the same on all of them. Then blocks start to commit. With the default rules, each validator's
+  storage bond is a <b>stacked bond</b>, sealed and proved once, layer by layer. On first start this
+  takes several minutes. It stops any identity claiming more storage than it holds by more than
+  about 5%.</p>
+  <p><b>5. Publish the joining command and the tag.</b> Give people this, with your values in it:</p>
+  <pre><code>silt daemon -join -bootstrap ID_A@HOST:4001 -expect-network 974c0f88ad62 \
+  -store /var/lib/silt -capacity 50G</code></pre>
+  <p>A validator adds <code>-validator -bond 2G</code>.</p>
+
+  <h2>Joining is one step</h2>
+  <p><code>-join</code> reads the network's genesis from the bootstrap peer and adopts every rule it
+  commits, the name included. The joiner then builds the genesis itself and refuses to start unless
+  it matches the network's identity.</p>
+  <ul>
+    <li><code>-expect-network</code> pins the network by its tag. Without it, a joiner trusts whichever
+      network its bootstrap peer serves.</li>
+    <li>A joiner that types a rule the network disagrees with refuses to start, naming the rule.</li>
+    <li>The genesis is saved, so restarts need no peer.</li>
+  </ul>
 
   <h2>What everyone sees</h2>
   <ul>
     <li><b>Every client</b> (<code>silt swarm add</code>, <code>silt swarm get</code>,
-      <code>silt client</code>) prints which network it reached, name and tag, read from the
-      network's own genesis.</li>
+      <code>silt client</code>) prints the network it reached, name and tag.</li>
     <li><b>The web UI</b> shows the network under each page title.</li>
-    <li><b>Links name their network.</b> A link minted on your network ends with its tag, like
-      <code>silt:v1:…:…:ade981ac91cd</code>. Used against another network, it is refused, and the
-      message names both networks. Older links without a tag still work anywhere.</li>
+    <li><b>Links name their network.</b> A link ends with its network's tag, like
+      <code>silt:v1:…:…:974c0f88ad62</code>. On another network it is refused, and the message names
+      both. Links from before tags existed work anywhere.</li>
   </ul>
 
   <h2>Choosing your rules</h2>
-  <p>The defaults suit an open network of strangers. A closed group might want only its own members
-  to publish (<code>-writers</code>), or a smaller bond floor. Every choice is public in the genesis,
-  and every node checks it at start-up: a node whose rules differ from its chain's refuses to start
-  rather than quietly running different rules.</p>
+  <p>The defaults suit an open network of strangers; you can leave them alone. Some settings are per
+  node rather than rules: <code>-writers</code>, for example, limits who may write to one node, so a
+  closed group can run registry nodes only its members publish through. Every node checks its rules
+  against its chain's genesis at start-up, and refuses to start rather than quietly applying
+  different rules. The full guide is
+  <a href="https://github.com/nerolabs/silt/blob/main/docs/NETWORKS.md">docs/NETWORKS.md</a>.</p>
 </div>
 </body>
 </html>
