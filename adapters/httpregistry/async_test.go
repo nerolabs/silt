@@ -266,7 +266,7 @@ func TestOnAccepted_FiresOnceBeforeTheCommitWait(t *testing.T) {
 }
 
 // A validator's refusal of an entry it checked is a refusal with a reason, not unavailability
-// (task #27: one "Try silt" run reported "registry unavailable: 500" for one). The client gets the
+// (a "Try silt" run reported one as "registry unavailable: 500"). The client gets the
 // reason and must not mark it ErrUnavailable, which would send the same entry to another registry
 // that refuses it the same way.
 func TestAsyncPublish_ValidationRefusalIsNotUnavailability(t *testing.T) {

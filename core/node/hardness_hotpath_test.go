@@ -164,7 +164,7 @@ func TestInboundReceiptsCostOHardnessChecksNotOPerMessage(t *testing.T) {
 	// per run) would still blow this by 3× per band key, so the budget keeps its teeth
 	// against the property it guards.
 	budget := time.Duration(band+1)*60*time.Microsecond + 400*time.Microsecond
-	// A shared CI runner's neighbours only ever slow a measurement (#28). On a miss the same
+	// A shared CI runner's neighbours only ever slow a measurement. On a miss the same
 	// batch is timed again, up to twice more, keeping the best: a real per-message hardness run
 	// (~3.3 ms) misses every time, a noisy neighbour does not. The hardness COUNT stays checked.
 	for retry := 0; retry < 2 && perMsg > budget && !raceEnabled; retry++ {
