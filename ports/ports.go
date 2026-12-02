@@ -62,7 +62,10 @@ var (
 	ErrNoSuchEntry        = errors.New("root not in registry")
 	ErrInsufficientCredit = errors.New("insufficient credit to publish")
 	ErrPublisherRequired  = errors.New("gated registry requires a publisher identity")
-	ErrStoreFull          = errors.New("store capacity exhausted")
+	// ErrEntryRefused wraps a validator's refusal of an entry it checked (a bad token, an
+	// unknown issuer, a malformed entry): a refusal with a reason, not unavailability.
+	ErrEntryRefused = errors.New("entry refused")
+	ErrStoreFull    = errors.New("store capacity exhausted")
 )
 
 // ChunkStore is anywhere chunks can live: an in-memory map, a directory

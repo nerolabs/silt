@@ -122,7 +122,8 @@ func (h *Host) PublishAsync(_ context.Context, e ports.Entry) error {
 			done()
 			return
 		}
-		if vErr = h.Node.ValidateEntryProposal(e); vErr != nil {
+		if verr := h.Node.ValidateEntryProposal(e); verr != nil {
+			vErr = fmt.Errorf("%w: %w", ports.ErrEntryRefused, verr)
 			done() // a synchronous refusal — the client gets the reason
 			return
 		}

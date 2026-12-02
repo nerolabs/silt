@@ -273,6 +273,8 @@ func serve(addr string, reg ports.Registry, tlsCfg *tls.Config, opts ...ServeOpt
 				http.Error(w, err.Error(), http.StatusPaymentRequired)
 			case errors.Is(err, ports.ErrPublisherRequired):
 				http.Error(w, err.Error(), http.StatusBadRequest)
+			case errors.Is(err, ports.ErrEntryRefused):
+				http.Error(w, err.Error(), http.StatusUnprocessableEntity) // a reason, not unavailability
 			default:
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 			}
@@ -287,6 +289,8 @@ func serve(addr string, reg ports.Registry, tlsCfg *tls.Config, opts ...ServeOpt
 			http.Error(w, err.Error(), http.StatusPaymentRequired)
 		case errors.Is(err, ports.ErrPublisherRequired):
 			http.Error(w, err.Error(), http.StatusBadRequest)
+		case errors.Is(err, ports.ErrEntryRefused):
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 		default:
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
