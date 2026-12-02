@@ -164,6 +164,22 @@ func TestInboundReceiptsCostOHardnessChecksNotOPerMessage(t *testing.T) {
 	// per run) would still blow this by 3× per band key, so the budget keeps its teeth
 	// against the property it guards.
 	budget := time.Duration(band+1)*60*time.Microsecond + 400*time.Microsecond
+	// A shared CI runner's neighbours only ever slow a measurement. On a miss the same
+	// batch is timed again, up to twice more, keeping the best: a real per-message hardness run
+	// (~3.3 ms) misses every time, a noisy neighbour does not. The hardness COUNT stays checked.
+	for retry := 0; retry < 2 && perMsg > budget && !raceEnabled; retry++ {
+		t.Logf("cost %v/message over budget %v; re-measuring (%d/2)", perMsg, budget, retry+1)
+		start := time.Now()
+		for i := 0; i < messages; i++ {
+			nd.handleDeliveryOpen(peer, c3GarbageOpen(nd.id))
+		}
+		if d := time.Since(start) / messages; d < perMsg {
+			perMsg = d
+		}
+		if got := blindtoken.ValidatePubHardnessRuns() - base; got != 0 {
+			t.Fatalf("re-measure: %d hardness runs on inbound MsgDeliveryOpen; hardness must run at admission only", got)
+		}
+	}
 	if perMsg > budget && !raceEnabled {
 		t.Fatalf("inbound MsgDeliveryOpen cost %v/message over %d messages (budget %v = T-7's ≤ W+1 RSA verifies + one ed25519). "+
 			"The C-3 design puts hardness at admission and SHAPE + T-7 ONLY on this path.",

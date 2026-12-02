@@ -19,7 +19,6 @@ import (
 	"runtime/pprof"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/nerolabs/silt/adapters/cachestore"
@@ -163,6 +162,8 @@ func cmdDaemon(args []string) error {
 	era4Activation := fs.Uint64("era4-activation-height", 1, "GENESIS CONFIG: the height at or above which era-4 (v5, witnessable transitions) is the required block format. Committed at chain.ConsensusParams cbor key 14, same joining rule as -era3-activation-height, and it MUST be >= it (a v5 block commits a superset of the v4 leaves, so era-4 cannot activate below the era-3 boundary; a misconfigured pair is refused at start-up). 1 (default) = the settled launch posture: every block above the genesis is era-4, so the sub-era-4 interval where a consensus attestation carries NO chain id is EMPTY. That is not only convenience — the era-4 attestation form binds the chain id, and emptying the interval below the boundary is what leaves no height at which a signature harvested from another silt network could be replayed as evidence here. 0 = no pre-latch override (the >2/3 readiness tally, needs -epoch-blocks)")
 	stackedActivation := fs.Uint64("stacked-activation-height", 1, "GENESIS CONFIG: the height from which bonds are stacked plots (format v6: layered, proved once at initialization; third red team R3-7). Committed at chain.ConsensusParams cbor key 23. Default 1: a new network starts with the current safe rules. 0 = never (legacy single-layer bonds, for test harnesses and networks founded before stacked bonds).")
 	stackInitDelay := fs.Uint64("stack-init-vdf-delay", 30000000, "GENESIS CONFIG: squarings of a stacked-plot layer's initialization challenge VDF (chain.ConsensusParams key 24), separate from the renewal delay. Default 30000000 (about 1 min per layer on commodity hardware; decided 1 Dec 2026). Test harnesses set a small value.")
+	joinFlag := fs.Bool("join", false, "ONE-STEP JOIN: read the network's genesis from a -bootstrap peer and adopt every GENESIS CONFIG rule it commits (its name included), instead of repeating the founder's flags. The genesis is saved in -store, so restarts need no peer. Refuses typed genesis flags that disagree, and refuses to start unless the genesis this node builds is the network's")
+	expectNetwork := fs.String("expect-network", "", "with -join: the network's tag (12 hex characters, as every surface shows it beside the name) or full genesis hash; refuse to join any other")
 	networkName := fs.String("network-name", "", "GENESIS CONFIG: this network's canonical text NAME, committed into the genesis block (chain.ConsensusParams cbor key 18) and reported at start-up beside the genesis hash. It reaches NO validity verdict — nothing in the block-validation path reads it. It exists so a node reports the network it is actually serving by a name read FROM THE CHAIN, instead of reading this flag back to you. THE HASH IS THE IDENTITY AND THE NAME IS A LABEL: name collisions are not preventable and are not meant to be, two networks may both choose \"silt mainnet\", and neither can choose the other's genesis hash — so the name is never displayed without the hash. Empty (default) = an unnamed network, reported as such. Changing it on a chain this node has already joined is REFUSED at start-up")
 	requireTokens := fs.Int("require-tokens", 0, "publisher privacy: require every published entry to carry a publish token blind-signed by this many validators, instead of a Publisher identity. Unset: an untrusted (objective) validator requires the number derived from its launch anchors (at least one honest signer, never fewer than two); every other node requires none. 0 = off (a trusted or demo swarm). Validators issue tokens; publishers acquire them automatically")
 	allowPublisher := fs.Bool("allow-publisher", false, "permit entries that carry a durable Publisher identity (records a PERMANENT Publisher→root link on the append-only chain; off by default for privacy/M0 — only for explicitly trusted deployments)")
@@ -196,6 +197,17 @@ func cmdDaemon(args []string) error {
 	carePublished := fs.Bool("care-published", false, "the daemon also repairs content published through its own UI. OFF by default because caring announces this node's durable identity as the new root's caretaker seconds after it commits, which links the publish to this node; hand the care link to another node to run -care instead")
 	economy := fs.Bool("economy", false, "OPT IN to the S7 durability repair economy (default OFF — the economy is built and running in shadow; payout is opt-in until the delivery price lands, the roadmap): when on, a verified repair PAYS the new holder of a rebuilt shard from the object's own escrow, priced by the protocol formula c·shardBytes/(U/p) credits — the witnessed fetch price of the ONE shard that holder moves, which is the act the bounty pays for (F1, ; until 2026-09-12 the price was c·(k·shardBytes)/(U/p), the fetch cost of a reconstruction that on the remote-placement path the payee does not perform, and it over-paid the holder's own basis 10–60×; on the self-hold path, where the paramedic keeps the shard it rebuilt and IS the payee (selfHoldEligible), the new price under-pays it by a factor of k —) — × the rarest-shard multiplier (a shard below one credit of fetch, which now means any object under ~262 KB, pays ZERO and is counted in stats.BountyBaseZero) — a network-wide price, never an operator-set amount. Off, the serve auto-skim still fills escrows but no bounty disburses (the half-open state /api/status reports as bountyOn:false). Standing is never affected either way (Invariant A: credits fund durability, never consensus weight). The economy-ON config is what the confirming field runs + the red team exercise")
 	fs.Parse(args)
+	var joinedID ports.Hash
+	var joinedDisplay string
+	var joinedParams *chain.ConsensusParams
+	if *joinFlag {
+		var jerr error
+		if joinedID, joinedDisplay, joinedParams, jerr = joinNetwork(fs, *storeDir, *bootstrap, *expectNetwork); jerr != nil {
+			return jerr
+		}
+	} else if *expectNetwork != "" {
+		return fmt.Errorf("-expect-network pins the network -join adopts; it needs -join")
+	}
 	var boxState *floorBoxState // a -floor-box daemon's audit progress, shared with the web UI
 	if *floorBox {
 		boxState = &floorBoxState{}
@@ -239,7 +251,9 @@ func cmdDaemon(args []string) error {
 		// SIGUSR1 => write a heap profile to the store dir, for cloud nodes with
 		// no reachable debug port (SSH in, `kill -USR1`, scp the file out).
 		sig := make(chan os.Signal, 1)
-		signal.Notify(sig, syscall.SIGUSR1)
+		if hs := heapDumpSignals(); len(hs) > 0 { // none on Windows, which has no SIGUSR1
+			signal.Notify(sig, hs...)
+		}
 		go func() {
 			for range sig {
 				path := filepath.Join(*storeDir, fmt.Sprintf("heap-%d.pprof", os.Getpid()))
@@ -660,7 +674,9 @@ func cmdDaemon(args []string) error {
 	}
 	if effFloor > 0 {
 		cfg.MinBondBytes = effFloor
-		if bsz, _ := parseSize(*bondSize); bsz < effFloor && *lowbondPropose == "" {
+		// Only a node that bonds can earn standing: a storage-only node (a -join joiner, say, which
+		// adopts the network's floor) registers no bond, so its -bond is not judged.
+		if bsz, _ := parseSize(*bondSize); bsz < effFloor && *lowbondPropose == "" && (*validator || *floorBox) {
 			// Fail closed rather than let the operator run a validator that
 			// silently earns nothing — mirrors the -bond/-min-bond check below.
 			// -lowbond-propose is the one exception: that adversary exists to be
@@ -1389,6 +1405,11 @@ func cmdDaemon(args []string) error {
 				}
 			} else {
 				fmt.Fprintln(os.Stderr, "genesis seed:", gerr)
+			}
+		}
+		if *joinFlag {
+			if err := joinedGenesisCheck(ch, joinedID, joinedDisplay, joinedParams, ch.ConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay)); err != nil {
+				return err
 			}
 		}
 		// THE REFUSE-TO-START ARM (canon rule 8's first arm, T-REFERENT). Committing the

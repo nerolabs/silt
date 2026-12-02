@@ -3,6 +3,8 @@ package httpregistry_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -260,5 +262,27 @@ func TestOnAccepted_FiresOnceBeforeTheCommitWait(t *testing.T) {
 	}
 	if refusedFired != 0 {
 		t.Fatalf("OnAccepted fired %d times for a refused publish, want 0", refusedFired)
+	}
+}
+
+// A validator's refusal of an entry it checked is a refusal with a reason, not unavailability
+// (a "Try silt" run reported one as "registry unavailable: 500"). The client gets the
+// reason and must not mark it ErrUnavailable, which would send the same entry to another registry
+// that refuses it the same way.
+func TestAsyncPublish_ValidationRefusalIsNotUnavailability(t *testing.T) {
+	why := errors.New("publish token signed by an unknown issuer")
+	reg := &asyncReg{committed: map[ports.Hash]ports.Entry{}, failed: map[ports.Hash]error{},
+		refuse: fmt.Errorf("%w: %w", ports.ErrEntryRefused, why)}
+	addr, shutdown, err := httpregistry.Serve("127.0.0.1:0", reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shutdown()
+	err = httpregistry.NewClient("http://"+addr).Publish(context.Background(), ports.Entry{Root: ports.HashBytes([]byte("refused")), FileSize: 1})
+	if err == nil || errors.Is(err, httpregistry.ErrUnavailable) {
+		t.Fatalf("a validation refusal came back as %v; want a refusal that is not ErrUnavailable", err)
+	}
+	if !strings.Contains(err.Error(), "422") || !strings.Contains(err.Error(), why.Error()) {
+		t.Fatalf("the refusal does not carry its status and reason: %v", err)
 	}
 }

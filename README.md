@@ -242,6 +242,8 @@ Run `silt help` for the full flag surface.
 
 Two documents govern this repository:
 
+- [`docs/NETWORKS.md`](docs/NETWORKS.md) — create a new silt network with its own name and rules,
+  and join one in a single step.
 - [`docs/TENETS.md`](docs/TENETS.md) — the mission, what silt is, how it is built and
   tested, the bright lines, and the three tiers that say which decisions are
   immutable.

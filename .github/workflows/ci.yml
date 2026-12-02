@@ -29,6 +29,11 @@ jobs:
           fi
       - name: go vet
         run: go vet ./...
+      - name: cross-compile every release target (build.sh's list; a Unix-only call broke Windows unseen)
+        run: |
+          for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+            GOOS=${t%/*} GOARCH=${t#*/} go build -o /dev/null ./cmd/silt || { echo "silt does not build for $t"; exit 1; }
+          done
       - name: cloudtest shell lint (no unbraced $var before a multibyte char — bash-3.2 set -u crash)
         run: ./integration/cloudtest/check_shell_multibyte.sh
       - name: cloudtest local-proof parity lint (every graded flow declares its LOCAL_PROOF or an explicit n/a)
