@@ -71,3 +71,5 @@ input[type=text], select {
 td.cliff { color: #e05252; font-weight: 600; }
 td.ok { color: #4caf7d; }
 td.unknown { color: #8a8f98; font-style: italic; }
+/* Which network this node is on: name, tag and genesis hash, shown under each page title. */
+.netid { color: var(--dim); font-size: 0.9rem; margin: -0.5rem 0 1rem; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }

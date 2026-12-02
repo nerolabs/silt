@@ -198,6 +198,10 @@ func swarmHolders(args []string) error {
 	if err != nil {
 		return err
 	}
+	if lerr := checkLinkNetwork(h, e); lerr != nil {
+		e.close()
+		return lerr
+	}
 	defer e.close()
 	reg, err := openRegistry(*regURL)
 	if err != nil {
@@ -259,6 +263,12 @@ func swarmAnnouncers(args []string) error {
 	e, run, err := joinSwarm(*peers, 0)
 	if err != nil {
 		return err
+	}
+	if linkErr == nil {
+		if lerr := checkLinkNetwork(h, e); lerr != nil {
+			e.close()
+			return lerr
+		}
 	}
 	defer e.close()
 	reg, err := openRegistry(*regURL)
@@ -406,6 +416,11 @@ func swarmAdd(args []string) error {
 	}
 	defer e.close()
 	legs.mark("join")
+	// A declared -chain-id must be the network these peers serve: a link or a publish meant for
+	// one network must not quietly land on another with a different name and rules.
+	if chainIDDeclared && e.networkOK && e.network.ID != declaredChainID {
+		return fmt.Errorf("-chain-id %s is not the network these peers serve: %s", declaredChainID, e.network.Display)
+	}
 	if serr := declareNetworkIdentity(run, e.nd, declaredChainID, chainIDDeclared); serr != nil {
 		return serr
 	}
@@ -596,6 +611,9 @@ func swarmAdd(args []string) error {
 	if acceptedBy != "" {
 		fmt.Fprintf(os.Stderr, "publish accepted by registry %s\n", acceptedBy)
 	}
+	if e.networkOK {
+		h.Network = link.NetworkTag(e.network.ID) // the link names the network it was published on
+	}
 	fmt.Fprintf(os.Stderr, "scattered %d chunk replicas into the swarm; client keeps nothing\n", placed)
 	fmt.Fprintf(os.Stderr, "care link (repair rights, no decryption): %s\n", h.Care())
 	fmt.Fprintln(os.Stderr, "note: no caretaker is running for this content yet — its redundancy will")
@@ -621,6 +639,10 @@ func swarmGet(args []string) error {
 	e, run, err := joinSwarm(*peers, 0)
 	if err != nil {
 		return err
+	}
+	if lerr := checkLinkNetwork(h, e); lerr != nil {
+		e.close()
+		return lerr
 	}
 	defer e.close()
 	reg, err := openRegistry(*regURL)
@@ -886,4 +908,14 @@ func appendRegistryValidators(ids []ports.NodeID, refs string) []ports.NodeID {
 		}
 	}
 	return ids
+}
+
+// checkLinkNetwork refuses a link minted on another network than the one these peers serve, naming
+// both, so a link from one silt network never quietly resolves against another. An untagged link,
+// or peers that served no genesis, are not refused.
+func checkLinkNetwork(h link.Handle, e *ephemeral) error {
+	if !e.networkOK || h.OnNetwork(e.network.ID) {
+		return nil
+	}
+	return fmt.Errorf("this link is from the network tagged [%s]; these peers serve %s", h.Network, e.network.Display)
 }

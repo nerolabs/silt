@@ -106,7 +106,11 @@ type daemon struct {
 func startDaemon(t *testing.T, name string, args ...string) *daemon {
 	t.Helper()
 	out := &lineBuffer{}
-	cmd := exec.Command(siltBin, append([]string{"daemon"}, args...)...)
+	// The daemon's defaults are a new network's safe rules (stacked bonds, a 30M-squaring init
+	// VDF). The e2e networks predate them and bond in seconds, so they opt out unless a test sets
+	// the flag itself (a later flag wins).
+	pre := []string{"daemon", "-stacked-activation-height=0", "-stack-init-vdf-delay=1000"}
+	cmd := exec.Command(siltBin, append(pre, args...)...)
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start daemon %s: %v", name, err)
