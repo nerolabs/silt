@@ -98,7 +98,8 @@ survival, per-hash takedown, cross-NAT via the relay, and the adversarial drills
 
 A new network's defaults are stacked bonds with a 30M-squaring initialization VDF. The
 sheets run with single-layer bonds unless `STACKED=1` is set, because a single-layer bond
-takes seconds and a stacked one takes minutes. The release run sets it:
+takes seconds and a stacked one takes minutes: on an e2-small, four 10M-squaring init VDFs of
+about 7 minutes each. The release run sets it:
 
 ```bash
 STACKED=1 ./cloudtest.sh
@@ -108,11 +109,13 @@ Under `STACKED=1`, no block commits until the anchors have sealed their plots. E
 validator then walks a layer-by-layer initialization before it is bonded. After the
 services are up, `wait_stacked_bonded` waits until val-a's chain counts every
 validator, maturer and sybil as bonded, so the flows start from the state they were
-derived against. The budget is `STACKED_READY_BUDGET` seconds, 2400 by default.
+derived against. The budget is `STACKED_READY_BUDGET` seconds, 3600 by default.
 - The core validators must make it inside the budget, or the run aborts.
 - A cohort that misses it lets the run go on, and the cohort's corners gap honestly.
 
-The report's bond mode reads `+ stacked (30M init VDF)` for such a run.
+The report's bond mode reads `+ stacked (10M init VDF)` for such a run.
+`BOND_MODE=faithful` with `STACKED=1` bonds 256M, the stacked floor: a 2G stacked plot cannot
+be sealed on an e2-small.
 `VERSION_FLOOR=1` does not combine with `STACKED=1` while its old release predates
 stacked bonds: that binary cannot build a stacked genesis.
 

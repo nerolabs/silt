@@ -351,7 +351,7 @@ wait_stacked_bonded() {
   [ "${STACKED:-0}" = 1 ] || return 0
   # shellcheck disable=SC1091
   . ./lib.sh
-  local n want_core=0 want_all=0 got start budget="${STACKED_READY_BUDGET:-2400}"
+  local n want_core=0 want_all=0 got start budget="${STACKED_READY_BUDGET:-3600}"
   for n in $(node_names); do
     case "$(node_field "$n" role)" in
       validator) want_core=$((want_core + 1)); want_all=$((want_all + 1)) ;;
