@@ -63,7 +63,8 @@ type uiServer struct {
 	nd   *node.Node
 	// network is the identity a chainless node learned from a peer (setNetwork); a node with a
 	// chain reports its own.
-	network atomic.Value // string
+	network   atomic.Value // string
+	networkID atomic.Value // ports.Hash
 	// registryValidators are the validators behind -registry, asked for the network's publish
 	// requirements by a daemon that holds no chain of its own.
 	registryValidators []ports.NodeID
@@ -1753,6 +1754,9 @@ func (s *uiServer) apiPublish(w http.ResponseWriter, r *http.Request) {
 		s.onLoop(func() { s.nd.Care(s.reg, ch) })
 		cared = true
 	}
+	if id, ok := s.currentNetworkID(); ok {
+		h.Network = link.NetworkTag(id) // the link names the network it was published on
+	}
 	writeJSON(w, map[string]any{
 		"name":      hdr.Filename,
 		"link":      h.String(),
@@ -1835,6 +1839,10 @@ func (s *uiServer) apiFetch(w http.ResponseWriter, r *http.Request) {
 	h, err := link.Parse(r.URL.Query().Get("link"))
 	if err != nil {
 		httpError(w, 400, err)
+		return
+	}
+	if id, ok := s.currentNetworkID(); ok && !h.OnNetwork(id) {
+		httpError(w, 400, fmt.Errorf("this link is from the network tagged [%s], not the one this node is on [%s]", h.Network, link.NetworkTag(id)))
 		return
 	}
 	w.Header().Set("Accept-Ranges", "bytes")
@@ -2176,6 +2184,19 @@ func (s *uiServer) publishToken(e *ephemeral, run func(fn func(done func())) err
 // canonicalIssuers caps the canonical issuer list a UI publish ranks its token signers from.
 const canonicalIssuers = 32
 
-// setNetwork records the network identity a chainless node learned from a peer, for the status
-// document and the page header.
-func (s *uiServer) setNetwork(display string) { s.network.Store(display) }
+// setNetwork records the network a chainless node learned from a peer: its display, for the
+// status document and the page header, and its genesis hash, for the links it mints and checks.
+func (s *uiServer) setNetwork(display string, id ports.Hash) {
+	s.networkID.Store(id)
+	s.network.Store(display)
+}
+
+// currentNetworkID is the genesis hash of the network this node is on: its own chain's, else the
+// one a peer served, else none known.
+func (s *uiServer) currentNetworkID() (ports.Hash, bool) {
+	if ch := s.nd.Chain(); ch != nil && ch.Len() > 0 {
+		return ch.ChainID(), true
+	}
+	id, ok := s.networkID.Load().(ports.Hash)
+	return id, ok
+}

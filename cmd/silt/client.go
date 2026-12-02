@@ -222,7 +222,7 @@ func cmdClient(args []string) error {
 					return
 				}
 				fmt.Println("network: " + pn.Display)
-				ui.setNetwork(pn.Display)
+				ui.setNetwork(pn.Display, pn.ID)
 			})
 			nd.AnnounceHeld(func(count int) {
 				if count > 0 {
