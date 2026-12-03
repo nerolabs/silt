@@ -399,7 +399,12 @@ def main():
     regrefs = ",".join(f'{nodes[v]["nodeid"]}@https://{nodes[v]["ip"]}:{REGISTRY_PORT}' for v in reg_hosts)
 
     # Bond economics: FAST proves the mechanism cheaply; FAITHFUL is economically real.
-    if BOND_MODE == "faithful":
+    if BOND_MODE == "faithful" and os.environ.get("STACKED", "0") == "1":
+        # A stacked network's floor is 256 MiB (cmd/silt DerivedStackedBondFloor): a 2G stacked
+        # plot cannot be sealed on the e2-small fleet (measured 2 Dec 2026), and 256M is the
+        # economically real size there.
+        bond, min_bond, min_floor = "256M", "256M", "256M"
+    elif BOND_MODE == "faithful":
         bond, min_bond, min_floor = "2G", "1G", "1G"
     else:
         bond, min_bond, min_floor = "64M", "1M", "0"
@@ -612,7 +617,8 @@ def main():
 
     meta = {
         "swarm_port": SWARM_PORT, "relay_port": RELAY_PORT, "registry_port": REGISTRY_PORT,
-        "bond_mode": BOND_MODE, "n_val": n_val, "quorum": quorum, "bootstrap": bootstrap,
+        # The sheet's header prints this: a stacked run (STACKED=1) says so beside the bond size.
+        "bond_mode": BOND_MODE + (" + stacked (10M init VDF)" if stacked == "1" else ""), "n_val": n_val, "quorum": quorum, "bootstrap": bootstrap,
         "sybils": sybils, "n_syb": n_syb, "syb_quorum": syb_quorum, "syb_domain": "sybilnet",
         "maturers": maturers, "n_mat": n_mat,
         "island": island, "island_anchors": island_anchors, "island_boot": island_boot,
