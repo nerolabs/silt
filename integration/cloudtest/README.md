@@ -116,8 +116,8 @@ derived against. The budget is `STACKED_READY_BUDGET` seconds, 3600 by default.
 The report's bond mode reads `+ stacked (10M init VDF)` for such a run.
 `BOND_MODE=faithful` with `STACKED=1` bonds 256M, the stacked floor: a 2G stacked plot cannot
 be sealed on an e2-small.
-`VERSION_FLOOR=1` does not combine with `STACKED=1` while its old release predates
-stacked bonds: that binary cannot build a stacked genesis.
+`VERSION_FLOOR=1` combines with `STACKED=1`: the "old" validator runs the same build and only
+advertises an older release (`-advertise-release`).
 
 ## The two tuning points to expect
 

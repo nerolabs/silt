@@ -1067,6 +1067,19 @@ func (n *Node) ValidateEntryProposal(e ports.Entry) error {
 	return n.chain.ValidateSubmission(n.signer.Public().(ed25519.PublicKey), e)
 }
 
+// ValidateEntrySubmission checks an entry this node will hand to the mempool for whichever validator
+// proposes next (objective chains: SubmitEntry), not propose itself. It is the check a receiving
+// proposer applies to a submitted entry (MsgSubmitEntry): the entry's own validity, not whether
+// THIS node may propose. A validator outside the current epoch's set (one that bonded after the
+// boundary froze it, say) still accepts publishes and passes them on; refusing them stalled a
+// field network whose only registry was such a node.
+func (n *Node) ValidateEntrySubmission(e ports.Entry) error {
+	if n.chain == nil {
+		return ErrNoChain
+	}
+	return n.chain.ValidateEntry(e)
+}
+
 // ProposeRevocation runs consensus on a TAKEDOWN: an append-only block that records curators'
 // listings of roots. Each root carries its curator's authority (auths[i] for roots[i]: the
 // curator's signature and, where publishing needs a token, a token as the fee). It needs the same

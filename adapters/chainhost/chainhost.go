@@ -122,7 +122,14 @@ func (h *Host) PublishAsync(_ context.Context, e ports.Entry) error {
 			done()
 			return
 		}
-		if verr := h.Node.ValidateEntryProposal(e); verr != nil {
+		// An objective chain carries the entry through the mempool, so it is checked as a
+		// submission (as a receiving proposer checks it); the legacy path proposes it here, so
+		// this node must also qualify as its proposer.
+		validate := h.Node.ValidateEntryProposal
+		if h.Node.Chain().Objective() {
+			validate = h.Node.ValidateEntrySubmission
+		}
+		if verr := validate(e); verr != nil {
 			vErr = fmt.Errorf("%w: %w", ports.ErrEntryRefused, verr)
 			done() // a synchronous refusal — the client gets the reason
 			return
