@@ -442,6 +442,12 @@ def main():
     # Validators log at VALIDATOR_LOG_LEVEL (debug by default — see the constant above).
     common_validator = common.replace(f"-log {LOG_LEVEL}", f"-log {VALIDATOR_LOG_LEVEL}", 1)
 
+    # The consensus flags a FOLLOWER (a non-validator replica: the economy judge) needs to mint the
+    # same genesis as the validators.
+    follow_args = (f"-objective -min-bond {min_bond} -min-bond-floor {min_floor} "
+                   f"-mature-validators {mature_bar}{margin_flag} -anchors {anchors} "
+                   f"-attesters {anchors} -quorum {quorum}")
+
     def argv(name):
         n = nodes[name]
         role, ip = n["role"], n["ip"]
@@ -509,8 +515,13 @@ def main():
         if role == "registry":
             return f"daemon -id-seed {n['seed']} -store {STORE} -log {LOG_LEVEL} -registry-only -serve-registry 0.0.0.0:{REGISTRY_PORT}{DIAG}"
         if role == "relay":
+            # Under ECONOMY the relay is the repair JUDGE, a chain follower. It follows from boot: a
+            # follower started mid-run is behind the retention horizon on a deep sheet, and validators
+            # have pruned the gap, so it could never catch up without a checkpoint (field sheet
+            # 5fc094d2-59498: judge stuck at h10, "behind the weak-subjectivity window").
+            judge = f" -economy {follow_args}" if ECONOMY else ""
             return (f"daemon -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} "
-                    f"-relay 0.0.0.0:{RELAY_PORT} -capacity 5G")
+                    f"-relay 0.0.0.0:{RELAY_PORT} -capacity 5G{judge}")
         if role == "fetcher":
             return f"daemon -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} -capacity 2G"
         if role == "natted":
@@ -630,9 +641,7 @@ def main():
         # The consensus flags a NON-VOTING replica needs to follow this network's chain
         # (a node with -economy that is not a validator keeps one to judge repair claims).
         # They must equal the validators' or the follower computes a different genesis.
-        "follow_args": (f"-objective -min-bond {min_bond} -min-bond-floor {min_floor} "
-                        f"-mature-validators {mature_bar}{margin_flag} -anchors {anchors} "
-                        f"-attesters {anchors} -quorum {quorum}"),
+        "follow_args": follow_args,
     }
     here = os.path.dirname(os.path.abspath(__file__))
     # TOPO_OUT namespaces the state file per backend (cloud=topology.json,
