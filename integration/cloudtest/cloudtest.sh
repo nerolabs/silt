@@ -340,6 +340,47 @@ wait_ready() {
   done
 }
 
+# wait_stacked_bonded: under STACKED=1 (the release run: stacked bonds, the 30M-squaring init VDF)
+# no block commits until the anchors have sealed their plots, and every validator then walks a
+# layer-by-layer initialization before it is bonded: minutes, where a single-layer bond took
+# seconds. The flows were derived on a fleet whose validators bonded within seconds of boot, so
+# they start from that state: every bonding node (validators, maturers, sybils) bonded on val-a's
+# chain. Same policy as wait_ready: the core validators are required; an opt-in cohort that misses
+# the budget lets the run proceed and its corners GAP honestly.
+wait_stacked_bonded() {
+  [ "${STACKED:-0}" = 1 ] || return 0
+  # shellcheck disable=SC1091
+  . ./lib.sh
+  local n want_core=0 want_all=0 got start budget="${STACKED_READY_BUDGET:-3600}"
+  for n in $(node_names); do
+    case "$(node_field "$n" role)" in
+      validator) want_core=$((want_core + 1)); want_all=$((want_all + 1)) ;;
+      maturer|sybil) want_all=$((want_all + 1)) ;;
+    esac
+  done
+  echo "==> STACKED=1: waiting for stacked bonds to initialize (validators: ${want_core}, with the cohort: ${want_all}; budget ${budget}s)"
+  start="$(date +%s)"
+  while :; do
+    got="$(jlog val-a 800 2>/dev/null | grep -oE 'bonded=[0-9]+' | tail -1 | cut -d= -f2)"
+    got="${got:-0}"
+    if [ "$got" -ge "$want_all" ]; then
+      echo "    all ${got} bonded after $(( $(date +%s) - start ))s"
+      return 0
+    fi
+    if [ $(( $(date +%s) - start )) -ge "$budget" ]; then
+      if [ "$got" -ge "$want_core" ]; then
+        echo "    budget spent: ${got} of ${want_all} bonded, every validator among them - PROCEEDING; the cohort corners will GAP honestly"
+        return 0
+      fi
+      echo "    budget spent: only ${got} of ${want_core} validators bonded - aborting (the run cannot grade a chain that never formed)"
+      capture_failed_nodes val-a
+      return 1
+    fi
+    echo "    bonded ${got} of ${want_all} ($(( $(date +%s) - start ))s)"
+    sleep 30
+  done
+}
+
 run_scenarios() {
   echo "==> running scenarios"
   # NO truncation here: `run` is the documented RE-DRIVE entry
@@ -620,7 +661,7 @@ if [ "${LOCAL:-0}" = 1 ]; then
       : > "$FT_DIR/results.jsonl"
       printf '# run=%s (LOCAL) — no scenarios have completed yet\n' "$RUN_ID" > "$FT_DIR/report.md"
       trap teardown_local EXIT
-      provision_local; wait_ready; run_scenarios; report
+      provision_local; wait_ready; wait_stacked_bonded; run_scenarios; report
       ;;
     up)   check_prereqs_local; build_binary_local; gen_topology
           # A fresh network is a NEW sheet: clear it HERE, not in `run` (—
@@ -649,7 +690,7 @@ case "${1:-all}" in
     : > "$FT_DIR/results.jsonl"
     printf '# run=%s — no scenarios have completed yet (network came up? see failed-nodes-%s.log)\n' "$RUN_ID" "$RUN_ID" > "$FT_DIR/report.md"
     trap teardown EXIT
-    apply; wait_ready; run_scenarios; report
+    apply; wait_ready; wait_stacked_bonded; run_scenarios; report
     ;;
   up)     preflight_gate; check_prereqs; build_binary; gen_topology
           # A fresh network is a NEW sheet: clear it HERE, not in `run` (—
@@ -657,7 +698,7 @@ case "${1:-all}" in
           : > "$FT_DIR/results.jsonl"
           printf '# run=%s — no scenarios have completed yet (network came up? see failed-nodes-%s.log)\n' "$RUN_ID" "$RUN_ID" > "$FT_DIR/report.md"
           KEEP_UP=1 apply; wait_ready; echo "network up (run=$RUN_ID)"; ;;
-  run)    run_scenarios; report; ;;
+  run)    wait_stacked_bonded; run_scenarios; report; ;;
   report) report; ;;
   down)   KEEP_UP=0 teardown; ;;
   nuke)   nuke; ;;
