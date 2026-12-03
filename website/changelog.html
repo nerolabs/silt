@@ -29,6 +29,16 @@
   <p class="lead">What changed, newest first. There is no binary release; every entry is on the
   <code>main</code> branch, and you build it from source.</p>
 
+  <h2>4 December 2026</h2>
+  <ul>
+    <li><b>Paid delivery settles from a client that holds no chain.</b>
+      <code>silt swarm receipt -chain-id &lt;genesis hash&gt;</code> verifies the issuer's committed key
+      itself: it checks the genesis against the hash you give it, verifies the current head's
+      signatures from the genesis rules, and reads the key from proofs at that head. No peer is
+      trusted, including the one being paid. This covers a network still governed by its founding
+      validators; verification after the hand-off follows.</li>
+  </ul>
+
   <h2>3 December 2026</h2>
   <ul>
     <li><b>Security: a peer could replace a new node's genesis.</b> An old block whose proofs were
