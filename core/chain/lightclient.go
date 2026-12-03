@@ -172,7 +172,12 @@ func LightLeaf(root ports.Hash, key, value []byte, w statehash.Witness) (present
 // launch anchors, as the commit rule reads it (v5HandedOff): matureEpoch where epochs are enabled,
 // everMature where they are not.
 func LightHandOffKey(p ConsensusParams) []byte {
-	if p.EpochBlocks > 0 && p.MinBond > 0 {
+	return LightHandOffKeyFor(p.EpochBlocks, p.MinBond > 0)
+}
+
+// LightHandOffKeyFor is LightHandOffKey from the two values it depends on.
+func LightHandOffKeyFor(epochBlocks uint64, objective bool) []byte {
+	if epochBlocks > 0 && objective {
 		return statehash.Key(tagMatureEpoch, nil)
 	}
 	return statehash.Key(tagEverMature, nil)

@@ -61,6 +61,10 @@ type LightAnchor struct {
 type LightSeen struct {
 	MaxHeight   uint64 `cbor:"1,keyasint"`
 	HandedOffBy uint64 `cbor:"2,keyasint"` // a committed head at this height had handed off (0 = none seen)
+	// SetHeight and Set are the last epoch boundary this client verified after the hand-off and
+	// the weight set frozen there (0 and nil: none yet). The walk resumes from them.
+	SetHeight uint64                 `cbor:"3,keyasint"`
+	Set       map[ports.NodeID]int64 `cbor:"4,keyasint"`
 }
 
 type lightState struct {
@@ -173,7 +177,6 @@ func (n *Node) lightSettle(issuer ports.NodeID, answers []lightAnswer, lastErr e
 // lightVerifyAt runs one provider's verification. retries covers a head that moves between the
 // head query and the block or witness fetches.
 func (n *Node) lightVerifyAt(peer, issuer ports.NodeID, epochs []uint64, retries int, done func(lightAnswer, error)) {
-	st := n.light
 	again := func(cause error) {
 		if retries > 0 {
 			n.lightVerifyAt(peer, issuer, epochs, retries-1, done)
@@ -189,10 +192,6 @@ func (n *Node) lightVerifyAt(peer, issuer ports.NodeID, epochs []uint64, retries
 		var head ports.Hash
 		copy(head[:], hr.Data)
 		h := hr.Height
-		if err := st.admitHeight(h); err != nil {
-			done(lightAnswer{}, err)
-			return
-		}
 		n.request(peer, ports.Message{Kind: ports.MsgGetChain, Height: h, MaxReplyBytes: lightBlockReplyBytes}, func(br ports.Message, err error) {
 			if err != nil || !br.OK {
 				again(fmt.Errorf("node: light verification: %s served no block %d: %v", peer, h, err))
@@ -208,51 +207,233 @@ func (n *Node) lightVerifyAt(peer, issuer ports.NodeID, epochs []uint64, retries
 				again(fmt.Errorf("node: light verification: %s's block %d is not the head it named", peer, h))
 				return
 			}
-			root, verr := chain.VerifyLaunchCommittedHead(st.anchor.ChainID, st.anchor.Params, x, x.Atts)
-			if verr != nil {
-				done(lightAnswer{}, verr)
-				return
-			}
-			n.lightLeaf(peer, head, chain.LightHandOffKey(st.anchor.Params), func(v []byte, w []byte, lerr error) {
-				if lerr != nil {
-					again(lerr)
-					return
-				}
-				wit, werr := witnessFromProof(w)
-				if werr != nil {
-					done(lightAnswer{}, werr)
-					return
-				}
-				handed, herr := chain.LightHandedOff(st.anchor.Params, root, v, wit)
-				if herr != nil {
-					done(lightAnswer{}, herr)
-					return
-				}
-				if handed {
-					if st.seen.HandedOffBy == 0 || h < st.seen.HandedOffBy {
-						st.seen.HandedOffBy = h
-					}
-					_ = st.save()
-					done(lightAnswer{}, fmt.Errorf("%w (seen at height %d)", ErrLightHandedOff, h))
-					return
-				}
-				if h > st.seen.MaxHeight {
-					st.seen.MaxHeight = h
-					if serr := st.save(); serr != nil {
-						done(lightAnswer{}, fmt.Errorf("node: light verification: persist state: %w", serr))
-						return
-					}
-				}
-				n.lightFingerprints(peer, head, root, issuer, epochs, lightAnswer{height: h, fps: map[uint64]ports.Hash{}}, done)
-			})
+			n.lightVerifyHead(peer, issuer, epochs, x, head, again, done)
 		})
 	})
 }
 
-// admitHeight applies the bounds kept outside any head: a launch-mode head is never accepted at or
-// above a height where this client saw the network had handed off, nor past the release's deadline.
+// lightVerifyHead verifies head x under whichever rule governs it, then reads the fingerprints.
+// Launch mode is tried while this client may still accept it; a head the anchors did not commit,
+// or one past the hand-off, is verified by walking the epoch records instead.
+func (n *Node) lightVerifyHead(peer, issuer ports.NodeID, epochs []uint64, x chain.Block, head ports.Hash, again func(error), done func(lightAnswer, error)) {
+	st := n.light
+	h := x.Height
+	mature := func() {
+		n.lightWalk(peer, h, func(set map[ports.NodeID]int64, werr error) {
+			if werr != nil {
+				done(lightAnswer{}, werr)
+				return
+			}
+			root, verr := chain.VerifyMatureCommittedHead(st.anchor.ChainID, set, x, x.Atts)
+			if verr != nil {
+				done(lightAnswer{}, verr)
+				return
+			}
+			n.lightNoteHeight(h, done, func() {
+				n.lightFingerprints(peer, head, root, issuer, epochs, lightAnswer{height: h, fps: map[uint64]ports.Hash{}}, done)
+			})
+		})
+	}
+	if st.admitHeight(h) != nil {
+		mature()
+		return
+	}
+	root, verr := chain.VerifyLaunchCommittedHead(st.anchor.ChainID, st.anchor.Params, x, x.Atts)
+	if errors.Is(verr, chain.ErrLightQuorum) {
+		mature() // the anchors did not commit it: after the hand-off, the frozen set does
+		return
+	}
+	if verr != nil {
+		done(lightAnswer{}, verr)
+		return
+	}
+	n.lightLeaf(peer, head, chain.LightHandOffKey(st.anchor.Params), func(v []byte, w []byte, lerr error) {
+		if lerr != nil {
+			again(lerr)
+			return
+		}
+		wit, werr := witnessFromProof(w)
+		if werr != nil {
+			done(lightAnswer{}, werr)
+			return
+		}
+		handed, herr := chain.LightHandedOff(st.anchor.Params, root, v, wit)
+		if herr != nil {
+			done(lightAnswer{}, herr)
+			return
+		}
+		if handed {
+			if st.seen.HandedOffBy == 0 || h < st.seen.HandedOffBy {
+				st.seen.HandedOffBy = h
+			}
+			if serr := st.save(); serr != nil {
+				done(lightAnswer{}, fmt.Errorf("node: light verification: persist state: %w", serr))
+				return
+			}
+			mature()
+			return
+		}
+		n.lightNoteHeight(h, done, func() {
+			n.lightFingerprints(peer, head, root, issuer, epochs, lightAnswer{height: h, fps: map[uint64]ports.Hash{}}, done)
+		})
+	})
+}
+
+// lightNoteHeight records the highest verified head, then continues.
+func (n *Node) lightNoteHeight(h uint64, done func(lightAnswer, error), next func()) {
+	st := n.light
+	if h > st.seen.MaxHeight {
+		st.seen.MaxHeight = h
+		if serr := st.save(); serr != nil {
+			done(lightAnswer{}, fmt.Errorf("node: light verification: persist state: %w", serr))
+			return
+		}
+	}
+	next()
+}
+
+// lightWalk establishes the weight set that governs a head at height h: the set frozen at the last
+// epoch boundary below h. It resumes from the last boundary this client verified, and walks the
+// provider's epoch records forward, one epoch at a time with no gap: the first under the launch
+// rule, each later one under the set before it.
+func (n *Node) lightWalk(peer ports.NodeID, h uint64, done func(map[ports.NodeID]int64, error)) {
+	st := n.light
+	eb := st.anchor.Params.EpochBlocks
+	if eb == 0 || h == 0 {
+		done(nil, fmt.Errorf("%w: the network has no epochs, so no frozen set governs its heads", ErrLightHandedOff))
+		return
+	}
+	need := ((h - 1) / eb) * eb // the last boundary strictly below h
+	if st.seen.Set != nil && st.seen.SetHeight == need {
+		done(st.seen.Set, nil)
+		return
+	}
+	if st.seen.Set != nil && st.seen.SetHeight > need {
+		done(nil, fmt.Errorf("%w: head %d is older than the epoch this client already verified (%d)", ErrLightNoProvider, h, st.seen.SetHeight))
+		return
+	}
+	from := uint64(0)
+	if st.seen.Set != nil {
+		from = st.seen.SetHeight + 1
+	}
+	raw, err := cbor.Marshal(witnessReq{Call: witnessCallEpochRecords, K: int(from)})
+	if err != nil {
+		done(nil, err)
+		return
+	}
+	n.request(peer, ports.Message{Kind: ports.MsgGetWitness, Data: raw}, func(resp ports.Message, rerr error) {
+		if rerr != nil {
+			done(nil, rerr)
+			return
+		}
+		r, derr := decodeWitnessResp(resp.Data, ports.Hash{})
+		if derr != nil || !r.OK || len(r.Records) == 0 {
+			done(nil, fmt.Errorf("%w: %s holds no epoch records from height %d", ErrLightNoProvider, peer, from))
+			return
+		}
+		for _, rec := range r.Records {
+			if err := n.lightApplyRecord(rec); err != nil {
+				done(nil, err)
+				return
+			}
+			if st.seen.SetHeight >= need {
+				break
+			}
+		}
+		if serr := st.save(); serr != nil {
+			done(nil, fmt.Errorf("node: light verification: persist state: %w", serr))
+			return
+		}
+		if st.seen.SetHeight < need {
+			n.lightWalk(peer, h, done) // the reply was bounded: ask for the rest
+			return
+		}
+		if st.seen.SetHeight != need {
+			done(nil, fmt.Errorf("%w: walked to %d, the head at %d needs %d", ErrLightNoProvider, st.seen.SetHeight, h, need))
+			return
+		}
+		done(st.seen.Set, nil)
+	})
+}
+
+// lightApplyRecord verifies one epoch record and, if it is the next boundary, adopts its set.
+func (n *Node) lightApplyRecord(raw []byte) error {
+	st := n.light
+	eb := st.anchor.Params.EpochBlocks
+	var rec epochRecordWire
+	if err := cbor.Unmarshal(raw, &rec); err != nil {
+		return fmt.Errorf("%w: undecodable epoch record", chain.ErrLightSet)
+	}
+	b, err := chain.DecodeIngress(rec.Block)
+	if err != nil {
+		return fmt.Errorf("%w: %v", chain.ErrLightHead, err)
+	}
+	bh := b.Height
+	if bh%eb != 0 {
+		return fmt.Errorf("%w: record at height %d is not an epoch boundary", chain.ErrLightSet, bh)
+	}
+	if st.seen.Set != nil && bh <= st.seen.SetHeight {
+		return nil // already verified
+	}
+	var root ports.Hash
+	if st.seen.Set == nil {
+		// The first boundary after the hand-off: its pre-state had not handed off, so the anchors
+		// committed it. Bounded like every launch-mode head.
+		if err := st.admitHeight(bh); err != nil {
+			return err
+		}
+		if root, err = chain.VerifyLaunchCommittedHead(st.anchor.ChainID, st.anchor.Params, *b, b.Atts); err != nil {
+			return err
+		}
+	} else {
+		if bh != st.seen.SetHeight+eb {
+			return fmt.Errorf("%w: record at %d does not follow the verified boundary %d", chain.ErrLightSet, bh, st.seen.SetHeight)
+		}
+		if root, err = chain.VerifyMatureCommittedHead(st.anchor.ChainID, st.seen.Set, *b, b.Atts); err != nil {
+			return err
+		}
+	}
+	hw, err := witnessFromProof(rec.HandOff.Proof)
+	if err != nil {
+		return err
+	}
+	handed, err := chain.LightHandedOff(st.anchor.Params, root, rec.HandOff.Value, hw)
+	if err != nil {
+		return err
+	}
+	if !handed {
+		return fmt.Errorf("%w: record at %d is not past the hand-off", chain.ErrLightSet, bh)
+	}
+	dw, err := witnessFromProof(rec.Digest.Proof)
+	if err != nil {
+		return err
+	}
+	weights := make([]chain.ProvenLeaf, len(rec.Weights))
+	for i, lw := range rec.Weights {
+		w, werr := witnessFromProof(lw.Proof)
+		if werr != nil {
+			return werr
+		}
+		weights[i] = chain.ProvenLeaf{Value: lw.Value, W: w}
+	}
+	set, err := chain.LightEpochSet(root, rec.Members, chain.ProvenLeaf{Value: rec.Digest.Value, W: dw}, weights)
+	if err != nil {
+		return err
+	}
+	if st.seen.HandedOffBy == 0 || bh < st.seen.HandedOffBy {
+		st.seen.HandedOffBy = bh
+	}
+	st.seen.SetHeight, st.seen.Set = bh, set
+	return nil
+}
+
+// admitHeight applies the bounds kept outside any head: a launch-mode head is never accepted above a
+// height where this client saw the network had handed off, nor past the release's deadline.
 func (st *lightState) admitHeight(h uint64) error {
-	if st.seen.HandedOffBy > 0 && h >= st.seen.HandedOffBy {
+	// Strictly above: the head that first shows the hand-off can be the hand-off boundary itself,
+	// which the anchors committed (its pre-state had not handed off). Every block above it is the
+	// frozen set's to commit.
+	if st.seen.HandedOffBy > 0 && h > st.seen.HandedOffBy {
 		return fmt.Errorf("%w (this client saw it at height %d)", ErrLightHandedOff, st.seen.HandedOffBy)
 	}
 	if d := st.anchor.LaunchTrustUntil; d > 0 && h > d {

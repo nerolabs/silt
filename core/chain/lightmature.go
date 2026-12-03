@@ -43,6 +43,9 @@ type ProvenLeaf struct {
 
 // LightEpochSetKeys are the state keys of the frozen epoch set: the digest over the member list,
 // and one weight leaf per member.
+// LightEpochSetDigestTag names the epoch set for WitnessSource.Members.
+const LightEpochSetDigestTag = tagEpochSetRoot
+
 func LightEpochSetDigestKey() []byte                { return statehash.Key(tagEpochSetRoot, nil) }
 func LightEpochSetMemberKey(id ports.NodeID) []byte { return statehash.Key(tagEpochSet, id[:]) }
 

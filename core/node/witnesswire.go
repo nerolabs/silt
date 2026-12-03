@@ -48,6 +48,9 @@ const (
 	// the rest: the box derives the changed-key set itself and verifies every proof against
 	// prevStateRoot, so a short or forged bundle stalls.
 	witnessCallBundle witnessCall = 5
+	// witnessCallEpochRecords is the sixth: this node's epoch-handoff records at boundary heights
+	// >= K (epochrecords.go). Like the rest it is untrusted; a light client verifies each record.
+	witnessCallEpochRecords witnessCall = 6
 )
 
 // witnessReq is one accessor call against a named head.
@@ -93,6 +96,8 @@ type witnessResp struct {
 	// no head in particular learns not only WHICH head it was answered from but WHERE that head
 	// sits — which is what it needs to ask a source for the block above it.
 	NextHeight uint64 `cbor:"9,keyasint"`
+	// Records are epoch-handoff records (witnessCallEpochRecords only).
+	Records [][]byte `cbor:"10,keyasint"`
 }
 
 // witnessReqMaxBytes bounds a decoded request. A request is attacker-chosen and decoding
@@ -150,6 +155,16 @@ func (n *Node) serveWitness(msg ports.Message) ports.Message {
 	}
 	if n.chain == nil {
 		return deny()
+	}
+	if req.Call == witnessCallEpochRecords {
+		if req.K < 0 {
+			return deny()
+		}
+		raw, err := cbor.Marshal(witnessResp{OK: true, Records: n.epochRecordsFrom(uint64(req.K))})
+		if err != nil {
+			return deny()
+		}
+		return ports.Message{Kind: ports.MsgWitnessReply, OK: true, Data: raw}
 	}
 	// The cache is asked for the head the REQUEST names, not for whatever head this node is on.
 	// A box names one head for the whole of one validation, and this node keeps committing under
@@ -256,4 +271,5 @@ func (n *Node) retainWitnessHead() {
 		return
 	}
 	n.witnessProviders.Retain(n.chain)
+	n.recordEpochBoundary()
 }

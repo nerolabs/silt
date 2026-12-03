@@ -2000,6 +2000,9 @@ func (c *Chain) epochsEnabled() bool { return c.cfg.EpochBlocks > 0 && c.objecti
 // raw latch (the pre-Condition-B behavior, safe only for trusted/sim configs).
 // One-way either way: matureEpoch is never cleared and everMature never
 // resets, so the anchors can never re-arm.
+// HandedOff reports whether the network has handed off from its launch anchors at this head.
+func (c *Chain) HandedOff() bool { return c.handedOff() }
+
 func (c *Chain) handedOff() bool {
 	if c.epochsEnabled() {
 		return c.matureEpoch
