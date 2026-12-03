@@ -46,8 +46,7 @@ func (n *Node) EnableObjectiveChain() {
 	if n.chain == nil {
 		return
 	}
-	n.chain.SetBondVerifier(SpaceTimeBondVerifier(n.cfg.BondVDFDelay, n.cfg.BondLabelSamples))
-	n.chain.SetStackedVerifiers(StackedVerifiers(n.cfg.BondVDFDelay))
+	WireChainVerifiers(n.chain, n.cfg.BondVDFDelay, n.cfg.BondLabelSamples)
 }
 
 // RegisterBondReg builds this node's signed on-chain bond registration for the
@@ -591,4 +590,14 @@ func (n *Node) peerReportedHolding(v ports.NodeID, d *ports.Hash) bool {
 		return false
 	}
 	return n.peerHeldRegs[v][*d]
+}
+
+// WireChainVerifiers gives a chain every proof verifier it may need: the single-layer space-time
+// verifier and the stacked (v6) layer and possession verifiers. Every chain that validates blocks
+// goes through it, so none is wired partly. A floor box's chain was given only the first: past
+// stacked activation every registration is checked by possession, which a nil verifier refuses, so
+// the box refused blocks every full node committed (field sheets 36ede2a8-62819, a81a6beb-21145).
+func WireChainVerifiers(c *chain.Chain, bondVDFDelay uint64, bondLabelSamples int) {
+	c.SetBondVerifier(SpaceTimeBondVerifier(bondVDFDelay, bondLabelSamples))
+	c.SetStackedVerifiers(StackedVerifiers(bondVDFDelay))
 }

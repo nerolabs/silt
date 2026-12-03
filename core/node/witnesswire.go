@@ -204,7 +204,9 @@ func (n *Node) serveWitness(msg ports.Message) ports.Message {
 		w, bErr := p.Bundle(*blk)
 		if bErr != nil {
 			// A provider that cannot build this block's bundle says so. It is not a lie and not
-			// a proof of anything; the asker walks on to the next provider.
+			// a proof of anything; the asker walks on to the next provider. The asker sees only
+			// "no bundle", so the reason is logged here.
+			n.logf(ports.LogInfo, "witness: could not build a state-root bundle for a box", "height", blk.Height, "err", bErr)
 			return deny()
 		}
 		raw, eErr := chain.EncodeStateRootWitness(w)

@@ -1299,7 +1299,7 @@ func cmdDaemon(args []string) error {
 		// the save/restore regime pairs). Reload now also REFUSES an
 		// objective-config replay with no verifier, so this ordering
 		// can never regress silently.
-		ch.SetBondVerifier(node.SpaceTimeBondVerifier(cfg.BondVDFDelay, cfg.BondLabelSamples))
+		node.WireChainVerifiers(ch, cfg.BondVDFDelay, cfg.BondLabelSamples) // both: a floor box judges stacked registrations too
 	}
 	if *floorBox {
 		// THE BOX'S NETWORK IDENTITY. A box that holds no blocks has no genesis to hash, and the

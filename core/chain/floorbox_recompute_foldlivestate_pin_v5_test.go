@@ -96,6 +96,9 @@ var foldLiveStateSiteAllowed = map[string]map[string]string{
 	"verifyPossession": {
 		"view": "(*Box).view threads the v6 possession verifier into provenView.VerifyPossession (class 3); no branch",
 	},
+	"stackedVerifiersWired": {
+		"NewBox": "NewBox's loud entry assertion that a stacked network's box has both v6 verifiers wired (ErrBoxStackedUnwired), as objective asserts verifyBond; read nowhere else (field sheets 36ede2a8, a81a6beb: an unwired box refused committed blocks)",
+	},
 }
 
 // WHERE THE ENTRY-ASSERTION-STILL-EXISTS PROPERTY LIVES NOW — read this before concluding a gate
