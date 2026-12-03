@@ -301,3 +301,13 @@ func TestShedProofsLeaveTheFile(t *testing.T) {
 	}
 	t.Logf("file %d bytes, %d blocks shed on disk, %d stale proof bytes, %d rewrites in %d saves", size, shedOnDisk, stale, rewrites, n)
 }
+
+// TestALayerProofCountsAsShedWeight: a stacked initialization's layer proofs are heavy bond proofs a
+// prune sheds, so they count toward the weight that decides when the file is rewritten. Counting
+// only registration answers left a stacked network's file unrewritten.
+func TestALayerProofCountsAsShedWeight(t *testing.T) {
+	b := &chain.Block{BondInits: []chain.BondInit{{Proof: make([]byte, 700<<10)}}, BondRegs: []chain.BondReg{{Answer: make([]byte, 5<<10)}}}
+	if got, want := proofBytes(b), int64(705<<10); got != want {
+		t.Fatalf("proofBytes = %d, want %d (layer proof plus answer)", got, want)
+	}
+}

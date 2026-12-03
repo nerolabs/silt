@@ -192,11 +192,17 @@ type heavyFrame struct {
 	bytes  int64
 }
 
-// proofBytes is how many bytes of heavy bond proof b carries.
+// proofBytes is how many bytes of heavy bond proof b carries: registration answers and stacked
+// initialization layer proofs, the two a prune sheds (chain.Block.Prune). Counting only answers
+// left a stacked network's file unrewritten forever, its layer proofs being most of the shed
+// weight (field sheet 825077e1-59248: 41 MiB, nothing pruned on disk).
 func proofBytes(b *chain.Block) int64 {
 	var n int64
 	for i := range b.BondRegs {
 		n += int64(len(b.BondRegs[i].Answer))
+	}
+	for i := range b.BondInits {
+		n += int64(len(b.BondInits[i].Proof))
 	}
 	return n
 }
