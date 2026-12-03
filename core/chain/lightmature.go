@@ -1,0 +1,144 @@
+package chain
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"errors"
+	"fmt"
+
+	"github.com/nerolabs/silt/core/statehash"
+	"github.com/nerolabs/silt/ports"
+)
+
+// LIGHT VERIFICATION AFTER THE HAND-OFF (deploy/lightclient/DESIGN.md, phase 2).
+//
+// Once a network hands off from its launch anchors, a block commits by more than two thirds of the
+// bonded weight frozen for its epoch (v5RequireEpochWeightQuorum over v5EffectiveEpochSet). That set
+// lives in state: it is frozen at each boundary block (height % EpochBlocks == 0, rotateEpoch) and
+// governs every block of the next epoch. So a client walks boundaries:
+//
+//   - the first mature boundary is committed under the launch rule (its pre-state has not handed
+//     off) and its post-state holds the first frozen set;
+//   - each later boundary is committed by that set, and its post-state holds the next one;
+//   - a head is committed by the set frozen at the last boundary below it.
+//
+// These functions check one step each. Nothing they take is trusted: the set is proven against a
+// verified state root, and the certificate's signatures are checked against it.
+
+var (
+	// ErrLightSet: a weighted set does not resolve against the state root it was served for.
+	ErrLightSet = errors.New("chain: light client: the epoch set does not resolve against the state root")
+	// ErrLightWeight: the head's precommits do not carry more than two thirds of the set's weight.
+	ErrLightWeight = errors.New("chain: light client: the head's commit does not carry more than two thirds of the epoch set's weight")
+)
+
+// lightSetMax bounds a served set; an honest frozen set is the bonded validators, far below this.
+const lightSetMax = 1 << 12
+
+// ProvenLeaf is a leaf value and its proof, as a provider served them.
+type ProvenLeaf struct {
+	Value []byte
+	W     statehash.Witness
+}
+
+// LightEpochSetKeys are the state keys of the frozen epoch set: the digest over the member list,
+// and one weight leaf per member.
+func LightEpochSetDigestKey() []byte                { return statehash.Key(tagEpochSetRoot, nil) }
+func LightEpochSetMemberKey(id ports.NodeID) []byte { return statehash.Key(tagEpochSet, id[:]) }
+
+// LightEpochSet proves the frozen epoch set against root: the digest leaf must be present and equal
+// the RFC-6962 hash of the member list (so no member is omitted or injected), and every member's
+// weight leaf must be present. This mirrors provenView.weightedSet.
+func LightEpochSet(root ports.Hash, members []ports.NodeID, digest ProvenLeaf, weights []ProvenLeaf) (map[ports.NodeID]int64, error) {
+	if len(members) == 0 || len(members) > lightSetMax || len(weights) != len(members) {
+		return nil, fmt.Errorf("%w: %d members, %d weights", ErrLightSet, len(members), len(weights))
+	}
+	present, dv, err := LightLeaf(root, LightEpochSetDigestKey(), digest.Value, digest.W)
+	if err != nil || !present {
+		return nil, fmt.Errorf("%w: the set digest is not proven present", ErrLightSet)
+	}
+	if !bytes.Equal(nodeSetMTH(members), dv) {
+		return nil, fmt.Errorf("%w: the member list does not hash to the committed digest", ErrLightSet)
+	}
+	out := make(map[ports.NodeID]int64, len(members))
+	for i, id := range members {
+		if _, dup := out[id]; dup {
+			return nil, fmt.Errorf("%w: member %s listed twice", ErrLightSet, id)
+		}
+		present, v, err := LightLeaf(root, LightEpochSetMemberKey(id), weights[i].Value, weights[i].W)
+		if err != nil || !present {
+			return nil, fmt.Errorf("%w: member %s has no proven weight", ErrLightSet, id)
+		}
+		w, ok := decodeInt64Leaf(v)
+		if !ok || w < 0 {
+			return nil, fmt.Errorf("%w: member %s weight does not decode", ErrLightSet, id)
+		}
+		out[id] = w
+	}
+	return out, nil
+}
+
+// VerifyMatureCommittedHead checks that x is committed by more than two thirds of set's weight (the
+// set frozen at the last boundary below x), and returns x's state root. As in the launch rule, only
+// v5 precommits over x's computed hash at one round count, and x's proposer counts when its
+// signature over x verifies.
+func VerifyMatureCommittedHead(chainID ports.Hash, set map[ports.NodeID]int64, x Block, cert []Attestation) (ports.Hash, error) {
+	if chainID == (ports.Hash{}) {
+		return ports.Hash{}, ErrLightGenesis
+	}
+	if x.Version < BlockVersionWitnessable || x.StateRoot == nil || x.Height == 0 {
+		return ports.Hash{}, fmt.Errorf("%w: height %d version %d", ErrLightHead, x.Height, x.Version)
+	}
+	xh, err := x.VerifiedHash()
+	if err != nil {
+		return ports.Hash{}, fmt.Errorf("%w: %v", ErrLightHead, err)
+	}
+	if len(cert) > lightCarrierMax {
+		return ports.Hash{}, fmt.Errorf("%w: %d precommits, ceiling %d", ErrLightWeight, len(cert), lightCarrierMax)
+	}
+	var total int64
+	for _, w := range set {
+		total += w
+	}
+	if total <= 0 {
+		return ports.Hash{}, fmt.Errorf("%w: the set carries no weight", ErrLightWeight)
+	}
+	proposer := x.ProposerID()
+	proposerSupports := set[proposer] > 0 && len(x.Proposer) == ed25519.PublicKeySize &&
+		ed25519.Verify(ed25519.PublicKey(x.Proposer), xh[:], x.ProposerSig)
+	scope := attScope{ChainID: chainID, Height: x.Height}
+	byRound := map[uint64]map[ports.NodeID]bool{}
+	for _, a := range cert {
+		if a.Phase != PhasePrecommitV5 {
+			continue
+		}
+		id := a.AttesterID()
+		if set[id] <= 0 || !verifyAtt(a, scope, xh) {
+			continue
+		}
+		if byRound[a.Round] == nil {
+			byRound[a.Round] = map[ports.NodeID]bool{}
+		}
+		byRound[a.Round][id] = true
+	}
+	var best int64
+	if proposerSupports {
+		best = set[proposer]
+	}
+	for _, signers := range byRound {
+		var support int64
+		for id := range signers {
+			support += set[id]
+		}
+		if proposerSupports && !signers[proposer] {
+			support += set[proposer]
+		}
+		if support > best {
+			best = support
+		}
+	}
+	if 3*best <= 2*total {
+		return ports.Hash{}, fmt.Errorf("%w: %d of %d at height %d", ErrLightWeight, best, total, x.Height)
+	}
+	return *x.StateRoot, nil
+}
