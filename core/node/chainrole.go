@@ -350,7 +350,7 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		if cbor.Unmarshal(msg.Data, &env) != nil || len(env.Raw) == 0 {
 			env = proposeEnv{Raw: msg.Data} // legacy bare-block payload, round 0
 		}
-		b, err := chain.Decode(env.Raw)
+		b, err := chain.DecodeIngress(env.Raw)
 		if err != nil {
 			n.noteUndecodable(from, "prepare", err)
 			n.logf(ports.LogDebug, "gather/prepare: DECODE failed", "from", from, "bytes", len(msg.Data), "err", err)
@@ -496,7 +496,7 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 			n.reply(from, msg, ports.Message{Kind: ports.MsgPrecommitReply, OK: false})
 			return true
 		}
-		b, err := chain.Decode(env.Raw)
+		b, err := chain.DecodeIngress(env.Raw)
 		if err != nil {
 			n.noteUndecodable(from, "precommit", err)
 			n.reply(from, msg, ports.Message{Kind: ports.MsgPrecommitReply, OK: false})
@@ -598,7 +598,7 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		n.maybeCatchUpRound(rs)
 		n.reply(from, msg, ports.Message{Kind: ports.MsgRoundCertAck, OK: true})
 	case ports.MsgCommitBlock:
-		b, err := chain.Decode(msg.Data)
+		b, err := chain.DecodeIngress(msg.Data)
 		if err != nil {
 			n.noteUndecodable(from, "commit", err)
 		}
@@ -929,6 +929,10 @@ func (n *Node) reconstructFork(served []chain.Block) ([]chain.Block, error) {
 // own carries no conflicting signature to slash, so the genesis replay it would
 // otherwise reach could only re-prove our own history. A peer a block behind when
 // probed, which commits that block before serving, answers with exactly this window.
+//
+// Below the horizon this compares a DECLARED hash with a declared hash (Block.Hash of a pruned
+// block). That is safe here and only here: a match makes the window a no-op that adopts nothing,
+// so a forged body under a real hash is skipped, never applied.
 func (n *Node) holdsAll(served []chain.Block) bool {
 	start := served[0].Height
 	ours := n.chain.Blocks(start)
@@ -1908,7 +1912,7 @@ func (n *Node) proposeAtNewView(rs *heightRounds, round uint64, newView [][]byte
 	}
 	n.logf(ports.LogInfo, "new-view proposal (view-change)", "height", rs.Height, "round", round, "forced", forced != nil)
 	if forced != nil {
-		lb, err := chain.Decode(forced.Block)
+		lb, err := chain.DecodeIngress(forced.Block)
 		if err != nil {
 			fin(err)
 			return true

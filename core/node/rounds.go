@@ -256,7 +256,7 @@ func (n *Node) verifyRoundChange(rc *roundChangeEnv, height uint64) error {
 		return fmt.Errorf("round-change from unqualified sender %s", rc.senderID())
 	}
 	if len(rc.LockQC) > 0 {
-		lb, err := chain.Decode(rc.LockBlock)
+		lb, err := chain.DecodeIngress(rc.LockBlock)
 		if err != nil {
 			return fmt.Errorf("round-change locked block: %w", err)
 		}

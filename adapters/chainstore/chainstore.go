@@ -223,6 +223,9 @@ func (w *Writer) noteHeavy(b *chain.Block) {
 func (w *Writer) shedOutweighs(c *chain.Chain) bool {
 	var shed int64
 	for _, f := range w.heavy {
+		if f.height == 0 {
+			continue // the genesis is never shed (it must prove the network's identity), so it is not a prefix bound
+		}
 		if c.CarriesHeavyProofsAt(f.height) {
 			break
 		}

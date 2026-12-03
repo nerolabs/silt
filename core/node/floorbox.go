@@ -159,7 +159,7 @@ func (n *Node) fetchAbovePin(sources []ports.NodeID, i int, pin FloorBoxPin,
 			for j := range window {
 				b := window[j]
 				switch {
-				case b.Height == pin.Height && b.Hash() == pin.Hash:
+				case b.Height == pin.Height && verifiedHashIs(b, pin.Hash):
 					parent = &b
 				case b.Height == pin.Height+1 && b.Prev == pin.Hash:
 					child = &b
@@ -193,4 +193,12 @@ func (n *Node) holdPinAtProviders(pin FloorBoxPin, providers []ports.NodeID) {
 	for _, p := range providers {
 		n.request(p, ports.Message{Kind: ports.MsgGetWitness, Data: raw}, func(ports.Message, error) {})
 	}
+}
+
+// verifiedHashIs reports whether a served block's body hashes to want. A block marked pruned
+// declares its hash and never matches: the box would otherwise take a body of the server's choosing
+// as its trusted parent (NewBox refuses a pruned parent too; this keeps the pin honest by itself).
+func verifiedHashIs(b chain.Block, want ports.Hash) bool {
+	h, err := b.VerifiedHash()
+	return err == nil && h == want
 }
