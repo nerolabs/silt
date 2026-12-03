@@ -46,6 +46,10 @@ func (m *memLayerStores) Drop(j int) error { m.dropped[j] = true; return nil }
 // prove each layer) on idle blocks it proposes for that purpose, registers its final root with a
 // possession proof, and holds standing. Its lower layers are dropped once the root is bound.
 func TestAStackedValidatorInitializesAndBondsThroughItsOwnProposals(t *testing.T) {
+	stackedFixtureBody(t)
+}
+
+func stackedFixtureBody(t *testing.T) (*chain.Chain, chain.Config, *Node) {
 	const bondSize = int64(256) << 10
 	sched := simclock.New()
 	net := simnet.New(sched, 5, simnet.DefaultConfig())
@@ -54,7 +58,7 @@ func TestAStackedValidatorInitializesAndBondsThroughItsOwnProposals(t *testing.T
 	g := &chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{mkEntry("genesis-stacked")}}
 	chain.Sign(g, aid.Signer())
 	cfg := chain.Config{Quorum: 1, MinBond: 128 << 10, Anchors: anchors, AnchorQuorum: 1, MatureValidators: 99,
-		StackedActivationHeight: 1}
+		StackedActivationHeight: 1, Era3ActivationHeight: 1, Era4ActivationHeight: 1}
 
 	nd := New(aid.NodeID(), DefaultConfig(), sched, net.Endpoint(aid.NodeID()), memstore.New())
 	nd.SetLedger(credit.New(50_000, 0))
@@ -113,6 +117,7 @@ func TestAStackedValidatorInitializesAndBondsThroughItsOwnProposals(t *testing.T
 		}
 	}
 	t.Logf("initialized and bonded by head %d", h)
+	return ch, cfg, nd
 }
 
 // wakeClock records AfterFunc calls (the worker's wake-up, from its own goroutine) on a channel.
