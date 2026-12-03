@@ -412,6 +412,12 @@ func (c *Chain) ValidateBondInitStep(e BondInit, h uint64, prev ports.Hash) erro
 	return err
 }
 
+// stackedVerifiersWired reports whether both stacked (v6) verifiers are injected. A floor box on a
+// stacked network refuses to start without them (NewBox, ErrBoxStackedUnwired).
+func (c *Chain) stackedVerifiersWired() bool {
+	return c.verifyLayer != nil && c.verifyPossession != nil
+}
+
 // BondInitStepInOrder reports whether e is the next step its validator's committed record admits
 // at height h, without checking its signature or proof: a cheap test for pruning held steps the
 // chain has moved past. ValidateBondInitStep is the full check.

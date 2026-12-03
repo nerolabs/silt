@@ -63,6 +63,12 @@ var (
 	// ErrBoxParentUnsigned is NewBox's refusal of a parent block whose proposer signature does not
 	// verify over its own hash. The head record is derived from the parent; a parent that is not
 	// even self-consistent cannot anchor anything.
+	// ErrBoxStackedUnwired is NewBox's refusal of a chain whose network activates stacked bonds
+	// but whose stacked verifiers are not wired. Past activation every registration is checked by
+	// possession and every initialization step by its layer proof; with no verifier the box would
+	// refuse blocks every full node committed, which reads as a consensus divergence. It refuses to
+	// start instead.
+	ErrBoxStackedUnwired = errors.New("chain: floor box on a stacked-bond network needs the stacked verifiers wired (node.WireChainVerifiers) — refused")
 	ErrBoxParentUnsigned = errors.New("chain: floor box parent block's proposer signature does not verify over its hash — refused")
 	// ErrBoxParentPruned is NewBox's refusal of a PRUNED parent: its Hash is a stored token,
 	// not a content digest (chain.go Hash), so a head record derived from it would bind b.Prev
@@ -125,6 +131,9 @@ type Box struct {
 func NewBox(ch *Chain, parent Block, cfg BoxConfig, src WitnessSource) (*Box, error) {
 	if !ch.objective() {
 		return nil, ErrBoxLegacyMode
+	}
+	if ch.cfg.StackedActivationHeight > 0 && !ch.stackedVerifiersWired() {
+		return nil, ErrBoxStackedUnwired
 	}
 	bud, err := ByteBudget(cfg.BudgetBytes)
 	if err != nil {
