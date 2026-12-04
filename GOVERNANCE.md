@@ -43,8 +43,11 @@ through the same mechanism, and it is all in the code, operated by no one
 in particular:
 
 - **Publishing** a file's identifier to the registry requires a quorum
-  of validators whose reputation is *earned* (passed storage audits,
-  bytes served) — not bought, not granted.
+  of validators. A validator's standing is its storage bond: sealed
+  storage it proves on chain when it joins and keeps re-proving. It is
+  not bought and not granted. A network's genesis may also name the only
+  identities that issue publish tokens; Aslan, the demo network, names
+  AE Laboratories' alone (see [docs/ASLAN.md](docs/ASLAN.md)).
 - **Takedown** of a published identifier is a *curator's* signed
   listing, paid for with the same token a publish costs and committed
   through the same quorum: an append-only record, naming its curator,

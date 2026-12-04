@@ -76,7 +76,7 @@ abuse@silthq.com; the [operator guide](docs/OPERATING.md#reporting-abuse) says w
 |---|---|---|
 | IPFS | Content-addressed sharing; files stay up while someone pins them | silt encrypts every file, erasure-codes it so it survives losing 6 of every 16 pieces, and pays nodes in credit for keeping and repairing it |
 | Filecoin | Paid storage deals, settled in its own cryptocurrency | silt has no token: storage is proven, not bought |
-| Storj | Paid cloud storage on community nodes, coordinated by central satellites | silt has no permanent coordinator (launch validators step aside as the network grows) and no payment rail |
+| Storj | Paid cloud storage on community nodes, coordinated by central satellites | silt has no permanent coordinator (launch validators step aside once bonded storage outside them passes a bar its genesis sets: 2 TiB on Aslan) and no payment rail |
 | Sia | Encrypted, erasure-coded storage contracts, paid in its own cryptocurrency | silt has no token: nodes earn credit by storing and serving, and nothing is bought |
 | Swarm | Storage and bandwidth incentivised with a token on Ethereum | silt has no token and no external chain |
 | Chia | A cryptocurrency secured by proof of space and time | silt uses a proof of space and time to seat validators, but has no coin and is a storage network, not a currency |
@@ -102,7 +102,8 @@ Three properties shape everything else:
   be the publisher and cannot read the file.
 - **Capabilities, not infrastructure.** Store, relay, registry, validate, caretake
   are capabilities *any node can offer*, never special nodes baked into the binary.
-  No node is permanently load-bearing.
+  No node is load-bearing by design. On a young network the launch validators are, until
+  the hand-off its genesis defines.
 - **The naming boundary.** silt core resolves *hashes*, never *names*. Turning an
   opaque root into human meaning — names, descriptions, curation — is a separate
   resolver layer, and core carries zero meaning. A link guarantees the bytes it

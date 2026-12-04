@@ -1,0 +1,61 @@
+# Aslan: The Silt Demo Network
+
+Aslan is the silt network AE Laboratories starts for the public. It runs the films on
+[flixz.com](https://flixz.com). This page says what it is, what you can test on it, and what you
+can't. Until Aslan's genesis is created, AE Laboratories' network is the test network in
+[OPERATING.md](OPERATING.md#joining-the-test-network).
+
+## What Aslan is
+
+- **AE Laboratories is the only publisher.** Aslan's genesis names AE Laboratories' nodes as its
+  only token issuers, so no one else can publish to it, whoever proposes the blocks. Its nodes
+  hold only AE Laboratories' own files.
+- **Anyone can join.** A joiner fetches and serves the films. With the published join command
+  (it lists AE Laboratories' addresses in `-writers`), a joiner stores only pieces AE Laboratories
+  places. A node run without that flag can be sent anyone's pieces; that is its operator's choice.
+- **Anyone can become a validator.** Bond storage and your node takes part in consensus. Aslan
+  seats at most 32 validators besides AE Laboratories' launch validators. When the seats are full,
+  a bigger bond takes the smallest one's seat.
+- **AE Laboratories' launch validators are required until the hand-off.** They stop being required
+  once Aslan holds 2 TiB of bonded storage outside them, spread over enough operators, for the
+  window its genesis sets. After that they stay, with bonds sized so their total is under a third
+  of the validators' weight: they help keep the chain running but cannot commit or block alone.
+  That AE Laboratories bonds only as launch validators is a promise; the chain cannot check who
+  runs a node.
+
+## What the hand-off bar does and does not buy
+
+The 2 TiB bar is reachable by a crowd in weeks, so it is also reachable by one well-funded person
+alone, for roughly €80–100 a month of disk and a couple of days of sealing. After the hand-off,
+whoever holds more than a third of the validators' weight can stall Aslan, and whoever holds more
+than two-thirds can also censor it. Censoring includes holding back AE Laboratories' issuer-key
+registrations, which stops publishing when the current key expires. They cannot publish, change a file, or change Aslan's rules: the genesis fixes those.
+Because a bigger bond takes the smallest seat, holding the validator set costs about 32 times
+the largest honest bond, and at least the bar.
+
+## What you can test on Aslan
+
+- Bonding, joining the validator set, and the cost of a seat.
+- The hand-off from AE Laboratories' launch validators, and what it takes to capture the network
+  after it (claim 3 in the [red-team table](../README.md#break-it)).
+- Fetching, serving and the durability of the films.
+
+Aslan has one publisher, so it cannot show that a publish can't be linked to who made it (claim 1):
+every publish on it is AE Laboratories'. To test claim 1, or anything that needs strangers
+publishing, run your own network: [Create a new silt network](NETWORKS.md). See
+[SECURITY.md](../SECURITY.md) for what testing is welcome on Aslan.
+
+## If AE Laboratories' nodes stop
+
+- **Before the hand-off,** Aslan stops committing blocks, and nothing new is published.
+- **After the hand-off,** Aslan keeps running on the other validators, but nothing new is
+  published: only AE Laboratories publishes.
+- **The films survive only where joiners kept copies.** AE Laboratories' nodes are the films'
+  caretakers, so nothing repairs lost pieces.
+- **Paid delivery from a client that holds no chain** keeps working for 30 days from the release
+  date it was built from. After that the client asks to be updated.
+
+## Before you bond
+
+Your bond registration, and any domain you declare, are public and permanent on Aslan's chain.
+Domains are optional; don't declare a personal one.
