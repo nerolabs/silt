@@ -35,8 +35,9 @@
       <code>silt swarm receipt -chain-id &lt;genesis hash&gt;</code> verifies the issuer's committed key
       itself: it checks the genesis against the hash you give it, verifies the current head's
       signatures from the genesis rules, and reads the key from proofs at that head. No peer is
-      trusted, including the one being paid. This covers a network still governed by its founding
-      validators; verification after the hand-off follows.</li>
+      trusted, including the one being paid. After a network hands off from its founding
+      validators, the client walks the validators' epoch records from the genesis to the current
+      validator set, verifying each step with the set before it.</li>
     <li>Publishing no longer stalls after a network hands off from its launch validators. A
     publisher asked for token signatures from validators that had bonded since the last epoch
     boundary, and the chain refused their signatures until the next boundary. On a quiet

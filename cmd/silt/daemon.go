@@ -30,6 +30,7 @@ import (
 	"github.com/nerolabs/silt/adapters/diskplot"
 	"github.com/nerolabs/silt/adapters/diskproofs"
 	"github.com/nerolabs/silt/adapters/diskstore"
+	"github.com/nerolabs/silt/adapters/epochrecords"
 	"github.com/nerolabs/silt/adapters/eventloop"
 	"github.com/nerolabs/silt/adapters/fileregistry"
 	"github.com/nerolabs/silt/adapters/guardstore"
@@ -1483,6 +1484,15 @@ func cmdDaemon(args []string) error {
 		}
 		if follow {
 			nd.OnCommit(func(chain.Block) { saveChain("commit") })
+		}
+	}
+	if ch != nil {
+		// Epoch-handoff records: what a light client needs to walk from the genesis to the
+		// current validator set after the hand-off (core/node/epochrecords.go). Kept so a
+		// restart does not forget the boundaries this node witnessed.
+		if err := nd.SetEpochRecordStore(epochrecords.New(filepath.Join(*storeDir, "epochrecords"))); err != nil {
+			fmt.Fprintln(os.Stderr, "epoch records:", err)
+			os.Exit(1)
 		}
 	}
 	if *validator {

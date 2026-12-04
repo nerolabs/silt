@@ -120,6 +120,8 @@ var o3tVerifyAllowlist = map[o3tVerifySite]o3tVerifyRow{
 	// signature over the head's computed hash. Every attestation it counts goes through verifyAtt.
 	{"chain", "lightclient.go", "VerifyLaunchCommittedHead"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassProposerSig},
 		Why: "bare hash is the proposer scheme (a light client counting the head's author, launch rule); attestations use verifyAtt"},
+	{"chain", "lightmature.go", "VerifyMatureCommittedHead"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassProposerSig},
+		Why: "bare hash is the proposer scheme (a light client counting the head's author, epoch-weight rule); attestations use verifyAtt"},
 	{"chain", "floorbox_box_v5.go", "NewBox"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassProposerSig},
 		Why: "the box's PARENT block's bare-hash ProposerSig over its own hash, checked once at construction (floor-box structure round 1A step 6: the head record is DERIVED from that parent; same proposer arithmetic as ValidateProposal, over the parent's hash). Not an attestation verify."},
 	// core/node — neither site verifies an attestation.

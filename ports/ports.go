@@ -409,6 +409,15 @@ type SignMarkStore interface {
 	Save(SignMark) error
 }
 
+// EpochRecordStore keeps the epoch-handoff records a node builds at each mature epoch boundary:
+// the boundary block, its certificate, and the frozen set it commits, with proofs. A light client
+// walks them from the genesis to the current validator set (core/node/epochrecords.go). Records
+// are opaque bytes here; they are verified by the client, never trusted by the store.
+type EpochRecordStore interface {
+	PutEpochRecord(height uint64, rec []byte) error
+	EpochRecords() (map[uint64][]byte, error)
+}
+
 // PaidSerial is one entry of the cross-server double-redeem guard: a demand token
 // that has already funded one conserved delivery payout on a ledger, the server that
 // collected it, and the token's ISSUE EPOCH — the expiry key eviction is allowed to

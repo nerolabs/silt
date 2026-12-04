@@ -1034,6 +1034,10 @@ type Node struct {
 	// light, when set on a node with no chain, resolves issuer keys by light verification from
 	// the network's genesis (lightresolve.go) instead of refusing.
 	light *lightState
+	// epochRecords are this node's epoch-handoff records by boundary height (epochrecords.go),
+	// served to light clients; epochRecordStore keeps them across restarts.
+	epochRecords     map[uint64][]byte
+	epochRecordStore ports.EpochRecordStore
 	// pendingIssuerKeys are signed key commitments staged for inclusion in this
 	// node's next v5 proposal (drained in chainrole.go's propose path).
 	pendingIssuerKeys []chain.IssuerKeyReg
