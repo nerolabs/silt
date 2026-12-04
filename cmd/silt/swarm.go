@@ -941,6 +941,12 @@ func checkLinkNetwork(h link.Handle, e *ephemeral) error {
 // install never trusts anchors that have since retired. Empty: no network ships with this build yet.
 var launchTrustUntil = map[ports.Hash]uint64{}
 
+// handOffCheckpoints is this release's checkpoint of each shipped network's hand-off: the first
+// boundary past it and the digest of the set frozen there (MFL Council, 4 Dec 2026). A light client
+// then accepts exactly that boundary as the start of its walk, so retired anchors cannot start it on
+// a set of their choosing. The first release after a network hands off adds its entry.
+var handOffCheckpoints = map[ports.Hash]node.LightCheckpoint{}
+
 // armLightVerification makes the ephemeral node verify issuer keys from the network's genesis. The
 // identity comes from the operator (-chain-id); the genesis is fetched from the server and accepted
 // only if its body hashes to that identity, so the peer being paid cannot choose the rules.
@@ -995,5 +1001,13 @@ func armLightVerification(e *ephemeral, run func(fn func(done func())) error, ch
 	}
 	return e.nd.SetLightAnchor(node.LightAnchor{
 		ChainID: id, Params: params, Seen: seen, Persist: persist, LaunchTrustUntil: launchTrustUntil[id],
+		HandOff: handOffCheckpointFor(id),
 	})
+}
+
+func handOffCheckpointFor(id ports.Hash) *node.LightCheckpoint {
+	if cp, ok := handOffCheckpoints[id]; ok {
+		return &cp
+	}
+	return nil
 }

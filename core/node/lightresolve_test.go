@@ -119,3 +119,34 @@ func TestLightWalkRefusesGapsAndNonBoundaries(t *testing.T) {
 		t.Fatalf("a refused record must not move the verified boundary: %d", n.light.seen.SetHeight)
 	}
 }
+
+// The first record must BE the hand-off boundary: a record with no parent, or whose parent is not
+// the block it extends, cannot prove it, and is refused. A release checkpoint pins it exactly.
+func TestLightWalkFirstRecordMustBeTheHandOffBoundary(t *testing.T) {
+	params := chain.ConsensusParams{Anchors: []ports.NodeID{{0xaa}}, EpochBlocks: 4, MinBond: 1}
+	b := chain.Block{Version: chain.BlockVersionWitnessable, Height: 8, Prev: ports.Hash{0x07}}
+	if err := lightIsHandOffBoundary(params, b, epochRecordWire{}); !errors.Is(err, chain.ErrLightSet) {
+		t.Fatalf("a first record with no parent must be refused: %v", err)
+	}
+	root := ports.Hash{0x01}
+	parent := chain.Block{Version: chain.BlockVersionWitnessable, Height: 7, StateRoot: &root}
+	if err := lightIsHandOffBoundary(params, b, epochRecordWire{Parent: chain.Encode(&parent)}); !errors.Is(err, chain.ErrLightSet) {
+		t.Fatalf("a parent the boundary does not extend must be refused: %v", err)
+	}
+
+	// With a release checkpoint at 12, a first record at 8 (a retired-anchor forgery at another
+	// height, or a provider missing records) is refused before any signature is considered.
+	n := lightTestNode(t, LightAnchor{Params: params, HandOff: &LightCheckpoint{Height: 12, SetDigest: []byte{0x01}}})
+	raw, _ := cbor.Marshal(epochRecordWire{Block: chain.Encode(&b), Digest: leafWire{Value: []byte{0x01}}})
+	if err := n.lightApplyRecord(raw); !errors.Is(err, chain.ErrLightSet) {
+		t.Fatalf("a first record off the release's hand-off checkpoint must be refused: %v", err)
+	}
+	b12 := chain.Block{Version: chain.BlockVersionWitnessable, Height: 12}
+	raw, _ = cbor.Marshal(epochRecordWire{Block: chain.Encode(&b12), Digest: leafWire{Value: []byte{0x02}}})
+	if err := n.lightApplyRecord(raw); !errors.Is(err, chain.ErrLightSet) {
+		t.Fatalf("a first record at the checkpoint height with another set must be refused: %v", err)
+	}
+	if n.light.seen.Set != nil {
+		t.Fatal("no set may be adopted from a refused first record")
+	}
+}

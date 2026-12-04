@@ -1,6 +1,7 @@
 package node
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 
@@ -55,6 +56,17 @@ type LightAnchor struct {
 	Persist func(LightSeen) error
 	// Providers are asked first; the issuer is asked last.
 	Providers []ports.NodeID
+	// HandOff, when set, is the release's checkpoint of the network's hand-off: the first
+	// boundary past it and the digest of the set frozen there. The walk's first record must
+	// match it exactly, which closes the window in which retired anchors could start a fresh
+	// client on a set of their choosing.
+	HandOff *LightCheckpoint
+}
+
+// LightCheckpoint is a release's record of one verified epoch boundary.
+type LightCheckpoint struct {
+	Height    uint64
+	SetDigest []byte // the committed epochSetRoot leaf value at Height
 }
 
 // LightSeen is the monotonic state: it only ever tightens.
@@ -356,6 +368,34 @@ func (n *Node) lightWalk(peer ports.NodeID, h uint64, done func(map[ports.NodeID
 	})
 }
 
+// lightIsHandOffBoundary checks that b is the first block past the hand-off: its parent (the block
+// b.Prev names) proves the hand-off latch unset against its own state root.
+func lightIsHandOffBoundary(p chain.ConsensusParams, b chain.Block, rec epochRecordWire) error {
+	if len(rec.Parent) == 0 {
+		return fmt.Errorf("%w: the first record carries no parent, so it cannot prove it is the hand-off boundary", chain.ErrLightSet)
+	}
+	parent, err := chain.DecodeIngress(rec.Parent)
+	if err != nil {
+		return fmt.Errorf("%w: %v", chain.ErrLightHead, err)
+	}
+	ph, err := parent.VerifiedHash()
+	if err != nil || ph != b.Prev || parent.StateRoot == nil || parent.Height+1 != b.Height {
+		return fmt.Errorf("%w: the record's parent is not the block its boundary extends", chain.ErrLightSet)
+	}
+	w, err := witnessFromProof(rec.ParentHandOff.Proof)
+	if err != nil {
+		return err
+	}
+	handed, err := chain.LightHandedOff(p, *parent.StateRoot, rec.ParentHandOff.Value, w)
+	if err != nil {
+		return err
+	}
+	if handed {
+		return fmt.Errorf("%w: the network had already handed off before boundary %d, so the anchors could not commit it", chain.ErrLightSet, b.Height)
+	}
+	return nil
+}
+
 // lightApplyRecord verifies one epoch record and, if it is the next boundary, adopts its set.
 func (n *Node) lightApplyRecord(raw []byte) error {
 	st := n.light
@@ -377,12 +417,22 @@ func (n *Node) lightApplyRecord(raw []byte) error {
 	}
 	var root ports.Hash
 	if st.seen.Set == nil {
-		// The first boundary after the hand-off: its pre-state had not handed off, so the anchors
-		// committed it. Bounded like every launch-mode head.
+		// The first boundary after the hand-off: the anchors committed it. Bounded like every
+		// launch-mode head, pinned to the release's checkpoint when it has one, and required to
+		// BE the hand-off boundary: its parent's state, reached by the boundary's own Prev, must
+		// prove the latch unset.
 		if err := st.admitHeight(bh); err != nil {
 			return err
 		}
+		if cp := st.anchor.HandOff; cp != nil {
+			if bh != cp.Height || !bytes.Equal(rec.Digest.Value, cp.SetDigest) {
+				return fmt.Errorf("%w: the first boundary is %d, this release's hand-off checkpoint is %d", chain.ErrLightSet, bh, cp.Height)
+			}
+		}
 		if root, err = chain.VerifyLaunchCommittedHead(st.anchor.ChainID, st.anchor.Params, *b, b.Atts); err != nil {
+			return err
+		}
+		if err := lightIsHandOffBoundary(st.anchor.Params, *b, rec); err != nil {
 			return err
 		}
 	} else {

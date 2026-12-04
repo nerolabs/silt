@@ -115,3 +115,23 @@ func TestLightMatureHeadNeedsMoreThanTwoThirdsOfTheWeight(t *testing.T) {
 		t.Fatalf("a pruned head must be refused: %v", err)
 	}
 }
+
+// The proposer counts once, and only if it is in the governing set: its own precommit beside its
+// authorship adds nothing, and an outsider's authorship adds nothing.
+func TestLightMatureProposerCountsOnce(t *testing.T) {
+	f := buildMatureLightFixture(t)
+	set := map[ports.NodeID]int64{idOf(f.prop): 8 << 20, idOf(f.v2): 4 << 20}
+	chainID := ports.Hash{0xc1}
+	root := ports.Hash{0x5e}
+	x := Block{Version: BlockVersionWitnessable, Height: 9, Prev: ports.Hash{0x09}, StateRoot: &root}
+	Sign(&x, f.prop) // 8 of 12: exactly two thirds
+	self := AttestAt(&x, f.prop, 0, PhasePrecommit, chainID)
+	if _, err := VerifyMatureCommittedHead(chainID, set, x, []Attestation{self, self}); !errors.Is(err, ErrLightWeight) {
+		t.Fatalf("the proposer's own precommits must not count twice: %v", err)
+	}
+	y := Block{Version: BlockVersionWitnessable, Height: 9, Prev: ports.Hash{0x09}, StateRoot: &root}
+	Sign(&y, key(56100)) // an outsider proposes
+	if _, err := VerifyMatureCommittedHead(chainID, set, y, []Attestation{AttestAt(&y, f.prop, 0, PhasePrecommit, chainID)}); !errors.Is(err, ErrLightWeight) {
+		t.Fatalf("an outsider's authorship must add nothing: %v", err)
+	}
+}

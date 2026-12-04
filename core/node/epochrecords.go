@@ -26,6 +26,12 @@ type epochRecordWire struct {
 	Digest  leafWire       `cbor:"3,keyasint"`
 	Weights []leafWire     `cbor:"4,keyasint"` // aligned with Members
 	HandOff leafWire       `cbor:"5,keyasint"` // the hand-off latch, set
+	// Parent is the block before the boundary (authenticated by the boundary's Prev) and
+	// ParentHandOff the hand-off latch proven against ITS state root. For the first boundary
+	// after the hand-off the latch there is unset: that is what proves this record IS the
+	// hand-off boundary, the one block past the shed that the anchors may commit.
+	Parent        []byte   `cbor:"6,keyasint,omitempty"`
+	ParentHandOff leafWire `cbor:"7,keyasint,omitempty"`
 }
 
 type leafWire struct {
@@ -106,6 +112,17 @@ func (n *Node) recordEpochBoundary() {
 	b := n.chain.BlockAt(h)
 	shed := b.Prune() // a v5 block keeps its hash without its heavy proofs; a record needs no plot
 	rec.Block = chain.Encode(&shed)
+	if h > 0 {
+		if pp, ok := n.witnessProviders.For(n.chain, b.Prev); ok {
+			if v, w, ok := pp.Leaf(chain.LightHandOffKeyFor(eb, n.chain.Objective())); ok {
+				if pf, err := w.MarshalBinary(); err == nil {
+					parent := n.chain.BlockAt(h - 1).Prune()
+					rec.Parent = chain.Encode(&parent)
+					rec.ParentHandOff = leafWire{Value: v, Proof: pf}
+				}
+			}
+		}
+	}
 	raw, err := cbor.Marshal(rec)
 	if err != nil {
 		return
