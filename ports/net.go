@@ -522,3 +522,12 @@ type WriterOracle interface {
 type PeerClassifier interface {
 	ClassOf(id NodeID) (class PeerClass, group uint64, known bool)
 }
+
+// PeerAddressKeyer is the OPTIONAL port through which the serve limits learn which peers share an
+// address: AddressKeyOf returns an opaque key for the address id's live DIRECT connection comes
+// from (one IPv4 address, or one IPv6 /64), salted per process and never on the wire. ok=false
+// for a peer reached only through a relay, one with no live connection, and loopback or
+// link-local addresses.
+type PeerAddressKeyer interface {
+	AddressKeyOf(id NodeID) (key uint64, ok bool)
+}

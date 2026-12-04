@@ -82,7 +82,8 @@ func cmdDaemon(args []string) error {
 	serveRegistry := fs.String("serve-registry", "", "host the registry at this address (persisted in the store dir)")
 	writerIDsFlag := fs.String("writer-ids", "", "with -writers: comma-separated node IDs that alone may send the kinds only an operator's fixed nodes send — bond and issuer-key registration, consensus, bond audits, repair claims and votes, the credit lanes — so a compromised writer host can still publish but cannot act as a validator or move credit. List every node you run")
 	serveRate := fs.String("serve-rate", "", "most bytes per second this node serves one peer (e.g. 2M); with -writers, non-writers only. Empty: no limit")
-	serveDaily := fs.String("serve-daily", "", "most bytes per UTC day this node serves in all (e.g. 200G); with -writers, non-writers only, so the operator's own fetchers are never cut off. Past it, fetches are answered 'not found'. Empty: no ceiling")
+	serveIPRate := fs.String("serve-ip-rate", "", "most bytes per second this node serves all the peers connecting directly from one address (one IPv4 address or one IPv6 /64), so fresh identities from one machine share one rate; with -writers, non-writers only. Empty: twice -serve-rate when that is set, else no limit. 0: no limit")
+	serveDaily := fs.String("serve-daily", "", "most bytes per UTC day this node serves in all — pieces, chain sync and witnesses (e.g. 200G); with -writers, non-writers only, so the operator's own fetchers are never cut off. Past it, fetches are answered 'not found' and chain-sync and witness requests are declined. Empty: no ceiling")
 	writersFlag := fs.String("writers", "", "comma-separated addresses or CIDRs (e.g. 203.0.113.7,10.0.0.0/8) that may WRITE to this node: store a piece, get a publish token, register a bond or issuer key, submit an entry, POST to its registry. Everyone else can still join, look up, fetch, sync the chain and serve what they hold — they cannot write. Empty (the default) lets every peer write. For a network that lets anyone read but only its operator publish")
 	registryRate := fs.Float64("registry-rate", 20, "requests per second the registry serves to one client IP, with a burst of twice that. Raise it when many publishers share an address (a carrier or office NAT), or for a load test whose few machines stand in for many publishers")
 	idSeed := fs.Int64("id-seed", 0, "derive the identity from a seed (default: persistent keyfile) — for scripted demos")
@@ -728,6 +729,12 @@ func cmdDaemon(args []string) error {
 			who = "peers outside -writers"
 		}
 		fmt.Printf("serve limits: %s per peer per second, %s per UTC day, for %s\n", orNone(*serveRate), orNone(*serveDaily), who)
+	}
+	if ipRate, ierr := serveAddressRate(*serveIPRate, *serveRate); ierr != nil {
+		return ierr
+	} else if ipRate > 0 {
+		nd.SetServeAddressRate(ipRate, tr)
+		fmt.Printf("serve limits: %d bytes per second per peer address (direct connections; a relayed peer has its identity's limit)\n", ipRate)
 	}
 	if writers != nil {
 		tr.SetWriters(writers, openKinds)
@@ -3446,6 +3453,29 @@ func awaitWithProgress(done <-chan struct{}, ceiling, poll time.Duration, progre
 			}
 		}
 	}
+}
+
+// serveAddressRate reads -serve-ip-rate: a size, 0 for no limit, or empty for twice -serve-rate
+// (room for two machines behind one address), and no limit when -serve-rate is empty too.
+func serveAddressRate(ipRate, perPeer string) (int64, error) {
+	switch strings.TrimSpace(ipRate) {
+	case "0":
+		return 0, nil
+	case "":
+		if perPeer == "" {
+			return 0, nil
+		}
+		r, err := parseSize(perPeer)
+		if err != nil {
+			return 0, fmt.Errorf("-serve-rate: %w", err)
+		}
+		return 2 * r, nil
+	}
+	r, err := parseSize(ipRate)
+	if err != nil {
+		return 0, fmt.Errorf("-serve-ip-rate: %w", err)
+	}
+	return r, nil
 }
 
 func orNone(s string) string {
