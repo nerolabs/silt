@@ -103,7 +103,7 @@ func TestChainSyncLargerThanTheBucketStillCompletes(t *testing.T) {
 	// About three blocks a second, far less than one window: every sweep is clamped, and the
 	// next window in the same sweep finds the bucket in debt and is declined.
 	n1.SetServeLimits(int64(3*suffix/n1.Chain().Len()), 0)
-	n1.serveCharge(n2.ID(), 4<<20) // drain the burst
+	n1.serveCharge(n2.ID(), 4<<20, true) // drain the burst
 	h1, _ := n1.Chain().Head()
 	for sweep := 0; sweep < 200; sweep++ {
 		n2.SyncChain([]ports.NodeID{n1.ID()}, func(int, error) {})
@@ -157,7 +157,7 @@ func TestADeclinedChainSyncMovesToTheNextPeer(t *testing.T) {
 	}
 	limited.SetWriterOracle(writerSet{})
 	limited.SetServeLimits(0, 1)
-	limited.serveCharge(requester.ID(), 1) // the day's ceiling is spent
+	limited.serveCharge(requester.ID(), 1, true) // the day's ceiling is spent
 
 	requester.SyncChain([]ports.NodeID{limited.ID(), open.ID()}, func(int, error) {})
 	sched.Run()
@@ -222,5 +222,45 @@ func TestServeAddressRateIsSharedByIdentitiesOnOneAddress(t *testing.T) {
 	nd.SetWriterOracle(writerSet{ids[0]: true})
 	if !nd.serveAllowed(ids[0], piece) {
 		t.Fatal("a writer on a throttled address was refused")
+	}
+}
+
+// TestBondedValidatorSyncIsOutsideTheDailyTotal: once the day's total is spent, a stranger's sync
+// is declined but a bonded validator's is still answered, and is not counted toward the total. Its
+// rate still applies: a validator that has drained its bucket waits like anyone else.
+func TestBondedValidatorSyncIsOutsideTheDailyTotal(t *testing.T) {
+	nodes, ids, net, _, _ := era4AnchorNet(t, 4)
+	all := make([]ports.NodeID, len(ids))
+	for i, id := range ids {
+		all[i] = id.NodeID()
+	}
+	saturateValidatorsSeen(t, nodes, net, all)
+	server, validator := nodes[0], nodes[3]
+	validator.EnableBond(ids[3].Signer(), 2<<20)
+	if err := proposeOnce(t, validator, net, all, "bond"); err != nil {
+		t.Fatalf("the bonding proposal must commit: %v", err)
+	}
+	if !server.chain.IsBonded(validator.id) {
+		t.Fatal("setup: the validator must be bonded on the server's chain")
+	}
+	stranger := ports.HashBytes([]byte("a reader"))
+	server.SetWriterOracle(writerSet{})
+	server.SetServeLimits(1<<20, 1000)
+	server.serveCharge(stranger, 1000, true) // the day's total is spent
+
+	if ok, _ := server.serveReplyBudget(stranger); ok {
+		t.Fatal("a stranger's sync must be declined once the day's total is spent")
+	}
+	ok, _ := server.serveReplyBudget(validator.id)
+	if !ok {
+		t.Fatal("a bonded validator's sync must be answered past the day's total")
+	}
+	before := server.serveLim.servedDay
+	server.serveSyncCharge(validator.id, 8<<20) // more than its whole burst
+	if server.serveLim.servedDay != before {
+		t.Fatal("a bonded validator's sync must not count toward the day's total")
+	}
+	if ok, _ := server.serveReplyBudget(validator.id); ok {
+		t.Fatal("a bonded validator's rate must still apply once its bucket is drained")
 	}
 }

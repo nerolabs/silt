@@ -184,7 +184,9 @@ it. Each covers everything your node sends in bulk: pieces, chain sync and witne
   turns it off. A peer that reaches you through a relay has only its identity's limit, because
   its address is the relay's, which many joiners share.
 - `-serve-daily 200G` caps the total your node serves in a UTC day. It can run over by one chain
-  window at most.
+  window at most. Chain sync and witnesses for a validator with a committed bond are outside this
+  total, though not outside the two rates: a busy day for readers must not stop validators keeping
+  up and renewing their bonds.
 
 A peer past a limit is declined: a piece is answered "not found", and a chain-sync or witness
 request is refused. Either way the peer asks another node. A chain sync larger than a peer's

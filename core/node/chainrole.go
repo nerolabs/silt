@@ -678,7 +678,7 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 			window = int(budget)
 		}
 		data := chain.EncodeBlocksUpTo(blocks, window)
-		n.serveCharge(from, int64(len(data)))
+		n.serveSyncCharge(from, int64(len(data)))
 		n.reply(from, msg, ports.Message{Kind: ports.MsgChainReply, OK: true, Data: data})
 	case ports.MsgGetWitness:
 		// The witness seam: a box that holds no tree asks this node, which does, for the
@@ -691,7 +691,7 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 			return true
 		}
 		resp := n.serveWitness(msg)
-		n.serveCharge(from, int64(len(resp.Data)))
+		n.serveSyncCharge(from, int64(len(resp.Data)))
 		n.reply(from, msg, resp)
 	case ports.MsgGetChainHead:
 		// Cheap head probe: answer "what is your head?" with (height, hash) so

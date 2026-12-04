@@ -128,7 +128,7 @@ func (n *Node) serveAllowed(from ports.NodeID, size int64) bool {
 		n.Stats.ServeRefusedRate++
 		return false
 	}
-	n.serveCharge(from, size)
+	n.serveCharge(from, size, true)
 	return true
 }
 
@@ -142,6 +142,11 @@ func (n *Node) serveAllowed(from ports.NodeID, size int64) bool {
 // the bucket in debt, which the requester repays by waiting before its next window. Refusing any
 // window larger than the bucket instead would refuse a large block forever, and the sync would
 // never finish. The daily total can likewise overshoot by at most one reply.
+//
+// A currently bonded validator's sync is outside the daily total, though not outside the rates.
+// On a network where strangers validate, they are not the operator's writers, and sharing the
+// daily total with readers would let a busy reading day decline their sync, fail their renewals
+// and reset the maturity window. A bond is priced, so this opens no free channel.
 func (n *Node) serveReplyBudget(from ports.NodeID) (bool, int64) {
 	if !n.serveLimited(from) {
 		return true, 0
@@ -155,7 +160,7 @@ func (n *Node) serveReplyBudget(from ports.NodeID) (bool, int64) {
 			budget = max(left, 1)
 		}
 	}
-	if l.daily > 0 {
+	if l.daily > 0 && !n.bondedPeer(from) {
 		if l.servedDay >= l.daily {
 			n.Stats.ServeRefusedDaily++
 			return false, 0
@@ -176,16 +181,27 @@ func (n *Node) serveReplyBudget(from ports.NodeID) (bool, int64) {
 	return true, budget
 }
 
-// serveCharge charges size bytes served to from against every limit that applies. A bucket may
-// go into debt (see serveReplyBudget).
-func (n *Node) serveCharge(from ports.NodeID, size int64) {
+// bondedPeer reports whether from holds a committed bond on this node's chain.
+func (n *Node) bondedPeer(from ports.NodeID) bool {
+	return n.chain != nil && n.chain.IsBonded(from)
+}
+
+// serveSyncCharge charges a chain window or witness: against the daily total only when the
+// requester is not a bonded validator (serveReplyBudget says why).
+func (n *Node) serveSyncCharge(from ports.NodeID, size int64) {
+	n.serveCharge(from, size, !n.bondedPeer(from))
+}
+
+// serveCharge charges size bytes served to from against every limit that applies, and against
+// the daily total when daily is set. A bucket may go into debt (see serveReplyBudget).
+func (n *Node) serveCharge(from ports.NodeID, size int64, daily bool) {
 	if !n.serveLimited(from) {
 		return
 	}
 	l := &n.serveLim
 	now := n.clock.Now()
 	l.serveRollDay(now)
-	if l.daily > 0 {
+	if l.daily > 0 && daily {
 		l.servedDay += size
 	}
 	peer, addr := n.serveBuckets(from, now)
