@@ -148,7 +148,7 @@ The two `-stack…` flags match this network's genesis, which predates stacked b
 network of your own, or join one in a single step with `-join`, see
 [Create a new silt network](NETWORKS.md).
 
-Each of AE's nodes serves a peer at most 2 MB a second and 10 GB a day in all. A node started with
+Each of the test network's six nodes serves a peer at most 2 MB a second, and 3 GB a day in all. A node started with
 `-serve-fetched` keeps the films it fetches and serves them to other viewers. It then announces
 itself as a holder of those films, so other nodes can see which films it has watched.
 
