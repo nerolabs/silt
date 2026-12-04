@@ -6,13 +6,15 @@ document states the stance that shapes the architecture.
 Silt is **use-agnostic**: it takes zero position on what the network is
 used for. It is neutral, content-blind storage — the code cannot know or
 attach meaning to what it carries. Any application built *on top* of Silt
-(named "Aslan" — a resolver that maps human meaning to opaque roots) is a
-separate product in a separate codebase; Silt ships none of it. The boundary is
+that maps human meaning to opaque roots (a resolver: names, search,
+catalogues) is a separate product in a separate codebase; Silt ships none of
+it. The boundary is
 immutable #6 in [docs/TENETS.md](docs/TENETS.md): core resolves hashes, never names.
 
 ## The project publishes software. It does not run the network.
 
-AE Laboratories, the maintainer, writes and publishes source code. There are
+AE Laboratories, the maintainer, writes and publishes source code. No
+individual is named as maintainer. There are
 no binary releases. For every network but one, that is all it does. It:
 
 - **runs no nodes** on any network but its own closed test network (below),
@@ -43,8 +45,11 @@ through the same mechanism, and it is all in the code, operated by no one
 in particular:
 
 - **Publishing** a file's identifier to the registry requires a quorum
-  of validators whose reputation is *earned* (passed storage audits,
-  bytes served) — not bought, not granted.
+  of validators. A validator's standing is its storage bond: sealed
+  storage it proves on chain when it joins and keeps re-proving. It is
+  not bought and not granted. A network's genesis may also name the only
+  identities that issue publish tokens; Aslan, the demo network, names
+  AE Laboratories' alone (see [docs/ASLAN.md](docs/ASLAN.md)).
 - **Takedown** of a published identifier is a *curator's* signed
   listing, paid for with the same token a publish costs and committed
   through the same quorum: an append-only record, naming its curator,
@@ -69,6 +74,7 @@ no channel by which the project reaches a node it does not run.
 
 ## Contributing
 
-Anyone may contribute. Nothing reaches `main` or a release without a
-pull request, green CI, and review — the branch is protected to enforce
-it. See [CONTRIBUTING.md](CONTRIBUTING.md) for the flow.
+Anyone may contribute. Nothing reaches `main` without a pull request and
+green CI; the branch is protected to enforce both. The maintainer merges
+every pull request. There is no second human reviewer yet, and the branch
+rules do not require an approving review. See [CONTRIBUTING.md](CONTRIBUTING.md) for the flow.

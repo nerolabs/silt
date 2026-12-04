@@ -81,8 +81,9 @@ limit, not claimed as an absolute (immutable #4 in
 [docs/TENETS.md](docs/TENETS.md)). If a change touches
 storage, serving, the chain, or the takedown path, call out the
 safety implications in your PR. To report a security vulnerability,
-**do not open a public issue** — a private disclosure path will be
-published; until then, contact the maintainer directly.
+**do not open a public issue**. Report it privately first, through
+GitHub's private vulnerability reporting on this repository or to
+security@silthq.com; see [`SECURITY.md`](SECURITY.md).
 
 ## Scope
 

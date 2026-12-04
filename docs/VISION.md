@@ -17,8 +17,8 @@ publish, unlinkably, from an identity that costs nothing to create. Standing in 
 network — the right to influence consensus, curate, or be trusted — costs sustained, real,
 challenged work, and is cryptographically unlinkable from what its owner publishes.
 Genuinely harmful content can be removed by a hash, pluralistically and provably without a
-global switch. Hosts store ciphertext they cannot read and carry no liability for what they
-cannot see. And the whole thing runs on a hobbyist's ~1 vCPU / 2 GB box, on the open
+global switch. Hosts store ciphertext they cannot read; that limits what they know, but it does
+not remove a host's duties once it is told what it holds. And the whole thing runs on a hobbyist's ~1 vCPU / 2 GB box, on the open
 internet, surviving the jitter and loss of real networks as the default rather than the
 exception. That combination — cheap to join, ruinous to farm, private by construction,
 accountable at the content layer, and small enough for one person to run — is the finished
@@ -85,7 +85,8 @@ claim about the *composition*, not any single primitive.
 
 Two edges of the trilemma dissolve by architecture silt already has. Privacy-vs-accountability
 dissolves because silt acts on **content, not identity**: deny a hash; hosts are
-content-blind and liable for nothing they cannot read. The live edge — where the novel
+content-blind, which limits what they know but does not remove a host's duties once it is
+told what it holds. The live edge — where the novel
 contribution concentrates — is **privacy vs. Sybil**, and silt's bet is to **decouple the
 cost of *creating* an identity from the cost of *having standing***. Identity is free and
 pseudonymous. Influence costs sustained, challenged, real work. And the publishing act stays
