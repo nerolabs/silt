@@ -164,3 +164,39 @@ func TestStrictPayloadFieldRules(t *testing.T) {
 		t.Fatalf("a network whose genesis predates strict payloads keeps its old rules: %v", err)
 	}
 }
+
+// On a strict network a Commit holds only a commitment to its root: a Prove must reveal the root
+// it committed to, and the size is a whole number of MiB. Elsewhere a Prove reveals nothing.
+func TestStrictStackedCommitHoldsOnlyACommitment(t *testing.T) {
+	k := key(91004)
+	pub := k.Public().(ed25519.PublicKey)
+	root := ports.Hash{0x42}
+	env := bondInitEnv{chainID: ports.Hash{0x61}, minBond: 1, minBondBytes: 1, shed: true, strict: true}
+
+	odd := NewBondInitCommit(k, env.chainID, (1<<20)+1, 0, StackRootCommitment(root, pub))
+	if _, err := bondInitNext(env, BondInitRec{}, false, odd, 5, ports.Hash{}); err == nil {
+		t.Fatal("a size that is not a whole number of MiB must be refused")
+	}
+	commit := NewBondInitCommit(k, env.chainID, 1<<20, 0, StackRootCommitment(root, pub))
+	rec, err := bondInitNext(env, BondInitRec{}, false, commit, 5, ports.Hash{})
+	if err != nil {
+		t.Fatalf("a commitment commit must apply: %v", err)
+	}
+	wrong := NewBondInitProveRevealing(k, env.chainID, 1<<20, 0, ports.Hash{0x43}, []byte("p"), nil, nil)
+	if _, err := bondInitNext(env, rec, true, wrong, 6, ports.Hash{}); err == nil {
+		t.Fatal("a Prove revealing a root other than the committed one must be refused")
+	}
+	none := NewBondInitProve(k, env.chainID, 1<<20, 0, []byte("p"), nil, nil)
+	if _, err := bondInitNext(env, rec, true, none, 6, ports.Hash{}); err == nil {
+		t.Fatal("a Prove revealing nothing must be refused on a strict network")
+	}
+	good := NewBondInitProveRevealing(k, env.chainID, 1<<20, 0, root, []byte("p"), nil, nil)
+	next, err := bondInitNext(env, rec, true, good, 6, ports.Hash{})
+	if err != nil || next.Root != root {
+		t.Fatalf("the revealing Prove must apply and record the true root: %+v %v", next, err)
+	}
+	env.strict = false
+	if _, err := bondInitNext(env, BondInitRec{Size: 1 << 20, Root: root, CommitHeight: 5}, true, good, 6, ports.Hash{}); err == nil {
+		t.Fatal("a network that commits roots in the clear must refuse a revealing Prove")
+	}
+}

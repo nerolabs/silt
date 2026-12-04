@@ -1,6 +1,7 @@
 package node
 
 import (
+	"crypto/ed25519"
 	"fmt"
 	"testing"
 	"time"
@@ -50,7 +51,35 @@ func TestAStackedValidatorInitializesAndBondsThroughItsOwnProposals(t *testing.T
 }
 
 func stackedFixtureBody(t *testing.T) (*chain.Chain, chain.Config, *Node) {
-	const bondSize = int64(256) << 10
+	return stackedFixtureWith(t, int64(256)<<10, false)
+}
+
+// TestAStackedValidatorInitializesOnAStrictNetwork: the same walk on a strict-payloads network,
+// where every Commit carries only a commitment to its layer root and every Prove reveals it.
+func TestAStackedValidatorInitializesOnAStrictNetwork(t *testing.T) {
+	ch, _, nd := stackedFixtureWith(t, int64(1)<<20, true)
+	pub := nd.signer.Public().(ed25519.PublicKey)
+	commits := 0
+	for _, blk := range ch.Blocks(0) {
+		for _, e := range blk.BondInits {
+			if e.IsProve() {
+				if e.RevealRoot != nd.stacked.Roots[e.Layer] {
+					t.Fatalf("layer %d's Prove must reveal its root", e.Layer)
+				}
+				continue
+			}
+			commits++
+			if e.Root != chain.StackRootCommitment(nd.stacked.Roots[e.Layer], pub) || e.Root == nd.stacked.Roots[e.Layer] {
+				t.Fatalf("layer %d's Commit must carry only the commitment to its root", e.Layer)
+			}
+		}
+	}
+	if commits < chain.StackLayers {
+		t.Fatalf("saw %d commits, want at least %d", commits, chain.StackLayers)
+	}
+}
+
+func stackedFixtureWith(t *testing.T, bondSize int64, strict bool) (*chain.Chain, chain.Config, *Node) {
 	sched := simclock.New()
 	net := simnet.New(sched, 5, simnet.DefaultConfig())
 	aid, bid := identity.FromSeed(9301), identity.FromSeed(9302)
@@ -58,7 +87,7 @@ func stackedFixtureBody(t *testing.T) (*chain.Chain, chain.Config, *Node) {
 	g := &chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{mkEntry("genesis-stacked")}}
 	chain.Sign(g, aid.Signer())
 	cfg := chain.Config{Quorum: 1, MinBond: 128 << 10, Anchors: anchors, AnchorQuorum: 1, MatureValidators: 99,
-		StackedActivationHeight: 1, Era3ActivationHeight: 1, Era4ActivationHeight: 1}
+		StackedActivationHeight: 1, Era3ActivationHeight: 1, Era4ActivationHeight: 1, StrictPayloads: strict}
 
 	nd := New(aid.NodeID(), DefaultConfig(), sched, net.Endpoint(aid.NodeID()), memstore.New())
 	nd.SetLedger(credit.New(50_000, 0))

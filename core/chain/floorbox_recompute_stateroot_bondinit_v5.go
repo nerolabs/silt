@@ -51,7 +51,7 @@ func (c *Chain) bondInitWrites(prevStateRoot ports.Hash, b Block, witByKey map[s
 	})
 	// Own-cfg bond floors only: the step was verified at validation, so the recompute, like apply,
 	// only transitions. It reads no box-own state (no chain id, no history, no verifier).
-	env := bondInitEnv{minBond: c.cfg.MinBond, minBondBytes: c.cfg.MinBondBytes, shed: true}
+	env := bondInitEnv{minBond: c.cfg.MinBond, minBondBytes: c.cfg.MinBondBytes, shed: true, strict: c.cfg.StrictPayloads}
 	var out []stateRootWrite
 	for _, e := range es {
 		id := e.ValidatorID()

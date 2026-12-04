@@ -121,8 +121,18 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 		return chain.BondInit{}, false
 	}
 	id := n.chain.ChainID()
+	strict := n.chain.StrictPayloads()
+	pub := n.signer.Public().(ed25519.PublicKey)
+	// committed is what the chain records for layer j's root until its Prove lands: on a strict
+	// network a commitment to it, revealed by the Prove.
+	committed := func(j int) ports.Hash {
+		if strict {
+			return chain.StackRootCommitment(sp.Roots[j], pub)
+		}
+		return sp.Roots[j]
+	}
 	commit := func(j int) (chain.BondInit, bool) {
-		return chain.NewBondInitCommit(n.signer, id, sp.Size, uint32(j), sp.Roots[j]), true
+		return chain.NewBondInitCommit(n.signer, id, sp.Size, uint32(j), committed(j)), true
 	}
 	rec, ok := n.chain.BondInitOf(n.id)
 	if !ok || rec.Done() {
@@ -135,7 +145,11 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 		return commit(0)
 	}
 	j := int(rec.Layer)
-	if rec.Size != sp.Size || rec.Root != sp.Roots[j] {
+	want := sp.Roots[j]
+	if !rec.Proved {
+		want = committed(j) // revealed only by the Prove
+	}
+	if rec.Size != sp.Size || rec.Root != want {
 		return chain.BondInit{}, false // a record for another plot: let it expire
 	}
 	if rec.Proved {
@@ -178,6 +192,9 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 	raw, err := bond.EncodeLayerProof(p)
 	if err != nil {
 		return chain.BondInit{}, false
+	}
+	if strict {
+		return chain.NewBondInitProveRevealing(n.signer, id, sp.Size, uint32(j), sp.Roots[j], raw, vo.Y, vo.Pi), true
 	}
 	return chain.NewBondInitProve(n.signer, id, sp.Size, uint32(j), raw, vo.Y, vo.Pi), true
 }
