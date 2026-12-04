@@ -42,6 +42,38 @@ var openKinds = func() []ports.MsgKind {
 	return append(open, ports.MsgReachabilityReply)
 }()
 
+// bondingKinds are what a stranger needs to bond storage and take part in consensus: bond
+// registration and its stacked-plot steps, the issuer-key registration a validator makes, the
+// bond audit it answers, and the consensus round. On a network whose genesis closes publishing
+// (TokenIssuers) they open to non-writers, because there bonding grants no way to publish: a
+// token needs the named issuers' signatures, whoever proposes the block. Anywhere else they stay
+// closed and pinned, because a stranger who bonds there could sign tokens for itself.
+var bondingKinds = []ports.MsgKind{
+	ports.MsgSubmitBondReg, ports.MsgSubmitIssuerKeyReg, ports.MsgHaveBondReg, ports.MsgSubmitBondInit,
+	ports.MsgProposeBlock, ports.MsgPrepareQC, ports.MsgCommitBlock, ports.MsgRoundChange, ports.MsgRoundCert,
+	ports.MsgBondChallenge,
+}
+
+// writerKinds returns the open and pinned kinds for -writers on this network. Closed publishing
+// moves bondingKinds from pinned to open; storing a piece, minting a publish token, submitting
+// an entry, repair and the credit lanes stay closed either way.
+func writerKinds(publishingClosed bool) (open, pinned []ports.MsgKind) {
+	if !publishingClosed {
+		return openKinds, pinnedKinds
+	}
+	bonding := map[ports.MsgKind]bool{}
+	for _, k := range bondingKinds {
+		bonding[k] = true
+	}
+	open = append(append([]ports.MsgKind(nil), openKinds...), bondingKinds...)
+	for _, k := range pinnedKinds {
+		if !bonding[k] {
+			pinned = append(pinned, k)
+		}
+	}
+	return open, pinned
+}
+
 // pinnedKinds come only from the operator's own fixed node identities — never from a publish
 // client's throwaway identity — so under -writer-ids they need a listed ID as well as a writer
 // address: a bond or issuer-key registration, consensus, bond audits, repair claims and votes,
@@ -56,7 +88,10 @@ var pinnedKinds = []ports.MsgKind{
 }
 
 // parseWriterIDs reads -writer-ids: comma-separated node IDs.
-func parseWriterIDs(s string) ([]ports.NodeID, error) {
+func parseWriterIDs(s string) ([]ports.NodeID, error) { return parseNodeIDList("-writer-ids", s) }
+
+// parseNodeIDList reads a flag's comma-separated node IDs; empty is nil.
+func parseNodeIDList(flagName, s string) ([]ports.NodeID, error) {
 	var out []ports.NodeID
 	for _, f := range strings.Split(s, ",") {
 		if f = strings.TrimSpace(f); f == "" {
@@ -64,7 +99,7 @@ func parseWriterIDs(s string) ([]ports.NodeID, error) {
 		}
 		id, err := ports.ParseHash(f)
 		if err != nil {
-			return nil, fmt.Errorf("-writer-ids: %q: %w", f, err)
+			return nil, fmt.Errorf("%s: %q: %w", flagName, f, err)
 		}
 		out = append(out, id)
 	}

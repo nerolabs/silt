@@ -291,3 +291,18 @@ func TestLightStaleSetRefusesUntilANewerCheckpoint(t *testing.T) {
 }
 
 func pt(t time.Time) ports.Time { return ports.Time(t.UnixNano()) }
+
+// On a network whose verified genesis names its token issuers, the client refuses to resolve any
+// other identity's key before it asks a peer: a stranger cannot be shown to it as an issuer.
+func TestLightResolveRefusesIdentitiesOutsideTheGenesisIssuers(t *testing.T) {
+	named, stranger := ports.NodeID{0x11}, ports.NodeID{0x22}
+	n := lightTestNode(t, LightAnchor{Params: chain.ConsensusParams{
+		Anchors: []ports.NodeID{{0xaa}}, TokenIssuers: []ports.NodeID{named},
+	}})
+	var got error
+	called := false
+	n.lightResolve(stranger, []uint64{0}, func(err error) { got, called = err, true })
+	if !called || !errors.Is(got, ErrLightNotIssuer) {
+		t.Fatalf("a stranger's key must be refused against the genesis issuer list; called=%v err=%v", called, got)
+	}
+}

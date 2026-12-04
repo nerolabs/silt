@@ -3,6 +3,7 @@ package node
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/fxamacker/cbor/v2"
 	"github.com/nerolabs/silt/core/chain"
@@ -44,6 +45,9 @@ var (
 	ErrLightConflict = errors.New("node: light verification: two committed heads disagree on the issuer's key (anchor double-signing)")
 	// ErrLightNoProvider: no provider served a verifiable head.
 	ErrLightNoProvider = errors.New("node: light verification: no provider served a head this client could verify")
+	// ErrLightNotIssuer: the network's verified genesis names its only token issuers, and this
+	// identity is not one of them, so no key it shows is an issuer key on this network.
+	ErrLightNotIssuer = errors.New("node: light verification: this network's genesis does not name that identity as a token issuer")
 )
 
 // LightAnchor is what a chainless node trusts: the network's identity and the rules its genesis
@@ -175,6 +179,13 @@ func (n *Node) lightBinding(issuer ports.NodeID, epoch uint64) (ports.Hash, bool
 // lightResolve verifies the issuer's committed fingerprints for epochs, from up to two providers.
 func (n *Node) lightResolve(issuer ports.NodeID, epochs []uint64, done func(error)) {
 	st := n.light
+	if ti := st.anchor.Params.TokenIssuers; len(ti) > 0 && !slices.Contains(ti, issuer) {
+		// Checked against the genesis this client authenticated, before any peer is asked: on a
+		// closed-publishing network a stranger's committed key is refused by the chain too, so
+		// this only stops a client from spending effort, or trust, on one.
+		done(fmt.Errorf("%w: %s", ErrLightNotIssuer, issuer))
+		return
+	}
 	var order []ports.NodeID
 	for _, p := range st.anchor.Providers {
 		if p != issuer {

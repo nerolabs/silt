@@ -253,6 +253,12 @@ var configDecls = map[string]configDecl{
 		binding: genesisBind,
 		readIn:  []string{regimeObjective},
 	},
+	"TokenIssuers": {
+		class:   classConsensusCritical,
+		why:     "Names the only identities whose signatures count toward a publish token or a takedown fee token. A replica that counts a qualified validator's signature where another refuses it splits on entry validity.",
+		binding: genesisBind,
+		readIn:  []string{regimeLegacy, regimeTrustedOptOut, regimeObjective},
+	},
 	"MatureWindowBlocks": {
 		class:   classConsensusCritical,
 		why:     "How long maturity must hold before the latch; same regime-selection failure as MatureValidators.",
@@ -453,6 +459,7 @@ var configMemberships = map[string]configMembership{
 	"MatureWindowBlocks":      {carriedAs: "MatureWindowBlocks"},
 	"StackedActivationHeight": {carriedAs: "StackedActivationHeight"},
 	"StackInitVDFDelay":       {carriedAs: "StackInitVDFDelay"},
+	"TokenIssuers":            {carriedAs: "TokenIssuers"},
 	"OperatorMargin":          {carriedAs: "OperatorMargin"},
 	"MinBond":                 {carriedAs: "MinBond"},
 	"MinBondBytes":            {carriedAs: "MinBondBytes"},
@@ -547,6 +554,8 @@ func perturbConfig(cfg Config, field string) (Config, bool) {
 		cfg.MatureWindowBlocks = 1 << 40 // a window no fixture outlasts
 	case "StackInitVDFDelay":
 		cfg.StackInitVDFDelay = 7 // a delay no honest fixture proof uses
+	case "TokenIssuers":
+		cfg.TokenIssuers = []ports.NodeID{ports.HashBytes([]byte("not-an-issuer"))} // no fixture signer is named
 	case "StackedActivationHeight":
 		cfg.StackedActivationHeight = 1 // stacked from height 1: every v5-format bond reg is refused
 	case "MatureBondedBytes":

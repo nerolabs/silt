@@ -578,6 +578,16 @@ func swarmAdd(args []string) error {
 							acquire(validators, k)
 							return
 						}
+						if gi := genesisTokenIssuers(e); len(gi) > 0 {
+							// Publishing is closed: the genesis this client verified names the only signers,
+							// so no peer chooses them.
+							canon = gi
+							if k > len(gi) {
+								err = fmt.Errorf("this network requires %d token signatures, but its genesis names only %d token issuers", k, len(gi))
+								done()
+								return
+							}
+						}
 						signers := rankByCanonical(validators, canon)
 						if len(signers) < k {
 							// The network asks for more signatures than the named peers can give:
@@ -1003,4 +1013,13 @@ func armLightVerification(e *ephemeral, run func(fn func(done func())) error, ch
 		LaunchTrustExpires: ports.Time(releaseDate.Add(launchTrustWindow).UnixNano()), SetStaleAfter: ports.Duration(lightSetStaleAfter),
 		Checkpoint: cp,
 	})
+}
+
+// genesisTokenIssuers is the token-issuer list in the genesis this client read and verified by
+// hash, or nil when the network does not close publishing (or no genesis was read).
+func genesisTokenIssuers(e *ephemeral) []ports.NodeID {
+	if e == nil || !e.networkOK || e.network.Genesis.Params == nil {
+		return nil
+	}
+	return e.network.Genesis.Params.TokenIssuers
 }

@@ -102,8 +102,10 @@ func (n *Node) SetDemandIssuerKey(rng io.Reader, epoch uint64, priv *rsa.Private
 		}
 	}
 	// Stage the commitment. Without a signer there is no identity to bind the key
-	// to, so there is nothing sound to commit.
-	if n.signer == nil {
+	// to, so there is nothing sound to commit. On a closed-publishing network only the
+	// genesis token issuers may commit one, so any other node stages nothing and sends
+	// nothing: its registration could never commit.
+	if n.signer == nil || (n.chain != nil && !n.chain.MayIssue(n.id)) {
 		return
 	}
 	// Drop staged registrations whose epoch has already passed. The proposer fold

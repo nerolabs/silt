@@ -329,7 +329,7 @@ func v5ValidateTakedowns(v StateView, b *Block) (FloorBoxOutcome, error) {
 			}
 			return ok
 		}
-		err := publishtoken.Verify(*tok, p.TokenQuorum, p.IssuerKey, qualified)
+		err := publishtoken.Verify(*tok, p.TokenQuorum, p.IssuerKey, p.Config.tokenSigners(qualified))
 		if stallErr != nil {
 			return IndeterminateTrustlessly, stallErr
 		}
@@ -446,6 +446,9 @@ func v5ValidateIssuerKeys(v StateView, b *Block) (FloorBoxOutcome, error) {
 			return Reject, fmt.Errorf("%w: epoch %d, block epoch %d, pre-publish window %d",
 				ErrIssuerKeyEpoch, r.Epoch, cur, issuerKeyPrePublish)
 		}
+		if len(p.TokenIssuers) > 0 && !p.IsTokenIssuer(r.IssuerID()) {
+			return Reject, fmt.Errorf("%w: %x", ErrIssuerKeyNotIssuer, r.IssuerID())
+		}
 		if p.MinBond > 0 {
 			sz, av := v.BondedOf(r.IssuerID())
 			if av == NoWitness {
@@ -559,7 +562,7 @@ func v5ValidateEntry(v StateView, p Params, e ports.Entry) (FloorBoxOutcome, err
 			}
 			return ok
 		}
-		err := publishtoken.Verify(*e.Token, p.TokenQuorum, p.IssuerKey, qualified)
+		err := publishtoken.Verify(*e.Token, p.TokenQuorum, p.IssuerKey, p.Config.tokenSigners(qualified))
 		if stallErr != nil {
 			return IndeterminateTrustlessly, stallErr // a stall NEVER renders as a token failure
 		}

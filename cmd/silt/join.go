@@ -106,6 +106,13 @@ var genesisFlags = []genesisFlag{
 	{"mature-window", func(p *chain.ConsensusParams) (string, bool) { return gitoa(p.MatureWindowBlocks), true }, sameString},
 	{"stacked-activation-height", func(p *chain.ConsensusParams) (string, bool) { return gitoa(p.StackedActivationHeight), true }, sameString},
 	{"stack-init-vdf-delay", func(p *chain.ConsensusParams) (string, bool) { return gitoa(p.StackInitVDFDelay), true }, sameString},
+	{"token-issuers", func(p *chain.ConsensusParams) (string, bool) {
+		ids := make([]string, len(p.TokenIssuers))
+		for i, a := range p.TokenIssuers {
+			ids[i] = a.String()
+		}
+		return strings.Join(ids, ","), true
+	}, sameSet},
 }
 
 // joinNetwork reads the network's genesis (saved, else from a peer), checks it against
