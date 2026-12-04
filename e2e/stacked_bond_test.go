@@ -31,7 +31,7 @@ func runStackedInit(t *testing.T, initDelay string) {
 			"-min-bond", "256K", "-min-bond-floor", "0", "-mature-validators", "2",
 			"-anchors", idA + "," + idB, "-quorum", "1",
 			"-stacked-activation-height", "1", "-stack-init-vdf-delay", initDelay,
-			"-bond", "512K", "-bond-audit", "1s",
+			"-bond", "1M", "-bond-audit", "1s",
 			"-capacity", "1G", "-mdns=false", "-id-seed", seed,
 		}, extra...)
 	}
@@ -64,7 +64,7 @@ func TestANonProposingValidatorInitializesItsStackedBond(t *testing.T) {
 			"-min-bond", "256K", "-min-bond-floor", "0", "-mature-validators", "2",
 			"-anchors", idA + "," + idB, "-quorum", "1",
 			"-stacked-activation-height", "1", "-stack-init-vdf-delay", "0",
-			"-bond", "512K", "-bond-audit", "1s",
+			"-bond", "1M", "-bond-audit", "1s",
 			"-capacity", "1G", "-mdns=false", "-id-seed", seed,
 		}, extra...)
 	}
@@ -77,7 +77,7 @@ func TestANonProposingValidatorInitializesItsStackedBond(t *testing.T) {
 
 	c := startDaemon(t, "C(joiner)",
 		"-listen", "127.0.0.1:0", "-store", t.TempDir(), "-validator",
-		"-join", "-bootstrap", boot, "-bond", "512K", "-bond-audit", "1s",
+		"-join", "-bootstrap", boot, "-bond", "1M", "-bond-audit", "1s",
 		"-stacked-activation-height", "1", "-stack-init-vdf-delay", "0", // startDaemon prepends the opt-out; -join accepts these, which agree
 		"-capacity", "1G", "-mdns=false", "-id-seed", "8313")
 	c.waitFor(t, reBootstrap, 120*time.Second)
