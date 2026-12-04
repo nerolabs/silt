@@ -155,6 +155,10 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	//	 MaxBonded at cbor key 26 (omitempty); representativeParams a value for it. The production
 	//	 genesis did NOT move.
 	//
+	//	0caeda6e…bfe7 -> e755d4d5…c826, 2026-12-04: strict payloads: ConsensusParams gained
+	//	 StrictPayloads at cbor key 27 (omitempty); representativeParams a value for it. The production
+	//	 genesis did NOT move.
+	//
 	// WHY IT IS PAID ONCE PER MOVE. Block.Hash covers Params and (*Chain).ChainID is
 	// blocks[0].Hash, so every field added here — and every byte of every Entry — re-mints
 	// every genesis and re-runs the graded set. Era 4 is open, no live network exists, and the
@@ -167,7 +171,7 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	// and a block-format change have different prices; all three of these are the first kind.
 	const (
 		wantParamless  = "c445f7e05700cd330c7b4936cb6d017c6f586049c80cc56790f0908e3b9037e5"
-		wantWithParams = "0caeda6eff165cb7c8a17c0f441c6d50103a4303ebc4759021a89a6d4b9bbfe7"
+		wantWithParams = "e755d4d5e169b32eb85d0abb9467f3363972516b150206afdbb4313d309fc826"
 	)
 	p := representativeParams()
 	withParams, _, _, err := genesis.Build(memstore.New(), &p)
@@ -226,5 +230,6 @@ func representativeParams() chain.ConsensusParams {
 		StackInitVDFDelay:       31337,
 		TokenIssuers:            []ports.NodeID{{0xc3}, {0xd4}},
 		MaxBonded:               32,
+		StrictPayloads:          true,
 	}
 }

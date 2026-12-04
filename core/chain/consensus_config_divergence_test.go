@@ -253,6 +253,12 @@ var configDecls = map[string]configDecl{
 		binding: genesisBind,
 		readIn:  []string{regimeObjective},
 	},
+	"StrictPayloads": {
+		class:   classConsensusCritical,
+		why:     "Turns on the strict-payload validity rules (compact slash evidence against a qualified culprit, canonical attestation lists, strict encodings, a block-size ceiling). Replicas that disagree accept different blocks.",
+		binding: genesisBind,
+		readIn:  []string{regimeObjective},
+	},
 	"MaxBonded": {
 		class:   classConsensusCritical,
 		why:     "Caps the non-anchor bonded set; once it is full a newcomer seats only by outbidding and evicting the smallest member. Replicas that disagree commit different bonded sets, a fork of the state transition.",
@@ -467,6 +473,7 @@ var configMemberships = map[string]configMembership{
 	"StackInitVDFDelay":       {carriedAs: "StackInitVDFDelay"},
 	"TokenIssuers":            {carriedAs: "TokenIssuers"},
 	"MaxBonded":               {carriedAs: "MaxBonded"},
+	"StrictPayloads":          {carriedAs: "StrictPayloads"},
 	"OperatorMargin":          {carriedAs: "OperatorMargin"},
 	"MinBond":                 {carriedAs: "MinBond"},
 	"MinBondBytes":            {carriedAs: "MinBondBytes"},
@@ -561,6 +568,8 @@ func perturbConfig(cfg Config, field string) (Config, bool) {
 		cfg.MatureWindowBlocks = 1 << 40 // a window no fixture outlasts
 	case "StackInitVDFDelay":
 		cfg.StackInitVDFDelay = 7 // a delay no honest fixture proof uses
+	case "StrictPayloads":
+		cfg.StrictPayloads = !cfg.StrictPayloads
 	case "MaxBonded":
 		cfg.MaxBonded = 1 // the fixture seats more than one non-anchor bond
 	case "TokenIssuers":

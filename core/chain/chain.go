@@ -335,6 +335,13 @@ type Config struct {
 	// validator set a stranger can grow, and with it every all-to-all cost. 0 = no cap.
 	// Genesis-committed (ConsensusParams key 26, omitempty).
 	MaxBonded int
+	// StrictPayloads, when set, makes every field a stranger can fill verified structure with a cap
+	// (strictpayloads.go): slash evidence in the compact vote form against a qualified culprit,
+	// canonical attestation lists, empty unverified fields, strict proof encodings, and a block-size
+	// ceiling. A network whose genesis predates it keeps validating its own history unchanged; every
+	// new genesis sets it, and the daemon refuses open bonding without it. Genesis-committed
+	// (ConsensusParams key 27, omitempty).
+	StrictPayloads bool
 	// NetworkName is this network's CANONICAL TEXT NAME, committed into the genesis block.
 	//
 	// WHY IT IS COMMITTED AND NOT A FLAG. The owner's requirement is that a node report its
@@ -2855,8 +2862,25 @@ func (c *Chain) validateSlashes(b *Block) error {
 		return fmt.Errorf("%w: %d bytes (cap %d)", ErrSlashesBytesCapExceeded, n, SlashesBytesCap)
 	}
 	for i := range b.Slashes {
-		if err := CheckEquivocation(&b.Slashes[i], c.ChainID(), c.EraFloor()); err != nil {
+		e := &b.Slashes[i]
+		if err := CheckEquivocation(e, c.ChainID(), c.EraFloor()); err != nil {
 			return fmt.Errorf("%w: proof %d: %w", ErrBadSlash, i, err)
+		}
+		if !c.cfg.StrictPayloads {
+			if e.Votes != nil {
+				return fmt.Errorf("%w: proof %d: the compact vote form is valid only on a strict-payloads network", ErrBadSlash, i)
+			}
+			continue
+		}
+		if err := strictSlashForm(e); err != nil {
+			return fmt.Errorf("%w: proof %d: %w", ErrBadSlash, i, err)
+		}
+		qualified := c.attesterQualified(e.CulpritID())
+		if h, ok := e.evidenceHeight(); ok {
+			qualified = c.attesterQualifiedAt(e.CulpritID(), h)
+		}
+		if !qualified {
+			return fmt.Errorf("%w: proof %d: %w", ErrBadSlash, i, ErrStrictSlashCulprit)
 		}
 	}
 	return nil

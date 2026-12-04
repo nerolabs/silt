@@ -548,7 +548,7 @@ var nodeBodyDigests = map[string]string{
 	"validateEra3Version":        "1ff98cdc43e91fb10dc080c41a0c788beb6b8ddc06a87461a7fceea55fe4dc0b",
 	"validateEra4Version":        "9a1a52aa6d4d5182afddeae6b3b3da3fb6b1b93e1a517b6b026c687afd33edac",
 	"validateIssuerKeys":         "7dc3c8cf2152278f91089dff4443040520d084ee5d025e208e5cb1a98f4eb19c",
-	"validateSlashes":            "f25ef6ac451e5ebdc983c76c737866c068ac0d1dad383f9491138fa2730be65a",
+	"validateSlashes":            "3a15ba218c1b3e7d2ff7add9b42daabe178972c2598b6723ea4d56a53de6bd3a",
 	"validateTakedowns":          "5ca92d91c070a7ea75d75f50b2c8867520a725a18faef1e75c1af79ef80c1259",
 	"validatorSetSize":           "393c775422214e528015d9833602d1ee7b6a58e4e5da45c2f339d604f4aae919",
 }
