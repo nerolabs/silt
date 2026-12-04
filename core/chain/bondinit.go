@@ -41,16 +41,20 @@ const (
 	// StackInitK is k, the targets opened per layer. ε-inconsistent layers pass a challenge with
 	// probability (1−ε)^k: at ε = 5%, 2.0e-6 per try.
 	StackInitK = 256
+)
+
+// The initialization windows. Variables only so a test can shorten them; nothing else assigns them.
+var (
 	// stackProveWindow is W: the Prove must land within W blocks of the Commit. It is generous
 	// because the prover must first run the challenge VDF (minutes) and a busy chain can make
 	// many blocks meanwhile; on an idle chain no blocks pass at all.
-	stackProveWindow = 14400
+	stackProveWindow uint64 = 14400
 	// stackSealGrace is G: after a layer is proved, the next layer's Commit must land within this
 	// many blocks (sealing one layer of a large plot takes minutes).
-	stackSealGrace = 600
+	stackSealGrace uint64 = 600
 	// stackCooldown is C: after an initialization expires, the identity may not start another
 	// for this many blocks. It bounds the challenges a cheater can draw.
-	stackCooldown = 7200
+	stackCooldown uint64 = 7200
 )
 
 // BondInit is one step of a validator's stacked-plot initialization. Exactly one of Commit
@@ -409,6 +413,9 @@ func (c *Chain) validateBondInits(b *Block) error {
 // applyBondInits writes the records a validated block's BondInits produce, in identity order.
 // The proofs were verified at validation, so apply does not re-run them.
 func (c *Chain) applyBondInits(b Block) {
+	if c.cfg.StrictPayloads {
+		defer func() { c.sweepInits(b) }()
+	}
 	if len(b.BondInits) == 0 {
 		return
 	}
@@ -424,6 +431,9 @@ func (c *Chain) applyBondInits(b Block) {
 		rec, ok := c.bondInit[id]
 		if next, err := bondInitNext(env, rec, ok, e, b.Height, b.Prev); err == nil {
 			c.bondInit[id] = next
+			if c.cfg.StrictPayloads {
+				c.reindexInit(id, rec, ok, next)
+			}
 		}
 	}
 }

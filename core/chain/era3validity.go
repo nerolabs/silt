@@ -199,6 +199,7 @@ func (c *Chain) cloneForDryRun() *Chain {
 	// era-3 maps). A forgotten copy here reddens TestDryRunCloneCopiesEveryAppliedField. ----
 	s.qualified = cloneInt64MapID(c.qualified)
 	s.dueBucket = cloneDueBucket(c.dueBucket)
+	s.initDue = cloneDueBucket(c.initDue)
 	// per-epoch issuer-key binding: deep-copied for the same reason —
 	// apply on the clone must maintain the copy, not the live chain.
 	s.issuerKeyCommit = cloneIssuerKeyCommit(c.issuerKeyCommit)

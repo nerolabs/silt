@@ -200,3 +200,84 @@ func TestStrictStackedCommitHoldsOnlyACommitment(t *testing.T) {
 		t.Fatal("a network that commits roots in the clear must refuse a revealing Prove")
 	}
 }
+
+// A strict network removes an abandoned initialization once its cooldown ends, so a key that
+// commits and never proves leaves no state behind; the floor box reproduces the index move and
+// the reap. Windows shortened for the test.
+func TestStrictReapRemovesAnAbandonedInit(t *testing.T) {
+	w, g, c := stackProveWindow, stackSealGrace, stackCooldown
+	stackProveWindow, stackSealGrace, stackCooldown = 2, 1, 2
+	defer func() { stackProveWindow, stackSealGrace, stackCooldown = w, g, c }()
+
+	keys := []ed25519.PrivateKey{key(92000), key(92001)}
+	anchors := map[ports.NodeID]bool{idOf(keys[0]): true, idOf(keys[1]): true}
+	ch := New(withMaintainers(Config{
+		Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, Anchors: anchors, AnchorQuorum: 1,
+		StackedActivationHeight: 1, StrictPayloads: true,
+	}), func(ports.NodeID) int64 { return 0 })
+	ch.SetBondVerifier(objectiveVerify)
+	ch.SetStackedVerifiers(
+		func([]byte, int64, int, int, ports.Hash, ports.Hash, []byte, []byte, []byte, uint64, int, []byte) bool {
+			return true
+		},
+		func(ports.Hash, int64, uint64, []byte) bool { return true },
+	)
+	gen := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
+	for _, k := range keys {
+		gen.BondRegs = append(gen.BondRegs, bondReg(k, twoMiB, ports.Hash{}))
+	}
+	Sign(gen, keys[0])
+	if err := ch.AppendGenesis(*gen); err != nil {
+		t.Fatal(err)
+	}
+	f := structFixture{c: ch, keys: keys}
+	if err := ch.Append(f.mkBlock(t, func(b *Block) { b.Entries = []ports.Entry{entry(1)} })); err != nil {
+		t.Fatalf("h1: %v", err)
+	}
+
+	x := key(92002)
+	pub := x.Public().(ed25519.PublicKey)
+	xid := idOf(x)
+	commit := f.mkBlock(t, func(b *Block) {
+		b.BondInits = []BondInit{NewBondInitCommit(x, ch.ChainID(), 4<<20, 0, StackRootCommitment(ports.Hash{0x55}, pub))}
+	})
+	commitAndBox(t, f, commit)
+	rec, ok := ch.bondInit[xid]
+	if !ok {
+		t.Fatal("the commit must create a record")
+	}
+	reap, _ := rec.reapHeight()
+	if _, in := ch.initDue[reap][xid]; !in {
+		t.Fatalf("the record must be indexed at its reap height %d", reap)
+	}
+	for {
+		_, next := ch.Head()
+		if next > reap {
+			break
+		}
+		commitAndBox(t, f, f.mkBlock(t, func(b *Block) { b.Entries = []ports.Entry{entry(byte(100 + next))} }))
+	}
+	if _, ok := ch.bondInit[xid]; ok {
+		t.Fatal("the abandoned record must be gone once its cooldown ended")
+	}
+	if len(ch.initDue) != 0 {
+		t.Fatalf("the reap index must be empty, got %v", ch.initDue)
+	}
+}
+
+// A reaped re-initialization keeps the identity's earlier finished bond.
+func TestStrictReapKeepsAnEarlierFinishedBond(t *testing.T) {
+	c := New(Config{StrictPayloads: true}, func(ports.NodeID) int64 { return 0 })
+	id := ports.NodeID{0x31}
+	final := ports.Hash{0x32}
+	c.bondInit[id] = BondInitRec{Size: 8 << 20, Layer: 0, Root: ports.Hash{0x33}, CommitHeight: 5, Final: final, FinalSize: 4 << 20}
+	c.initDue[40] = map[ports.NodeID]struct{}{id: {}}
+	c.sweepInits(Block{Height: 40})
+	rec := c.bondInit[id]
+	if !rec.Done() || rec.Final != final || rec.Root != final || rec.Size != 4<<20 {
+		t.Fatalf("the reaped record must shrink to its finished bond, got %+v", rec)
+	}
+	if len(c.initDue) != 0 {
+		t.Fatal("the swept bucket must be gone")
+	}
+}

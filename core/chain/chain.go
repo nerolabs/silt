@@ -1856,6 +1856,11 @@ type Chain struct {
 	// Committed under the state root (tagBondInit). Empty until stacked initialization is
 	// active, so it contributes no leaf and no earlier root changes.
 	bondInit map[ports.NodeID]BondInitRec
+	// initDue, on a strict-payloads network, indexes every unfinished initialization record by the
+	// height its cooldown ends (BondInitRec.reapHeight): the block at that height removes the
+	// record (strictpayloads.go sweepInits), so a key that commits and never proves leaves no
+	// state behind. Committed per occupied height (tagInitDue), like dueBucket.
+	initDue map[uint64]map[ports.NodeID]struct{}
 	// dueBucket is the era-4 (v5) T-3 due-height index: for each due-height h, the
 	// SET of bonded ids scheduled to expire at h (due height D(id) =
 	// bondRegHeight[id] + BondTTLBlocks + 1). One in-memory bucket per occupied
@@ -1973,6 +1978,7 @@ func New(cfg Config, rep func(ports.NodeID) int64) *Chain {
 		// chain.
 		qualified: make(map[ports.NodeID]int64),
 		bondInit:  make(map[ports.NodeID]BondInitRec),
+		initDue:   make(map[uint64]map[ports.NodeID]struct{}),
 		dueBucket: make(map[uint64]map[ports.NodeID]struct{}),
 		// Per-epoch demand-issuer key binding. Always initialised so apply
 		// and the dry-run clone operate on a real map even on a chain that never
@@ -5364,6 +5370,7 @@ func (c *Chain) adopt(t *Chain) {
 	c.era4Height = t.era4Height     // the replayed fork re-ran every rotation (4d)
 	c.bondDomain = t.bondDomain
 	c.bondInit = t.bondInit
+	c.initDue = t.initDue
 	c.slashed = t.slashed
 	c.everMature = t.everMature // the maturity latch is a function of the adopted history
 	// The epoch machinery is derived state like everything above: the replayed

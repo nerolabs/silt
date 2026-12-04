@@ -186,6 +186,11 @@ type StateRootWitness struct {
 	// prevStateRoot. The cap pass reads them to find the member a newcomer must outbid. Present
 	// only for a bond-reg block on a capped network.
 	BondedSizes []StateRootBondedSize
+	// InitBuckets carries, on a strict-payloads network, the pre-state members of every initDue
+	// bucket this block reads or changes, each with its proof against prevStateRoot: always the
+	// bucket at b.Height (proven absent when empty), and every reap height a step moves a record
+	// from or to.
+	InitBuckets []StateRootBucketWitness
 	// AttScreens carries, per non-proposer attester, the committed pre-state qualification inputs the
 	// class-A screen reads (slashed / frozen epochSet membership / bonded). Present only for a block
 	// with non-proposer atts. The box computes qualification itself from own-cfg over these,
@@ -438,11 +443,19 @@ func (c *Chain) assembleStateRootRecomputeOps(
 	writeSet = append(writeSet, iWrites...)
 	// Class BI (stacked-plot initialization): one bondInit write per identity with a step, each
 	// derived from its witnessed pre-state record (floorbox_recompute_stateroot_bondinit_v5.go).
-	biWrites, biErr := c.bondInitWrites(prevStateRoot, b, witByKey)
+	biWrites, biTrans, biErr := c.bondInitTransitions(prevStateRoot, b, witByKey)
 	if biErr != nil {
 		return nil, biErr
 	}
 	writeSet = append(writeSet, biWrites...)
+	// Strict networks: the reap index's moves and this height's reap (floorbox_recompute_stateroot_initdue_v5.go).
+	if c.cfg.StrictPayloads {
+		idWrites, idErr := c.initDueWrites(prevStateRoot, b, w, witByKey, biTrans)
+		if idErr != nil {
+			return nil, idErr
+		}
+		writeSet = append(writeSet, idWrites...)
+	}
 	// The advisory leaf: the block's advisory and its height, derived from the payload alone.
 	writeSet = append(writeSet, versionFloorWrites(b)...)
 	ops := make([]statehash.FoldOp, 0, len(writeSet)+len(digestOps))

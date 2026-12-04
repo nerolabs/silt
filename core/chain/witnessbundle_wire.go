@@ -152,6 +152,7 @@ type stateRootWitnessWire struct {
 	BondRegBuckets []bucketWire        `cbor:"8,keyasint"`
 	Rotate         *rotateWire         `cbor:"9,keyasint"`
 	BondedSizes    []bondedSizeWire    `cbor:"10,keyasint,omitempty"`
+	InitBuckets    []bucketWire        `cbor:"11,keyasint,omitempty"`
 }
 
 type bondedSizeWire struct {
@@ -234,6 +235,12 @@ func EncodeStateRootWitness(w StateRootWitness) ([]byte, error) {
 	}
 	for _, bs := range w.BondedSizes {
 		out.BondedSizes = append(out.BondedSizes, bondedSizeWire{ID: bs.ID, Size: bs.Size, Proof: pf(bs.Proof)})
+	}
+	for _, bk := range w.InitBuckets {
+		out.InitBuckets = append(out.InitBuckets, bucketWire{
+			DueHeight: bk.DueHeight, PreMembers: bk.PreMembers,
+			Proof: pf(bk.Proof), DeleteSiblings: bk.DeleteSiblings,
+		})
 	}
 	if w.Rotate != nil {
 		rm := func(ms []StateRootRotateMember) []rotateMemberWire {
@@ -385,6 +392,15 @@ func DecodeStateRootWitness(raw []byte, maxBytes, maxProofBytes int) (StateRootW
 			return StateRootWitness{}, bErr
 		}
 		w.BondRegBuckets = append(w.BondRegBuckets, StateRootBucketWitness{
+			DueHeight: bk.DueHeight, PreMembers: bk.PreMembers, Proof: bp, DeleteSiblings: bk.DeleteSiblings,
+		})
+	}
+	for _, bk := range in.InitBuckets {
+		bp, bErr := proof(bk.Proof)
+		if bErr != nil {
+			return StateRootWitness{}, bErr
+		}
+		w.InitBuckets = append(w.InitBuckets, StateRootBucketWitness{
 			DueHeight: bk.DueHeight, PreMembers: bk.PreMembers, Proof: bp, DeleteSiblings: bk.DeleteSiblings,
 		})
 	}

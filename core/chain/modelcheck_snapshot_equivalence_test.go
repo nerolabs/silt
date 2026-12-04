@@ -2053,6 +2053,12 @@ func matureSinceProbe(_ *Chain) probe {
 // Each entry says what a probe would have to construct — these are honest gaps,
 // not fields believed irrelevant.
 var probeUncovered = map[string]string{
+	// initDue moves no validity verdict: a Layer-0 commit over an expired record whose cooldown has
+	// ended is accepted whether the record was reaped or not, and a reaped record keeps its earlier
+	// finished bond (finishedOnly), which is all a v6 registration reads. Its loss is a state-root
+	// divergence, which the leaf-diff scenario "strict-init-reap-index" and the cap and strict box
+	// tests catch; a verdict probe would have to construct a verdict that depends on it, and none does.
+	"initDue": "no validity verdict reads it; covered as a committed-root effect (leaf-diff strict-init-reap-index)",
 	// EMPTY: every committed field now has a leave-one-out probe with a
 	// demonstrated ablation RED. The last two closed this tranche
 	// 2026-08-28-keystone-leaveoneout-bondregheight-validatorsseen.md:

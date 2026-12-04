@@ -339,3 +339,59 @@ func DedupAttestations(list []Attestation) []Attestation {
 	}
 	return out
 }
+
+// reapHeight is the height whose block removes an unfinished record: the end of its cooldown. A
+// finished record (Done) has none.
+func (r BondInitRec) reapHeight() (uint64, bool) {
+	if r.Done() {
+		return 0, false
+	}
+	return r.deadline() + stackCooldown, true
+}
+
+// reindexInit moves id in initDue from the reap height of its old record to that of its new one.
+func (c *Chain) reindexInit(id ports.NodeID, old BondInitRec, existed bool, next BondInitRec) {
+	if existed {
+		if h, ok := old.reapHeight(); ok {
+			initDueRemove(c.initDue, id, h)
+		}
+	}
+	if h, ok := next.reapHeight(); ok {
+		if c.initDue[h] == nil {
+			c.initDue[h] = map[ports.NodeID]struct{}{}
+		}
+		c.initDue[h][id] = struct{}{}
+	}
+}
+
+func initDueRemove(m map[uint64]map[ports.NodeID]struct{}, id ports.NodeID, h uint64) {
+	if b := m[h]; b != nil {
+		delete(b, id)
+		if len(b) == 0 {
+			delete(m, h)
+		}
+	}
+}
+
+// sweepInits is a strict network's end-of-block reap: every record still indexed at this height
+// has expired and its cooldown has ended, so it holds nothing a later step needs. A record that
+// carries an earlier completed bond shrinks to that bond (finishedOnly); any other is deleted.
+// Records this block touched were reindexed already, so none of them is reaped.
+func (c *Chain) sweepInits(b Block) {
+	ids := c.initDue[b.Height]
+	for id := range ids {
+		rec := c.bondInit[id]
+		if rec.Final != (ports.Hash{}) {
+			c.bondInit[id] = finishedOnly(rec)
+		} else {
+			delete(c.bondInit, id)
+		}
+	}
+	delete(c.initDue, b.Height)
+}
+
+// finishedOnly is the record an identity keeps once an unfinished re-initialization is reaped: its
+// last completed bond, as a finished record, so a v6 registration still finds its final root.
+func finishedOnly(r BondInitRec) BondInitRec {
+	return BondInitRec{Size: r.FinalSize, Layer: StackLayers - 1, Root: r.Final, Proved: true, Final: r.Final, FinalSize: r.FinalSize}
+}
