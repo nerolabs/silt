@@ -3044,14 +3044,27 @@ func (c *Chain) IsSlashed(id ports.NodeID) bool { return c.slashed[id] }
 // most max entries (all if max <= 0). Empty when no on-chain bonds are recorded
 // (objective mode off, or an immature chain): the caller then falls back to its
 // own peer list, which is the pre-D3 behavior.
+//
+// The set is the one whose signatures a token is checked against (attesterQualified): during a
+// mature epoch the members of the set frozen at the last boundary, ranked by their frozen weight,
+// and otherwise the bonded validators. Ranking the live bonded set after the hand-off put a
+// validator that bonded since the boundary first, and the chain refused every token it signed
+// (field sheet 6dcb9644-49902: "0 of 2"). An idle chain commits no block, so no boundary rotated
+// the set and the refusal held for the rest of the run.
 func (c *Chain) CanonicalIssuers(max int) []ports.NodeID {
 	type bonded struct {
 		id   ports.NodeID
 		size int64
 	}
-	list := make([]bonded, 0, len(c.bonded))
-	for id, size := range c.bonded {
-		if size >= c.cfg.MinBond && size > 0 {
+	src, floor := c.bonded, c.cfg.MinBond
+	if c.objective() && c.epochsEnabled() && c.matureEpoch {
+		// The governing set, as attesterQualified reads it: membership qualifies, so a member
+		// whose bond lapsed mid-epoch keeps its place until the next rotation.
+		src, floor = c.effectiveEpochSet(0), 0
+	}
+	list := make([]bonded, 0, len(src))
+	for id, size := range src {
+		if size >= floor && size > 0 && !c.slashed[id] {
 			list = append(list, bonded{id, size})
 		}
 	}

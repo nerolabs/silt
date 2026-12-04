@@ -54,6 +54,7 @@ import (
 	"github.com/nerolabs/silt/core/link"
 	"github.com/nerolabs/silt/core/node"
 	"github.com/nerolabs/silt/core/pipeline"
+	"github.com/nerolabs/silt/core/publishtoken"
 	"github.com/nerolabs/silt/core/relaypay"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
@@ -2492,6 +2493,12 @@ func cmdDaemon(args []string) error {
 							auth.Token = fee
 							nd.ProposeRevocation([]ports.Hash{root}, []chain.TakedownAuth{auth}, attesterIDs, attesterIDs, *quorum, func(err error) {
 								if err != nil {
+									if errors.Is(err, publishtoken.ErrInsufficientSigs) {
+										// Its signers left the epoch set at a boundary: resending it is
+										// refused for good, so the retry acquires a new fee token from
+										// the current canonical issuers.
+										fee = nil
+									}
 									clk.AfterFunc(2*ports.Second, tryRevoke) // no quorum yet; retry
 									return
 								}

@@ -162,6 +162,13 @@ happened. A break that only exists as reasoning is a hypothesis, and this brief 
 node would reject, or reject something it would accept, that is a break whether or not it maps
 neatly onto one of the three claims — say which claim it touches and report it.
 
+**A quiet chain is a target.** A chain commits a block only when it has work to carry, and an
+epoch's validator set changes only when a boundary block commits. So anything that recovers by
+waiting for a rotation can wait forever on a quiet network. A state you can reach that only a
+rotation clears, and that also stops the work that would bring the rotation, is a stall, and a
+stall counts. (Found on field sheet 6dcb9644-49902: publishers asked validators outside the frozen
+set for token signatures, every publish was refused, and nothing else committed.)
+
 **A near miss is worth reporting.** If you got close, say where you stopped and why. That is
 evidence too, and it is more useful than silence.
 
