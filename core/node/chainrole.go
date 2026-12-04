@@ -814,6 +814,8 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 				n.logf(ports.LogInfo, "issuer-key submit REFUSED (epoch)", "from", from, "epoch", reg.Epoch, "our_next_epoch", n.chain.BlockEpoch(next), "window", chain.IssuerKeyPrePublish)
 			} else if _, committed := n.chain.IssuerKeyCommitment(iid, reg.Epoch); committed {
 				n.logf(ports.LogDebug, "issuer-key submit ignored (already committed)", "from", from, "epoch", reg.Epoch)
+			} else if !n.chain.MayIssue(iid) {
+				n.logf(ports.LogInfo, "issuer-key submit REFUSED (not a token issuer of this network)", "from", from, "epoch", reg.Epoch)
 			} else if !n.chain.IssuerKeyRegAdmissible(iid) {
 				n.logf(ports.LogInfo, "issuer-key submit REFUSED (unbonded)", "from", from, "epoch", reg.Epoch)
 			} else {

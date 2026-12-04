@@ -2171,11 +2171,6 @@ func (s *uiServer) publishToken(e *ephemeral, run func(fn func(done func())) err
 				signers = ch.CanonicalIssuers(canonicalIssuers)
 			}
 		})
-		if err := run(func(done func()) {
-			done()
-		}); err != nil {
-			return nil, err
-		}
 	}
 	if k == 0 {
 		return nil, nil
