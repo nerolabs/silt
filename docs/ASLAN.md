@@ -62,7 +62,8 @@ structure with a size limit. What anyone can still choose is small and listed he
 
 - **Stacked-plot commitments.** Anyone, bonded or not, can add at most four per block, through any
   proposer. Each is a hash of the plot root it commits to, which can be steered only by grinding a
-  few bits, and its record is deleted when the initialization expires. Each carries a size in
+  few bits. Its state record is deleted when the initialization expires; the hash stays in the
+  block history. Each carries a size in
   whole MiB up to 1 TiB: about 20 free bits.
 - **Vote rounds.** A validator's vote carries its round: at most two chosen bytes.
 - **A bond's domain.** Eight bytes per bond registration, each the price of a sealed bond.
