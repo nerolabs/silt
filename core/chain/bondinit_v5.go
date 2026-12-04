@@ -37,6 +37,7 @@ func v5ValidateBondInits(v StateView, b *Block) (FloorBoxOutcome, error) {
 	env := bondInitEnv{
 		chainID: v.Head().ChainID, minBond: p.MinBond, minBondBytes: p.MinBondBytes,
 		verifyLayer: v.VerifyLayer, initDelay: StackInitVDFDelayOf(p.StackInitVDFDelay),
+		strict: p.StrictPayloads,
 	}
 	// Shed layer proofs: the same pruned-tolerance rule as v5ValidateBondRegs (the node's
 	// trustFloor rule, read through the view; NoWitness stalls rather than inventing a floor).

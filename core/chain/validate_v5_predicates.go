@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 
-	"github.com/nerolabs/silt/core/publishtoken"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -329,7 +328,7 @@ func v5ValidateTakedowns(v StateView, b *Block) (FloorBoxOutcome, error) {
 			}
 			return ok
 		}
-		err := publishtoken.Verify(*tok, p.TokenQuorum, p.IssuerKey, p.Config.tokenSigners(qualified))
+		err := p.Config.verifyToken(*tok, p.TokenQuorum, p.IssuerKey, p.Config.tokenSigners(qualified))
 		if stallErr != nil {
 			return IndeterminateTrustlessly, stallErr
 		}
@@ -383,6 +382,28 @@ func v5ValidateSlashes(v StateView, b *Block) (FloorBoxOutcome, error) {
 		}
 		if err != nil {
 			return Reject, fmt.Errorf("%w: proof %d: %w", ErrBadSlash, i, err)
+		}
+		// Chain.validateSlashes' strict-payloads clauses, mirrored.
+		e := &b.Slashes[i]
+		if !v.Params().StrictPayloads {
+			if e.Votes != nil {
+				return Reject, fmt.Errorf("%w: proof %d: the compact vote form is valid only on a strict-payloads network", ErrBadSlash, i)
+			}
+			continue
+		}
+		if ferr := strictSlashForm(e); ferr != nil {
+			return Reject, fmt.Errorf("%w: proof %d: %w", ErrBadSlash, i, ferr)
+		}
+		var h uint64
+		if eh, ok := e.evidenceHeight(); ok {
+			h = eh
+		}
+		ok, out, qerr := v5AttesterQualifiedAt(v, e.CulpritID(), h)
+		if out != Accept {
+			return out, qerr
+		}
+		if !ok {
+			return Reject, fmt.Errorf("%w: proof %d: %w", ErrBadSlash, i, ErrStrictSlashCulprit)
 		}
 	}
 	return Accept, nil
@@ -562,7 +583,7 @@ func v5ValidateEntry(v StateView, p Params, e ports.Entry) (FloorBoxOutcome, err
 			}
 			return ok
 		}
-		err := publishtoken.Verify(*e.Token, p.TokenQuorum, p.IssuerKey, p.Config.tokenSigners(qualified))
+		err := p.Config.verifyToken(*e.Token, p.TokenQuorum, p.IssuerKey, p.Config.tokenSigners(qualified))
 		if stallErr != nil {
 			return IndeterminateTrustlessly, stallErr // a stall NEVER renders as a token failure
 		}

@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"fmt"
 
 	"github.com/nerolabs/silt/ports"
 )
@@ -30,6 +31,9 @@ type Equivocation struct {
 	// empty, and Culprit is the claimant's key. Absent, the record encodes exactly as a
 	// double-sign proof always has.
 	FalseRepair *FalseRepairProof `cbor:"4,keyasint,omitempty"`
+	// Votes is the compact form (strictpayloads.go): the culprit's two conflicting votes, with A
+	// and B empty. Valid only on a network whose genesis sets StrictPayloads.
+	Votes *VoteEquivocation `cbor:"5,keyasint,omitempty"`
 }
 
 // CulpritID is the NodeID (hash of the public key) of the equivocator.
@@ -144,6 +148,12 @@ func CheckEquivocation(e *Equivocation, chainID ports.Hash, floor EraFloor) erro
 	}
 	if len(e.Culprit) != ed25519.PublicKeySize {
 		return ErrNotEquivocation
+	}
+	if e.Votes != nil {
+		if err := checkVoteEquivocation(e, chainID); err != nil {
+			return fmt.Errorf("%w: %w", ErrNotEquivocation, err)
+		}
+		return nil
 	}
 	if e.FalseRepair != nil {
 		return checkFalseRepair(e, chainID)

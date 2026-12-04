@@ -417,7 +417,7 @@ func callsViewMethod(body *ast.BlockStmt, method string) bool {
 // error-message tweak inside validateBondRegs and be turned off within a month; that
 // calibration is the, and its cost (an inline change INSIDE a called stage is unseen) is the
 // stated bound.
-const nodeAcceptPathDigest = "d0f9879dd1e2b42b05c8388d415f211076c31e58b6ec42dc643f561748cd5a3a"
+const nodeAcceptPathDigest = "2efb7e4c73d4d7add50c5990b84704f59c99f036b74f7f698df0ba0023ca9a32"
 
 // TestStageCover_ArmB_NodeBodyDigest is a CHANGE DETECTOR, not a cover proof.
 // Ablation: add `&& true` to the P5 clause chain in ValidateProposal ⇒ RED.
@@ -521,9 +521,9 @@ func TestStageCover_ArmC_ReverseCover(t *testing.T) {
 var nodeBodyDigests = map[string]string{
 	"admitAdvisory":              "fcf57befb907d0e6d87c85df06bfddfedd20d2bc325d1db2abb71c00141c8952",
 	"validateVersionFloor":       "6676aa0ede6c5f5ec26537cb5344e970f952ba4905a8fa5bce7d8d1438f19219",
-	"ValidateEntry":              "cc3e44cc5254b43a1eef7122c211a0cab9d5b7d5cb5cb895c65cb7b6c2003e1a",
+	"ValidateEntry":              "b1abfd9b73e02a95f0f93489adba911f6dd3dcaa1ea8160a868957a5f0909ff6",
 	"RequiredQuorum":             "c3a413ba707abae6cfdd40806fe5c195a79a2c4a7e4fa2939d8ee1cb92257454",
-	"ValidateProposal":           "362f0769ed47b2b04fad5ed93b64081536f503759ff0f6da478ad3a3eb34024a",
+	"ValidateProposal":           "1c5630071c95150cf686517b5b3d5fcf9e1762ce7f5d8ea58e24f8bbab8cdc67",
 	"attesterQualifiedAt":        "fd5de208dcecba70d1fcaf32172ef185c20b12020413ba7fff0ddd04fef3723f",
 	"collectQuorumSigs":          "c0b0a3aa3f475f6bcd0e7621b07d0005d575a21fadcc7e3f6aa457b0d634e603",
 	"effectiveEpochSet":          "8da6023fc1b8b0e5482b8f8c275ad9d93a7db8edf304750fdd15e6bfca4d292a",
@@ -548,8 +548,8 @@ var nodeBodyDigests = map[string]string{
 	"validateEra3Version":        "1ff98cdc43e91fb10dc080c41a0c788beb6b8ddc06a87461a7fceea55fe4dc0b",
 	"validateEra4Version":        "9a1a52aa6d4d5182afddeae6b3b3da3fb6b1b93e1a517b6b026c687afd33edac",
 	"validateIssuerKeys":         "7dc3c8cf2152278f91089dff4443040520d084ee5d025e208e5cb1a98f4eb19c",
-	"validateSlashes":            "f25ef6ac451e5ebdc983c76c737866c068ac0d1dad383f9491138fa2730be65a",
-	"validateTakedowns":          "5ca92d91c070a7ea75d75f50b2c8867520a725a18faef1e75c1af79ef80c1259",
+	"validateSlashes":            "3a15ba218c1b3e7d2ff7add9b42daabe178972c2598b6723ea4d56a53de6bd3a",
+	"validateTakedowns":          "94e34b5555ba740a421bd41c9d9d4dfdeb61f2fe2fef6b292400f318852a1c52",
 	"validatorSetSize":           "393c775422214e528015d9833602d1ee7b6a58e4e5da45c2f339d604f4aae919",
 }
 

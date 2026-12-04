@@ -877,4 +877,36 @@ func (c *Chain) readSetBondInits(b Block, acc *readSetAcc) {
 			read(r.ValidatorID())
 		}
 	}
+	if !c.cfg.StrictPayloads {
+		return
+	}
+	// The reap index (strict networks): the bucket this height reaps and each reaped record; and,
+	// for every stepping identity, the buckets its record leaves and joins.
+	bucket := func(h uint64) {
+		var hk [8]byte
+		binary.BigEndian.PutUint64(hk[:], h)
+		if ids, ok := c.initDue[h]; ok {
+			acc.addPresent(tagInitDue, hk[:], dueBucketMTH(ids))
+		} else {
+			acc.addAbsent(tagInitDue, hk[:])
+		}
+	}
+	bucket(b.Height)
+	for id := range c.initDue[b.Height] {
+		read(id)
+	}
+	env := bondInitEnv{minBond: c.cfg.MinBond, minBondBytes: c.cfg.MinBondBytes, shed: true, strict: true}
+	for _, e := range b.BondInits {
+		rec, ok := c.bondInit[e.ValidatorID()]
+		if ok {
+			if h, due := rec.reapHeight(); due {
+				bucket(h)
+			}
+		}
+		if next, err := bondInitNext(env, rec, ok, e, b.Height, b.Prev); err == nil {
+			if h, due := next.reapHeight(); due {
+				bucket(h)
+			}
+		}
+	}
 }

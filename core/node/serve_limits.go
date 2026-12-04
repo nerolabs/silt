@@ -45,6 +45,11 @@ func (n *Node) SetServeLimits(perPeerBytesPerSec, dailyBytes int64) {
 	n.serveLim.buckets = map[ports.NodeID]*serveBucket{}
 }
 
+// SetAddressKeyer installs the port that says which address a peer connects from, for the
+// per-address rules (the serve rate and the one-starting-commit-per-address queue rule). A peer it
+// cannot place has no address.
+func (n *Node) SetAddressKeyer(keys ports.PeerAddressKeyer) { n.addrKeys = keys }
+
 // SetServeAddressRate sets the per-address rate (bytes/second; 0 turns it off) and the port that
 // says which address a peer connects from. A peer the port cannot place (reached only through a
 // relay, or on a loopback or link-local address) has no address bucket; its identity bucket and

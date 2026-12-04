@@ -181,6 +181,29 @@ func (p *WitnessProvider) Bundle(b Block) (StateRootWitness, error) {
 		}
 	}
 
+	// (6c) Strict networks: the reap index. The bucket at this height is always served (proven
+	// absent when empty), with every bucket a step moves a record from or to.
+	if p.snap.cfg.StrictPayloads {
+		heights := map[uint64]bool{b.Height: true}
+		for _, due := range movedBuckets(p.snap.initDue, post.initDue) {
+			heights[due] = true
+		}
+		hs := make([]uint64, 0, len(heights))
+		for h := range heights {
+			hs = append(hs, h)
+		}
+		sort.Slice(hs, func(i, j int) bool { return hs[i] < hs[j] })
+		for _, h := range hs {
+			wit, sibs, bErr := p.prover.ProveWithSiblings(initDueKey(h))
+			if bErr != nil {
+				return StateRootWitness{}, fmt.Errorf("%w: initDue[%d]: %v", ErrBundleNoPreState, h, bErr)
+			}
+			w.InitBuckets = append(w.InitBuckets, StateRootBucketWitness{
+				DueHeight: h, PreMembers: sortIDs(idsOf(p.snap.initDue[h])), Proof: wit, DeleteSiblings: sibs,
+			})
+		}
+	}
+
 	// (7) The epoch rotation. A boundary is the one block where the validator set is re-frozen, and
 	// it is recognised here by the epoch actually turning — epochStart advances at every boundary
 	// and at no other block — rather than by re-deriving the box's own boundary rule.

@@ -1706,10 +1706,11 @@ func (n *Node) gatherTwoPhase(b *chain.Block, attesters, broadcast []ports.NodeI
 			if counted(pcs) >= quorum && supportMet(pcs) {
 				finishedPC = true
 				b.CommitRound = round
-				b.PrepareQC = qc
+				b.PrepareQC = chain.DedupAttestations(qc)
 				// COPY at capture: replies landing after completion must never
-				// mutate a committed certificate's backing array.
-				b.Atts = append([]chain.Attestation(nil), pcs...)
+				// mutate a committed certificate's backing array. One entry per signer, so a
+				// retried reply never puts a signer in twice (a strict network refuses that).
+				b.Atts = chain.DedupAttestations(pcs)
 				if err := n.chain.Append(*b); err != nil {
 					done(fmt.Errorf("propose: commit rejected by own replica: %w", err))
 					return
@@ -2066,11 +2067,30 @@ func (n *Node) queueSlash(e chain.Equivocation) {
 	if n.chain == nil || n.chain.IsSlashed(cid) || n.slashQueued[cid] {
 		return
 	}
+	if n.chain.StrictPayloads() {
+		// A strict network records only the compact vote form, which carries no block bytes.
+		compact, ok := chain.CompactEquivocation(e, n.chainID())
+		if !ok {
+			n.logf(ports.LogInfo, "slash proof has no compact vote form: not recorded on this strict network", "culprit", cid)
+			return
+		}
+		e = compact
+	} else if n.chain.Objective() && n.chain.BondedSize(cid) <= 0 {
+		// Evidence against an identity that holds no bond slashes nothing, and it is committed
+		// to the chain whole: two blocks the "culprit" signed, with any content it chose. A
+		// throwaway key could otherwise have this node record arbitrary bytes forever.
+		n.logf(ports.LogInfo, "slash proof against an unbonded identity: not recorded", "culprit", cid)
+		return
+	}
 	if sz := chain.SlashesEncodedSize([]chain.Equivocation{e}); sz > chain.SlashesBytesCap {
 		if !n.slashOverCapLogged[cid] {
 			n.slashOverCapLogged[cid] = true
 			n.logf(ports.LogWarn, "equivocation proof exceeds SlashesBytesCap; not queued for on-chain slashing", "culprit", cid, "height", e.A.Height, "bytes", sz, "cap", chain.SlashesBytesCap)
 		}
+		return
+	}
+	if !n.chain.SlashAdmissible(e) {
+		n.logf(ports.LogInfo, "slash proof this chain would refuse: not recorded", "culprit", cid)
 		return
 	}
 	n.pendingSlashes = append(n.pendingSlashes, e)

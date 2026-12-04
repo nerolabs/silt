@@ -209,6 +209,23 @@ func generateLeafDiffScenarios(t *testing.T) []leafDiffScenario {
 			f.withKeys(t, f.witnessForBlock(t, b), bondInitReadKeys(b))})
 	}
 
+	// (2e) Class ID — a strict network's reap index: a stacked-plot Commit indexes its record at
+	// its reap height. Witnessed by the production bundle, which serves the reap buckets.
+	{
+		f := buildStateRootFixtureWith(t, func(cfg Config) Config { cfg.StrictPayloads = true; return cfg })
+		b := f.nextERBlock()
+		b.BondInits = []BondInit{NewBondInitCommit(key(55004), f.c.ChainID(), 4<<20, 0, ports.Hash{0x78})}
+		prov, ok := NewWitnessProvider(f.c)
+		if !ok {
+			t.Fatal("provider over the strict fixture")
+		}
+		w, err := prov.Bundle(b)
+		if err != nil {
+			t.Fatalf("bundle: %v", err)
+		}
+		out = append(out, leafDiffScenario{"strict-init-reap-index", f.c, f.prevRoot, b, w})
+	}
+
 	// (3) Steady-state E/R block (no maturity change; already-latched chain).
 	{
 		f := buildStateRootFixture(t)

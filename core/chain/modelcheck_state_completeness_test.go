@@ -166,6 +166,10 @@ var stateClass = map[string]struct {
 		"identity has reached, its roots, and the final root a v6 BondReg may register. Read by " +
 		"`validateBondInits` and `validateStackedBondReg`. v5 leaf (`tagBondInit`), empty until " +
 		"stacked initialization is active."},
+	"initDue": {committedSet, "strict-payloads reap index (strictpayloads.go): unfinished " +
+		"initialization records by the height their cooldown ends, when sweepInits removes them. " +
+		"Read by `sweepInits` and `reindexInit`. v5 leaf (`tagInitDue`), empty on a network " +
+		"without strict payloads."},
 	"qualified": {committedSet, "era-4 4b (E-2) — live materialization of `liveQualifiedSet`; " +
 		"the boundary-computation accelerator `rotateEpoch` copies into the frozen `epochSet`. " +
 		"v5-only leaf (`tagQualified`)."},
@@ -412,6 +416,7 @@ func populateCommitted(c *Chain) {
 	// per-epoch demand-issuer key binding: epoch -> issuer -> fingerprint.
 	c.issuerKeyCommit = map[uint64]map[ports.NodeID]ports.Hash{2: {id: ports.Hash{0xAB}}}
 	c.bondInit = map[ports.NodeID]BondInitRec{id: {Size: 1 << 21, Layer: 2, Root: ports.Hash{0xB1}, Below: ports.Hash{0xB0}, CommitHeight: 7, Proved: true, ProvedHeight: 12}}
+	c.initDue = map[uint64]map[ports.NodeID]struct{}{97: {id: struct{}{}}}
 	c.versionFloor = &versionFloorState{Advisory: advisory.Advisory{Seq: 1, Floor: 2, Tier: advisory.TierNotice}, CommittedAt: 3}
 
 	rl := translog.New()

@@ -40,7 +40,6 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 
-	"github.com/nerolabs/silt/core/publishtoken"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/core/translog"
 	"github.com/nerolabs/silt/ports"
@@ -335,6 +334,13 @@ type Config struct {
 	// validator set a stranger can grow, and with it every all-to-all cost. 0 = no cap.
 	// Genesis-committed (ConsensusParams key 26, omitempty).
 	MaxBonded int
+	// StrictPayloads, when set, makes every field a stranger can fill verified structure with a cap
+	// (strictpayloads.go): slash evidence in the compact vote form against a qualified culprit,
+	// canonical attestation lists, empty unverified fields, strict proof encodings, and a block-size
+	// ceiling. A network whose genesis predates it keeps validating its own history unchanged; every
+	// new genesis sets it, and the daemon refuses open bonding without it. Genesis-committed
+	// (ConsensusParams key 27, omitempty).
+	StrictPayloads bool
 	// NetworkName is this network's CANONICAL TEXT NAME, committed into the genesis block.
 	//
 	// WHY IT IS COMMITTED AND NOT A FLAG. The owner's requirement is that a node report its
@@ -1850,6 +1856,11 @@ type Chain struct {
 	// Committed under the state root (tagBondInit). Empty until stacked initialization is
 	// active, so it contributes no leaf and no earlier root changes.
 	bondInit map[ports.NodeID]BondInitRec
+	// initDue, on a strict-payloads network, indexes every unfinished initialization record by the
+	// height its cooldown ends (BondInitRec.reapHeight): the block at that height removes the
+	// record (strictpayloads.go sweepInits), so a key that commits and never proves leaves no
+	// state behind. Committed per occupied height (tagInitDue), like dueBucket.
+	initDue map[uint64]map[ports.NodeID]struct{}
 	// dueBucket is the era-4 (v5) T-3 due-height index: for each due-height h, the
 	// SET of bonded ids scheduled to expire at h (due height D(id) =
 	// bondRegHeight[id] + BondTTLBlocks + 1). One in-memory bucket per occupied
@@ -1967,6 +1978,7 @@ func New(cfg Config, rep func(ports.NodeID) int64) *Chain {
 		// chain.
 		qualified: make(map[ports.NodeID]int64),
 		bondInit:  make(map[ports.NodeID]BondInitRec),
+		initDue:   make(map[uint64]map[ports.NodeID]struct{}),
 		dueBucket: make(map[uint64]map[ports.NodeID]struct{}),
 		// Per-epoch demand-issuer key binding. Always initialised so apply
 		// and the dry-run clone operate on a real map even on a chain that never
@@ -2855,8 +2867,25 @@ func (c *Chain) validateSlashes(b *Block) error {
 		return fmt.Errorf("%w: %d bytes (cap %d)", ErrSlashesBytesCapExceeded, n, SlashesBytesCap)
 	}
 	for i := range b.Slashes {
-		if err := CheckEquivocation(&b.Slashes[i], c.ChainID(), c.EraFloor()); err != nil {
+		e := &b.Slashes[i]
+		if err := CheckEquivocation(e, c.ChainID(), c.EraFloor()); err != nil {
 			return fmt.Errorf("%w: proof %d: %w", ErrBadSlash, i, err)
+		}
+		if !c.cfg.StrictPayloads {
+			if e.Votes != nil {
+				return fmt.Errorf("%w: proof %d: the compact vote form is valid only on a strict-payloads network", ErrBadSlash, i)
+			}
+			continue
+		}
+		if err := strictSlashForm(e); err != nil {
+			return fmt.Errorf("%w: proof %d: %w", ErrBadSlash, i, err)
+		}
+		qualified := c.attesterQualified(e.CulpritID())
+		if h, ok := e.evidenceHeight(); ok {
+			qualified = c.attesterQualifiedAt(e.CulpritID(), h)
+		}
+		if !qualified {
+			return fmt.Errorf("%w: proof %d: %w", ErrBadSlash, i, ErrStrictSlashCulprit)
 		}
 	}
 	return nil
@@ -3637,6 +3666,9 @@ func (c *Chain) ValidateProposal(b *Block) error {
 	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
 		return errors.New("chain: empty block")
 	}
+	if err := strictPayload(c.cfg, c.ChainID(), b); err != nil {
+		return err
+	}
 	if err := c.validateTakedowns(b); err != nil {
 		return err
 	}
@@ -3758,7 +3790,7 @@ func (c *Chain) ValidateEntry(e ports.Entry) error {
 			return fmt.Errorf("%w: %x", ErrTokenSpent, e.Token.Serial)
 		}
 		qualified := c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualified(v) })
-		if err := publishtoken.Verify(*e.Token, c.tokenQuorum, c.issuerKey, qualified); err != nil {
+		if err := c.cfg.verifyToken(*e.Token, c.tokenQuorum, c.issuerKey, qualified); err != nil {
 			return fmt.Errorf("chain: entry %s: %w", e.Root, err)
 		}
 	}
@@ -3820,7 +3852,7 @@ func (c *Chain) validateTakedowns(b *Block) error {
 		}
 		serials[string(tok.Serial)] = true
 		qualified := c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualified(v) })
-		if err := publishtoken.Verify(*tok, c.tokenQuorum, c.issuerKey, qualified); err != nil {
+		if err := c.cfg.verifyToken(*tok, c.tokenQuorum, c.issuerKey, qualified); err != nil {
 			return fmt.Errorf("chain: takedown of %s: %w", t.Root, err)
 		}
 	}
@@ -4299,6 +4331,9 @@ func (c *Chain) validateStructural(b *Block) error {
 	}
 	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
 		return errors.New("chain: empty block")
+	}
+	if err := strictPayload(c.cfg, c.ChainID(), b); err != nil {
+		return err
 	}
 	if err := c.validateTakedowns(b); err != nil {
 		return err
@@ -5335,6 +5370,7 @@ func (c *Chain) adopt(t *Chain) {
 	c.era4Height = t.era4Height     // the replayed fork re-ran every rotation (4d)
 	c.bondDomain = t.bondDomain
 	c.bondInit = t.bondInit
+	c.initDue = t.initDue
 	c.slashed = t.slashed
 	c.everMature = t.everMature // the maturity latch is a function of the adopted history
 	// The epoch machinery is derived state like everything above: the replayed

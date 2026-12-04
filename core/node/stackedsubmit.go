@@ -85,8 +85,18 @@ type provenBonds interface {
 // the plot it sealed and is audited within one audit period; its submit is retried meanwhile.
 func (n *Node) admitPeerBondInit(from ports.NodeID, e chain.BondInit) bool {
 	if !e.IsProve() && e.Layer == 0 {
-		if pb, ok := n.ledger.(provenBonds); ok && pb.ProvenBondBytes(from) < e.Size {
+		pb, ok := n.ledger.(provenBonds)
+		if !ok && n.chain.StrictPayloads() {
+			// Fail closed: a strict network never admits a starting commit it could not price.
+			n.logf(ports.LogInfo, "bond-init submit REFUSED (this node keeps no bond-audit record to check against)", "from", from)
+			return false
+		}
+		if ok && pb.ProvenBondBytes(from) < e.Size {
 			n.logf(ports.LogInfo, "bond-init submit REFUSED (no audited plot yet)", "from", from, "size", e.Size, "proven", pb.ProvenBondBytes(from))
+			return false
+		}
+		if n.startingCommitFromSameAddress(from) {
+			n.logf(ports.LogInfo, "bond-init submit REFUSED (one starting commit per address at a time)", "from", from)
 			return false
 		}
 	}
@@ -289,4 +299,32 @@ func (n *Node) offerPeerWork() {
 		n.peerStepArmed = false
 		n.proposeDrain(true)
 	})
+}
+
+// startingCommitFromSameAddress reports whether another identity connecting from from's address
+// already has a layer-0 Commit waiting in this node's queue. Starting commits are the steps one
+// block carries fewest of, so one address holding many audited identities could otherwise keep
+// every other newcomer waiting; one at a time per address shares the slot. A peer whose address
+// is unknown (relayed, local) is not limited here; the audit gate above still applies.
+func (n *Node) startingCommitFromSameAddress(from ports.NodeID) bool {
+	if n.addrKeys == nil {
+		return false
+	}
+	k, ok := n.addrKeys.AddressKeyOf(from)
+	if !ok {
+		return false
+	}
+	for _, q := range n.pendingBondInits {
+		if q.IsProve() || q.Layer != 0 {
+			continue
+		}
+		qid := q.ValidatorID()
+		if qid == from {
+			continue // the same identity replaces its own step
+		}
+		if qk, ok := n.addrKeys.AddressKeyOf(qid); ok && qk == k {
+			return true
+		}
+	}
+	return false
 }

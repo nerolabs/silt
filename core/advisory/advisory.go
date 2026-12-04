@@ -159,6 +159,34 @@ func Verify(s Signed, chainID ports.Hash, maintainers [][]byte, threshold int) e
 	return nil
 }
 
+// Strict checks that every signature on s is a distinct maintainer's, well-formed and valid. Verify
+// counts only the valid ones toward the threshold and skips the rest; a network that must not
+// record bytes it did not check refuses the rest instead, and caps the list at the key set.
+func Strict(s Signed, chainID ports.Hash, maintainers [][]byte) error {
+	if len(s.Signatures) > len(maintainers) {
+		return fmt.Errorf("%w: %d signatures over %d maintainer key(s)", ErrMalformed, len(s.Signatures), len(maintainers))
+	}
+	msg, err := SigBytes(chainID, s.Advisory)
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, sig := range s.Signatures {
+		switch {
+		case len(sig.Pub) != ed25519.PublicKeySize || len(sig.Sig) != ed25519.SignatureSize:
+			return fmt.Errorf("%w: a malformed signature", ErrMalformed)
+		case seen[string(sig.Pub)]:
+			return fmt.Errorf("%w: a maintainer signs twice", ErrMalformed)
+		case !isMaintainer(maintainers, sig.Pub):
+			return fmt.Errorf("%w: a signature from outside the maintainer keys", ErrMalformed)
+		case !ed25519.Verify(ed25519.PublicKey(sig.Pub), msg, sig.Sig):
+			return fmt.Errorf("%w: a signature does not verify", ErrMalformed)
+		}
+		seen[string(sig.Pub)] = true
+	}
+	return nil
+}
+
 func isMaintainer(maintainers [][]byte, pub []byte) bool {
 	for _, m := range maintainers {
 		if bytes.Equal(m, pub) {

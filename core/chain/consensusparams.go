@@ -141,6 +141,8 @@ type ConsensusParams struct {
 	TokenIssuers []ports.NodeID `cbor:"25,keyasint,omitempty"`
 	// MaxBonded caps the non-anchor bonded set (Config). omitempty, as key 23.
 	MaxBonded int `cbor:"26,keyasint,omitempty"`
+	// StrictPayloads turns on the strict-payload rules (Config). omitempty, as key 23.
+	StrictPayloads bool `cbor:"27,keyasint,omitempty"`
 }
 
 // SortedIDs returns ids sorted and deduplicated, the form TokenIssuers commits; nil when empty.
@@ -206,6 +208,7 @@ func ParamsFromConfig(cfg Config, bondLabelSamples int, bondVDFDelay uint64) Con
 		StackInitVDFDelay:       cfg.StackInitVDFDelay,
 		TokenIssuers:            SortedIDs(cfg.TokenIssuers),
 		MaxBonded:               cfg.MaxBonded,
+		StrictPayloads:          cfg.StrictPayloads,
 	}
 }
 
@@ -236,6 +239,7 @@ func (p ConsensusParams) Diff(q ConsensusParams) []string {
 	add("stack-init-vdf-delay", p.StackInitVDFDelay, q.StackInitVDFDelay)
 	add("-token-issuers", p.TokenIssuers, q.TokenIssuers)
 	add("-max-bonded", p.MaxBonded, q.MaxBonded)
+	add("-strict-payloads", p.StrictPayloads, q.StrictPayloads)
 	add("-allow-publisher", p.AllowPublisher, q.AllowPublisher)
 	add("-bond-label-k", p.BondLabelSamples, q.BondLabelSamples)
 	// NOT a flag: node.Config.BondVDFDelay is a compiled default (core/node/node.go), so a

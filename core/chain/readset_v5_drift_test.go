@@ -1203,9 +1203,11 @@ func allV5GuardCorpora(t *testing.T) []v5GuardCorpus {
 	t.Helper()
 	mc, ms := buildV5ReadSetCorpus(t)
 	vc, vs := buildV5ValidityReadCorpus(t)
+	sc, ss := buildStrictInitCorpus(t)
 	return []v5GuardCorpus{
 		{name: "maintenance", corpus: mc, snap: ms, sequential: true},
 		{name: "validity", corpus: vc, snap: vs, sequential: false},
+		{name: "strict-init", corpus: sc, snap: ss, sequential: true},
 	}
 }
 
@@ -1219,8 +1221,8 @@ func allV5GuardCorpora(t *testing.T) []v5GuardCorpus {
 // guard exists to kill.
 func TestWitnessReadSetV5AllKeyspacesRedOnDrop(t *testing.T) {
 	tags := v5CommittedKeyspaceTags()
-	if len(tags) != 29 {
-		t.Fatalf("expected 29 committed keyspaces, got %d — the completeness proof must cover the full set", len(tags))
+	if len(tags) != 30 {
+		t.Fatalf("expected 30 committed keyspaces, got %d — the completeness proof must cover the full set", len(tags))
 	}
 	for _, tag := range tags {
 		tag := tag
@@ -1404,7 +1406,7 @@ func v5CommittedKeyspaceTags() []string {
 		tagBondRootOwner, tagBondRootProven, tagBondRegHeight, tagRegVersion, tagBondDomain,
 		tagQualified, tagDueBucket, tagEverMature, tagMatureEpoch, tagGateLockedIn, tagGateHeight,
 		tagEra3LockedIn, tagEra3Height, tagEpochStart, tagEra4LockedIn, tagEra4Height, tagRevLogSize,
-		tagIssuerKey, tagIssuerKeyEpochs, tagVersionFloor, tagMatureSince, tagBondInit,
+		tagIssuerKey, tagIssuerKeyEpochs, tagVersionFloor, tagMatureSince, tagBondInit, tagInitDue,
 	}
 }
 
@@ -1414,4 +1416,25 @@ func prettyTag(tag string) string {
 		return tag[:n-1]
 	}
 	return tag
+}
+
+// buildStrictInitCorpus is a strict-payloads chain whose block indexes a stacked-plot record in
+// the reap index (tagInitDue), so the keyspace enters the ground truth.
+func buildStrictInitCorpus(t *testing.T) ([]v5ReadSetCorpusBlock, *Chain) {
+	t.Helper()
+	a := key(90101)
+	cfg := withMaintainers(Config{Quorum: 1, MinBond: era4MinBond, ByzantineQuorum: true,
+		EpochBlocks: 4, MatureValidators: 2, BondTTLBlocks: 4, StrictPayloads: true})
+	snap := New(cfg, func(ports.NodeID) int64 { return 0 })
+	snap.SetBondVerifier(objectiveVerify)
+	g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
+	g.BondRegs = []BondReg{bondRegFull(a, ports.HashBytes(pubOf(a)), 4<<20, ports.Hash{}, 5, 1)}
+	Sign(g, a)
+	b1 := &Block{Version: 1, Height: 1, Prev: g.Hash(), Entries: []ports.Entry{entry(1)},
+		BondInits: []BondInit{NewBondInitCommit(a, snap.ChainID(), 4<<20, 0, ports.Hash{0x42})}}
+	Sign(b1, a)
+	return []v5ReadSetCorpusBlock{
+		{block: *g, label: "strict genesis", class: "boundary"},
+		{block: *b1, label: "strict bond-init (reap index)", class: "bond-init"},
+	}, snap
 }

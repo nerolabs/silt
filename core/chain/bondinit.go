@@ -41,16 +41,20 @@ const (
 	// StackInitK is k, the targets opened per layer. ε-inconsistent layers pass a challenge with
 	// probability (1−ε)^k: at ε = 5%, 2.0e-6 per try.
 	StackInitK = 256
+)
+
+// The initialization windows. Variables only so a test can shorten them; nothing else assigns them.
+var (
 	// stackProveWindow is W: the Prove must land within W blocks of the Commit. It is generous
 	// because the prover must first run the challenge VDF (minutes) and a busy chain can make
 	// many blocks meanwhile; on an idle chain no blocks pass at all.
-	stackProveWindow = 14400
+	stackProveWindow uint64 = 14400
 	// stackSealGrace is G: after a layer is proved, the next layer's Commit must land within this
 	// many blocks (sealing one layer of a large plot takes minutes).
-	stackSealGrace = 600
+	stackSealGrace uint64 = 600
 	// stackCooldown is C: after an initialization expires, the identity may not start another
 	// for this many blocks. It bounds the challenges a cheater can draw.
-	stackCooldown = 7200
+	stackCooldown uint64 = 7200
 )
 
 // BondInit is one step of a validator's stacked-plot initialization. Exactly one of Commit
@@ -66,7 +70,27 @@ type BondInit struct {
 	// Prove only: the challenge VDF's output and proof over StackChallengeInput (core/vdf).
 	VDFY  []byte `cbor:"8,keyasint,omitempty"`
 	VDFPi []byte `cbor:"9,keyasint,omitempty"`
+	// RevealRoot, on a strict-payloads network, is a Prove's layer root. There a Commit's Root is
+	// only StackRootCommitment(root, validator), so the one value a fresh key commits at no cost is
+	// a hash it can steer only by grinding; the Prove reveals the root, which must open the
+	// commitment and which the layer proof is checked against.
+	RevealRoot ports.Hash `cbor:"10,keyasint,omitempty"`
 }
+
+// StackRootCommitment is what a strict network's Commit carries for a layer root.
+func StackRootCommitment(root ports.Hash, validator []byte) ports.Hash {
+	b := append([]byte("silt/chain/bondinit/root-commit/v1"), validator...)
+	return sha256.Sum256(append(b, root[:]...))
+}
+
+// stackSizeUnit and stackSizeMax are a strict network's granularity and ceiling for a stacked
+// bond's size, so the field carries about 20 free bits. Sealing needs memory of about twice the
+// bond, so no plot near the ceiling can be sealed on real hardware; it only drops impossible
+// commits.
+const (
+	stackSizeUnit = int64(1) << 20
+	stackSizeMax  = int64(1) << 40
+)
 
 // IsProve reports whether the entry proves a layer rather than committing one.
 func (e BondInit) IsProve() bool { return len(e.Proof) > 0 || e.ProofHash != (ports.Hash{}) }
@@ -88,6 +112,9 @@ func (e BondInit) signingBytes(chainID ports.Hash) []byte {
 	b = binary.BigEndian.AppendUint32(b, uint32(len(e.VDFY)))
 	b = append(b, e.VDFY...)
 	b = append(b, e.VDFPi...)
+	if e.RevealRoot != (ports.Hash{}) {
+		b = append(b, e.RevealRoot[:]...) // absent on a pre-strict network: its bytes are unchanged
+	}
 	return b
 }
 
@@ -102,6 +129,14 @@ func (e BondInit) proofDigest() ports.Hash {
 // NewBondInitCommit builds a signed Commit for layer j's root.
 func NewBondInitCommit(signer ed25519.PrivateKey, chainID ports.Hash, size int64, layer uint32, root ports.Hash) BondInit {
 	e := BondInit{Validator: append([]byte(nil), signer.Public().(ed25519.PublicKey)...), Size: size, Layer: layer, Root: root}
+	e.Sig = ed25519.Sign(signer, e.signingBytes(chainID))
+	return e
+}
+
+// NewBondInitProveRevealing builds a strict network's signed Prove: NewBondInitProve plus the
+// layer root its Commit committed to.
+func NewBondInitProveRevealing(signer ed25519.PrivateKey, chainID ports.Hash, size int64, layer uint32, root ports.Hash, proof, vdfY, vdfPi []byte) BondInit {
+	e := BondInit{Validator: append([]byte(nil), signer.Public().(ed25519.PublicKey)...), Size: size, Layer: layer, Proof: proof, VDFY: vdfY, VDFPi: vdfPi, RevealRoot: root}
 	e.Sig = ed25519.Sign(signer, e.signingBytes(chainID))
 	return e
 }
@@ -187,6 +222,9 @@ type bondInitEnv struct {
 	verifyLayer func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool
 	// initDelay is the init challenge VDF's squarings (StackInitVDFDelayOf), genesis-committed.
 	initDelay uint64
+	// strict: the network's genesis sets StrictPayloads, so a Commit carries a root commitment and
+	// a Prove reveals the root (RevealRoot), and a size is a whole number of stackSizeUnit.
+	strict bool
 	// shed: the step was already verified (at validation, by apply and the floor-box recompute,
 	// which only transition) or its heavy proof was shed below the trust floor. The signature and
 	// the layer proof are not re-checked; every ordering and state rule still is.
@@ -221,6 +259,9 @@ func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h u
 			if e.Size < env.minBond || e.Size < env.minBondBytes {
 				return rec, fmt.Errorf("%w: validator %s size %d below the bond floor", ErrBondInit, id, e.Size)
 			}
+			if env.strict && (e.Size%stackSizeUnit != 0 || e.Size > stackSizeMax) {
+				return rec, fmt.Errorf("%w: validator %s size %d is not a whole number of MiB up to 1 TiB", ErrBondInit, id, e.Size)
+			}
 			return BondInitRec{Size: e.Size, Layer: 0, Root: e.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize, ChalSeed: chalSeedOf(prev)}, nil
 		}
 		if !exists || rec.Layer != e.Layer-1 || !rec.Proved || rec.Size != e.Size || rec.Done() {
@@ -241,13 +282,27 @@ func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h u
 	if expired, _ := rec.expiredAt(h); expired {
 		return rec, fmt.Errorf("%w: validator %s initialization expired", ErrBondInit, id)
 	}
+	// The layer root: on a strict network the Commit holds only its commitment, and the Prove
+	// reveals it; elsewhere the Commit holds the root and a Prove reveals nothing.
+	root := rec.Root
+	if env.strict {
+		if e.RevealRoot == (ports.Hash{}) || StackRootCommitment(e.RevealRoot, e.Validator) != rec.Root {
+			return rec, fmt.Errorf("%w: validator %s layer %d reveals no root matching its commitment", ErrBondInit, id, e.Layer)
+		}
+		root = e.RevealRoot
+	} else if e.RevealRoot != (ports.Hash{}) {
+		return rec, fmt.Errorf("%w: validator %s reveals a root on a network that commits roots in the clear", ErrBondInit, id)
+	}
 	if !env.shed {
+		// The challenge binds what the Commit fixed (the commitment on a strict network), so it is
+		// still unknowable when the root is chosen.
 		in := StackChallengeInput(rec.ChalSeed, id, e.Layer, rec.Root)
-		if env.verifyLayer == nil || !env.verifyLayer(e.Validator, e.Size, StackLayers, int(e.Layer), rec.Root, rec.Below, in, e.VDFY, e.VDFPi, env.initDelay, StackInitK, e.Proof) {
+		if env.verifyLayer == nil || !env.verifyLayer(e.Validator, e.Size, StackLayers, int(e.Layer), root, rec.Below, in, e.VDFY, e.VDFPi, env.initDelay, StackInitK, e.Proof) {
 			return rec, fmt.Errorf("%w: validator %s layer %d proof", ErrBondInit, id, e.Layer)
 		}
 	}
 	next := rec
+	next.Root = root
 	next.Proved, next.ProvedHeight = true, h
 	if next.Done() {
 		next.Final, next.FinalSize = next.Root, next.Size
@@ -320,6 +375,7 @@ func (c *Chain) bondInitEnvAt(h uint64) bondInitEnv {
 		minBondBytes: c.cfg.MinBondBytes,
 		verifyLayer:  c.verifyLayer,
 		initDelay:    StackInitVDFDelayOf(c.cfg.StackInitVDFDelay),
+		strict:       c.cfg.StrictPayloads,
 	}
 }
 
@@ -362,11 +418,14 @@ func (c *Chain) validateBondInits(b *Block) error {
 // applyBondInits writes the records a validated block's BondInits produce, in identity order.
 // The proofs were verified at validation, so apply does not re-run them.
 func (c *Chain) applyBondInits(b Block) {
+	if c.cfg.StrictPayloads {
+		defer func() { c.sweepInits(b) }()
+	}
 	if len(b.BondInits) == 0 {
 		return
 	}
 	// Verified at validation; apply only transitions, so it needs only its own bond floors.
-	env := bondInitEnv{minBond: c.cfg.MinBond, minBondBytes: c.cfg.MinBondBytes, shed: true}
+	env := bondInitEnv{minBond: c.cfg.MinBond, minBondBytes: c.cfg.MinBondBytes, shed: true, strict: c.cfg.StrictPayloads}
 	es := append([]BondInit(nil), b.BondInits...)
 	slices.SortFunc(es, func(x, y BondInit) int {
 		a, b := x.ValidatorID(), y.ValidatorID()
@@ -377,6 +436,9 @@ func (c *Chain) applyBondInits(b Block) {
 		rec, ok := c.bondInit[id]
 		if next, err := bondInitNext(env, rec, ok, e, b.Height, b.Prev); err == nil {
 			c.bondInit[id] = next
+			if c.cfg.StrictPayloads {
+				c.reindexInit(id, rec, ok, next)
+			}
 		}
 	}
 }

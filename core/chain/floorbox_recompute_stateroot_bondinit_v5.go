@@ -39,10 +39,24 @@ func bondInitReadKeys(b Block) [][]byte {
 	return keys
 }
 
+// biTransition is one identity's record change in class BI, for the strict reap index.
+type biTransition struct {
+	id      ports.NodeID
+	old     BondInitRec
+	existed bool
+	next    BondInitRec
+}
+
 // bondInitWrites derives class BI's writes for block b.
 func (c *Chain) bondInitWrites(prevStateRoot ports.Hash, b Block, witByKey map[string]*StateRootChangedLeafWitness) ([]stateRootWrite, error) {
+	w, _, err := c.bondInitTransitions(prevStateRoot, b, witByKey)
+	return w, err
+}
+
+// bondInitTransitions is bondInitWrites that also reports each applied transition.
+func (c *Chain) bondInitTransitions(prevStateRoot ports.Hash, b Block, witByKey map[string]*StateRootChangedLeafWitness) ([]stateRootWrite, []biTransition, error) {
 	if len(b.BondInits) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	es := append([]BondInit(nil), b.BondInits...)
 	slices.SortFunc(es, func(x, y BondInit) int {
@@ -51,14 +65,15 @@ func (c *Chain) bondInitWrites(prevStateRoot ports.Hash, b Block, witByKey map[s
 	})
 	// Own-cfg bond floors only: the step was verified at validation, so the recompute, like apply,
 	// only transitions. It reads no box-own state (no chain id, no history, no verifier).
-	env := bondInitEnv{minBond: c.cfg.MinBond, minBondBytes: c.cfg.MinBondBytes, shed: true}
+	env := bondInitEnv{minBond: c.cfg.MinBond, minBondBytes: c.cfg.MinBondBytes, shed: true, strict: c.cfg.StrictPayloads}
 	var out []stateRootWrite
+	var ts []biTransition
 	for _, e := range es {
 		id := e.ValidatorID()
 		key := bondInitKey(id)
 		wit, ok := witByKey[string(key)]
 		if !ok {
-			return nil, fmt.Errorf("%w: no witness for %x", ErrRecomputeBondInit, key)
+			return nil, nil, fmt.Errorf("%w: no witness for %x", ErrRecomputeBondInit, key)
 		}
 		res := statehash.Resolve(prevStateRoot, key, wit.OldValue, wit.Proof)
 		var rec BondInitRec
@@ -67,18 +82,19 @@ func (c *Chain) bondInitWrites(prevStateRoot ports.Hash, b Block, witByKey map[s
 		case res.IsProvenPresent():
 			r, ok := decodeBondInitRec(wit.OldValue)
 			if !ok {
-				return nil, fmt.Errorf("%w: committed record %x is not canonical", ErrRecomputeBondInit, key)
+				return nil, nil, fmt.Errorf("%w: committed record %x is not canonical", ErrRecomputeBondInit, key)
 			}
 			rec, exists = r, true
 		case res.IsProvenAbsent():
 		default:
-			return nil, fmt.Errorf("%w: the witness for %x does not verify against the pre-state root", ErrRecomputeBondInit, key)
+			return nil, nil, fmt.Errorf("%w: the witness for %x does not verify against the pre-state root", ErrRecomputeBondInit, key)
 		}
 		next, err := bondInitNext(env, rec, exists, e, b.Height, b.Prev)
 		if err != nil {
 			continue // mirrors applyBondInits
 		}
 		out = append(out, stateRootWrite{key: key, newValue: encodeBondInitRec(next)})
+		ts = append(ts, biTransition{id: id, old: rec, existed: exists, next: next})
 	}
-	return out, nil
+	return out, ts, nil
 }
