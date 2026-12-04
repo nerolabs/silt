@@ -1687,10 +1687,11 @@ func (n *Node) gatherTwoPhase(b *chain.Block, attesters, broadcast []ports.NodeI
 			if counted(pcs) >= quorum && supportMet(pcs) {
 				finishedPC = true
 				b.CommitRound = round
-				b.PrepareQC = qc
+				b.PrepareQC = chain.DedupAttestations(qc)
 				// COPY at capture: replies landing after completion must never
-				// mutate a committed certificate's backing array.
-				b.Atts = append([]chain.Attestation(nil), pcs...)
+				// mutate a committed certificate's backing array. One entry per signer, so a
+				// retried reply never puts a signer in twice (a strict network refuses that).
+				b.Atts = chain.DedupAttestations(pcs)
 				if err := n.chain.Append(*b); err != nil {
 					done(fmt.Errorf("propose: commit rejected by own replica: %w", err))
 					return

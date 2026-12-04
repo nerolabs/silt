@@ -56,3 +56,25 @@ func Verify(tok ports.PublishToken, k int, issuerKey func(ports.NodeID) *rsa.Pub
 	}
 	return nil
 }
+
+// VerifyStrict is Verify for a network that must not record bytes it did not check: the serial is
+// exactly blindtoken.SerialSize, there are at most maxSigs signatures, and every signature is a
+// distinct qualified validator's and valid. Verify skips an unknown, unqualified or repeated
+// signer; VerifyStrict refuses it.
+func VerifyStrict(tok ports.PublishToken, k, maxSigs int, issuerKey func(ports.NodeID) *rsa.PublicKey, qualified func(ports.NodeID) bool) error {
+	if len(tok.Serial) != blindtoken.SerialSize {
+		return fmt.Errorf("%w: serial of %d bytes", ErrBadSig, len(tok.Serial))
+	}
+	if len(tok.Sigs) > maxSigs {
+		return fmt.Errorf("%w: %d signatures, at most %d", ErrBadSig, len(tok.Sigs), maxSigs)
+	}
+	seen := make(map[ports.NodeID]bool)
+	for _, s := range tok.Sigs {
+		pub := issuerKey(s.Validator)
+		if seen[s.Validator] || pub == nil || !qualified(s.Validator) {
+			return fmt.Errorf("%w: validator %s is repeated, unknown or not an issuer", ErrBadSig, s.Validator)
+		}
+		seen[s.Validator] = true
+	}
+	return Verify(tok, k, issuerKey, qualified)
+}

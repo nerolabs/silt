@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 
-	"github.com/nerolabs/silt/core/publishtoken"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -329,7 +328,7 @@ func v5ValidateTakedowns(v StateView, b *Block) (FloorBoxOutcome, error) {
 			}
 			return ok
 		}
-		err := publishtoken.Verify(*tok, p.TokenQuorum, p.IssuerKey, p.Config.tokenSigners(qualified))
+		err := p.Config.verifyToken(*tok, p.TokenQuorum, p.IssuerKey, p.Config.tokenSigners(qualified))
 		if stallErr != nil {
 			return IndeterminateTrustlessly, stallErr
 		}
@@ -584,7 +583,7 @@ func v5ValidateEntry(v StateView, p Params, e ports.Entry) (FloorBoxOutcome, err
 			}
 			return ok
 		}
-		err := publishtoken.Verify(*e.Token, p.TokenQuorum, p.IssuerKey, p.Config.tokenSigners(qualified))
+		err := p.Config.verifyToken(*e.Token, p.TokenQuorum, p.IssuerKey, p.Config.tokenSigners(qualified))
 		if stallErr != nil {
 			return IndeterminateTrustlessly, stallErr // a stall NEVER renders as a token failure
 		}

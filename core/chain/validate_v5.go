@@ -269,6 +269,9 @@ func ValidateProposalV5(v StateView, b *Block) (FloorBoxOutcome, error) {
 		len(b.BondInits) == 0 {
 		return Reject, errors.New("chain: empty block")
 	}
+	if err := strictPayload(v.Params().Config, v.Head().ChainID, b); err != nil {
+		return Reject, err
+	}
 
 	// ---- 4. P6 takedowns. ----
 	if out, err := v5ValidateTakedowns(v, b); out != Accept {

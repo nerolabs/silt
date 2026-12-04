@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/advisory"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -78,5 +79,88 @@ func TestCompactVoteEvidenceIsRefusedOnAnOlderNetwork(t *testing.T) {
 	}
 	if l, v := slashVerdicts(t, f, compact); l == nil || v == nil {
 		t.Fatalf("a network whose genesis predates strict payloads must refuse the compact form: legacy %v, v5 %v", l, v)
+	}
+}
+
+// The honest block passes the strict rules on both paths (non-vacuity), and every kind of padding a
+// stranger could add to a block is refused on both.
+func TestStrictPayloadsRefusePaddingOnBothPaths(t *testing.T) {
+	f := buildStructFixture(t)
+	f.c.cfg.StrictPayloads = true
+	honest := f.mkBlock(t, nil)
+	assertHonestTwinAccepts(t, f.c, honest)
+
+	both := func(name string, b Block) {
+		t.Helper()
+		if err := f.c.ValidateCommit(&b); !errors.Is(err, ErrStrictPayload) {
+			t.Fatalf("%s: the node must refuse it as strict payload; got %v", name, err)
+		}
+		if out, err := ValidateCommitV5(liveView{f.c}, &b); out == Accept || !errors.Is(err, ErrStrictPayload) {
+			t.Fatalf("%s: the v5 composition must refuse it as strict payload; got %s / %v", name, out, err)
+		}
+	}
+	dup := honest
+	dup.Atts = append(append([]Attestation(nil), honest.Atts...), honest.Atts[0])
+	both("a repeated attestation", dup)
+
+	junk := honest
+	junk.Atts = append(append([]Attestation(nil), honest.Atts...), Attestation{PubKey: []byte("free bytes ride here"), Sig: []byte("and here")})
+	both("a malformed attestation", junk)
+
+	stray := honest
+	other := f.mkBlock(t, func(b *Block) { b.Entries = []ports.Entry{entry(77)} })
+	stray.PrepareQC = append(append([]Attestation(nil), honest.PrepareQC[:len(honest.PrepareQC)-1]...), AttestAt(&other, key(91002), 0, PhasePrepare, f.c.ChainID()))
+	both("a prepare signature over another block", stray)
+
+	highRound := honest
+	highRound.Atts = append([]Attestation(nil), honest.Atts...)
+	highRound.Atts[0].Round = strictRoundMax
+	both("a vote at an absurd round", highRound)
+}
+
+func TestStrictPayloadFieldRules(t *testing.T) {
+	cfg := withMaintainers(Config{StrictPayloads: true})
+	chainID := ports.Hash{0x51}
+	k := key(91003)
+	pub := k.Public().(ed25519.PublicKey)
+
+	commit := BondInit{Validator: append([]byte(nil), pub...), Size: 256 << 20, Root: ports.Hash{1}, VDFY: []byte("smuggled")}
+	if err := strictPayload(cfg, chainID, &Block{BondInits: []BondInit{commit}}); !errors.Is(err, ErrStrictPayload) {
+		t.Fatalf("a stacked-plot commit carrying VDF bytes must be refused; got %v", err)
+	}
+
+	honestAnswer := []byte{0xa0} // the canonical empty answer map
+	reg := BondReg{Validator: append([]byte(nil), pub...), Answer: append(honestAnswer, 0xff, 0xfe)}
+	if err := strictPayload(cfg, chainID, &Block{BondRegs: []BondReg{reg}}); !errors.Is(err, ErrStrictPayload) {
+		t.Fatalf("an answer with trailing bytes must be refused; got %v", err)
+	}
+	extraKey := []byte{0xa2, 0x01, 0x41, 0x00, 0x18, 0x63, 0x43, 'b', 'a', 'd'} // {1: h'00', 99: h'626164'}
+	reg.Answer = extraKey
+	if err := strictPayload(cfg, chainID, &Block{BondRegs: []BondReg{reg}}); !errors.Is(err, ErrStrictPayload) {
+		t.Fatalf("an answer with an unknown key must be refused; got %v", err)
+	}
+
+	ik := SignIssuerKeyReg(k, 3, ports.Hash{9})
+	if err := strictPayload(cfg, chainID, &Block{IssuerKeys: []IssuerKeyReg{ik, ik}}); !errors.Is(err, ErrStrictPayload) {
+		t.Fatalf("a repeated issuer-key registration must be refused; got %v", err)
+	}
+
+	adv := signedAdvisory(t, chainID, advisory.Advisory{Seq: 1, Floor: 5}, 0, 1)
+	if err := strictPayload(cfg, chainID, &Block{Advisory: adv}); err != nil {
+		t.Fatalf("an advisory signed only by distinct maintainers must pass: %v", err)
+	}
+	padded := *adv
+	padded.Signatures = append(append([]advisory.Signature(nil), adv.Signatures...), advisory.Signature{Pub: append([]byte(nil), pub...), Sig: make([]byte, 64)})
+	if err := strictPayload(cfg, chainID, &Block{Advisory: &padded}); !errors.Is(err, ErrStrictPayload) {
+		t.Fatalf("an advisory padded with a stranger's signature must be refused; got %v", err)
+	}
+
+	carrier := make([]Attestation, cfg.strictSignerCap()+1)
+	if err := strictPayload(Config{StrictPayloads: true, MaxBonded: 2}, chainID, &Block{LastCommit: carrier[:cfg.strictSignerCap()+1]}); !errors.Is(err, ErrStrictPayload) {
+		t.Fatalf("a carrier over the signer cap must be refused; got %v", err)
+	}
+
+	if err := strictPayload(Config{}, chainID, &Block{BondInits: []BondInit{commit}}); err != nil {
+		t.Fatalf("a network whose genesis predates strict payloads keeps its old rules: %v", err)
 	}
 }

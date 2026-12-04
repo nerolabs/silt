@@ -40,7 +40,6 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 
-	"github.com/nerolabs/silt/core/publishtoken"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/core/translog"
 	"github.com/nerolabs/silt/ports"
@@ -3661,6 +3660,9 @@ func (c *Chain) ValidateProposal(b *Block) error {
 	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
 		return errors.New("chain: empty block")
 	}
+	if err := strictPayload(c.cfg, c.ChainID(), b); err != nil {
+		return err
+	}
 	if err := c.validateTakedowns(b); err != nil {
 		return err
 	}
@@ -3782,7 +3784,7 @@ func (c *Chain) ValidateEntry(e ports.Entry) error {
 			return fmt.Errorf("%w: %x", ErrTokenSpent, e.Token.Serial)
 		}
 		qualified := c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualified(v) })
-		if err := publishtoken.Verify(*e.Token, c.tokenQuorum, c.issuerKey, qualified); err != nil {
+		if err := c.cfg.verifyToken(*e.Token, c.tokenQuorum, c.issuerKey, qualified); err != nil {
 			return fmt.Errorf("chain: entry %s: %w", e.Root, err)
 		}
 	}
@@ -3844,7 +3846,7 @@ func (c *Chain) validateTakedowns(b *Block) error {
 		}
 		serials[string(tok.Serial)] = true
 		qualified := c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualified(v) })
-		if err := publishtoken.Verify(*tok, c.tokenQuorum, c.issuerKey, qualified); err != nil {
+		if err := c.cfg.verifyToken(*tok, c.tokenQuorum, c.issuerKey, qualified); err != nil {
 			return fmt.Errorf("chain: takedown of %s: %w", t.Root, err)
 		}
 	}
@@ -4323,6 +4325,9 @@ func (c *Chain) validateStructural(b *Block) error {
 	}
 	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
 		return errors.New("chain: empty block")
+	}
+	if err := strictPayload(c.cfg, c.ChainID(), b); err != nil {
+		return err
 	}
 	if err := c.validateTakedowns(b); err != nil {
 		return err

@@ -2,9 +2,13 @@ package chain
 
 import (
 	"bytes"
+	"crypto/rsa"
 	"errors"
 	"fmt"
 
+	"github.com/nerolabs/silt/core/advisory"
+	"github.com/nerolabs/silt/core/bond"
+	"github.com/nerolabs/silt/core/publishtoken"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -143,4 +147,181 @@ func strictSlashForm(e *Equivocation) error {
 	default:
 		return ErrStrictSlashForm
 	}
+}
+
+// strictBlockBytesMax is a strict network's ceiling on one block's encoded size. An honest block
+// is bounded by the proposer budgets (2 MiB of registrations and 64 KiB of entries by default),
+// its stacked-plot steps, its carrier and its attestations, so this leaves a wide margin; the cap
+// sheet measures the largest honest block against it.
+const strictBlockBytesMax = 16 << 20
+
+// strictRoundMax bounds a vote's round on a strict network. Rounds advance on timeouts, so an
+// honest height reaches a handful; 65536 is far past any live round and leaves a signer at most
+// two chosen bytes per vote.
+const strictRoundMax = 1 << 16
+
+// strictUncappedSigners bounds a strict network's attestation lists and per-block counts when its
+// genesis sets no MaxBonded.
+const strictUncappedSigners = 1024
+
+// ErrStrictPayload: a strict network refused a block field a stranger could fill with unchecked
+// bytes.
+var ErrStrictPayload = errors.New("chain: strict payloads")
+
+// strictSignerCap is the most distinct signers a block can legitimately carry in one attestation
+// list: every non-anchor seat, every anchor, and the proposer.
+func (cfg Config) strictSignerCap() int {
+	if cfg.MaxBonded > 0 {
+		return cfg.MaxBonded + len(cfg.Anchors) + 1
+	}
+	return strictUncappedSigners
+}
+
+// strictPayload is a strict network's block-local rules: every field a stranger can fill is
+// verified structure, nothing is silently skipped, and every list has a cap. It runs on both
+// validation paths beside the other block-local rules.
+func strictPayload(cfg Config, chainID ports.Hash, b *Block) error {
+	if !cfg.StrictPayloads {
+		return nil
+	}
+	if n := len(Encode(b)); n > strictBlockBytesMax {
+		return fmt.Errorf("%w: block of %d bytes exceeds %d", ErrStrictPayload, n, strictBlockBytesMax)
+	}
+	limit := cfg.strictSignerCap()
+	// Attestation lists: every entry a distinct, well-formed signature over THIS block. A skipped
+	// entry is not hash-covered, so it would be bytes anyone serving or committing the block chose.
+	h := b.Hash()
+	s := attScope{ChainID: chainID, Height: b.Height}
+	for name, list := range map[string][]Attestation{"prepare QC": b.PrepareQC, "attestations": b.Atts} {
+		if len(list) > limit {
+			return fmt.Errorf("%w: %s carry %d entries, at most %d", ErrStrictPayload, name, len(list), limit)
+		}
+		seen := map[ports.NodeID]bool{}
+		for _, a := range list {
+			if len(a.PubKey) != 32 || len(a.Sig) != 64 {
+				return fmt.Errorf("%w: a malformed entry in the %s", ErrStrictPayload, name)
+			}
+			id := a.AttesterID()
+			if seen[id] {
+				return fmt.Errorf("%w: %s signs the %s twice", ErrStrictPayload, id, name)
+			}
+			seen[id] = true
+			if !verifyAtt(a, s, h) {
+				return fmt.Errorf("%w: an entry in the %s does not verify", ErrStrictPayload, name)
+			}
+		}
+	}
+	// The carrier: its entries already verify over the parent and are distinct; strict networks
+	// also bound their number by the signer cap and their round (signed, but the signer's choice).
+	if len(b.LastCommit) > limit {
+		return fmt.Errorf("%w: the carrier holds %d entries, at most %d", ErrStrictPayload, len(b.LastCommit), limit)
+	}
+	for _, a := range b.LastCommit {
+		if a.Round >= strictRoundMax {
+			return fmt.Errorf("%w: a carried precommit at round %d", ErrStrictPayload, a.Round)
+		}
+	}
+	for _, list := range [][]Attestation{b.PrepareQC, b.Atts} {
+		for _, a := range list {
+			if a.Round >= strictRoundMax {
+				return fmt.Errorf("%w: a vote at round %d", ErrStrictPayload, a.Round)
+			}
+		}
+	}
+	// Registrations: the possession answer decodes to exactly the bytes it was sent as, and names
+	// no key but the registrant's.
+	for i := range b.BondRegs {
+		r := &b.BondRegs[i]
+		if len(r.Answer) == 0 {
+			continue
+		}
+		a, err := bond.DecodeAnswer(r.Answer)
+		if err != nil {
+			return fmt.Errorf("%w: registration %d: answer: %v", ErrStrictPayload, i, err)
+		}
+		if re, err := bond.EncodeAnswer(a); err != nil || !bytes.Equal(re, r.Answer) {
+			return fmt.Errorf("%w: registration %d: the answer is not in its canonical encoding", ErrStrictPayload, i)
+		}
+		if len(a.PK) != 0 && !bytes.Equal(a.PK, r.Validator) {
+			return fmt.Errorf("%w: registration %d: the answer names another key", ErrStrictPayload, i)
+		}
+	}
+	// Stacked-plot steps: bounded in number; a commit carries no proof fields; a proof decodes to
+	// exactly its bytes.
+	if len(b.BondInits) > limit {
+		return fmt.Errorf("%w: %d stacked-plot steps, at most %d", ErrStrictPayload, len(b.BondInits), limit)
+	}
+	for i := range b.BondInits {
+		e := &b.BondInits[i]
+		if !e.IsProve() {
+			if len(e.VDFY) != 0 || len(e.VDFPi) != 0 {
+				return fmt.Errorf("%w: stacked-plot commit %d carries proof fields", ErrStrictPayload, i)
+			}
+			continue
+		}
+		if len(e.Proof) == 0 {
+			continue // shed below the horizon; the digest stands in for it
+		}
+		p, err := bond.DecodeLayerProof(e.Proof)
+		if err != nil {
+			return fmt.Errorf("%w: stacked-plot proof %d: %v", ErrStrictPayload, i, err)
+		}
+		if re, err := bond.EncodeLayerProof(p); err != nil || !bytes.Equal(re, e.Proof) {
+			return fmt.Errorf("%w: stacked-plot proof %d is not in its canonical encoding", ErrStrictPayload, i)
+		}
+	}
+	// Issuer keys: no repeated (epoch, issuer), and a bounded number.
+	if max := limit * int(IssuerKeyPrePublish+1); len(b.IssuerKeys) > max {
+		return fmt.Errorf("%w: %d issuer-key registrations, at most %d", ErrStrictPayload, len(b.IssuerKeys), max)
+	}
+	type epochIssuer struct {
+		epoch uint64
+		id    ports.NodeID
+	}
+	keys := map[epochIssuer]bool{}
+	for i := range b.IssuerKeys {
+		k := epochIssuer{b.IssuerKeys[i].Epoch, b.IssuerKeys[i].IssuerID()}
+		if keys[k] {
+			return fmt.Errorf("%w: issuer %s registers epoch %d twice", ErrStrictPayload, k.id, k.epoch)
+		}
+		keys[k] = true
+	}
+	// Advisory: only distinct, valid maintainer signatures.
+	if b.Advisory != nil {
+		if err := advisory.Strict(*b.Advisory, chainID, cfg.Maintainers); err != nil {
+			return fmt.Errorf("%w: advisory: %v", ErrStrictPayload, err)
+		}
+	}
+	return nil
+}
+
+// verifyToken is the token rule: Verify, or on a strict network VerifyStrict, which refuses the
+// signatures Verify would skip. A strict token carries at most one signature per token issuer.
+func (cfg Config) verifyToken(tok ports.PublishToken, k int, issuerKey func(ports.NodeID) *rsa.PublicKey, signers func(ports.NodeID) bool) error {
+	if !cfg.StrictPayloads {
+		return publishtoken.Verify(tok, k, issuerKey, signers)
+	}
+	maxSigs := cfg.strictSignerCap()
+	if len(cfg.TokenIssuers) > 0 {
+		maxSigs = len(cfg.TokenIssuers)
+	}
+	return publishtoken.VerifyStrict(tok, k, maxSigs, issuerKey, signers)
+}
+
+// DedupAttestations keeps the first attestation from each signer, in order. A proposer applies it
+// to its own certificates before committing: a retried or late reply can repeat a signer, which a
+// strict network refuses, and the first entry is the one any earlier check (the carried
+// self-prepare) was satisfied by.
+func DedupAttestations(list []Attestation) []Attestation {
+	seen := make(map[ports.NodeID]bool, len(list))
+	out := list[:0:0]
+	for _, a := range list {
+		id := a.AttesterID()
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, a)
+	}
+	return out
 }

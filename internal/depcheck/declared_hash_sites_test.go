@@ -36,12 +36,15 @@ func TestEveryHashCallSiteIsAudited(t *testing.T) {
 		"core/chain/chain.go":               19,
 		"core/chain/floorbox_box_v5.go":     2,
 		"core/chain/revreceipt.go":          3,
-		"core/chain/validate_v5_quorum.go":  2,
-		"core/chain/validate_v5.go":         1,
-		"core/node/adversary.go":            2,
-		"core/node/chainrole.go":            16,
-		"core/node/floorbox.go":             1,
-		"core/node/rounds.go":               4,
+		// strictPayload verifies a block's own attestation lists over that block, as
+		// collectQuorumSigs does; a v5 block arrives with no declared hash (ingress refuses it).
+		"core/chain/strictpayloads.go":     1,
+		"core/chain/validate_v5_quorum.go": 2,
+		"core/chain/validate_v5.go":        1,
+		"core/node/adversary.go":           2,
+		"core/node/chainrole.go":           16,
+		"core/node/floorbox.go":            1,
+		"core/node/rounds.go":              4,
 	}
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
