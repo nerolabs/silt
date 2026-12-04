@@ -115,6 +115,11 @@ var o3tVerifyAllowlist = map[o3tVerifySite]o3tVerifyRow{
 		Why: "bare hash is the proposer scheme (P3 of the v5 composition — the mirror of ValidateProposal's proposer check)"},
 	{"chain", "validate_v5_quorum.go", "v5ValidateBondReg"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassBondRegSig},
 		Why: "BondReg signature over r.signingBytes(nonce) (the v5 composition's mirror of validateBondReg)"},
+	// The light client (13b) counts a head's AUTHOR toward its commit, as the chain's own anchor and
+	// weight rules do (v5CountAnchorSupport, v5RequireEpochWeightQuorum): the author's bare-hash
+	// signature over the head's computed hash. Every attestation it counts goes through verifyAtt.
+	{"chain", "lightclient.go", "VerifyLaunchCommittedHead"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassProposerSig},
+		Why: "bare hash is the proposer scheme (a light client counting the head's author, launch rule); attestations use verifyAtt"},
 	{"chain", "floorbox_box_v5.go", "NewBox"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassProposerSig},
 		Why: "the box's PARENT block's bare-hash ProposerSig over its own hash, checked once at construction (floor-box structure round 1A step 6: the head record is DERIVED from that parent; same proposer arithmetic as ValidateProposal, over the parent's hash). Not an attestation verify."},
 	// core/node — neither site verifies an attestation.
