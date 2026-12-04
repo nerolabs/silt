@@ -706,6 +706,7 @@ func swarmReceipt(args []string) error {
 	fs := flag.NewFlagSet("swarm receipt", flag.ExitOnError)
 	peers := fs.String("peers", "", "the serving peer, which also issues its retrieval tokens: ID@HOST:PORT (required)")
 	chainIDHex := fs.String("chain-id", "", "the network's identity: its genesis hash, 64 hex characters, as `silt status` on any node you run prints it. With it, this client verifies the issuer's committed key from the network's genesis (light verification) instead of needing a chain. Never take it from the peer you are paying")
+	lightCheckpoint := fs.String("light-checkpoint", "", "with -chain-id: HEIGHT:BLOCKHASH, an epoch boundary of the network past its hand-off, which this client then trusts WITHOUT checking it. Take it only from someone you trust as much as whoever gave you -chain-id, such as `silt status` on a node you run. Needed when this release has no checkpoint for the network and its launch trust has expired, or when this client has not verified anything for over 30 days. It cannot move a client back from what it has already verified")
 	lightState := fs.String("light-state", "", "with -chain-id: the directory where this client remembers what it has verified (default: your user config directory, silt/light). Keep it: it is what stops a network's retired launch validators from showing this client a forged history")
 	increments := fs.Int64("increments", 1, " how many 256 KiB increments of <root-hash> this client received and content-verified from the peer — the cumulative count the session receipt acknowledges (one credit each; the face funds up to 50,000)")
 	pos := parseFlexible(fs, args)
@@ -734,7 +735,7 @@ func swarmReceipt(args []string) error {
 	}
 	defer e.close()
 	if *chainIDHex != "" {
-		if err := armLightVerification(e, run, *chainIDHex, *lightState, server); err != nil {
+		if err := armLightVerification(e, run, *chainIDHex, *lightState, *lightCheckpoint, server); err != nil {
 			return fmt.Errorf("%s %s (no token was withdrawn, so nothing was spent): %w", notBankedMarker, server, err)
 		}
 	}
@@ -941,16 +942,10 @@ func checkLinkNetwork(h link.Handle, e *ephemeral) error {
 // install never trusts anchors that have since retired. Empty: no network ships with this build yet.
 var launchTrustUntil = map[ports.Hash]uint64{}
 
-// handOffCheckpoints is this release's checkpoint of each shipped network's hand-off: the first
-// boundary past it and the digest of the set frozen there (MFL Council, 4 Dec 2026). A light client
-// then accepts exactly that boundary as the start of its walk, so retired anchors cannot start it on
-// a set of their choosing. The first release after a network hands off adds its entry.
-var handOffCheckpoints = map[ports.Hash]node.LightCheckpoint{}
-
 // armLightVerification makes the ephemeral node verify issuer keys from the network's genesis. The
 // identity comes from the operator (-chain-id); the genesis is fetched from the server and accepted
 // only if its body hashes to that identity, so the peer being paid cannot choose the rules.
-func armLightVerification(e *ephemeral, run func(fn func(done func())) error, chainIDHex, stateDir string, server ports.NodeID) error {
+func armLightVerification(e *ephemeral, run func(fn func(done func())) error, chainIDHex, stateDir, checkpoint string, server ports.NodeID) error {
 	id, err := ports.ParseHash(strings.TrimSpace(chainIDHex))
 	if err != nil {
 		return fmt.Errorf("-chain-id: %w (the full 64-hex genesis hash, not the 12-character tag)", err)
@@ -999,15 +994,13 @@ func armLightVerification(e *ephemeral, run func(fn func(done func())) error, ch
 		}
 		return os.Rename(tmp, statePath)
 	}
+	cp, err := lightCheckpointFor(id, checkpoint, time.Now())
+	if err != nil {
+		return err
+	}
 	return e.nd.SetLightAnchor(node.LightAnchor{
 		ChainID: id, Params: params, Seen: seen, Persist: persist, LaunchTrustUntil: launchTrustUntil[id],
-		HandOff: handOffCheckpointFor(id),
+		LaunchTrustExpires: ports.Time(releaseDate.Add(launchTrustWindow).UnixNano()), SetStaleAfter: ports.Duration(lightSetStaleAfter),
+		Checkpoint: cp,
 	})
-}
-
-func handOffCheckpointFor(id ports.Hash) *node.LightCheckpoint {
-	if cp, ok := handOffCheckpoints[id]; ok {
-		return &cp
-	}
-	return nil
 }
