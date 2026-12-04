@@ -280,6 +280,40 @@ if EQV_ISLAND:
         NODES.append((f"island-{chr(ord('a')+_i)}", "island", 6701 + _i,
                       f"10.20.0.{71+_i}", PRIMARY_ZONE))
 
+# CAP SHEET (opt-in, CAPSHEET=1): the bonded-set cap under load. Four fleet VMs each run
+# CAP_PER_VM validator instances (one silt.service plus silt-1..silt-K-1, see
+# provision/silt-startup.sh), so CAP_SEATS = 32 non-anchor validators bond against a
+# genesis that caps the non-anchor set at 32 (-max-bonded) and closes publishing to the
+# anchors (-token-issuers). A fifth VM, cap-new, hosts the newcomers the outbid row
+# starts and the fresh-identity flood. None of them has an external IP (the economy
+# stores' pattern: Cloud NAT egress, IAP reach), so the sheet costs no IN_USE_ADDRESSES
+# quota; they reach the swarm on internal addresses, which the internal firewall opens.
+CAPSHEET = 0 if os.environ.get("SMOKE") == "1" or SCALE else int(os.environ.get("CAPSHEET", "0"))
+CAP_VMS = 4
+CAP_PER_VM = int(os.environ.get("CAP_PER_VM", "8"))
+CAP_SEATS = CAP_VMS * CAP_PER_VM
+CAP_PORT0 = 4100          # extra instance i listens on CAP_PORT0 + i (the primary keeps SWARM_PORT)
+CAP_NEW_PORT0 = 4200      # newcomer and flood processes on cap-new
+CAP_UI0 = 8100            # each cap instance's loopback UI (the rows read selfBonded from it)
+CAP_FLOOD_N = int(os.environ.get("CAP_FLOOD_N", "24"))
+CAP_INSTANCE_MEM = os.environ.get("CAP_INSTANCE_MEM", "700M")
+_CAP_ZONES = [PRIMARY_ZONE, "us-east1-b", "europe-west1-b", PRIMARY_ZONE]
+if CAPSHEET:
+    for _v in range(CAP_VMS):
+        NODES.append((f"cap-{_v+1}", "capfleet", 7101 + _v * CAP_PER_VM, f"10.20.0.{81+_v}", _CAP_ZONES[_v]))
+    NODES.append(("cap-new", "capnew", 7201, "10.20.0.85", PRIMARY_ZONE))
+    _INTERNAL_ONLY = _INTERNAL_ONLY | {f"cap-{_v+1}" for _v in range(CAP_VMS)} | {"cap-new"}
+    # Eight instances need more than an e2-small's 2 GB; the anchors keep the fleet default.
+    _CAP_MACHINE = os.environ.get("CAP_MACHINE", "e2-standard-2")
+    _MACHINE = dict(_MACHINE, **{f"cap-{_v+1}": _CAP_MACHINE for _v in range(CAP_VMS)})
+
+
+def silt_supports(flag):
+    """Whether this build's daemon has a flag (a sheet may run before a flag ships)."""
+    out = subprocess.run(shlex.split(SILT_BIN) + ["daemon", "-h"], cwd=REPO_ROOT,
+                         capture_output=True, text=True)
+    return f"-{flag}" in (out.stdout + out.stderr)
+
 
 def node_id(seed):
     """Deterministic NodeID for an id-seed, via `silt id`."""
@@ -442,11 +476,63 @@ def main():
     # Validators log at VALIDATOR_LOG_LEVEL (debug by default — see the constant above).
     common_validator = common.replace(f"-log {LOG_LEVEL}", f"-log {VALIDATOR_LOG_LEVEL}", 1)
 
+    # ── CAP SHEET genesis and fleet (CAPSHEET=1; empty strings otherwise) ──────────
+    # capgen is GENESIS CONFIG, so every main-swarm role that holds or mints the chain
+    # carries it, exactly as STACKED rides `common`; the island is a separate universe and
+    # does not. Strict payloads are passed explicitly when this build has them (a build
+    # with -max-bonded and -token-issuers but no -strict-payloads runs the sheet without).
+    capgen, cap_writers = "", ""
+    cap_instances = {}
+    if CAPSHEET:
+        capgen = f" -max-bonded {CAP_SEATS} -token-issuers {anchors}"
+        if silt_supports("strict-payloads"):
+            capgen += " -strict-payloads=true"
+        # The anchors' writers: every main-swarm node AE runs (and loopback). The fleet and
+        # cap-new are strangers, so on this closed-publishing network they may bond and take
+        # part in consensus, and nothing else.
+        writer_ips = sorted(n["ip"] for n in nodes.values()
+                            if n["role"] not in ("capfleet", "capnew", "island", "natted"))
+        cap_writers = " -writers " + ",".join(writer_ips + ["127.0.0.1"])
+        # Bond sizes: a strictly increasing spread so one member is plainly the smallest.
+        base_mib = int(bond[:-1]) * (1024 if bond.endswith("G") else 1)
+        step_mib = max(4, base_mib // 16)
+        k = 0
+        for name, n in nodes.items():
+            if n["role"] != "capfleet":
+                continue
+            insts = []
+            for i in range(CAP_PER_VM):
+                seed = n["seed"] + i
+                insts.append({"seed": seed, "nodeid": n["nodeid"] if i == 0 else node_id(seed),
+                              "port": SWARM_PORT if i == 0 else CAP_PORT0 + i,
+                              "store": STORE if i == 0 else f"{STORE}-{i}",
+                              "unit": "silt" if i == 0 else f"silt-{i}",
+                              "ui_port": CAP_UI0 + i,
+                              "bond_mib": base_mib + step_mib * k})
+                k += 1
+            cap_instances[name] = insts
+    cap_bonds = sorted(i["bond_mib"] for insts in cap_instances.values() for i in insts)
+    cap_val_ids = [nodes[v]["nodeid"] for v in validators]
+
+    def cap_validator_argv(seed, ip, port, store, bond_mib, persistent=None, extra="", ui_port=None):
+        """A stranger validator on a capped network: non-anchor, bonded, no -domain."""
+        c = common.replace(f"-listen 0.0.0.0:{SWARM_PORT}", f"-listen 0.0.0.0:{port}", 1)
+        c = c.replace(f"-store {STORE}", f"-store {store}", 1)
+        if MEM_LIMIT:
+            c = c.replace(MEM_LIMIT, f" -mem-limit {CAP_INSTANCE_MEM}", 1)
+        peers = persistent or ",".join(f'{nodes[v]["nodeid"]}@{nodes[v]["ip"]}:{SWARM_PORT}' for v in validators)
+        return (f"daemon -id-seed {seed} {c} -advertise {ip}:{port} -bootstrap {bootstrap} "
+                f"-validator -objective -min-bond {min_bond} -min-bond-floor {min_floor} "
+                f"-mature-validators {mature_bar}{margin_flag} -anchors {anchors} "
+                f"-attesters {','.join(cap_val_ids)} -persistent-peers {peers} "
+                f"-quorum {quorum} -bond {bond_mib}M -bond-audit 30s -capacity 1G{capgen}{extra}"
+                + (f" -ui 127.0.0.1:{ui_port}" if ui_port else ""))
+
     # The consensus flags a FOLLOWER (a non-validator replica: the economy judge) needs to mint the
     # same genesis as the validators.
     follow_args = (f"-objective -min-bond {min_bond} -min-bond-floor {min_floor} "
                    f"-mature-validators {mature_bar}{margin_flag} -anchors {anchors} "
-                   f"-attesters {anchors} -quorum {quorum}")
+                   f"-attesters {anchors} -quorum {quorum}{capgen}")
 
     def argv(name):
         n = nodes[name]
@@ -615,12 +701,29 @@ def main():
             if name == island[1]:
                 a += " -equivocate objective"
             return a
+        if role == "capfleet":
+            # The primary instance; silt-1..silt-K-1 are this VM's argv_extra lines.
+            i0 = cap_instances[name][0]
+            return cap_validator_argv(i0["seed"], ip, i0["port"], i0["store"], i0["bond_mib"], ui_port=i0["ui_port"])
+        if role == "capnew":
+            # An ordinary node at boot: the outbid row and the flood start their own
+            # processes beside it, from the meta's cap_* argv.
+            return f"daemon -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} -capacity 1G{capgen}"
         if role == "natgw":
             return "NATGW"   # not a silt node — runs integration/nat/natgw.sh instead
         sys.exit(f"topology: unknown role {role} for {name}")
 
     for name, n in nodes.items():
         n["argv"] = argv(name)
+        if CAPSHEET and n["role"] not in ("island", "registry", "natgw", "capfleet", "capnew"):
+            n["argv"] += capgen          # genesis config: every main-swarm chain role
+        if CAPSHEET and n["role"] == "validator":
+            n["argv"] += cap_writers     # the anchors close everything but bonding and consensus to strangers
+        if n["role"] == "capfleet":
+            n["instances"] = cap_instances[name]
+            n["argv_extra"] = "\n".join(
+                cap_validator_argv(i["seed"], n["ip"], i["port"], i["store"], i["bond_mib"], ui_port=i["ui_port"])
+                for i in cap_instances[name][1:])
         # Every main-chain validator but FLOOR_OLD presents as upgraded (the adversary, the
         # sybils and the maturers too), so the only bond below the floor is val-d's.
         if VERSION_FLOOR and name != FLOOR_OLD and " -validator" in n["argv"]:
@@ -643,6 +746,37 @@ def main():
         # They must equal the validators' or the follower computes a different genesis.
         "follow_args": follow_args,
     }
+    if CAPSHEET:
+        meta["capsheet"] = CAPSHEET
+        # The cap sheet's rows read everything they start or check from here.
+        new_ip = nodes["cap-new"]["ip"]
+        flood_target = next((v for v in ("val-b", "val-c") if v in nodes), validators[0])
+        tgt = f'{nodes[flood_target]["nodeid"]}@{nodes[flood_target]["ip"]}:{SWARM_PORT}'
+        meta.update({
+            "cap_seats": CAP_SEATS, "cap_per_vm": CAP_PER_VM,
+            "cap_fleet": [nm for nm, n in nodes.items() if n["role"] == "capfleet"],
+            "cap_bonds_mib": cap_bonds,
+            "cap_smallest_mib": cap_bonds[0] if cap_bonds else 0,
+            # Two newcomers, started in turn: one bonds exactly the smallest seat's size
+            # (must be refused at submit and never seat), one a size above the largest
+            # (must take a seat and evict the smallest).
+            "cap_equal": {"seed": 7202, "port": CAP_NEW_PORT0 + 2, "store": f"{STORE}-n2", "ui_port": CAP_UI0 + 102,
+                          "nodeid": node_id(7202), "bond_mib": cap_bonds[0] if cap_bonds else 64,
+                          "argv": cap_validator_argv(7202, new_ip, CAP_NEW_PORT0 + 2, f"{STORE}-n2",
+                                                     cap_bonds[0] if cap_bonds else 64, ui_port=CAP_UI0 + 102)},
+            "cap_bigger": {"seed": 7203, "port": CAP_NEW_PORT0 + 3, "store": f"{STORE}-n3", "ui_port": CAP_UI0 + 103,
+                           "nodeid": node_id(7203), "bond_mib": (cap_bonds[-1] + 64) if cap_bonds else 256,
+                           "argv": cap_validator_argv(7203, new_ip, CAP_NEW_PORT0 + 3, f"{STORE}-n3",
+                                                      (cap_bonds[-1] + 64) if cap_bonds else 256, ui_port=CAP_UI0 + 103)},
+            # The flood: fresh identities from ONE address, each a minimum-bond validator
+            # whose only peer is the target anchor, so every bonding-kind message lands there.
+            "cap_flood_target": flood_target,
+            "cap_flood": [cap_validator_argv(7300 + j, new_ip, CAP_NEW_PORT0 + 10 + j, f"{STORE}-f{j}",
+                                             int(min_bond[:-1]) * (1024 if min_bond.endswith("G") else 1),
+                                             persistent=tgt)
+                          for j in range(CAP_FLOOD_N)],
+            "cap_strict": " -strict-payloads=true" in capgen,
+        })
     here = os.path.dirname(os.path.abspath(__file__))
     # TOPO_OUT namespaces the state file per backend (cloud=topology.json,
     # LOCAL=topology.local.json) so a LOCAL run can never clobber a live cloud
@@ -661,7 +795,8 @@ def main():
             "nodes": {name: {"role": n["role"], "ip": n["ip"], "zone": n["zone"],
                              "region": n["region"], "argv": n["argv"],
                              "internal_only": name in _INTERNAL_ONLY,
-                             "machine_type": _MACHINE.get(name, "")}
+                             "machine_type": _MACHINE.get(name, ""),
+                             **({"argv_extra": n["argv_extra"]} if n.get("argv_extra") else {})}
                       for name, n in nodes.items()},
             "region_cidrs": region_cidrs,
             "public_cidr": PUBLIC_CIDR, "nat_cidr": NAT_CIDR,

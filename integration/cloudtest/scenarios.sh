@@ -4044,6 +4044,286 @@ print(" ".join(items))
 PY
 }
 
+# ── CAP SHEET (opt-in, CAPSHEET=1; run with FLOWS=capsheet) ─────────────────────
+# The bonded-set cap under load: 32 non-anchor validators (four fleet VMs, eight
+# instances each) bond against a genesis that caps the non-anchor set at 32 and closes
+# publishing to the anchors; cap-new hosts the newcomers and the fresh-identity flood.
+# Rows: cap-fill, cap-outbid, cap-publish-latency, cap-throttle, cap-flood,
+# cap-largest-block. Every threshold below is an env knob with its reason beside it.
+: "${CAP_FILL_S:=2400}"            # bonding 32 single-layer bonds through 4 anchors; generous, polled
+: "${CAP_OUTBID_S:=900}"           # a newcomer's bond to seat (or be refused) on a busy chain
+: "${CAP_THROTTLE_S:=300}"         # the impaired window
+: "${CAP_THROTTLE_NETEM:=delay 200ms loss 1%}"
+: "${CAP_FLOOD_WAVE:=8}"           # flood processes alive at once on cap-new (memory)
+: "${CAP_FLOOD_WAVE_S:=120}"
+: "${CAP_FLOOD_RSS_MAX_MB:=1700}"  # the target anchor is an e2-small (2 GB); above this it is one spike from the OOM killer
+: "${CAP_PUBLISH_N:=5}"
+: "${CAP_PUBLISH_P50_MAX_S:=90}"   # gap above this: publishing works but strangers' load slows it past a usable bar
+: "${CAP_BLOCK_MAX_BYTES:=16777216}"   # the strict network's block-size ceiling
+
+cap_meta() { python3 -c "import json;m=json.load(open('$FT_TOPO'))['meta'];print(m$1)" 2>/dev/null; }
+
+# cap_instances — one line per fleet instance: VM STORE UI_PORT NODEID BOND_MIB UNIT
+cap_instances() {
+  python3 -c "
+import json
+t=json.load(open('$FT_TOPO'))
+for vm in t['meta'].get('cap_fleet',[]):
+    for i in t['nodes'][vm]['instances']:
+        print(vm, i['store'], i['ui_port'], i['nodeid'], i['bond_mib'], i['unit'])" 2>/dev/null
+}
+
+# cap_remote_bonded "STORE:UIPORT ..." — run on one VM; prints one True/False/ERR per pair,
+# each from that instance's own replica (/api/status chain.selfBonded).
+cap_remote_bonded() {
+  local pairs="$1"
+  cat <<REMOTE
+for sp in $pairs; do
+  st="\${sp%%:*}"; p="\${sp##*:}"
+  tok="\$(sudo cat "\$st/ui-token" 2>/dev/null)"
+  curl -s -m 10 -H "Authorization: Bearer \$tok" "http://127.0.0.1:\$p/api/status" | python3 -c 'import json,sys
+try:
+    print((json.load(sys.stdin).get("chain") or {}).get("selfBonded", False))
+except Exception:
+    print("ERR")'
+done
+REMOTE
+}
+
+# cap_bonded_map — "NODEID True|False|ERR" per fleet instance (one ssh per VM).
+cap_bonded_map() {
+  local vm pairs ids out
+  for vm in $(cap_meta "['cap_fleet']" | tr -d "[]',"); do
+    pairs="$(cap_instances | awk -v v="$vm" '$1==v{printf "%s:%s ", $2, $3}')"
+    ids="$(cap_instances | awk -v v="$vm" '$1==v{print $4}')"
+    out="$(ssh_node "$vm" "echo $(cap_remote_bonded "$pairs" | base64 | tr -d '\n') | base64 -d | bash" 2>/dev/null)"
+    paste <(printf '%s\n' $ids) <(printf '%s\n' $out) | awk '{print $1, ($2==""?"ERR":$2)}'
+  done
+}
+
+# cap_one_bonded NODE STORE UIPORT — True/False/ERR for a single process (the newcomers).
+cap_one_bonded() {
+  ssh_node "$1" "echo $(cap_remote_bonded "$2:$3" | base64 | tr -d '\n') | base64 -d | bash" 2>/dev/null | tail -1
+}
+
+# cap_start NODE UNIT STORE ARGV — run one extra silt process as a transient systemd unit.
+cap_start() {
+  ssh_node "$1" "sudo mkdir -p $3 && sudo systemctl stop $2 >/dev/null 2>&1; sudo systemctl reset-failed $2 >/dev/null 2>&1; sudo systemd-run --unit=$2 --property=WorkingDirectory=$3 /usr/local/bin/silt $4 >/dev/null 2>&1 && echo ok"
+}
+cap_stop() { ssh_node "$1" "sudo systemctl stop $2 >/dev/null 2>&1; true" >/dev/null 2>&1; }
+
+# cap_anchor_log_count PATTERN — matching lines across every anchor's debug.log (structured
+# refusals go there, never to journald).
+cap_anchor_log_count() {
+  local v total=0 c
+  for v in val-a val-b val-c val-d; do
+    node_exists "$v" || continue
+    c="$(ssh_node "$v" "sudo grep -c -- '$1' /var/lib/silt/debug.log 2>/dev/null || true")"
+    total=$(( total + ${c:-0} ))
+  done
+  printf '%s' "$total"
+}
+
+cap_fill() {
+  local seats deadline n_true n_err map
+  seats="$(cap_meta "['cap_seats']")"
+  deadline=$(( $(date +%s) + CAP_FILL_S ))
+  while :; do
+    map="$(cap_bonded_map)"
+    n_true="$(printf '%s\n' "$map" | grep -c ' True$' || true)"
+    n_err="$(printf '%s\n' "$map" | grep -c ' ERR$' || true)"
+    echo "    cap-fill: $n_true/$seats fleet instances bonded on their own replicas ($n_err unreadable)"
+    [ "$n_true" -ge "$seats" ] && break
+    [ "$(date +%s)" -ge "$deadline" ] && break
+    sleep 60
+  done
+  local c2; c2="$(jlog val-a 400 | grep -oE 'MiB bonded across [0-9]+' | tail -1 | grep -oE '[0-9]+$')"
+  if [ "$n_true" -ge "$seats" ]; then
+    record "cap-fill" pass major "all $seats non-anchor seats filled: every fleet instance reports its own bond on its own replica; val-a's C2 line counts ${c2:-?} attesting non-anchor bonds"
+    return 0
+  fi
+  record "cap-fill" gap major "premise not reached in ${CAP_FILL_S}s: $n_true/$seats fleet instances bonded ($n_err unreadable); val-a's C2 line counts ${c2:-?} — the outbid and flood rows need a full set"
+  return 1
+}
+
+cap_outbid() {
+  local eq big smallest_id smallest_mib refused0 refused1 deadline seated
+  eq="$(python3 -c "import json;print(json.dumps(json.load(open('$FT_TOPO'))['meta']['cap_equal']))")"
+  big="$(python3 -c "import json;print(json.dumps(json.load(open('$FT_TOPO'))['meta']['cap_bigger']))")"
+  smallest_mib="$(cap_meta "['cap_smallest_mib']")"
+  smallest_id="$(cap_instances | awk -v m="$smallest_mib" '$5==m{print $4; exit}')"
+  local eq_id eq_store eq_ui eq_argv big_id big_store big_ui big_argv
+  read -r eq_id eq_store eq_ui <<< "$(printf '%s' "$eq" | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["nodeid"], d["store"], d["ui_port"])')"
+  eq_argv="$(printf '%s' "$eq" | python3 -c 'import json,sys;print(json.load(sys.stdin)["argv"])')"
+  read -r big_id big_store big_ui <<< "$(printf '%s' "$big" | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["nodeid"], d["store"], d["ui_port"])')"
+  big_argv="$(printf '%s' "$big" | python3 -c 'import json,sys;print(json.load(sys.stdin)["argv"])')"
+
+  # (1) A newcomer bonding exactly the smallest seat's size: refused at submit, never seated.
+  refused0="$(cap_anchor_log_count 'bonded set full')"
+  [ "$(cap_start cap-new cap-equal "$eq_store" "$eq_argv")" = ok ] || { record "cap-outbid" gap major "could not start the equal-bond newcomer on cap-new"; return; }
+  deadline=$(( $(date +%s) + CAP_OUTBID_S ))
+  seated=False
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    sleep 60
+    seated="$(cap_one_bonded cap-new "$eq_store" "$eq_ui")"
+    refused1="$(cap_anchor_log_count 'bonded set full')"
+    [ "$seated" = True ] && break
+    [ "${refused1:-0}" -gt "${refused0:-0}" ] && break
+  done
+  cap_stop cap-new cap-equal
+  if [ "$seated" = True ]; then
+    record "cap-outbid" fail major "a newcomer bonding exactly the smallest seat's ${smallest_mib} MiB took a seat on a full set — the cap admits an equal bond"
+    return
+  fi
+  if [ "${refused1:-0}" -le "${refused0:-0}" ]; then
+    record "cap-outbid" gap major "the equal-bond newcomer (${eq_id:0:12}) neither seated nor was refused at submit within ${CAP_OUTBID_S}s — its registration never reached an anchor's submit gate, so the refusal is untested"
+    return
+  fi
+  echo "    cap-outbid: equal bond refused at submit (${refused0}→${refused1} 'bonded set full' refusals across the anchors), never seated"
+
+  # (2) A newcomer bonding above the largest seat: takes a seat, and the smallest loses its own.
+  [ "$(cap_start cap-new cap-bigger "$big_store" "$big_argv")" = ok ] || { record "cap-outbid" gap major "could not start the larger-bond newcomer on cap-new"; return; }
+  deadline=$(( $(date +%s) + CAP_OUTBID_S ))
+  seated=False
+  local small_now=True vm_small store_small ui_small
+  read -r vm_small store_small ui_small <<< "$(cap_instances | awk -v id="$smallest_id" '$4==id{print $1, $2, $3}')"
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    sleep 60
+    seated="$(cap_one_bonded cap-new "$big_store" "$big_ui")"
+    small_now="$(cap_one_bonded "$vm_small" "$store_small" "$ui_small")"
+    [ "$seated" = True ] && [ "$small_now" = False ] && break
+  done
+  local map n_true; map="$(cap_bonded_map)"; n_true="$(printf '%s\n' "$map" | grep -c ' True$' || true)"
+  if [ "$seated" = True ] && [ "$small_now" = False ]; then
+    record "cap-outbid" pass major "an equal bond was refused at submit and never seated; a larger bond (${big_id:0:12}) took a seat and the smallest member (${smallest_id:0:12}, ${smallest_mib} MiB) lost its own; fleet now $n_true bonded + the newcomer"
+  elif [ "$seated" = True ]; then
+    record "cap-outbid" fail major "the larger newcomer seated but the smallest member (${smallest_id:0:12}) still reports its bond — the set exceeds the cap (fleet $n_true bonded + the newcomer)"
+  else
+    record "cap-outbid" gap major "the larger-bond newcomer did not seat within ${CAP_OUTBID_S}s (smallest member bonded=$small_now) — the eviction is untested"
+  fi
+  # The newcomer keeps running: the later rows load a full set.
+}
+
+cap_publish_latency() {
+  local i t0 t1 res ok=0 lat=()
+  for i in $(seq 1 "$CAP_PUBLISH_N"); do
+    t0=$(date +%s); res="$(ft_publish fetch-1 262144)"; t1=$(date +%s)
+    if [ -n "$res" ]; then ok=$((ok + 1)); lat+=($((t1 - t0))); fi
+  done
+  if [ "$ok" = 0 ]; then
+    record "cap-publish-latency" fail major "no AE publish succeeded in $CAP_PUBLISH_N tries while 32 strangers validate"
+    return
+  fi
+  local p50 mx
+  p50="$(printf '%s\n' "${lat[@]}" | sort -n | awk '{a[NR]=$1} END{print a[int((NR+1)/2)]}')"
+  mx="$(printf '%s\n' "${lat[@]}" | sort -n | tail -1)"
+  if [ "$p50" -le "$CAP_PUBLISH_P50_MAX_S" ]; then
+    record "cap-publish-latency" pass major "AE publishes while 32 strangers validate: $ok/$CAP_PUBLISH_N succeeded, p50 ${p50}s, max ${mx}s (bar ${CAP_PUBLISH_P50_MAX_S}s)"
+  else
+    record "cap-publish-latency" gap major "AE publishes succeed ($ok/$CAP_PUBLISH_N) but slowly while 32 strangers validate: p50 ${p50}s, max ${mx}s (bar ${CAP_PUBLISH_P50_MAX_S}s)"
+  fi
+}
+
+cap_throttle() {
+  local h0 h1 vm applied="" wedge0 wedge1 off_bad=""
+  wedge0="$(cap_anchor_log_count 'rejected by own replica')"
+  h0="$(ft_commit_height val-a)"
+  for vm in cap-1 cap-2; do
+    IMPAIR_NETEM="$CAP_THROTTLE_NETEM" ft_impair_on "$vm" && applied="$applied $vm"
+  done
+  if [ -z "$applied" ]; then
+    record "cap-throttle" gap major "the impairment could not be applied to cap-1 or cap-2 — untested"
+    return
+  fi
+  local end=$(( $(date +%s) + CAP_THROTTLE_S ))
+  while [ "$(date +%s)" -lt "$end" ]; do ft_publish fetch-1 131072 >/dev/null 2>&1; sleep 20; done
+  h1="$(ft_commit_height val-a)"
+  for vm in $applied; do ft_impair_off "$vm" || off_bad="$off_bad $vm"; done
+  wedge1="$(cap_anchor_log_count 'rejected by own replica')"
+  if [ -n "$off_bad" ]; then
+    record "cap-throttle" fail major "the impairment did not come off$off_bad — later rows ran on a shaped wire"
+  elif [ "$h1" -le "$h0" ]; then
+    record "cap-throttle" fail major "no block committed in ${CAP_THROTTLE_S}s with [$CAP_THROTTLE_NETEM] on$applied (h${h0}→h${h1})"
+  elif [ "${wedge1:-0}" -gt "${wedge0:-0}" ]; then
+    record "cap-throttle" fail major "an anchor's own replica rejected its own proposal under impairment (${wedge0}→${wedge1}) — a proposer self-wedge"
+  else
+    record "cap-throttle" pass major "the chain kept committing (h${h0}→h${h1} in ${CAP_THROTTLE_S}s) with [$CAP_THROTTLE_NETEM] on$applied's egress; no proposer rejected its own block"
+  fi
+}
+
+cap_flood() {
+  local target n h0 h1 r0 r1 rss_max=0 rss refused0 refused1
+  target="$(cap_meta "['cap_flood_target']")"
+  n="$(cap_meta "['cap_flood'].__len__()")"
+  h0="$(ft_commit_height val-a)"
+  r0="$(ssh_node "$target" "systemctl show silt -p NRestarts --value" 2>/dev/null)"
+  refused0="$(ssh_node "$target" "sudo grep -c 'submit REFUSED' /var/lib/silt/debug.log 2>/dev/null || true")"
+  local j=0 wave
+  while [ "$j" -lt "$n" ]; do
+    wave=()
+    while [ "${#wave[@]}" -lt "$CAP_FLOOD_WAVE" ] && [ "$j" -lt "$n" ]; do
+      local argv; argv="$(python3 -c "import json;print(json.load(open('$FT_TOPO'))['meta']['cap_flood'][$j])")"
+      cap_start cap-new "cap-flood-$j" "/var/lib/silt-f$j" "$argv" >/dev/null
+      wave+=("cap-flood-$j"); j=$((j + 1))
+    done
+    local wend=$(( $(date +%s) + CAP_FLOOD_WAVE_S ))
+    while [ "$(date +%s)" -lt "$wend" ]; do
+      rss="$(ssh_node "$target" "ps -o rss= -p \$(systemctl show silt -p MainPID --value) 2>/dev/null" | tr -d ' ')"
+      [ -n "$rss" ] && [ "$((rss / 1024))" -gt "$rss_max" ] && rss_max=$((rss / 1024))
+      ft_publish fetch-1 65536 >/dev/null 2>&1
+      sleep 15
+    done
+    local u; for u in "${wave[@]}"; do cap_stop cap-new "$u"; done
+  done
+  h1="$(ft_commit_height val-a)"
+  r1="$(ssh_node "$target" "systemctl show silt -p NRestarts --value" 2>/dev/null)"
+  refused1="$(ssh_node "$target" "sudo grep -c 'submit REFUSED' /var/lib/silt/debug.log 2>/dev/null || true")"
+  local detail="$n fresh identities from cap-new's one address, $CAP_FLOOD_WAVE at a time, each a minimum-bond validator peered only with $target: $target restarts ${r0:-?}→${r1:-?}, peak RSS ${rss_max} MB (bar ${CAP_FLOOD_RSS_MAX_MB}), submit refusals ${refused0:-?}→${refused1:-?}, chain h${h0}→h${h1}"
+  if [ -n "$r0" ] && [ -n "$r1" ] && [ "$r1" -gt "$r0" ]; then
+    record "cap-flood" fail major "the target anchor restarted under the flood — $detail"
+  elif [ "$rss_max" -gt "$CAP_FLOOD_RSS_MAX_MB" ]; then
+    record "cap-flood" fail major "the target anchor's memory passed the bar under the flood — $detail"
+  elif [ "$h1" -le "$h0" ]; then
+    record "cap-flood" fail major "the chain stopped committing under the flood — $detail"
+  else
+    record "cap-flood" pass major "the target anchor stayed up and bounded and the chain kept committing — $detail"
+  fi
+}
+
+cap_largest_block() {
+  local line bytes at
+  line="$(ssh_node val-a "sudo /usr/local/bin/silt chain-status -store /var/lib/silt 2>/dev/null | grep 'largest:'")"
+  bytes="$(printf '%s' "$line" | grep -oE '[0-9]+ bytes' | grep -oE '[0-9]+')"
+  at="$(printf '%s' "$line" | grep -oE 'height [0-9]+' | grep -oE '[0-9]+')"
+  if [ -z "$bytes" ]; then
+    record "cap-largest-block" gap minor "chain-status on val-a reported no 'largest:' line (a build without it) — unmeasured"
+    return
+  fi
+  local pct=$(( bytes * 100 / CAP_BLOCK_MAX_BYTES ))
+  if [ "$bytes" -lt "$CAP_BLOCK_MAX_BYTES" ]; then
+    record "cap-largest-block" pass major "the largest committed block on val-a is $bytes bytes at height ${at:-?} (${pct}% of the ${CAP_BLOCK_MAX_BYTES}-byte strict ceiling), after the fill, the outbid and the flood"
+  else
+    record "cap-largest-block" fail major "a committed block of $bytes bytes at height ${at:-?} reaches the ${CAP_BLOCK_MAX_BYTES}-byte strict ceiling — honest load would be refused"
+  fi
+}
+
+flow_capsheet() {
+  [ "$(cap_meta "['capsheet']")" = 1 ] || return 0
+  require_nodes "cap-fill" major val-a val-b val-c val-d fetch-1 cap-1 cap-2 cap-3 cap-4 cap-new || return
+  if ! cap_fill; then
+    local r; for r in cap-outbid cap-throttle cap-flood cap-publish-latency; do
+      record "$r" skip major "skipped — the fleet did not fill the cap (cap-fill gap)"
+    done
+    cap_largest_block
+    return
+  fi
+  cap_publish_latency
+  cap_outbid
+  cap_throttle
+  cap_flood
+  cap_largest_block
+}
+
 run_all_scenarios() {
   ft_init_refs
   echo "  peers=$PEERS"
@@ -4094,6 +4374,7 @@ run_all_scenarios() {
   # on. It unwinds what it applied and verifies the interfaces came back clean,
   # but a position inside a randomized order would put every later flow's verdict
   # downstream of that teardown succeeding.
+  run_flow flow_capsheet                  # opt-in (CAPSHEET=1 FLOWS=capsheet): the bonded-set cap under load
   run_flow flow_impaired_commit           # the chain commits under injected latency/jitter/loss/reordering (IMPAIR=0 opts out)
   run_flow flow_scale_publish             # opt-in (SCALE=1 FLOWS=scale): publish throughput under a stepped load, with a sweep-only control
   run_flow flow_soak_publish_drain        # opt-in (SOAK=1, MATURING=0): launch publish/drain soak

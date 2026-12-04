@@ -106,6 +106,16 @@ func cmdChainStatus(args []string) error {
 	}
 	fmt.Printf("  blocks:       %d (incl. genesis)\n", len(blocks))
 	fmt.Printf("  entries:      %d committed\n", entries)
+	// The largest block as this replica stores it (a shed proof no longer counts), so a
+	// field sheet can compare the heaviest committed block against a strict network's
+	// block-size ceiling.
+	largest, largestAt := 0, uint64(0)
+	for i := range blocks {
+		if n := len(chain.Encode(&blocks[i])); n > largest {
+			largest, largestAt = n, blocks[i].Height
+		}
+	}
+	fmt.Printf("  largest:      %d bytes at height %d (as stored)\n", largest, largestAt)
 	if len(blocks) > 0 && blocks[0].Params != nil && len(blocks[0].Params.TokenIssuers) > 0 {
 		fmt.Printf("  publishing:   closed to the %d token issuers its genesis names; anyone may bond\n", len(blocks[0].Params.TokenIssuers))
 	}
