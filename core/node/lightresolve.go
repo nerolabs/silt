@@ -601,7 +601,7 @@ func (st *lightState) walkStart() (from uint64, err error) {
 			return st.seen.SetHeight + 1, nil
 		}
 		if cp == nil || cp.Height <= st.seen.SetHeight {
-			return 0, fmt.Errorf("%w: the validator set this client last verified is %s old, too old to trust; update silt or supply a newer checkpoint", ErrLightStale, lightAge(age(st.seen.SetAt)))
+			return 0, fmt.Errorf("%w: the validator set this client last verified is %s old, too old to trust; update silt or supply a newer checkpoint (a network that has made no new epoch boundary in that time also stops here: newer heads signed by an old set do not renew it, because keys that have left the set can sign those too)", ErrLightStale, lightAge(age(st.seen.SetAt)))
 		}
 		st.seen.SetHeight, st.seen.Set, st.seen.SetBlock, st.seen.SetAt = 0, nil, ports.Hash{}, 0
 	}
