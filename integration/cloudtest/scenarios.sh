@@ -3560,9 +3560,11 @@ EOF
 #  binding is committed (a skip keeps the RC gate reachable — the
 #  recommendation; OWNER RATIFICATION of skip-vs-gap is owed and
 #  recorded in the PR; the skip text says what is untested). The
-#  client is chain-less (`swarm receipt` runs on an ephemeral node),
-#  so it resolves no issuer key whatever the chain holds; this row
-#  stays a skip until the withdrawal runs under a chain-holding parent.
+#  client is chain-less (`swarm receipt` runs on an ephemeral node); it is
+#  given the genesis hash (-chain-id, read from the boot validator's own
+#  store) and verifies the issuer's committed E->key binding from the
+#  genesis itself (light verification, 4 Dec 2026). Banked = pass; a
+#  refusal naming the binding = FAIL; no readable genesis hash = skip.
 # SURFACES, items 1–2): the boot banner is a fmt.Printf -> journald,
 # read over the WHOLE unit journal (never the 800-line window — the boot validator emits
 # ~27 journald lines per block, 79 % TLS-handshake noise from the registry listener);
@@ -3571,7 +3573,7 @@ EOF
 # arrives there).
 # Substrate noise (a node the sheet killed, an ssh/dial timeout) GAPs, never FAILs
 # (lib.sh require_live discipline); the client call is retried before it is classified.
-# LOCAL_PROOF: go test ./e2e -run 'TestPaidDeliveryLaneArmsInTheHarnessPosture|TestPaidDeliveryLaneRefusesWithoutACommittedKeyBinding|TestDeliveryReceiptRefusedWhenLaneOff|TestPaidDeliverySessionEndToEnd' -count=1
+# LOCAL_PROOF: go test ./e2e -run 'TestChainlessReceiptBanksByLightVerification|TestPaidDeliveryLaneArmsInTheHarnessPosture|TestPaidDeliveryLaneRefusesWithoutACommittedKeyBinding|TestDeliveryReceiptRefusedWhenLaneOff|TestPaidDeliverySessionEndToEnd' -count=1
 flow_delivery_lane() {
   local boot; boot="$(python3 -c "import json;print(json.load(open('$FT_TOPO'))['meta']['boot'])")"
   # The lane-OFF control is store-2 in the full topology, store-1 under SMOKE (store-2
@@ -3650,10 +3652,15 @@ import json;t=json.load(open('$FT_TOPO'));n=t['nodes']['$offnode'];print(n['node
     record "13-delivery-lane" gap major "the boot validator's debug.log is empty or unreadable — the server-side assertions would be vacuous; property UNTESTED"
     record "13b-delivery-settlement" skip major "server surface unreadable (see 13-delivery-lane)"; return
   fi
+  # The network's identity for LIGHT VERIFICATION (13b): read from the boot validator's own store,
+  # i.e. from a node the operator runs, never from the peer being paid. With it the chain-less
+  # client verifies the issuer's committed E->key binding from the genesis and banks.
+  local chain_id
+  chain_id="$(ssh_node "$boot" "sudo /usr/local/bin/silt chain-status -store /var/lib/silt -at 0" 2>/dev/null | awk '/hash at 0:/{print $4}' | tr -dc '0-9a-f')"
   local out attempt=0
   while :; do
     attempt=$((attempt + 1))
-    out="$(ssh_node fetch-1 "/usr/local/bin/silt swarm receipt '$root' -peers '$bootref' -increments 4 2>&1" || true)"
+    out="$(ssh_node fetch-1 "/usr/local/bin/silt swarm receipt '$root' -peers '$bootref' -increments 4 ${chain_id:+-chain-id $chain_id} 2>&1" || true)"
     if printf '%s' "$out" | grep -qE "delivery receipt banked by|committed E->key binding|delivery receipt was NOT banked by"; then break; fi
     [ "$attempt" -ge 3 ] && break
     echo "    receipt attempt ${attempt} unclassified ($(printf '%s' "$out" | head -c 200)); retrying in 10s"
@@ -3717,7 +3724,14 @@ import json;t=json.load(open('$FT_TOPO'));n=t['nodes']['$offnode'];print(n['node
     # so it pins no served key whatever the issuer's chain commits (node.ErrNoChainToResolve,
     # "holds no chain replica"). Whether the boot validator committed its binding is not
     # read here; the predicate is gated in core/node.
-    record "13b-delivery-settlement" skip major "UNTESTED: the receipt client holds no chain replica, so it can check no key the issuer served against the committed E->key binding and withdraws nothing. The wire settlement needs the withdrawal to run under a chain-holding parent, which the CLI does not have; row 13 is what holds today." $((t1 - t0))
+    # With -chain-id the client verifies the binding from the genesis (light verification), so a
+    # refusal that names the binding is the property FAILING, not untested. Without a readable
+    # chain id the client could not be armed: that is substrate, a skip.
+    if [ -n "$chain_id" ]; then
+      slo_assert "13b-delivery-settlement" major "LIGHT VERIFICATION refused: the chain-less client, given the genesis hash ${chain_id:0:12}…, could not verify the issuer's committed E->key binding: $(printf '%s' "$out" | tail -1 | head -c 300)" 0 $((t1 - t0))
+    else
+      record "13b-delivery-settlement" skip major "UNTESTED: could not read the network's genesis hash from ${boot} (chain-status), so the client could not be armed for light verification"
+    fi
     return
   fi
   if [ -z "$out" ] || printf '%s' "$out" | grep -qiE "timeout|timed out|connection refused|no route|dial|i/o|unreachable|EOF"; then

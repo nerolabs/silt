@@ -55,6 +55,9 @@ type demandKeysetWire struct {
 // without breaking anything.
 func (n *Node) chainEpoch() uint64 {
 	if n.chain == nil {
+		if n.light != nil && n.light.anchor.Params.EpochBlocks > 0 {
+			return n.light.height / n.light.anchor.Params.EpochBlocks // the last head this node verified
+		}
 		return 0
 	}
 	eb := n.chain.EpochBlocks()
@@ -186,10 +189,19 @@ func (n *Node) answerDemandIssuerKeys() ports.Message {
 // anchor, and the research is explicit that shipping the construction WITHOUT the
 // anchor is unsafe.
 func (n *Node) pinDemandIssuerKey(issuer ports.NodeID, epoch uint64, pub *rsa.PublicKey) bool {
-	if pub == nil || n.chain == nil {
+	if pub == nil {
 		return false
 	}
-	committed, ok := n.chain.IssuerKeyCommitment(issuer, epoch)
+	var committed ports.Hash
+	var ok bool
+	switch {
+	case n.chain != nil:
+		committed, ok = n.chain.IssuerKeyCommitment(issuer, epoch)
+	case n.light != nil:
+		committed, ok = n.lightBinding(issuer, epoch) // proven against a head verified from genesis
+	default:
+		return false
+	}
 	if !ok || committed != demand.KeyFingerprint(pub) {
 		return false
 	}
@@ -237,10 +249,14 @@ func (n *Node) DemandIssuerKeyset(issuer ports.NodeID) *demand.Keyset {
 	// to the RSA verify the read exists to perform. With no chain there is nothing
 	// to resolve against, so nothing may be held.
 	ks.Retain(func(e uint64, pub *rsa.PublicKey) bool {
-		if n.chain == nil {
-			return false
+		var fp ports.Hash
+		var ok bool
+		switch {
+		case n.chain != nil:
+			fp, ok = n.chain.IssuerKeyCommitment(issuer, e)
+		case n.light != nil:
+			fp, ok = n.lightBinding(issuer, e)
 		}
-		fp, ok := n.chain.IssuerKeyCommitment(issuer, e)
 		return ok && fp == demand.KeyFingerprint(pub)
 	})
 	ks.Prune(n.chainEpoch())
@@ -277,7 +293,7 @@ func (n *Node) FetchDemandIssuerKeys(issuer ports.NodeID, done func(pinned int, 
 			done(0, err)
 		case !resp.OK || len(resp.Data) == 0:
 			done(0, ErrNoIssuerKey)
-		case n.chain == nil:
+		case n.chain == nil && n.light == nil:
 			done(0, ErrNoChainToResolve)
 		default:
 			var w demandKeysetWire
@@ -285,19 +301,43 @@ func (n *Node) FetchDemandIssuerKeys(issuer ports.NodeID, done func(pinned int, 
 				done(0, uerr)
 				return
 			}
-			pinned := 0
-			for _, k := range w.Keys {
-				pub, perr := blindtoken.ParsePub(k.DER)
-				if perr != nil {
-					continue
+			if n.chain == nil {
+				// No replica: prove the committed bindings for the served epochs first, from the
+				// network's genesis (lightresolve.go), then pin against them as a replica would.
+				var epochs []uint64
+				for _, k := range w.Keys {
+					epochs = append(epochs, k.Epoch)
 				}
-				if n.pinDemandIssuerKey(issuer, k.Epoch, pub) {
-					pinned++
+				if len(epochs) > 16 {
+					epochs = epochs[:16] // a served window is W+1 keys; refuse to be made to fetch more
 				}
+				n.lightResolve(issuer, epochs, func(lerr error) {
+					if lerr != nil {
+						done(0, lerr)
+						return
+					}
+					done(n.pinServedDemandKeys(issuer, w), nil)
+				})
+				return
 			}
-			done(pinned, nil)
+			done(n.pinServedDemandKeys(issuer, w), nil)
 		}
 	})
+}
+
+// pinServedDemandKeys pins every served key whose fingerprint matches the committed binding.
+func (n *Node) pinServedDemandKeys(issuer ports.NodeID, w demandKeysetWire) int {
+	pinned := 0
+	for _, k := range w.Keys {
+		pub, perr := blindtoken.ParsePub(k.DER)
+		if perr != nil {
+			continue
+		}
+		if n.pinDemandIssuerKey(issuer, k.Epoch, pub) {
+			pinned++
+		}
+	}
+	return pinned
 }
 
 // AcquireDemandTokenInWindow is the fetcher side of a per-epoch blind withdrawal:

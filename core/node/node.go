@@ -1031,6 +1031,9 @@ type Node struct {
 	// only through pinDemandIssuerKey, i.e. only after resolving against the
 	// committed E ↦ key_E binding. See demandkeys.go.
 	peerDemandKeys map[ports.NodeID]*demand.Keyset
+	// light, when set on a node with no chain, resolves issuer keys by light verification from
+	// the network's genesis (lightresolve.go) instead of refusing.
+	light *lightState
 	// pendingIssuerKeys are signed key commitments staged for inclusion in this
 	// node's next v5 proposal (drained in chainrole.go's propose path).
 	pendingIssuerKeys []chain.IssuerKeyReg

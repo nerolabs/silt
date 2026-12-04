@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/fxamacker/cbor/v2"
 	"github.com/nerolabs/silt/adapters/discovery"
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/crypto"
 	"github.com/nerolabs/silt/core/demand"
 	"github.com/nerolabs/silt/core/link"
@@ -703,6 +705,8 @@ func swarmGet(args []string) error {
 func swarmReceipt(args []string) error {
 	fs := flag.NewFlagSet("swarm receipt", flag.ExitOnError)
 	peers := fs.String("peers", "", "the serving peer, which also issues its retrieval tokens: ID@HOST:PORT (required)")
+	chainIDHex := fs.String("chain-id", "", "the network's identity: its genesis hash, 64 hex characters, as `silt status` on any node you run prints it. With it, this client verifies the issuer's committed key from the network's genesis (light verification) instead of needing a chain. Never take it from the peer you are paying")
+	lightState := fs.String("light-state", "", "with -chain-id: the directory where this client remembers what it has verified (default: your user config directory, silt/light). Keep it: it is what stops a network's retired launch validators from showing this client a forged history")
 	increments := fs.Int64("increments", 1, " how many 256 KiB increments of <root-hash> this client received and content-verified from the peer — the cumulative count the session receipt acknowledges (one credit each; the face funds up to 50,000)")
 	pos := parseFlexible(fs, args)
 	if len(pos) != 1 || *peers == "" {
@@ -729,6 +733,11 @@ func swarmReceipt(args []string) error {
 		return err
 	}
 	defer e.close()
+	if *chainIDHex != "" {
+		if err := armLightVerification(e, run, *chainIDHex, *lightState, server); err != nil {
+			return fmt.Errorf("%s %s (no token was withdrawn, so nothing was spent): %w", notBankedMarker, server, err)
+		}
+	}
 
 	// The withdrawal runs on the PINNED per-epoch demand lane, never the
 	// publish-token lane. FetchDemandIssuerKeys holds a served key_E only if its
@@ -855,11 +864,17 @@ func demandKeyResolutionError(server ports.NodeID, pinned int, keyErr error) err
 		// a server that runs the lane.
 		return fmt.Errorf("%s %s (no token was withdrawn, so nothing was spent): that server serves no demand issuer key — it is not running -accept-delivery-receipts: %w",
 			notBankedMarker, server, keyErr)
+	case errors.Is(keyErr, node.ErrLightHandedOff), errors.Is(keyErr, node.ErrLightConflict),
+		errors.Is(keyErr, node.ErrLightNoProvider), errors.Is(keyErr, chain.ErrLightQuorum),
+		errors.Is(keyErr, chain.ErrLightHead), errors.Is(keyErr, chain.ErrLightProof):
+		// Light verification ran and could not establish the committed key. Nothing was withdrawn.
+		return fmt.Errorf("%s %s (no token was withdrawn, so nothing was spent): the issuer's key could not be verified against the committed E->key binding from the network's genesis: %w",
+			notBankedMarker, server, keyErr)
 	case errors.Is(keyErr, node.ErrNoChainToResolve):
 		// The issuer runs the lane and served its keys; THIS process has no chain to
 		// check them against. Nothing was withdrawn. The withdrawal needs a parent that
 		// holds a chain replica to resolve the key (Node.ResolvedDemandIssuerKey).
-		return fmt.Errorf("%s %s (no token was withdrawn, so nothing was spent): this client holds no chain replica, so no key the issuer served can be checked against the committed E->key binding: %w",
+		return fmt.Errorf("%s %s (no token was withdrawn, so nothing was spent): this client holds no chain replica, so no key the issuer served can be checked against the committed E->key binding; pass -chain-id <genesis hash> to verify it from the network's genesis: %w",
 			notBankedMarker, server, keyErr)
 	case keyErr != nil:
 		return fmt.Errorf("resolve demand issuer keys from %s against the committed binding (pinned %d): %w",
@@ -918,4 +933,67 @@ func checkLinkNetwork(h link.Handle, e *ephemeral) error {
 		return nil
 	}
 	return fmt.Errorf("this link is from the network tagged [%s]; these peers serve %s", h.Network, e.network.Display)
+}
+
+// launchTrustUntil is this release's deadline for launch-mode trust, per network it ships for: the
+// highest height at which a light client accepts a head certified by the genesis anchors alone. A
+// release cut after a network hands off from its anchors sets it to the hand-off height, so a fresh
+// install never trusts anchors that have since retired. Empty: no network ships with this build yet.
+var launchTrustUntil = map[ports.Hash]uint64{}
+
+// armLightVerification makes the ephemeral node verify issuer keys from the network's genesis. The
+// identity comes from the operator (-chain-id); the genesis is fetched from the server and accepted
+// only if its body hashes to that identity, so the peer being paid cannot choose the rules.
+func armLightVerification(e *ephemeral, run func(fn func(done func())) error, chainIDHex, stateDir string, server ports.NodeID) error {
+	id, err := ports.ParseHash(strings.TrimSpace(chainIDHex))
+	if err != nil {
+		return fmt.Errorf("-chain-id: %w (the full 64-hex genesis hash, not the 12-character tag)", err)
+	}
+	var pn node.PeerNetwork
+	var fetchErr error
+	if rerr := run(func(done func()) {
+		e.nd.FetchNetworkIdentity([]ports.NodeID{server}, func(p node.PeerNetwork, err error) { pn, fetchErr = p, err; done() })
+	}); rerr != nil {
+		return rerr
+	}
+	if fetchErr != nil {
+		return fmt.Errorf("fetch the network's genesis: %w", fetchErr)
+	}
+	params, err := chain.LightGenesisParams(id, pn.Genesis)
+	if err != nil {
+		return fmt.Errorf("the genesis served is not network %s: %w", id, err)
+	}
+	if stateDir == "" {
+		dir, derr := os.UserConfigDir()
+		if derr != nil {
+			return fmt.Errorf("no -light-state directory and no user config directory: %w", derr)
+		}
+		stateDir = filepath.Join(dir, "silt", "light")
+	}
+	statePath := filepath.Join(stateDir, id.String()+".cbor")
+	var seen node.LightSeen
+	if raw, rerr := os.ReadFile(statePath); rerr == nil {
+		if cbor.Unmarshal(raw, &seen) != nil {
+			return fmt.Errorf("light state %s is unreadable; delete it only if you trust the network you point at", statePath)
+		}
+	} else if !errors.Is(rerr, os.ErrNotExist) {
+		return fmt.Errorf("light state: %w", rerr)
+	}
+	persist := func(s node.LightSeen) error {
+		raw, merr := cbor.Marshal(s)
+		if merr != nil {
+			return merr
+		}
+		if merr := os.MkdirAll(filepath.Dir(statePath), 0o700); merr != nil {
+			return merr
+		}
+		tmp := statePath + ".tmp"
+		if merr := os.WriteFile(tmp, raw, 0o600); merr != nil {
+			return merr
+		}
+		return os.Rename(tmp, statePath)
+	}
+	return e.nd.SetLightAnchor(node.LightAnchor{
+		ChainID: id, Params: params, Seen: seen, Persist: persist, LaunchTrustUntil: launchTrustUntil[id],
+	})
 }
