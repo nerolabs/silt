@@ -51,7 +51,7 @@
   </ul>
 
   <h2>Quick start</h2>
-  <p>One binary, no runtime. Build it from source; there are no binary releases. You need Go 1.26:</p>
+  <p>One binary, no runtime. Build it from source; there are no binary releases. You need Go 1.26.5 or newer:</p>
   <pre class="code">git clone https://github.com/nerolabs/silt && cd silt
 <span class="o">go</span> build -o silt ./cmd/silt</pre>
   <p>There is no public silt network yet. AE Laboratories runs one small test network for the
@@ -96,7 +96,9 @@
   -quorum 3 -attesters <span class="g">&lt;ID1&gt;,&lt;ID2&gt;,&lt;ID3&gt;,…</span></pre>
   <p>A fresh validator is born carrying the <b>genesis block</b> — the founding
   charter, identical on every node — and starts syncing real history from its
-  peers, re-validating every signature itself. It cannot be handed a false chain.</p>
+  peers, re-validating every signature itself. It checks every block against the genesis it
+  starts from, so pin that genesis with <span class="mono">-expect-network</span> and the
+  network's full genesis hash.</p>
 
   <h2>How standing is earned</h2>
   <p>Consensus standing is not granted or bought — coin-free, no speculative token.

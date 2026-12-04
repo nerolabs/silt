@@ -192,7 +192,27 @@ period, the network refuses consensus messages from nodes below the floor. An ol
 storing, serving and fetching; it stops counting in consensus.
 
 To update, stop the daemon, replace the binary and start it again with the same flags. A
-validator stopped in the middle of a vote rejoins consensus within about two minutes. If the
+validator stopped in the middle of a vote usually rejoins consensus within about two minutes; in
+field tests it has sometimes taken more than five. If the
 network was waiting for its vote, blocks pause meanwhile: validators move to a new voting round
 only after two quiet sync sweeps (30 seconds each), which keeps validators whose clocks drift
 apart from starting new rounds out of step.
+
+## When the chain stops
+
+A chain commits a block only when enough of its validators sign it. When too many are gone, it
+stops committing. It does not fork. Nodes keep storing, serving and fetching what is already
+published; publishing and takedowns wait.
+
+- **Before the hand-off** (launch): a block needs a strict majority of the launch validators named
+  in the genesis. If more than half of them are down, the chain stops until enough return.
+- **After the hand-off** (mature): a block needs more than two thirds of the bonded weight in the
+  current epoch's frozen validator set. If validators holding more than a third of that weight
+  stop, the chain stops until they return.
+
+If they are not coming back (their bonds have lapsed), the chain cannot recover on its own. The
+operators recover it together: they confirm out of band that the loss is a real outage and not a
+partition or an attack, agree on one epoch-boundary height, and each restart with
+`-liveness-recovery-height HEIGHT`. Every honest operator must set the same height, or their
+replicas diverge. A floor box does not follow this recovery: it needs a fresh `-ws-checkpoint`
+from its operator to continue. `silt daemon -help` describes both flags in full.

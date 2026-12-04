@@ -38,8 +38,10 @@
       trusted, including the one being paid. After a network hands off from its founding
       validators, the client walks the validators' epoch records from the genesis to the current
       validator set, verifying each step with the set before it.</li>
-    <li><b>A client that holds no chain can be stalled, never misled.</b> A release trusts a
-      network's launch validators for 30 days from its release date, by the client's clock. After
+    <li><b>A client that holds no chain can be stalled, but not misled while the launch
+      validators stay honest.</b> A release trusts a network's launch validators for 30 days from
+      its release date, by the client's clock. Within that window, a majority of launch validators
+      signing a forged history could still mislead it. After
       that it continues only from validator sets it verified within the last 30 days, or from a
       checkpoint, and otherwise asks you to update silt. Setting the clock back does not reopen
       that trust. <code>-light-checkpoint HEIGHT:BLOCKHASH</code> supplies a checkpoint from a node
@@ -50,8 +52,14 @@
     network that boundary never came. Publishers now ask the validators whose signatures the
     chain counts.</li>
     <li>A publisher that holds no chain takes the list of validators to ask for token signatures
-    only when two validators agree on it. It used to take the first answer, so one dishonest
-    validator could choose which validators signed, and narrow who the publisher could be.</li>
+    when two validators agree on it. It used to take the first answer, so one dishonest
+    validator could choose which validators signed, and narrow who the publisher could be. When
+    only one validator is named, or only one answers, its answer is still taken.</li>
+    <li><b>Docs corrected.</b> Report a vulnerability privately first, through GitHub's private
+    vulnerability reporting or security@silthq.com. A file survives losing 6 of every 16 pieces
+    and is repaired while a node holds its care link; the docs no longer say the network keeps
+    every file alive on its own. Claim 1 now states its boundary: it stops at the network layer,
+    so publish from a different place than your bonded node.</li>
   </ul>
 
   <h2>3 December 2026</h2>

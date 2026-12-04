@@ -1,10 +1,28 @@
 # silt — the release candidate list
 
+> **Status as of 4 December 2026 (main).** This file is the project's working record, kept with its
+> history. Dated passages describe the state on their date; later work may have changed it. What
+> holds today:
+>
+> - **Every item is held or done** except item 2, whose demand and diversity arms are unwired by
+>   design (see the item).
+> - **Since 30 November:** the second blind red team ran on 1 December. Its findings are fixed;
+>   the fixes have not been re-tested by anyone else. Built after that pass, and not yet
+>   red-teamed: stacked bonds, the light client that settles delivery without holding the chain,
+>   and the fix that stops a peer from replacing a new node's genesis.
+> - **Field:** sheet `18e56b73-90217` passed 39 rows with one gap, the serve-skim row, which the
+>   harness's 90-second window could not reach; sheet `1c7bdc07-42887` then passed it, 33 rows with
+>   no gap and no fail.
+> - **What is open today** is the list under "Known open, carried rather than closed", rewritten on
+>   4 December to match the code. The two September entries it used to carry are closed; their
+>   text is kept below that list as history.
+
 > **The plan again.** silt was mothballed 2026-09-22 and resumed in November 2026. The
 > September snapshots below are kept, including every eliminated candidate and every wrong
 > prediction, because the next attempt starts from the evidence rather than from a summary of
 > it; each item's status line says what holds now. An item is done when it is held. None ships
-> disclosed: the owner ruled on 2026-11-26 that silt launches as a completed product.
+> disclosed: the owner ruled on 2026-11-26 that every item is held or fixed before launch, not
+> shipped with a disclosure. silt is still experimental, unaudited 0.x software.
 
 **The line this list draws:** a release candidate is the point at which handing silt to an
 adversary is a responsible act. Not the point at which it is pleasant to use.
@@ -3153,6 +3171,46 @@ declared diversity. And the profitable-edge commitment is about a trajectory at 
 scale; any single run measures one point on it.
 
 ## Known open, carried rather than closed
+
+*Rewritten 4 December 2026 against main.* Each entry is open in the code today, or is a limit by
+design that the public docs state.
+
+- **How large the bonded set can grow.** Every validator receives every other validator's bond
+  renewals, so the set's size is bounded by that traffic. Field tests have run up to 14 validators
+  in one epoch. No derivation of a larger bound is in this repository.
+- **A restarted validator can take more than five minutes to commit.** Usually it rejoins in about
+  two minutes (item 13). On sheet `36ede2a8` (3 December) a restarted validator signed a height and
+  did not commit it within 300 s. The cause is not yet found.
+- **The chain stops when too many validators are gone.** Before the hand-off, commits need a strict
+  majority of the launch validators. After it, they need more than two thirds of the epoch's frozen
+  bonded weight; losing more than a third stalls the chain until operators agree on a
+  `-liveness-recovery-height`. A floor box needs a fresh `-ws-checkpoint`. By design (standard BFT);
+  `docs/OPERATING.md` says how to recover.
+- **Claim 1 stops at the network layer.** Token requests and the publish leave from the publisher's
+  IP address. Issuance mixing, which would close the IP and timing channel, is not built
+  (`core/blindtoken/blindtoken.go`, `core/demand/demand.go`). README and ADVERSARY state the
+  boundary as part of the claim.
+- **Two conflicting prepares that never commit go unpunished.** Equivocation is detected on a fork
+  served during sync (item 13), so a double-sign that never reaches a committed fork is not
+  slashed.
+- **A chainless publisher needs two validators to agree on the issuer list.** With exactly two
+  answering and one dishonest, every chainless publish is refused. With one validator named, or
+  only one answering, its answer is taken unchecked.
+- **The chainless light client trusts the launch validators for 30 days.** For 30 days from the
+  release date it accepts heads they certify; verified validator sets go stale after 30 days.
+  After that it continues only from a recent set or a checkpoint (decided: fail closed).
+- **No caretaker, no repair.** Repair runs only on roots a node holds a care link for. Caring for
+  your own publish is off by default, because it links the publish to your node. Without a
+  caretaker a file lasts until more than 6 of any 16 pieces are gone.
+- **The blind signatures are implemented here.** RSA full-domain-hash blind signing (Chaum, 1982)
+  with RFC 9474's input checks, on Go's `math/big`, not an audited library.
+
+### History: the two September entries, both since closed
+
+These are kept as written. The first closed with item 20 (era 4, every block after genesis; see
+item 20's point 4). The second's mechanism is fixed: the renewal submit is now about 64 KB, rides a
+control lane, and uses per-peer deadlines, and item 21 held on the field under delay, loss and
+reordering at four validators. The size bound it describes remains, as the first entry above.
 
 **A pruned block's body is not bound to its hash.** For a pruned block, the hash is a
 stored linkage token rather than a content commitment, so an adversary can keep the token and

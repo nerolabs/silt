@@ -38,6 +38,14 @@ identity that performs it. Identity creation is free and pseudonymous; standing 
 the two are not joinable. Separately, silt builds **no mechanism** to observe or record
 who-fetched-what: the refusal to surveil is absolute.
 
+**The claim stops at the network layer.** It covers everything silt commits, stores and sends
+above it: chain data, message contents and a seized disk. It does not cover IP addresses and
+timing. A publish's token requests go to the validators, and the publish goes to the registry,
+from the publisher's own IP address. An observer who also knows the address of the publisher's
+bonded node can match the two by IP and timing. The code names this channel and the planned
+issuance mixing that would close it (`core/blindtoken/blindtoken.go`, `core/demand/demand.go`).
+Until that ships, publish from a different network location than your bonded node.
+
 The access-privacy half is bounded and the bound is part of the claim: unobservability is pursued
 at the **metadata layer**, to the limit the anonymity trilemma allows. A node necessarily sees the
 keys it routes and serves, and a global passive adversary watching every wire defeats any
@@ -47,11 +55,14 @@ surveillance itself.
 **You have denied it if you can:**
 
 - link a publish to the bonded identity that paid for it, at better than chance, from anything the
-  network emits or stores — chain data, wire bytes, or a seized disk;
+  network emits or stores — chain data, message contents, or a seized disk — without using the
+  IP address or timing the network layer exposes (above);
 - recover a `(fetcher, content)` pair from any artifact silt writes, after a fetch-heavy run;
 - show that some field silt commits or transmits carries a durable identifier of the publisher;
 - show that the blind-token construction admits forgery, double-spend, or de-blinding by the
-  issuer.
+  issuer. It is RSA full-domain-hash blind signing (Chaum, 1982) with the input checks of
+  RFC 9474, implemented in this repository on Go's `math/big` rather than taken from an audited
+  library. It has not been audited.
 
 **Where the mechanism lives.** `core/blindtoken/` (the blind signature and its domain separation),
 the publish path in `cmd/silt/` and `core/node/`, the committed leaf set in `core/chain/statehash.go`
@@ -179,7 +190,8 @@ evidence too, and it is more useful than silence.
 From a clean clone, with no credentials:
 
 ```sh
-go test ./...                      # the unit and model-check tiers
+go test -short ./...               # the unit and model-check tiers, quickly
+go test -timeout 60m ./...         # the same plus the multi-process e2e suite (up to 45 minutes)
 ./integration/run-all.sh           # the fast docker suites
 FULL=1 ./integration/run-all.sh    # + the slow ones
 ```
@@ -197,6 +209,9 @@ is evidence that does not count.
 For each of the three claims: **DENIED** or **UPHELD**, with your reproduction attached for every
 DENIED and your strongest attempt described for every UPHELD.
 
-Open an issue, or a pull request adding a failing test, whichever carries the evidence better. A
-failing test in this repository is the strongest form your finding can take: it makes the break
-permanent, reproducible, and impossible to argue with.
+Report a break privately first: use GitHub's private vulnerability reporting on this repository,
+or write to security@silthq.com. Don't open a public issue or pull request for a working break.
+Once it is fixed, a pull request adding the failing test is welcome. A failing test in this
+repository is the strongest form your finding can take: it makes the break permanent,
+reproducible, and impossible to argue with. A near miss or a suite that won't run can go in a
+public issue.

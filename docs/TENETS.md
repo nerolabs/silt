@@ -113,8 +113,8 @@ shippable silt must meet:
 
 **The bet, stated without a slogan.** Two of the three edges are dissolved by
 architecture: privacy-vs-accountability dissolves because we act on **content,
-not identity** (deny a *hash*; hosts are content-blind and carry no liability for
-what they cannot read). The live edge — where the novel contribution concentrates
+not identity** (deny a *hash*; hosts are content-blind, which limits what they
+know but does not remove a host's duties once it is told what it holds). The live edge — where the novel contribution concentrates
 — is **privacy vs. Sybil**: we **decouple the cost of *creating* an identity from
 the cost of *having standing***. Identity is free and pseudonymous; *influence*
 costs sustained, challenged, real work; and the publishing act stays
@@ -218,7 +218,8 @@ Convergent encryption makes identical content converge to identical identity
 
 **B4 — Privacy by construction.** Hosts store opaque ciphertext they cannot read
 and did not choose by content. This is both a user promise (privacy) and an
-operator promise (no liability for the unknowable).
+operator promise: an operator cannot know what it was never able to read. That limits what
+it knows; it does not remove its duties once it is told what it holds.
 
 **B5 — Legibility.** Code reads like the code around it; a behavior narrates
 itself, so the field can see the normal path, not just failures. We optimize for
@@ -445,8 +446,9 @@ version-floor advisory) lives in the code.
 - **Outcomes:** fair, predictable reward for disk + bandwidth; legal safety (host
   unknowable ciphertext; refuse lists they choose); free to come and go;
   reputation that accrues and ports.
-- **Promise:** contribute capacity, earn proportional standing/credit, carry no
-  liability for what you cannot inspect, and never be punished for churn.
+- **Promise:** contribute capacity, earn proportional standing/credit, never be able to
+  inspect what you hold (your duties start only when you are told), and never be
+  punished for churn.
 
 **5. Registry operators.**
 - **Outcomes:** a public good that *doesn't cost them* (minimal disk/bandwidth);
@@ -456,7 +458,7 @@ version-floor advisory) lives in the code.
   availability.
 
 **6. Relay operators.**
-- **Outcomes:** content-blind (no liability); bounded, capped cost; rewarded/
+- **Outcomes:** content-blind (it cannot know what it forwards); bounded, capped cost; rewarded/
   reputed for reachability.
 - **Promise:** you forward ciphertext you can't read, within a cap you set, and
   can't be turned into anyone's free CDN.
@@ -466,7 +468,7 @@ version-floor advisory) lives in the code.
   neither own nor can decrypt; clear signal of what needs care and whether
   they're succeeding.
 - **Promise:** repair rights are delegable and auditable; durability is a
-  *service* a publisher can buy and a caretaker can sell.
+  *service* a publisher pays for in credit and a caretaker earns credit for.
 
 ### C. Trust & governance personas
 

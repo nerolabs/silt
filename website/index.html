@@ -51,8 +51,8 @@
     </div>
     <div class="genesis settle settle-4" title="the founding block every fresh network carries">
       <b>// genesis</b> — every Silt network is born carrying one file: this charter.<br>
-      block&nbsp; 71cfe874f29d58b7cafdd8597c7c2a33c7187ac73fbb4e443a81b0b209e8d179<br>
-      link&nbsp;&nbsp; silt:v1:xDd02Q7eNPqp…:TwMWvSMrH9aJ…
+      block&nbsp; c445f7e05700cd330c7b4936cb6d017c6f586049c80cc56790f0908e3b9037e5<br>
+      link&nbsp;&nbsp; silt:v1:8XWDLPycMWbf…:_3gEODxpJCT9…
     </div>
   </div>
 </section>
@@ -71,8 +71,11 @@
       <div class="layer">
         <div><div class="k">Erasure-coded</div><h3>Any 10 of 16 rebuild the whole</h3></div>
         <p>Files are Reed-Solomon coded into stripes: lose any six fragments of
-        sixteen and the file reconstructs, bit-perfect. A repair loop watches for
-        decay and rebuilds what's missing. <b>Losing machines degrades redundancy, not the file.</b></p>
+        sixteen and the file reconstructs, bit-perfect. A node that holds the file's
+        care link watches for decay and rebuilds what's missing; it need not be the
+        publisher, and it cannot read the file. <b>Losing machines degrades redundancy, not the file.</b>
+        Without a caretaker, nothing rebuilds it, and it lasts until more than six of
+        sixteen fragments are gone.</p>
       </div>
       <div class="layer">
         <div><div class="k">Encrypted at every level</div><h3>Ciphertext describing ciphertext</h3></div>
@@ -89,7 +92,9 @@
         real disk. Nothing is bought.
         <b>Anyone can publish:</b> each publish carries a blind token signed by the
         validators, designed so <b>the record names no one</b> and can't be linked to who
-        made it. That's a claim under test: see the <a href="https://github.com/nerolabs/silt#break-it">red-team table</a>.</p>
+        made it. That's a claim under test: see the <a href="https://github.com/nerolabs/silt#break-it">red-team table</a>.
+        The claim stops at the network layer: the publish leaves from the publisher's
+        IP address, so publish from a different place than your bonded node.</p>
       </div>
       <div class="layer">
         <div><div class="k">Reaches across NATs</div><h3>Two home routers still connect</h3></div>
@@ -172,7 +177,9 @@
       your only copy of anything in it, and don't use it where being identified could put
       you at risk: it does not hide your IP address from the nodes you talk to. It has
       been through three red-team passes, each an AI agent given only the repository, and every
-      finding is fixed. No human security audit has been done. Please read the
+      finding is fixed. The fixes have not been re-tested by anyone else, and three parts built
+      since the last pass (stacked bonds, the light client and the genesis-replacement fix) have
+      not been red-teamed. No human security audit has been done. Please read the
       <a href="https://github.com/nerolabs/silt/blob/main/ADVERSARY.md">threat model</a>
       — finding a way to break a promise it makes is exactly the review we most
       want.</span>
@@ -191,7 +198,7 @@ git clone https://github.com/nerolabs/silt && cd silt
 <span class="o">go</span> build -o silt ./cmd/silt   &&   ./silt client</pre>
     <p class="dim" style="margin-top:1.4rem">
       There are no binary releases: silt is experimental, and you build it from source. You
-      need Go 1.26.</p>
+      need Go 1.26.5 or newer.</p>
     <p class="dim" style="margin-top:1rem">
       <b style="color:var(--bone);font-weight:500">▶ Want to see it work?</b>
       <a href="https://github.com/nerolabs/silt/blob/main/examples/README.md">Build your own Silt test network on your own computer</a>
@@ -226,7 +233,8 @@ git clone https://github.com/nerolabs/silt && cd silt
       <h4>Can it be misused?</h4>
       <p class="dim">Yes, like any storage. Operators remove content by its hash: each keeps a
       denylist and can follow takedown lists from curators they trust, such as hotlines. Every
-      takedown is recorded. To report abuse, write to
+      curator takedown is recorded on the chain; an operator's own denylist is local to its
+      node. To report abuse, including illegal content and child sexual abuse material, write to
       <a href="mailto:abuse@silthq.com">abuse@silthq.com</a>; the
       <a href="https://github.com/nerolabs/silt/blob/main/docs/OPERATING.md">operator guide</a>
       says what operators can do.</p>

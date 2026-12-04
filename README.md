@@ -1,12 +1,15 @@
 # silt
 
-**Share a file as a link. The network keeps it alive, and the computers storing it can't read it.**
+**Share a file as a link. The computers storing it can't read it, and it survives losing 6 of every 16 pieces.**
 
 silt is a peer-to-peer storage network. A file is encrypted on your machine, split into pieces
 with redundancy, and spread across other people's nodes; the link you get is both its address and
-its key. Nodes that store pieces cannot read them, and the network repairs a file as nodes come and
-go. There is **no coin, no token and nothing to buy**: a small proof-of-storage chain keeps the
-shared registry honest, and the only currency is credit earned by storing and serving.
+its key. Nodes that store pieces cannot read them. Any 10 of every 16 pieces rebuild the file, and a
+node that holds the file's care link repairs lost pieces as nodes come and go. Without a caretaker,
+the file lasts until more than 6 of any 16 pieces are gone. There is **no coin, no token and
+nothing to buy**: a small proof-of-storage chain keeps the shared registry honest. Nodes earn
+credit by storing and serving: an accounting unit each node keeps, which can't be bought, sold or
+taken out of silt.
 
 > **Experimental. Read before you rely on it.**
 > - silt is 0.x and has not been audited. Don't keep your only copy of anything in it.
@@ -15,6 +18,8 @@ shared registry honest, and the only currency is credit earned by storing and se
 > - If you run a node, you store encrypted pieces of other people's files. In many countries that
 >   makes you a hosting provider; see the [operator guide](docs/OPERATING.md) before you run one
 >   in public.
+> - Claude, Anthropic's AI model, writes most of the code and the tests. AE Laboratories, Inc.
+>   maintains silt and makes its decisions; no individual is named as maintainer.
 
 ## Try it
 
@@ -25,15 +30,20 @@ git clone https://github.com/nerolabs/silt && cd silt
 
 That starts a small silt network on your own machine — three validators and a storage node, on
 loopback only — and prints the address of the web UI and the commands to publish and fetch. Ctrl-C
-stops it. You need Go 1.26 to build it from source; there are no binary releases.
+stops it. You need Go 1.26.5 or newer to build it from source; there are no binary releases.
 
 ## Break it
 
 silt makes three claims, stated so you can attack them in [`ADVERSARY.md`](ADVERSARY.md): a publish
-can't be linked to the identity that made it, and nodes keep no record of who fetched what; content
+can't be linked to the identity that made it from anything silt commits, stores or sends above the
+network layer, and nodes keep no record of who fetched what; content
 can be removed by its hash, but never everywhere at once and never by targeting a person; and
 standing in the network can't be farmed more cheaply than honest work earns it. The project counts
 itself finished only when someone other than its author tries to break all three and fails.
+
+The first claim stops at the network layer. A publish's token requests and the publish itself
+leave from the publisher's IP address, so a peer that also knows your bonded node's address can
+match the two by IP and timing. Publish from a different network location than your bonded node.
 
 | Claim | Last red-team result (second blind red team, 1 December 2026) | Status |
 |---|---|---|
@@ -47,14 +57,24 @@ pass's four fixes: two held and two were bypassed (the privacy and accountabilit
 repair bounty and relay payment (#968, #969). Every finding is fixed; the fixes have not yet been
 re-tested by anyone else, and no human security audit has been done.
 
-Found something? See [`SECURITY.md`](SECURITY.md). To report abuse of the network, write to
+Not yet red-teamed: three parts built after the 1 December pass. These are stacked bonds (the
+Sybil row's fix), the light client that settles delivery without holding the chain, and the fix
+that stops a peer from replacing a new node's genesis.
+
+Publish and retrieval tokens use RSA blind signatures: RSA full-domain-hash blind signing (Chaum,
+1982) with the input checks of RFC 9474. They are implemented in this repository on Go's `math/big`,
+not taken from an audited library.
+
+Found a way to break silt? Report it privately first, through GitHub's private vulnerability
+reporting or to security@silthq.com; [`SECURITY.md`](SECURITY.md) has the details. Don't open a
+public issue for a break. To report abuse of the network, write to
 abuse@silthq.com; the [operator guide](docs/OPERATING.md#reporting-abuse) says what happens next.
 
 ## How it compares
 
 | | What it is | How silt differs |
 |---|---|---|
-| IPFS | Content-addressed sharing; files stay up while someone pins them | silt encrypts every file, repairs it automatically, and pays nodes in credit for keeping it |
+| IPFS | Content-addressed sharing; files stay up while someone pins them | silt encrypts every file, erasure-codes it so it survives losing 6 of every 16 pieces, and pays nodes in credit for keeping and repairing it |
 | Filecoin | Paid storage deals, settled in its own cryptocurrency | silt has no token: storage is proven, not bought |
 | Storj | Paid cloud storage on community nodes, coordinated by central satellites | silt has no permanent coordinator (launch validators step aside as the network grows) and no payment rail |
 | Sia | Encrypted, erasure-coded storage contracts, paid in its own cryptocurrency | silt has no token: nodes earn credit by storing and serving, and nothing is bought |
@@ -62,6 +82,8 @@ abuse@silthq.com; the [operator guide](docs/OPERATING.md#reporting-abuse) says w
 | Chia | A cryptocurrency secured by proof of space and time | silt uses a proof of space and time to seat validators, but has no coin and is a storage network, not a currency |
 | Tahoe-LAFS | Encrypted, erasure-coded storage across servers you choose | silt is open to anyone, with an on-chain registry and repair economy |
 | Hyphanet (Freenet) | Anonymous publishing and retrieval through routed hops | silt keeps files alive deliberately rather than by popularity, and does not route for anonymity |
+| Arweave | Permanent storage, paid once up front in its own token | silt has no token; a file lasts while a caretaker keeps it repaired, not because it was paid for in advance |
+| Autonomi | Encrypted storage on a peer-to-peer network, paid once in its own token | silt has no token, and its validators are seated by proven storage on a chain rather than by payment |
 
 ## What silt is
 
@@ -75,8 +97,9 @@ Neither plane is the product. silt is the **substrate** other things are built o
 Three properties shape everything else:
 
 - **The link is the primitive.** A `silt:` link is the whole product surface: a
-  content-addressed identity plus the key to read it. Durability, placement, and
-  repair are the network's job, not the holder's.
+  content-addressed identity plus the key to read it. Placement is the network's
+  job. Repair is the job of whichever node holds the file's care link, which need not
+  be the publisher and cannot read the file.
 - **Capabilities, not infrastructure.** Store, relay, registry, validate, caretake
   are capabilities *any node can offer*, never special nodes baked into the binary.
   No node is permanently load-bearing.
@@ -90,8 +113,8 @@ silt is use-agnostic. Core carries zero meaning and takes zero position on use.
 ## What silt promises
 
 silt exists to **hold the privacy × accountability × Sybil trilemma** — to refuse to
-trade any corner away. Every prior system in this space picks two corners and
-surrenders the third.
+trade any corner away. We know of no deployed system in this space that holds all
+three; the ones we have studied give up one corner to keep the other two.
 
 - **Privacy.** silt is designed so a publish cannot be linked to the durable identity
   that made it, and so no node keeps a record of who fetched what. It pursues
@@ -121,7 +144,7 @@ accrues.
 Decouple the cost of *creating* an identity from the cost of *having standing*.
 
 No single mechanism can prevent Sybils under free identity minting with no permanent
-center; that is a settled impossibility. The guarantee lives in the composition.
+center; Douceur showed this in "The Sybil Attack" (IPTPS 2002). The guarantee lives in the composition.
 Each part denies one economy of scale a Sybil relies on — a size-bound bond, unique
 sealed content, witnessed unlinkable demand receipts, address and AS diversity,
 retention decay — so that every shortcut on one axis trips another axis's check. The
@@ -179,8 +202,9 @@ a security property, not a courtesy.
 Requires Go 1.26.5 or newer. No cgo, no native toolkit.
 
 ```sh
-go build ./cmd/silt          # single binary at ./silt
-go test ./...                # the suite
+go build ./cmd/silt                 # single binary at ./silt
+go test -short ./...                # quick: skips the multi-process e2e suite
+go test -timeout 60m ./...          # the full suite; ./e2e alone takes up to 45 minutes
 ```
 
 Cross-compile binaries for macOS, Windows, and Linux, with checksums (for your own use; the

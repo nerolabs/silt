@@ -6,13 +6,15 @@ document states the stance that shapes the architecture.
 Silt is **use-agnostic**: it takes zero position on what the network is
 used for. It is neutral, content-blind storage — the code cannot know or
 attach meaning to what it carries. Any application built *on top* of Silt
-(named "Aslan" — a resolver that maps human meaning to opaque roots) is a
-separate product in a separate codebase; Silt ships none of it. The boundary is
+that maps human meaning to opaque roots (a resolver: names, search,
+catalogues) is a separate product in a separate codebase; Silt ships none of
+it. The boundary is
 immutable #6 in [docs/TENETS.md](docs/TENETS.md): core resolves hashes, never names.
 
 ## The project publishes software. It does not run the network.
 
-AE Laboratories, the maintainer, writes and publishes source code. There are
+AE Laboratories, Inc., the maintainer, writes and publishes source code. No
+individual is named as maintainer. There are
 no binary releases. For every network but one, that is all it does. It:
 
 - **runs no nodes** on any network but its own closed test network (below),
@@ -67,6 +69,7 @@ no channel by which the project reaches a node it does not run.
 
 ## Contributing
 
-Anyone may contribute. Nothing reaches `main` or a release without a
-pull request, green CI, and review — the branch is protected to enforce
-it. See [CONTRIBUTING.md](CONTRIBUTING.md) for the flow.
+Anyone may contribute. Nothing reaches `main` without a pull request and
+green CI; the branch is protected to enforce both. The maintainer merges
+every pull request. There is no second human reviewer yet, and the branch
+rules do not require an approving review. See [CONTRIBUTING.md](CONTRIBUTING.md) for the flow.

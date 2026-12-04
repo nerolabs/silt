@@ -7,8 +7,13 @@ and that standing cannot be farmed at a discount — are claims under test, stat
 
 ## Reporting a vulnerability
 
-Report privately through GitHub: on this repository's **Security** tab, choose **Report a
-vulnerability**. Please do not open a public issue for a vulnerability.
+Report privately first, in either of two ways:
+
+- On this repository's **Security** tab, choose **Report a vulnerability** (GitHub private
+  vulnerability reporting).
+- Write to **security@silthq.com**.
+
+Do not open a public issue or pull request for a vulnerability or a working break of a claim.
 
 Include what you did, what you expected, what happened, and how to reproduce it. A failing Go test
 is the best reproduction; the repository's own adversarial tests show the shape.
@@ -36,3 +41,19 @@ upstream).
 Research done in good faith — on your own nodes or a local test network, without harming other
 people's data, nodes or privacy — is welcome, and we will not pursue it. If in doubt, ask first
 through the private report.
+
+A network you start yourself is the place to attack silt: you control every node, so you can
+attack consensus, bonds and takedowns as hard as you like. See
+[`docs/NETWORKS.md`](docs/NETWORKS.md).
+
+On the public demo network that AE Laboratories runs, this testing is welcome:
+
+- joining it, fetching from it and serving what you fetched;
+- reading its chain and checking every claim you can from what it sends you;
+- sending malformed or unexpected messages at a modest rate.
+
+On the demo network, do not:
+
+- flood it or degrade it for other people (denial of service);
+- try to store, publish or link illegal or harmful content;
+- try to identify or track other people who join it.
