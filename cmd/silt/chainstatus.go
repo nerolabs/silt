@@ -106,6 +106,9 @@ func cmdChainStatus(args []string) error {
 	}
 	fmt.Printf("  blocks:       %d (incl. genesis)\n", len(blocks))
 	fmt.Printf("  entries:      %d committed\n", entries)
+	if len(blocks) > 0 && blocks[0].Params != nil && len(blocks[0].Params.TokenIssuers) > 0 {
+		fmt.Printf("  publishing:   closed to the %d token issuers its genesis names; anyone may bond\n", len(blocks[0].Params.TokenIssuers))
+	}
 	// The retention prune sheds the heavy bond proofs of blocks below the rolling
 	// horizon while keeping headers + consensus sigs, so on-disk and resident chain
 	// weight stays bounded to a recent finalized window. A nonzero count here is how

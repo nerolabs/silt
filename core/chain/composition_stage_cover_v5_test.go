@@ -521,7 +521,7 @@ func TestStageCover_ArmC_ReverseCover(t *testing.T) {
 var nodeBodyDigests = map[string]string{
 	"admitAdvisory":              "fcf57befb907d0e6d87c85df06bfddfedd20d2bc325d1db2abb71c00141c8952",
 	"validateVersionFloor":       "6676aa0ede6c5f5ec26537cb5344e970f952ba4905a8fa5bce7d8d1438f19219",
-	"ValidateEntry":              "cef1d4028128af1a32fd2118fd9050e01bd9b02c04af8804ae272ea4691143cf",
+	"ValidateEntry":              "cc3e44cc5254b43a1eef7122c211a0cab9d5b7d5cb5cb895c65cb7b6c2003e1a",
 	"RequiredQuorum":             "c3a413ba707abae6cfdd40806fe5c195a79a2c4a7e4fa2939d8ee1cb92257454",
 	"ValidateProposal":           "362f0769ed47b2b04fad5ed93b64081536f503759ff0f6da478ad3a3eb34024a",
 	"attesterQualifiedAt":        "fd5de208dcecba70d1fcaf32172ef185c20b12020413ba7fff0ddd04fef3723f",
@@ -547,9 +547,9 @@ var nodeBodyDigests = map[string]string{
 	"validateEra3Roots":          "a7ec421d2ea91224cec48dc7cfe34f935908fdf0bc46d8e3dcbd8addf6823b92",
 	"validateEra3Version":        "1ff98cdc43e91fb10dc080c41a0c788beb6b8ddc06a87461a7fceea55fe4dc0b",
 	"validateEra4Version":        "9a1a52aa6d4d5182afddeae6b3b3da3fb6b1b93e1a517b6b026c687afd33edac",
-	"validateIssuerKeys":         "801f04536b8794a5fca36adb65e76c58589c677da378e42da613fed6af75f324",
+	"validateIssuerKeys":         "7dc3c8cf2152278f91089dff4443040520d084ee5d025e208e5cb1a98f4eb19c",
 	"validateSlashes":            "f25ef6ac451e5ebdc983c76c737866c068ac0d1dad383f9491138fa2730be65a",
-	"validateTakedowns":          "fd89ef0deb83674650e17fe35c3bb74d12480e1b4ca4a85a57436a41d4180c18",
+	"validateTakedowns":          "5ca92d91c070a7ea75d75f50b2c8867520a725a18faef1e75c1af79ef80c1259",
 	"validatorSetSize":           "393c775422214e528015d9833602d1ee7b6a58e4e5da45c2f339d604f4aae919",
 }
 

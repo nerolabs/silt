@@ -2164,6 +2164,18 @@ func (s *uiServer) publishToken(e *ephemeral, run func(fn func(done func())) err
 		}); err != nil {
 			return nil, err
 		}
+		// On a closed-publishing network this node's own chain names the signers, from its genesis;
+		// a peer's list never replaces it.
+		s.onLoop(func() {
+			if ch := s.nd.Chain(); ch != nil && ch.PublishingClosed() {
+				signers = ch.CanonicalIssuers(canonicalIssuers)
+			}
+		})
+		if err := run(func(done func()) {
+			done()
+		}); err != nil {
+			return nil, err
+		}
 	}
 	if k == 0 {
 		return nil, nil

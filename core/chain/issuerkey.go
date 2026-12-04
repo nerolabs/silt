@@ -101,6 +101,11 @@ var (
 	// bond while objective mode is on: without it the keyspace is unbounded by
 	// anything Sybil-priced.
 	ErrIssuerKeyUnbonded = errors.New("chain: demand-issuer key registration from an identity with no committed bond")
+
+	// ErrIssuerKeyNotIssuer rejects a registration from an identity outside the genesis
+	// TokenIssuers on a network that closes publishing: there, its named issuers are the only
+	// issuers of any token, so a stranger who bonds cannot become one.
+	ErrIssuerKeyNotIssuer = errors.New("chain: demand-issuer key registration from an identity this network's genesis does not name as a token issuer")
 )
 
 // IssuerKeyReg is a validator's SELF-VERIFYING commitment of its demand-token issuer
@@ -220,6 +225,9 @@ func (c *Chain) validateIssuerKeys(b *Block) error {
 			return fmt.Errorf("%w: epoch %d, block epoch %d, pre-publish window %d",
 				ErrIssuerKeyEpoch, r.Epoch, cur, issuerKeyPrePublish)
 		}
+		if len(c.cfg.TokenIssuers) > 0 && !c.cfg.IsTokenIssuer(r.IssuerID()) {
+			return fmt.Errorf("%w: %x", ErrIssuerKeyNotIssuer, r.IssuerID())
+		}
 		// In objective mode the keyspace is bounded to the Sybil-priced bonded set ×
 		// the epoch band. Without MinBond there is no committed bond ledger to test
 		// against, so the gate is inert (the same condition BondReg qualification uses).
@@ -256,6 +264,9 @@ func (c *Chain) validateGenesisIssuerKeys(b *Block) error {
 		if r.Epoch > issuerKeyPrePublish {
 			return fmt.Errorf("%w: genesis epoch %d, pre-publish window %d",
 				ErrIssuerKeyEpoch, r.Epoch, issuerKeyPrePublish)
+		}
+		if len(c.cfg.TokenIssuers) > 0 && !c.cfg.IsTokenIssuer(r.IssuerID()) {
+			return fmt.Errorf("%w: %x (genesis index %d)", ErrIssuerKeyNotIssuer, r.IssuerID(), i)
 		}
 	}
 	return nil

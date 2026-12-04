@@ -321,6 +321,14 @@ type Config struct {
 	// separate from BondVDFDelay so renewals do not pay it. 0 = DefaultStackInitVDFDelay (tests).
 	// Genesis-committed (ConsensusParams key 24, omitempty).
 	StackInitVDFDelay uint64
+	// TokenIssuers, when set, closes publishing: only these identities' signatures count toward a
+	// publish token, or toward a curated takedown's fee token, whatever the bonded set. Unset, any
+	// qualified validator may sign (the rule every network had before). It lets a network open
+	// bonding and consensus to anyone while one operator alone publishes: without it, a stranger
+	// who bonds becomes qualified, signs tokens for itself and puts its own entries in the blocks it
+	// proposes. Membership needs no live bond, so publishing survives the hand-off and the launch
+	// anchors shedding. Genesis-committed (ConsensusParams key 25, omitempty).
+	TokenIssuers []ports.NodeID
 	// NetworkName is this network's CANONICAL TEXT NAME, committed into the genesis block.
 	//
 	// WHY IT IS COMMITTED AND NOT A FLAG. The owner's requirement is that a node report its
@@ -3055,6 +3063,15 @@ func (c *Chain) IsSlashed(id ports.NodeID) bool { return c.slashed[id] }
 // (field sheet 6dcb9644-49902: "0 of 2"). An idle chain commits no block, so no boundary rotated
 // the set and the refusal held for the rest of the run.
 func (c *Chain) CanonicalIssuers(max int) []ports.NodeID {
+	if len(c.cfg.TokenIssuers) > 0 {
+		// Publishing is closed: the genesis names the only signers a token may carry, so they are
+		// the set every publisher asks, in their committed (sorted) order.
+		out := append([]ports.NodeID(nil), c.cfg.TokenIssuers...)
+		if max > 0 && len(out) > max {
+			out = out[:max]
+		}
+		return out
+	}
 	type bonded struct {
 		id   ports.NodeID
 		size int64
@@ -3086,6 +3103,28 @@ func (c *Chain) CanonicalIssuers(max int) []ports.NodeID {
 	}
 	return out
 }
+
+// tokenSigners is the signer rule for publish and takedown fee tokens: membership in the genesis
+// TokenIssuers when the network closes publishing, and otherwise qualified (the validator rule).
+func (cfg Config) tokenSigners(qualified func(ports.NodeID) bool) func(ports.NodeID) bool {
+	if len(cfg.TokenIssuers) == 0 {
+		return qualified
+	}
+	return cfg.IsTokenIssuer
+}
+
+// IsTokenIssuer reports whether id is one of the genesis TokenIssuers.
+func (cfg Config) IsTokenIssuer(id ports.NodeID) bool {
+	for _, x := range cfg.TokenIssuers {
+		if x == id {
+			return true
+		}
+	}
+	return false
+}
+
+// PublishingClosed reports whether this network's genesis names its only token issuers.
+func (c *Chain) PublishingClosed() bool { return len(c.cfg.TokenIssuers) > 0 }
 
 // RequireTokens turns on publisher-privacy publish tokens (F1): every entry
 // must carry a PublishToken blind-signed by `quorum` distinct qualified
@@ -3712,7 +3751,7 @@ func (c *Chain) ValidateEntry(e ports.Entry) error {
 		if c.spent.Has(string(e.Token.Serial)) {
 			return fmt.Errorf("%w: %x", ErrTokenSpent, e.Token.Serial)
 		}
-		qualified := func(v ports.NodeID) bool { return c.attesterQualified(v) }
+		qualified := c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualified(v) })
 		if err := publishtoken.Verify(*e.Token, c.tokenQuorum, c.issuerKey, qualified); err != nil {
 			return fmt.Errorf("chain: entry %s: %w", e.Root, err)
 		}
@@ -3774,7 +3813,7 @@ func (c *Chain) validateTakedowns(b *Block) error {
 			return fmt.Errorf("%w: %x", ErrTokenSpent, tok.Serial)
 		}
 		serials[string(tok.Serial)] = true
-		qualified := func(v ports.NodeID) bool { return c.attesterQualified(v) }
+		qualified := c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualified(v) })
 		if err := publishtoken.Verify(*tok, c.tokenQuorum, c.issuerKey, qualified); err != nil {
 			return fmt.Errorf("chain: takedown of %s: %w", t.Root, err)
 		}

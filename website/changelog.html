@@ -31,6 +31,12 @@
 
   <h2>4 December 2026</h2>
   <ul>
+    <li><b>A network can open bonding to anyone and keep publishing to one operator.</b> A new
+      genesis setting, <code>-token-issuers</code>, names the only identities whose signatures count
+      toward a publish token. Without it, anyone who bonds becomes a validator and can sign tokens for
+      itself. With it, strangers may bond storage, validate and take part in the hand-off, and only
+      the named issuers' operator publishes. On such a network, <code>-writers</code> lets everyone
+      bond and take part in consensus, and still refuses their pieces, tokens and entries.</li>
     <li><b>Paid delivery settles from a client that holds no chain.</b>
       <code>silt swarm receipt -chain-id &lt;genesis hash&gt;</code> verifies the issuer's committed key
       itself: it checks the genesis against the hash you give it, verifies the current head's

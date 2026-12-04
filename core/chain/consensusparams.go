@@ -137,6 +137,17 @@ type ConsensusParams struct {
 	StackedActivationHeight uint64 `cbor:"23,keyasint,omitempty"`
 	// StackInitVDFDelay is the stacked-plot init challenge VDF delay (Config). omitempty, as key 23.
 	StackInitVDFDelay uint64 `cbor:"24,keyasint,omitempty"`
+	// TokenIssuers closes publishing to these identities, sorted (Config). omitempty, as key 23.
+	TokenIssuers []ports.NodeID `cbor:"25,keyasint,omitempty"`
+}
+
+// SortedIDs returns ids sorted and deduplicated, the form TokenIssuers commits; nil when empty.
+func SortedIDs(ids []ports.NodeID) []ports.NodeID {
+	m := map[ports.NodeID]bool{}
+	for _, id := range ids {
+		m[id] = true
+	}
+	return SortedAnchors(m)
 }
 
 // SortedAnchors renders an anchor set as the canonical sorted slice this struct commits.
@@ -191,6 +202,7 @@ func ParamsFromConfig(cfg Config, bondLabelSamples int, bondVDFDelay uint64) Con
 		MatureWindowBlocks:      cfg.MatureWindowBlocks,
 		StackedActivationHeight: cfg.StackedActivationHeight,
 		StackInitVDFDelay:       cfg.StackInitVDFDelay,
+		TokenIssuers:            SortedIDs(cfg.TokenIssuers),
 	}
 }
 
@@ -219,6 +231,7 @@ func (p ConsensusParams) Diff(q ConsensusParams) []string {
 	add("era4-activation-height", p.Era4ActivationHeight, q.Era4ActivationHeight)
 	add("stacked-activation-height", p.StackedActivationHeight, q.StackedActivationHeight)
 	add("stack-init-vdf-delay", p.StackInitVDFDelay, q.StackInitVDFDelay)
+	add("-token-issuers", p.TokenIssuers, q.TokenIssuers)
 	add("-allow-publisher", p.AllowPublisher, q.AllowPublisher)
 	add("-bond-label-k", p.BondLabelSamples, q.BondLabelSamples)
 	// NOT a flag: node.Config.BondVDFDelay is a compiled default (core/node/node.go), so a
