@@ -770,6 +770,7 @@ func cmdDaemon(args []string) error {
 		}
 	}
 	nd.SetPeerClassifier(tr)
+	nd.SetAddressKeyer(tr) // per-address rules: one starting stacked-plot commit per address in the queue
 	nd.SetAddressDiversity(addrMode, *dhtDomainCap, *dhtRelayCap, *dhtAddressReserve)
 	nd.Table().SetTableGroupCap(10) // geth's bucketIPLimit shape: one /24 holds at most 10 entries table-wide
 	paidPrefixes := 0
