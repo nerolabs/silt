@@ -2,9 +2,9 @@ package chain
 
 import (
 	"crypto/ed25519"
-	"errors"
 	"crypto/rand"
 	"crypto/rsa"
+	"errors"
 	mrand "math/rand"
 	"testing"
 
