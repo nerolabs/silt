@@ -13,7 +13,7 @@ immutable #6 in [docs/TENETS.md](docs/TENETS.md): core resolves hashes, never na
 
 ## The project publishes software. It does not run the network.
 
-AE Laboratories, Inc., the maintainer, writes and publishes source code. No
+AE Laboratories, the maintainer, writes and publishes source code. No
 individual is named as maintainer. There are
 no binary releases. For every network but one, that is all it does. It:
 

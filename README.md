@@ -18,7 +18,7 @@ taken out of silt.
 > - If you run a node, you store encrypted pieces of other people's files. In many countries that
 >   makes you a hosting provider; see the [operator guide](docs/OPERATING.md) before you run one
 >   in public.
-> - Claude, Anthropic's AI model, writes most of the code and the tests. AE Laboratories, Inc.
+> - Claude, Anthropic's AI model, writes most of the code and the tests. AE Laboratories
 >   maintains silt and makes its decisions; no individual is named as maintainer.
 
 ## Try it
