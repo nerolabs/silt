@@ -50,6 +50,22 @@ review. The branch is protected to enforce it.
    [@nerolabs](https://github.com/nerolabs)). Address the findings.
 5. **Merge.** Squash-merge once approved and green. Delete the branch.
 
+## Releasing
+
+A release is a tag `v…` on `main`. The release commit does three things:
+
+1. **Set `releaseDate`** in `cmd/silt/lightrelease.go` to the commit's date.
+   A light client of the release stops trusting a network's launch
+   validators 30 days after it.
+2. **Checkpoint every shipped network that has handed off.** If a network the
+   release ships for (the demo network included) has handed off from its
+   launch validators, add or move forward its entry in `releaseCheckpoints`:
+   a recent epoch boundary's height and block hash, read from a node you run.
+   Without it, light clients of the release cannot start on that network
+   once its launch trust expires.
+3. **Ship at least every three weeks** while light clients depend on launch
+   trust, or lengthen `launchTrustWindow` to about twice the release interval.
+
 ## Commits & PRs
 
 - Small, focused PRs review faster than large ones.

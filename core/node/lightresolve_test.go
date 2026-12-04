@@ -2,7 +2,9 @@ package node
 
 import (
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/fxamacker/cbor/v2"
 	"github.com/nerolabs/silt/core/chain"
@@ -134,19 +136,158 @@ func TestLightWalkFirstRecordMustBeTheHandOffBoundary(t *testing.T) {
 		t.Fatalf("a parent the boundary does not extend must be refused: %v", err)
 	}
 
-	// With a release checkpoint at 12, a first record at 8 (a retired-anchor forgery at another
-	// height, or a provider missing records) is refused before any signature is considered.
-	n := lightTestNode(t, LightAnchor{Params: params, HandOff: &LightCheckpoint{Height: 12, SetDigest: []byte{0x01}}})
+	// With a checkpoint at 12, a first record at 8 (a retired-anchor forgery at another height, or
+	// a provider missing records) is refused, and so is another block at 12.
+	root12 := ports.Hash{0x0c}
+	b12 := chain.Block{Version: chain.BlockVersionWitnessable, Height: 12, StateRoot: &root12}
+	want, err := b12.VerifiedHash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := lightTestNode(t, LightAnchor{Params: params, Checkpoint: &LightCheckpoint{Height: 12, Block: want}})
 	raw, _ := cbor.Marshal(epochRecordWire{Block: chain.Encode(&b), Digest: leafWire{Value: []byte{0x01}}})
 	if err := n.lightApplyRecord(raw); !errors.Is(err, chain.ErrLightSet) {
-		t.Fatalf("a first record off the release's hand-off checkpoint must be refused: %v", err)
+		t.Fatalf("a first record off the checkpoint height must be refused: %v", err)
 	}
-	b12 := chain.Block{Version: chain.BlockVersionWitnessable, Height: 12}
-	raw, _ = cbor.Marshal(epochRecordWire{Block: chain.Encode(&b12), Digest: leafWire{Value: []byte{0x02}}})
-	if err := n.lightApplyRecord(raw); !errors.Is(err, chain.ErrLightSet) {
-		t.Fatalf("a first record at the checkpoint height with another set must be refused: %v", err)
+	other := ports.Hash{0x0d}
+	f12 := chain.Block{Version: chain.BlockVersionWitnessable, Height: 12, StateRoot: &other}
+	raw, _ = cbor.Marshal(epochRecordWire{Block: chain.Encode(&f12)})
+	if err := n.lightApplyRecord(raw); !errors.Is(err, ErrLightConflict) {
+		t.Fatalf("another block at the checkpoint height (another state, so another set or weights) must be refused: %v", err)
 	}
 	if n.light.seen.Set != nil {
 		t.Fatal("no set may be adopted from a refused first record")
 	}
 }
+
+// With a checkpoint the client never accepts a launch-mode certificate, at any height: retired
+// anchors cannot show it a fork that claims never to have handed off, above or below the checkpoint.
+func TestLightCheckpointClosesLaunchModeAtEveryHeight(t *testing.T) {
+	params := chain.ConsensusParams{Anchors: []ports.NodeID{{0xaa}}, EpochBlocks: 4, MinBond: 1}
+	n := lightTestNode(t, LightAnchor{Params: params, Checkpoint: &LightCheckpoint{Height: 800}})
+	for _, h := range []uint64{1, 799, 800, 801, 50_000} {
+		if err := n.light.admitHeight(h); !errors.Is(err, ErrLightHandedOff) {
+			t.Fatalf("height %d: a client with a checkpoint must refuse every launch-mode head: %v", h, err)
+		}
+	}
+}
+
+// A checkpoint only narrows: it cannot move a client back from, or sideways off, what it verified.
+func TestLightCheckpointCannotRollBackVerifiedState(t *testing.T) {
+	params := chain.ConsensusParams{Anchors: []ports.NodeID{{0xaa}}, EpochBlocks: 4, MinBond: 1}
+	seen := LightSeen{SetHeight: 40, Set: map[ports.NodeID]int64{{0x01}: 1}, SetBlock: ports.Hash{0x40}}
+	for _, tc := range []struct {
+		cp   LightCheckpoint
+		want string
+	}{
+		{LightCheckpoint{Height: 36, Block: ports.Hash{0x36}}, "older"},
+		{LightCheckpoint{Height: 40, Block: ports.Hash{0x99}}, "names block"},
+		{LightCheckpoint{Height: 42, Block: ports.Hash{0x42}}, "not an epoch boundary"},
+	} {
+		n := &Node{}
+		cp := tc.cp
+		err := n.SetLightAnchor(LightAnchor{ChainID: ports.Hash{0x01}, Params: params, Seen: seen, Checkpoint: &cp})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("checkpoint %+v: want a refusal (%s), got %v", tc.cp, tc.want, err)
+		}
+	}
+	n := &Node{}
+	if err := n.SetLightAnchor(LightAnchor{ChainID: ports.Hash{0x01}, Params: params, Seen: seen,
+		Checkpoint: &LightCheckpoint{Height: 40, Block: ports.Hash{0x40}}}); err != nil {
+		t.Fatalf("a checkpoint that agrees with what the client verified is accepted: %v", err)
+	}
+}
+
+// Launch trust ends at the release's expiry by the client's clock, at every height: retired anchors
+// can sign a fork at any height, so no height bound alone closes it. Once expired it stays expired
+// when the clock is set back. A client with nothing verified to continue from refuses and asks for
+// an update.
+func TestLightLaunchTrustExpiresByTheClock(t *testing.T) {
+	exp := time.Date(2027, 1, 3, 0, 0, 0, 0, time.UTC)
+	now := exp.Add(-time.Second)
+	params := chain.ConsensusParams{Anchors: []ports.NodeID{{0xaa}}, EpochBlocks: 4, MinBond: 1}
+	var saved LightSeen
+	n := lightTestNode(t, LightAnchor{Params: params, LaunchTrustExpires: pt(exp), Now: func() ports.Time { return pt(now) },
+		Persist: func(s LightSeen) error { saved = s; return nil }})
+	if err := n.light.admitHeight(5); err != nil {
+		t.Fatalf("before expiry a launch-mode head is admissible: %v", err)
+	}
+	now = exp
+	for _, h := range []uint64{1, 5, 9} {
+		err := n.light.admitHeight(h)
+		if !errors.Is(err, ErrLightLaunchExpired) || !errors.Is(err, ErrLightHandedOff) {
+			t.Fatalf("height %d: after expiry no launch-mode head is admissible: %v", h, err)
+		}
+	}
+	if !saved.LaunchExpired {
+		t.Fatal("the expiry must be latched in persisted state")
+	}
+	now = exp.Add(-72 * time.Hour) // the clock is set back
+	if err := n.light.admitHeight(5); !errors.Is(err, ErrLightLaunchExpired) {
+		t.Fatalf("setting the clock back must not reopen launch trust: %v", err)
+	}
+	// A restart with the clock set back reads the latch from persisted state.
+	n = lightTestNode(t, LightAnchor{Params: params, LaunchTrustExpires: pt(exp), Now: func() ports.Time { return pt(now) }, Seen: saved})
+	if err := n.light.admitHeight(5); !errors.Is(err, ErrLightLaunchExpired) {
+		t.Fatalf("a restart must not reopen launch trust: %v", err)
+	}
+	// The walk's first record is anchor-certified, so it is refused too.
+	b := chain.Block{Version: chain.BlockVersionWitnessable, Height: 8}
+	raw, _ := cbor.Marshal(epochRecordWire{Block: chain.Encode(&b), Digest: leafWire{Value: []byte{0x01}}})
+	err := n.lightApplyRecord(raw)
+	if !errors.Is(err, ErrLightLaunchExpired) || !strings.Contains(err.Error(), "update silt") {
+		t.Fatalf("an anchor-certified first record after expiry must be refused, asking for an update: %v", err)
+	}
+}
+
+// The persisted clock only moves forward, so a set's age cannot be shortened by setting the clock
+// back either.
+func TestLightClockNeverRunsBackwards(t *testing.T) {
+	now := time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)
+	n := lightTestNode(t, LightAnchor{Now: func() ports.Time { return pt(now) }})
+	if got := n.light.now(); got != pt(now) {
+		t.Fatalf("clock: %v", got)
+	}
+	now = now.Add(-30 * 24 * time.Hour)
+	if got := n.light.now(); got != pt(now.Add(30*24*time.Hour)) {
+		t.Fatalf("a clock set back must read as the latest time seen: %v", got)
+	}
+}
+
+// A verified set goes stale: its members may have left the bonded set, after which signing a forged
+// walk costs them nothing. A client holding only a stale set refuses, unless it has a newer
+// checkpoint, which it then starts from. A checkpoint itself goes stale the same way.
+func TestLightStaleSetRefusesUntilANewerCheckpoint(t *testing.T) {
+	day := 24 * time.Hour
+	verified := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := verified.Add(10 * day)
+	params := chain.ConsensusParams{Anchors: []ports.NodeID{{0xaa}}, EpochBlocks: 4, MinBond: 1}
+	seen := LightSeen{SetHeight: 40, Set: map[ports.NodeID]int64{{0x01}: 1}, SetAt: pt(verified)}
+	a := LightAnchor{Params: params, Seen: seen, SetStaleAfter: ports.Duration(30 * day), Now: func() ports.Time { return pt(now) }}
+	n := lightTestNode(t, a)
+	if from, err := n.light.walkStart(); err != nil || from != 41 {
+		t.Fatalf("a fresh set resumes the walk: %d %v", from, err)
+	}
+	now = verified.Add(31 * day)
+	if _, err := n.light.walkStart(); !errors.Is(err, ErrLightStale) || !strings.Contains(err.Error(), "update silt") {
+		t.Fatalf("a stale set must be refused, asking for an update: %v", err)
+	}
+	var got error
+	n.lightWalk(ports.NodeID{0x02}, 60, func(_ map[ports.NodeID]int64, err error) { got = err })
+	if !errors.Is(got, ErrLightStale) {
+		t.Fatalf("the walk must refuse to start from a stale set: %v", got)
+	}
+
+	a.Checkpoint = &LightCheckpoint{Height: 80, Block: ports.Hash{0x80}, At: pt(verified.Add(30 * day))}
+	n = lightTestNode(t, a)
+	if from, err := n.light.walkStart(); err != nil || from != 80 || n.light.seen.Set != nil {
+		t.Fatalf("a newer checkpoint replaces a stale set and starts the walk: %d %v", from, err)
+	}
+	now = verified.Add(61 * day)
+	n = lightTestNode(t, a)
+	if _, err := n.light.walkStart(); !errors.Is(err, ErrLightStale) {
+		t.Fatalf("a stale checkpoint must be refused too: %v", err)
+	}
+}
+
+func pt(t time.Time) ports.Time { return ports.Time(t.UnixNano()) }

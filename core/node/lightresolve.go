@@ -1,7 +1,6 @@
 package node
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 
@@ -35,6 +34,12 @@ var (
 	// ErrLightHandedOff: the network has handed off from its launch anchors, so launch-mode
 	// verification no longer applies.
 	ErrLightHandedOff = errors.New("node: light verification: the network has handed off from its launch anchors")
+	// ErrLightLaunchExpired: this release no longer accepts launch-mode certificates, and the client
+	// holds no verified set to continue from. It wraps ErrLightHandedOff, because a head the client
+	// cannot place under launch trust is verified by the walk or not at all.
+	ErrLightLaunchExpired = fmt.Errorf("%w: launch trust expired", ErrLightHandedOff)
+	// ErrLightStale: the only verified set or checkpoint this client holds is too old to walk from.
+	ErrLightStale = errors.New("node: light verification: verified state too old")
 	// ErrLightConflict: two providers served valid, conflicting bindings.
 	ErrLightConflict = errors.New("node: light verification: two committed heads disagree on the issuer's key (anchor double-signing)")
 	// ErrLightNoProvider: no provider served a verifiable head.
@@ -49,6 +54,15 @@ type LightAnchor struct {
 	// LaunchTrustUntil, when non-zero, is the highest height this client accepts a launch-mode head
 	// at (a release's deadline for its default network).
 	LaunchTrustUntil uint64
+	// LaunchTrustExpires, when set, is the wall-clock time after which this client accepts no
+	// launch-mode certificate at all: no launch-mode head and no anchor-certified first walk record.
+	// A release sets it from its own release date, so trust in the launch anchors cannot outlive the
+	// release however long the anchors stay able to sign. Blocks carry no time, so only the client's
+	// clock can bound it. After it the client continues from a verified set in Seen or from HandOff;
+	// with neither it refuses and asks for an update. It can be stalled, never misled.
+	LaunchTrustExpires ports.Time // Unix nanoseconds; 0: none
+	// Now is the wall clock this client reads (nil: the node's clock).
+	Now func() ports.Time
 	// Seen is what this client verified on earlier runs (the caller loads it), and Persist saves
 	// it whenever it tightens (nil keeps it in memory). Losing it re-opens the long-range window
 	// the hand-off bound closes, so a caller that cannot persist must say so.
@@ -56,17 +70,28 @@ type LightAnchor struct {
 	Persist func(LightSeen) error
 	// Providers are asked first; the issuer is asked last.
 	Providers []ports.NodeID
-	// HandOff, when set, is the release's checkpoint of the network's hand-off: the first
-	// boundary past it and the digest of the set frozen there. The walk's first record must
-	// match it exactly, which closes the window in which retired anchors could start a fresh
-	// client on a set of their choosing.
-	HandOff *LightCheckpoint
+	// Checkpoint, when set, is a boundary past the hand-off that this client trusts without a walk:
+	// one its release ships, or one the operator supplies (the same trust source as the network
+	// identity). It is full trust, so it only narrows: a client with no usable verified set starts
+	// its walk there, and a walk that passes its height must pass through its block. With a
+	// checkpoint, launch-mode certificates are never accepted, at any height.
+	Checkpoint *LightCheckpoint
+	// SetStaleAfter, when set, is how long a verified set stays usable after the walk last
+	// advanced from it, by this client's clock. A set's members can leave the bonded set; once
+	// they have, signing a forged walk costs them nothing, exactly as for retired anchors. A
+	// client holding only a stale set refuses until it is updated or given a newer checkpoint.
+	SetStaleAfter ports.Duration
 }
 
-// LightCheckpoint is a release's record of one verified epoch boundary.
+// LightCheckpoint is a trusted record of one epoch boundary past the hand-off.
 type LightCheckpoint struct {
-	Height    uint64
-	SetDigest []byte // the committed epochSetRoot leaf value at Height
+	Height uint64
+	// Block is the boundary block's hash. It commits the state root, so it pins the frozen set's
+	// members and their weights; the set digest alone would pin only the members.
+	Block ports.Hash
+	// At is when the checkpoint was trusted: the release date for a shipped one, the time it was
+	// first adopted for an operator's. SetStaleAfter runs from it until the walk advances.
+	At ports.Time // Unix nanoseconds
 }
 
 // LightSeen is the monotonic state: it only ever tightens.
@@ -77,6 +102,16 @@ type LightSeen struct {
 	// the weight set frozen there (0 and nil: none yet). The walk resumes from them.
 	SetHeight uint64                 `cbor:"3,keyasint"`
 	Set       map[ports.NodeID]int64 `cbor:"4,keyasint"`
+	// SetBlock is the hash of the boundary block at SetHeight, so a checkpoint at that height can
+	// be checked against what this client verified.
+	SetBlock ports.Hash `cbor:"5,keyasint,omitempty"`
+	// SetAt is when the walk last advanced, in Unix nanoseconds by this client's clock.
+	SetAt ports.Time `cbor:"6,keyasint,omitempty"`
+	// Clock is the latest time this client has read, in Unix nanoseconds. Its clock is never taken to
+	// be earlier, so setting the clock back does not reopen trust that has expired.
+	Clock ports.Time `cbor:"7,keyasint,omitempty"`
+	// LaunchExpired latches once launch trust has expired, for the same reason.
+	LaunchExpired bool `cbor:"8,keyasint,omitempty"`
 }
 
 type lightState struct {
@@ -102,6 +137,21 @@ func (n *Node) SetLightAnchor(a LightAnchor) error {
 		return fmt.Errorf("node: light anchor needs a network identity and a genesis that names launch anchors")
 	}
 	st := &lightState{anchor: a, seen: a.Seen, bindings: map[ports.NodeID]map[uint64]ports.Hash{}}
+	if st.anchor.Now == nil && n.clock != nil {
+		st.anchor.Now = n.clock.Now
+	}
+	if cp := a.Checkpoint; cp != nil {
+		if a.Params.EpochBlocks == 0 || cp.Height == 0 || cp.Height%a.Params.EpochBlocks != 0 {
+			return fmt.Errorf("node: light checkpoint: height %d is not an epoch boundary of this network", cp.Height)
+		}
+		// Narrow only: a checkpoint never moves a client back from, or sideways off, what it verified.
+		if st.seen.Set != nil && cp.Height < st.seen.SetHeight {
+			return fmt.Errorf("node: light checkpoint at %d is older than the boundary this client already verified (%d)", cp.Height, st.seen.SetHeight)
+		}
+		if st.seen.Set != nil && cp.Height == st.seen.SetHeight && st.seen.SetBlock != (ports.Hash{}) && cp.Block != st.seen.SetBlock {
+			return fmt.Errorf("%w: the checkpoint at %d names block %s, this client verified %s", ErrLightConflict, cp.Height, cp.Block, st.seen.SetBlock)
+		}
+	}
 	n.light = st
 	return nil
 }
@@ -316,6 +366,11 @@ func (n *Node) lightWalk(peer ports.NodeID, h uint64, done func(map[ports.NodeID
 		return
 	}
 	need := ((h - 1) / eb) * eb // the last boundary strictly below h
+	from, serr := st.walkStart()
+	if serr != nil {
+		done(nil, serr)
+		return
+	}
 	if st.seen.Set != nil && st.seen.SetHeight == need {
 		done(st.seen.Set, nil)
 		return
@@ -323,10 +378,6 @@ func (n *Node) lightWalk(peer ports.NodeID, h uint64, done func(map[ports.NodeID
 	if st.seen.Set != nil && st.seen.SetHeight > need {
 		done(nil, fmt.Errorf("%w: head %d is older than the epoch this client already verified (%d)", ErrLightNoProvider, h, st.seen.SetHeight))
 		return
-	}
-	from := uint64(0)
-	if st.seen.Set != nil {
-		from = st.seen.SetHeight + 1
 	}
 	raw, err := cbor.Marshal(witnessReq{Call: witnessCallEpochRecords, K: int(from)})
 	if err != nil {
@@ -416,18 +467,25 @@ func (n *Node) lightApplyRecord(raw []byte) error {
 		return nil // already verified
 	}
 	var root ports.Hash
-	if st.seen.Set == nil {
+	cp := st.anchor.Checkpoint
+	at := st.now()
+	switch {
+	case st.seen.Set == nil && cp != nil:
+		// Started from the checkpoint: the block it names is trusted without a certificate, and
+		// its committed state root carries the set.
+		if bh != cp.Height {
+			return fmt.Errorf("%w: the first record is at %d, the checkpoint at %d", chain.ErrLightSet, bh, cp.Height)
+		}
+		if bxh, herr := b.VerifiedHash(); herr != nil || bxh != cp.Block || b.StateRoot == nil {
+			return fmt.Errorf("%w: the record at %d is not the checkpoint's block %s", ErrLightConflict, bh, cp.Block)
+		}
+		root, at = *b.StateRoot, cp.At
+	case st.seen.Set == nil:
 		// The first boundary after the hand-off: the anchors committed it. Bounded like every
-		// launch-mode head, pinned to the release's checkpoint when it has one, and required to
-		// BE the hand-off boundary: its parent's state, reached by the boundary's own Prev, must
-		// prove the latch unset.
+		// launch-mode head, and required to BE the hand-off boundary: its parent's state, reached
+		// by the boundary's own Prev, must prove the latch unset.
 		if err := st.admitHeight(bh); err != nil {
 			return err
-		}
-		if cp := st.anchor.HandOff; cp != nil {
-			if bh != cp.Height || !bytes.Equal(rec.Digest.Value, cp.SetDigest) {
-				return fmt.Errorf("%w: the first boundary is %d, this release's hand-off checkpoint is %d", chain.ErrLightSet, bh, cp.Height)
-			}
 		}
 		if root, err = chain.VerifyLaunchCommittedHead(st.anchor.ChainID, st.anchor.Params, *b, b.Atts); err != nil {
 			return err
@@ -435,12 +493,17 @@ func (n *Node) lightApplyRecord(raw []byte) error {
 		if err := lightIsHandOffBoundary(st.anchor.Params, *b, rec); err != nil {
 			return err
 		}
-	} else {
+	default:
 		if bh != st.seen.SetHeight+eb {
 			return fmt.Errorf("%w: record at %d does not follow the verified boundary %d", chain.ErrLightSet, bh, st.seen.SetHeight)
 		}
 		if root, err = chain.VerifyMatureCommittedHead(st.anchor.ChainID, st.seen.Set, *b, b.Atts); err != nil {
 			return err
+		}
+		if cp != nil && bh == cp.Height {
+			if bxh, _ := b.VerifiedHash(); bxh != cp.Block {
+				return fmt.Errorf("%w: the walk reached %d at block %s, the checkpoint names %s", ErrLightConflict, bh, bxh, cp.Block)
+			}
 		}
 	}
 	hw, err := witnessFromProof(rec.HandOff.Proof)
@@ -473,13 +536,17 @@ func (n *Node) lightApplyRecord(raw []byte) error {
 	if st.seen.HandedOffBy == 0 || bh < st.seen.HandedOffBy {
 		st.seen.HandedOffBy = bh
 	}
-	st.seen.SetHeight, st.seen.Set = bh, set
+	bxh, _ := b.VerifiedHash()
+	st.seen.SetHeight, st.seen.Set, st.seen.SetBlock, st.seen.SetAt = bh, set, bxh, at
 	return nil
 }
 
 // admitHeight applies the bounds kept outside any head: a launch-mode head is never accepted above a
 // height where this client saw the network had handed off, nor past the release's deadline.
 func (st *lightState) admitHeight(h uint64) error {
+	if st.anchor.Checkpoint != nil {
+		return fmt.Errorf("%w: this client starts from a checkpoint past the hand-off", ErrLightHandedOff)
+	}
 	// Strictly above: the head that first shows the hand-off can be the hand-off boundary itself,
 	// which the anchors committed (its pre-state had not handed off). Every block above it is the
 	// frozen set's to commit.
@@ -489,7 +556,62 @@ func (st *lightState) admitHeight(h uint64) error {
 	if d := st.anchor.LaunchTrustUntil; d > 0 && h > d {
 		return fmt.Errorf("%w: height %d is past this release's launch-trust deadline %d; update silt", ErrLightHandedOff, h, d)
 	}
+	if exp := st.anchor.LaunchTrustExpires; exp != 0 {
+		if !st.seen.LaunchExpired && st.now() >= exp {
+			st.seen.LaunchExpired = true
+			if err := st.save(); err != nil {
+				return fmt.Errorf("node: light verification: persist state: %w", err)
+			}
+		}
+		if st.seen.LaunchExpired {
+			return fmt.Errorf("%w: this release's trust in the launch validators has expired, even on networks that have not handed off; update silt", ErrLightLaunchExpired)
+		}
+	}
 	return nil
+}
+
+// now is this client's clock, never earlier than the latest time it has read.
+func (st *lightState) now() ports.Time {
+	if st.anchor.Now == nil {
+		return st.seen.Clock
+	}
+	t := st.anchor.Now()
+	if t < st.seen.Clock {
+		return st.seen.Clock
+	}
+	st.seen.Clock = t
+	return t
+}
+
+// lightAge renders a duration in whole days for an error.
+func lightAge(d ports.Duration) string {
+	return fmt.Sprintf("%d days", int64(d/(24*60*60*ports.Second)))
+}
+
+// walkStart is the boundary the walk resumes after, or an error when this client holds nothing it
+// may still walk from. A usable verified set resumes; otherwise a checkpoint newer than what the
+// client holds starts the walk at the checkpoint; otherwise a fresh client starts at the hand-off,
+// under launch trust.
+func (st *lightState) walkStart() (from uint64, err error) {
+	cp, stale := st.anchor.Checkpoint, st.anchor.SetStaleAfter
+	age := func(at ports.Time) ports.Duration { return ports.Duration(st.now() - at) }
+	fresh := func(at ports.Time) bool { return stale <= 0 || age(at) <= stale }
+	if st.seen.Set != nil {
+		if fresh(st.seen.SetAt) {
+			return st.seen.SetHeight + 1, nil
+		}
+		if cp == nil || cp.Height <= st.seen.SetHeight {
+			return 0, fmt.Errorf("%w: the validator set this client last verified is %s old, too old to trust; update silt or supply a newer checkpoint", ErrLightStale, lightAge(age(st.seen.SetAt)))
+		}
+		st.seen.SetHeight, st.seen.Set, st.seen.SetBlock, st.seen.SetAt = 0, nil, ports.Hash{}, 0
+	}
+	if cp != nil {
+		if !fresh(cp.At) {
+			return 0, fmt.Errorf("%w: this client's checkpoint is %s old, too old to trust; update silt or supply a newer checkpoint", ErrLightStale, lightAge(age(cp.At)))
+		}
+		return cp.Height, nil
+	}
+	return 0, nil
 }
 
 func (n *Node) lightFingerprints(peer ports.NodeID, head, root ports.Hash, issuer ports.NodeID, epochs []uint64, acc lightAnswer, done func(lightAnswer, error)) {

@@ -38,6 +38,12 @@
       trusted, including the one being paid. After a network hands off from its founding
       validators, the client walks the validators' epoch records from the genesis to the current
       validator set, verifying each step with the set before it.</li>
+    <li><b>A client that holds no chain can be stalled, never misled.</b> A release trusts a
+      network's launch validators for 30 days from its release date, by the client's clock. After
+      that it continues only from validator sets it verified within the last 30 days, or from a
+      checkpoint, and otherwise asks you to update silt. Setting the clock back does not reopen
+      that trust. <code>-light-checkpoint HEIGHT:BLOCKHASH</code> supplies a checkpoint from a node
+      you run.</li>
   </ul>
 
   <h2>3 December 2026</h2>
