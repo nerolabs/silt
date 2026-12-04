@@ -197,7 +197,7 @@ func (n *Node) serveWitness(msg ports.Message) ports.Message {
 		}
 		resp.Hashes, resp.Incl = cons, incl
 	case witnessCallBundle:
-		blk, err := chain.Decode(req.Block)
+		blk, err := chain.DecodeIngress(req.Block)
 		if err != nil {
 			return deny()
 		}

@@ -38,6 +38,16 @@
     chain counts.</li>
   </ul>
 
+  <h2>3 December 2026</h2>
+  <ul>
+    <li><b>Security: a peer could replace a new node's genesis.</b> An old block whose proofs were
+      shed carries a declared hash instead of a computed one. A node that held only its genesis
+      would adopt a forged genesis served under the real hash, with founding validators and rules
+      of the sender's choosing. <code>-join -expect-network</code> could be passed the same way. A node
+      now replays from its own genesis, keeps the genesis whole forever, and refuses a declared hash
+      anywhere a peer hands it a block.</li>
+  </ul>
+
   <h2>2 December 2026</h2>
   <ul>
     <li><b>Stacked storage bonds.</b> A validator's bond is now sealed in four layers and proved

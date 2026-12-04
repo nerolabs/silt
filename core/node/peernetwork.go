@@ -52,7 +52,13 @@ func (n *Node) FetchNetworkIdentity(peers []ports.NodeID, done func(PeerNetwork,
 					return
 				}
 				g := blocks[0]
-				id := g.Hash()
+				// The body's own hash: a genesis served marked pruned declares its hash, and a peer
+				// could pair a real network's identity with rules of its own choosing.
+				id, herr := g.VerifiedHash()
+				if herr != nil {
+					try(i + 1)
+					return
+				}
 				name := ""
 				if g.Params != nil {
 					name = g.Params.NetworkName

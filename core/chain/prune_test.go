@@ -225,3 +225,48 @@ func TestArchiveTierIsIdempotentAcrossCommits(t *testing.T) {
 		}
 	}
 }
+
+// TestPruneBelowHorizonKeepsTheGenesisWhole: a genesis carrying heavy bond proofs stays whole past
+// the horizon. A pruned block's hash is DECLARED (Block.Hash returns Pruned), so a pruned genesis
+// could not prove the network's identity to a joiner or a light client, and a peer could pair the
+// real identity with rules of its own. Ablation: drop the height-0 skip in PruneBelowHorizon ⇒ RED.
+func TestPruneBelowHorizonKeepsTheGenesisWhole(t *testing.T) {
+	a1, a2 := key(9200), key(9201)
+	anchors := map[ports.NodeID]bool{idOf(a1): true, idOf(a2): true}
+	cfg := Config{Quorum: 1, MinBond: 1 << 20, Anchors: anchors, AnchorQuorum: 1,
+		MatureValidators: 99, BondTTLBlocks: 1, BondRegHeadWindow: 2}
+	c := New(cfg, func(ports.NodeID) int64 { return 0 })
+	c.SetBondVerifier(objectiveVerify)
+	g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
+	g.BondRegs = []BondReg{bondReg(a1, twoMiB, ports.Hash{}), bondReg(a2, twoMiB, ports.Hash{})}
+	Sign(g, a1)
+	if err := c.AppendGenesis(*g); err != nil {
+		t.Fatal(err)
+	}
+	if !g.hasHeavyBondProof() {
+		t.Fatal("fixture: the genesis must carry a heavy proof, or nothing is tested")
+	}
+	prev := g.Hash()
+	for h := uint64(1); h <= 9; h++ {
+		b := &Block{Version: 1, Height: h, Prev: prev, Entries: []ports.Entry{entry(byte(h))}}
+		if h == 1 {
+			b.BondRegs = []BondReg{bondReg(key(9300), twoMiB, prev)}
+		}
+		Sign(b, a1)
+		b.Atts = []Attestation{Attest(b, a2)}
+		if err := c.Append(*b); err != nil {
+			t.Fatalf("append h%d: %v", h, err)
+		}
+		prev = b.Hash()
+	}
+	if c.PruneBelowHorizon() == 0 {
+		t.Fatal("precondition: the shed must run (height 1's proof is below the floor)")
+	}
+	gen := c.BlockAt(0)
+	if gen.IsPruned() {
+		t.Fatal("the genesis was pruned: its hash is now declared, not provable")
+	}
+	if h, err := gen.VerifiedHash(); err != nil || h != c.ChainID() {
+		t.Fatalf("the genesis must prove the chain ID from its body: %s, %v", h, err)
+	}
+}

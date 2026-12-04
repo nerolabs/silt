@@ -132,6 +132,9 @@ func (c *Chain) PruneBelowHorizon() int {
 		if b.Height >= floor {
 			break // height-ordered; nothing at/above the floor is prune-eligible
 		}
+		if b.Height == 0 {
+			continue // the genesis is the network's identity: kept whole, so anyone can check its hash
+		}
 		if b.IsPruned() || !b.hasHeavyBondProof() {
 			continue // already pruned, or nothing heavy to shed (entry-only block)
 		}

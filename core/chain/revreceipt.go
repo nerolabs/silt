@@ -188,6 +188,10 @@ func VerifyRevocationReceipt(r RevocationReceipt, anchor Block) error {
 	switch {
 	case anchor.Height != r.At:
 		return fmt.Errorf("receipt is anchored at height %d, header is height %d", r.At, anchor.Height)
+	case anchor.IsPruned():
+		// A pruned header declares its hash; its LogRoot would be unauthenticated. Callers that
+		// verify a header a peer served must never be able to meet one here.
+		return fmt.Errorf("receipt anchor at height %d: %w", r.At, ErrUnverifiableHash)
 	case anchor.Hash() != r.BlockHash:
 		return fmt.Errorf("receipt names block %s at height %d, the header hashes to %s", r.BlockHash, r.At, anchor.Hash())
 	case anchor.LogRoot == nil:

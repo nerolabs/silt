@@ -138,7 +138,10 @@ func joinNetwork(fs *flag.FlagSet, storeDir, bootstrap, expect string) (ports.Ha
 		}
 		g = pn.Genesis
 	}
-	id := g.Hash()
+	id, err := g.VerifiedHash()
+	if err != nil {
+		return none, "", nil, fmt.Errorf("-join: the genesis served cannot prove its identity (%v); join from a peer that serves it whole", err)
+	}
 	display := chain.NetworkIdentityOf(paramName(g.Params), id)
 	if expect = strings.ToLower(strings.TrimSpace(expect)); expect != "" {
 		if len(expect) < 12 || !strings.HasPrefix(id.String(), expect) {

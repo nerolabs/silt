@@ -1078,6 +1078,21 @@ func (b *Block) Hash() ports.Hash {
 // so every pre-carrier block's hash bytes are unchanged. The literal below MUST name BOTH
 // open-era additive fields (IssuerKeys, LastCommit): TestHashLiteralPinsEveryHashCoveredField
 // (hash_literal_pin_test.go) is RED if either is dropped.
+// ErrUnverifiableHash: a block marked pruned declares its hash rather than proving it.
+var ErrUnverifiableHash = errors.New("chain: the block is marked pruned, so its hash is declared, not computed")
+
+// VerifiedHash is the hash a block's own body computes, for a block that arrives with no
+// independent hash to check it against (a genesis a peer served, a head a light client was
+// served). Hash returns a pruned block's DECLARED Pruned value, which a server can set to anything;
+// here a pruned block is refused instead. v5 blocks never set Pruned, so this refuses no honest v5
+// block; an honest genesis is never pruned (PruneBelowHorizon keeps it whole).
+func (b *Block) VerifiedHash() (ports.Hash, error) {
+	if b.IsPruned() {
+		return ports.Hash{}, ErrUnverifiableHash
+	}
+	return b.bodyHash(), nil
+}
+
 func (b *Block) bodyHash() ports.Hash {
 	// The preimage is VERSION-DEPENDENT from era-4 on. Two literals, and the gate that
 	// polices them judges EACH ONE separately (TestHashLiteralPinsEveryHashCoveredField): it used
@@ -1455,6 +1470,23 @@ func Encode(b *Block) []byte {
 // refused loudly with ErrBlockVersion — the hard-fork guard: a block from a not-yet-known
 // era is never silently mis-validated.
 func versionSupported(v uint64) bool { return v >= 1 && v <= BlockVersionWitnessable }
+
+// DecodeIngress decodes a block a PEER handed this node, refusing one marked pruned. A pruned
+// block's Hash is declared, not computed (Block.Hash), so a proposal, lock, commit or bundle
+// request carrying one could pair a real hash with a body of the sender's choosing. Nothing honest
+// is refused: v5 blocks never set Pruned, and shed blocks travel only on the sync path, where the
+// trust floor judges them (ErrPrunedAboveHorizon). Decode stays the store's reader, since a node's own
+// pruned blocks are trusted by linkage.
+func DecodeIngress(raw []byte) (*Block, error) {
+	b, err := Decode(raw)
+	if err != nil {
+		return nil, err
+	}
+	if b.IsPruned() {
+		return nil, fmt.Errorf("chain: decode block at height %d: %w", b.Height, ErrUnverifiableHash)
+	}
+	return b, nil
+}
 
 func Decode(raw []byte) (*Block, error) {
 	var b Block
@@ -3467,8 +3499,8 @@ func (c *Chain) BlockAt(height uint64) Block { return *c.blocks.At(int(height)) 
 // released, so the answer never reads the archive.
 func (c *Chain) CarriesHeavyProofsAt(height uint64) bool {
 	i := int(height)
-	if i >= c.blocks.Len() || c.blocks.Released(i) {
-		return false
+	if i >= c.blocks.Len() || (c.blocks.Released(i) && i != 0) {
+		return false // a released block is final and already shed; the genesis is the one exception, never shed
 	}
 	return c.blocks.At(i).hasHeavyBondProof()
 }
@@ -5041,7 +5073,11 @@ func (c *Chain) Reconcile(fork []Block) (bool, error) {
 	// could inflate. Snapshot so the floor cannot move mid-replay.
 	floor := c.trustFloor()
 	tmp.trustFloorOverride = &floor
-	if err := tmp.AppendGenesis(fork[0]); err != nil {
+	// OUR genesis, never the fork's. The check above compares hashes, and a served genesis marked
+	// pruned DECLARES its hash: it could carry the network's identity over rules (anchors, params)
+	// of the sender's choosing. Replaying from our own block makes the fork's genesis irrelevant
+	// beyond that check.
+	if err := tmp.AppendGenesis(*c.blocks.At(0)); err != nil {
 		return false, err
 	}
 	for i := 1; i < len(fork); i++ {
