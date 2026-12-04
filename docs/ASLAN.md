@@ -60,9 +60,10 @@ publishing, run your own network: [Create a new silt network](NETWORKS.md). See
 Aslan's genesis turns on strict payloads: every block field a stranger can fill is a checked
 structure with a size limit. What anyone can still choose is small and listed here:
 
-- **Stacked-plot commitments.** Anyone, bonded or not, can add at most four per block, through any
-  proposer. Each is a hash of the plot root it commits to, which can be steered only by grinding a
-  few bits. Its state record is deleted when the initialization expires; the hash stays in the
+- **Stacked-plot commitments.** A block carries at most four. AE Laboratories' nodes accept a
+  starting commitment only from a peer that has passed their audit of a real plot of that size, and
+  hold at most one at a time per address; a validator proposing its own block can include its own.
+  Each is a hash of the plot root it commits to, which can be steered only by grinding a few bits. Its state record is deleted when the initialization expires; the hash stays in the
   block history. Each carries a size in
   whole MiB up to 1 TiB: about 20 free bits.
 - **Vote rounds.** A validator's vote carries its round: at most two chosen bytes.
