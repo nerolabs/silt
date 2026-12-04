@@ -29,6 +29,15 @@
   <p class="lead">What changed, newest first. There is no binary release; every entry is on the
   <code>main</code> branch, and you build it from source.</p>
 
+  <h2>4 December 2026</h2>
+  <ul>
+    <li>Publishing no longer stalls after a network hands off from its launch validators. A
+    publisher asked for token signatures from validators that had bonded since the last epoch
+    boundary, and the chain refused their signatures until the next boundary. On a quiet
+    network that boundary never came. Publishers now ask the validators whose signatures the
+    chain counts.</li>
+  </ul>
+
   <h2>3 December 2026</h2>
   <ul>
     <li><b>Security: a peer could replace a new node's genesis.</b> An old block whose proofs were
