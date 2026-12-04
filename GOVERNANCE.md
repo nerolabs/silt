@@ -24,8 +24,10 @@ no binary releases. For every network but one, that is all it does. It:
 
 **The one exception is a closed test network.** AE Laboratories runs one
 small test network to host the [flixz.com](https://flixz.com) demo. It
-stores only the maintainer's own files, and its nodes accept connections
-only from the demo's server. No one else can publish to it or join it.
+stores only the maintainer's own files. Anyone may join it to fetch and
+serve those files, but only AE Laboratories publishes to it: its nodes
+refuse to store a piece, mint a publish token or register a bond for
+anyone else.
 Abuse reports about it go to abuse@silthq.com and follow the rules in the
 [operator guide](docs/OPERATING.md#reporting-abuse).
 
