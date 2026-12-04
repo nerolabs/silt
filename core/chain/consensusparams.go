@@ -139,6 +139,8 @@ type ConsensusParams struct {
 	StackInitVDFDelay uint64 `cbor:"24,keyasint,omitempty"`
 	// TokenIssuers closes publishing to these identities, sorted (Config). omitempty, as key 23.
 	TokenIssuers []ports.NodeID `cbor:"25,keyasint,omitempty"`
+	// MaxBonded caps the non-anchor bonded set (Config). omitempty, as key 23.
+	MaxBonded int `cbor:"26,keyasint,omitempty"`
 }
 
 // SortedIDs returns ids sorted and deduplicated, the form TokenIssuers commits; nil when empty.
@@ -203,6 +205,7 @@ func ParamsFromConfig(cfg Config, bondLabelSamples int, bondVDFDelay uint64) Con
 		StackedActivationHeight: cfg.StackedActivationHeight,
 		StackInitVDFDelay:       cfg.StackInitVDFDelay,
 		TokenIssuers:            SortedIDs(cfg.TokenIssuers),
+		MaxBonded:               cfg.MaxBonded,
 	}
 }
 
@@ -232,6 +235,7 @@ func (p ConsensusParams) Diff(q ConsensusParams) []string {
 	add("stacked-activation-height", p.StackedActivationHeight, q.StackedActivationHeight)
 	add("stack-init-vdf-delay", p.StackInitVDFDelay, q.StackInitVDFDelay)
 	add("-token-issuers", p.TokenIssuers, q.TokenIssuers)
+	add("-max-bonded", p.MaxBonded, q.MaxBonded)
 	add("-allow-publisher", p.AllowPublisher, q.AllowPublisher)
 	add("-bond-label-k", p.BondLabelSamples, q.BondLabelSamples)
 	// NOT a flag: node.Config.BondVDFDelay is a compiled default (core/node/node.go), so a

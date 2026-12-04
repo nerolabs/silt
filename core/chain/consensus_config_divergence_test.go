@@ -253,6 +253,12 @@ var configDecls = map[string]configDecl{
 		binding: genesisBind,
 		readIn:  []string{regimeObjective},
 	},
+	"MaxBonded": {
+		class:   classConsensusCritical,
+		why:     "Caps the non-anchor bonded set; once it is full a newcomer seats only by outbidding and evicting the smallest member. Replicas that disagree commit different bonded sets, a fork of the state transition.",
+		binding: genesisBind,
+		readIn:  []string{regimeEpochs, regimeObjective, regimeTrustedOptOut},
+	},
 	"TokenIssuers": {
 		class:   classConsensusCritical,
 		why:     "Names the only identities whose signatures count toward a publish token or a takedown fee token. A replica that counts a qualified validator's signature where another refuses it splits on entry validity.",
@@ -460,6 +466,7 @@ var configMemberships = map[string]configMembership{
 	"StackedActivationHeight": {carriedAs: "StackedActivationHeight"},
 	"StackInitVDFDelay":       {carriedAs: "StackInitVDFDelay"},
 	"TokenIssuers":            {carriedAs: "TokenIssuers"},
+	"MaxBonded":               {carriedAs: "MaxBonded"},
 	"OperatorMargin":          {carriedAs: "OperatorMargin"},
 	"MinBond":                 {carriedAs: "MinBond"},
 	"MinBondBytes":            {carriedAs: "MinBondBytes"},
@@ -554,6 +561,8 @@ func perturbConfig(cfg Config, field string) (Config, bool) {
 		cfg.MatureWindowBlocks = 1 << 40 // a window no fixture outlasts
 	case "StackInitVDFDelay":
 		cfg.StackInitVDFDelay = 7 // a delay no honest fixture proof uses
+	case "MaxBonded":
+		cfg.MaxBonded = 1 // the fixture seats more than one non-anchor bond
 	case "TokenIssuers":
 		cfg.TokenIssuers = []ports.NodeID{ports.HashBytes([]byte("not-an-issuer"))} // no fixture signer is named
 	case "StackedActivationHeight":
@@ -998,9 +1007,12 @@ func TestConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 		"MinAttesterRep": {regimeLegacy},
 		"Quorum":         {regimeLegacy, regimeTrustedOptOut},
 		// UNBOUND. Nothing makes these swarm-uniform.
-		"Anchors":              {regimeYoungAnchors},
-		"MinBond":              {regimeEpochs, regimeObjective, regimeTrustedOptOut},
-		"MinBondBytes":         {regimeEpochs, regimeObjective, regimeTrustedOptOut},
+		"Anchors":      {regimeYoungAnchors},
+		"MinBond":      {regimeEpochs, regimeObjective, regimeTrustedOptOut},
+		"MinBondBytes": {regimeEpochs, regimeObjective, regimeTrustedOptOut},
+		// Genesis-committed like MinBond (ConsensusParams key 26): a node that differs computes a
+		// different genesis and cannot join.
+		"MaxBonded":            {regimeEpochs, regimeObjective, regimeTrustedOptOut},
 		"Era3ActivationHeight": {regimeEpochs, regimeLegacy, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
 		"Era4ActivationHeight": {regimeEpochs, regimeLegacy, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
 	}

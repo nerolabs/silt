@@ -329,6 +329,12 @@ type Config struct {
 	// proposes. Membership needs no live bond, so publishing survives the hand-off and the launch
 	// anchors shedding. Genesis-committed (ConsensusParams key 25, omitempty).
 	TokenIssuers []ports.NodeID
+	// MaxBonded, when set, is the most non-anchor identities that may hold a bond at once. Once the
+	// set is full, a newcomer seats only with a bond strictly larger than the smallest sitting one,
+	// which it evicts (seatCapped). Anchors never count and are never evicted. It bounds the
+	// validator set a stranger can grow, and with it every all-to-all cost. 0 = no cap.
+	// Genesis-committed (ConsensusParams key 26, omitempty).
+	MaxBonded int
 	// NetworkName is this network's CANONICAL TEXT NAME, committed into the genesis block.
 	//
 	// WHY IT IS COMMITTED AND NOT A FLAG. The owner's requirement is that a node report its
@@ -4540,29 +4546,7 @@ func (c *Chain) apply(b Block) {
 	// Stacked-plot initialization steps (bondinit.go). Validated against the parent state, so
 	// a BondReg in this block never sees this block's steps.
 	c.applyBondInits(b)
-	for _, r := range canonicalBondRegs(b.BondRegs) {
-		if len(r.Validator) != ed25519.PublicKeySize {
-			continue
-		}
-		if r.Size < c.cfg.MinBondBytes {
-			continue // below the objective anti-release floor → no standing
-		}
-		id := r.ValidatorID()
-		if c.slashed[id] {
-			continue // a slashed equivocator cannot re-earn bonded standing (F2)
-		}
-		if owner, claimed := c.bondRootOwner[r.Root]; claimed && owner != id {
-			// PROOF BEATS DECLARATION: a verified registration displaces
-			// an unproven genesis-DECLARED claim, so a malicious genesis cannot
-			// pre-squat an honest validator's real root and lock the true holder out
-			// via the dedup above. Any other collision (proven-vs-proven, or an
-			// unproven challenger) earns nothing, preserving F1.
-			if !(proven && !c.bondRootProven[r.Root]) {
-				continue // shared root already backs another identity → no standing
-			}
-			delete(c.bonded, owner)    // strip the displaced squatter's unproven standing
-			c.qualifiedMaintain(owner) // era-4 site 1: the displaced owner may leave qualified
-		}
+	seat := func(r BondReg, id ports.NodeID) {
 		c.bondRootOwner[r.Root] = id
 		if proven {
 			c.bondRootProven[r.Root] = true
@@ -4578,6 +4562,47 @@ func (c *Chain) apply(b Block) {
 		c.bondDomain[id] = r.Domain    // committed A-axis label (0 = unset); latest wins
 		c.qualifiedMaintain(id)        // era-4 site 2: fresh/renew/resize may join or leave qualified
 	}
+	// THE BONDED-SET CAP (MaxBonded). With a cap, a NEW non-anchor identity does not seat
+	// in the loop: it is deferred, its root reserved so a later registration in this block
+	// still sees it claimed, and every deferred candidate is seated afterwards in one
+	// content-ordered pass (seatCapped). Seating them in slice order would let the proposer's
+	// ordering decide which of two newcomers takes the last seat.
+	var deferred []BondReg
+	reserved := map[ports.Hash]ports.NodeID{}
+	for _, r := range canonicalBondRegs(b.BondRegs) {
+		if len(r.Validator) != ed25519.PublicKeySize {
+			continue
+		}
+		if r.Size < c.cfg.MinBondBytes {
+			continue // below the objective anti-release floor → no standing
+		}
+		id := r.ValidatorID()
+		if c.slashed[id] {
+			continue // a slashed equivocator cannot re-earn bonded standing (F2)
+		}
+		if other, held := reserved[r.Root]; held && other != id {
+			continue // a deferred newcomer in this block claimed the root first
+		}
+		if owner, claimed := c.bondRootOwner[r.Root]; claimed && owner != id {
+			// PROOF BEATS DECLARATION: a verified registration displaces
+			// an unproven genesis-DECLARED claim, so a malicious genesis cannot
+			// pre-squat an honest validator's real root and lock the true holder out
+			// via the dedup above. Any other collision (proven-vs-proven, or an
+			// unproven challenger) earns nothing, preserving F1.
+			if !(proven && !c.bondRootProven[r.Root]) {
+				continue // shared root already backs another identity → no standing
+			}
+			delete(c.bonded, owner)    // strip the displaced squatter's unproven standing
+			c.qualifiedMaintain(owner) // era-4 site 1: the displaced owner may leave qualified
+		}
+		if c.capDefers(id) {
+			reserved[r.Root] = id
+			deferred = append(deferred, r)
+			continue
+		}
+		seat(r, id)
+	}
+	c.seatCapped(deferred, seat)
 	// OBJECTIVE RE-CHALLENGE: standing lapses if not renewed with a
 	// fresh proof within BondTTLBlocks. A validator that registers once and then
 	// releases its plot cannot answer the fresh challenge to renew, so its vote
@@ -4697,6 +4722,97 @@ func canonicalBondRegs(regs []BondReg) []BondReg {
 		out = append(out, r)
 	}
 	return out
+}
+
+// capDefers reports whether a registration by id waits for the cap pass: the genesis caps the
+// bonded set, id is not a launch anchor (anchors always seat and never count), and id holds no
+// bond yet (a sitting member renews or resizes in place).
+func (c *Chain) capDefers(id ports.NodeID) bool {
+	_, sitting := c.bonded[id]
+	return c.cfg.MaxBonded > 0 && !c.cfg.Anchors[id] && !sitting
+}
+
+// BondRegSeatable reports whether a registration of size by id would take a seat now: always,
+// unless the genesis caps the bonded set, id is a newcomer, the non-anchor set is full and size
+// does not outbid the smallest member. It is proposer and gossip POLICY, mirroring seatCapped:
+// a block carrying a registration that cannot seat stays valid, so refusing one at submit and
+// leaving it out of a proposal only keeps a flood of losing bonds off the wire.
+func (c *Chain) BondRegSeatable(id ports.NodeID, size int64) bool {
+	if !c.capDefers(id) || nonAnchorBonded(c.bonded, c.cfg.Anchors) < c.cfg.MaxBonded {
+		return true
+	}
+	_, smallest, ok := capVictim(c.bonded, c.cfg.Anchors)
+	return ok && size > smallest
+}
+
+// capRank orders the cap pass's newcomers: the largest bond first, then the smaller id. It is a
+// pure function of content, so the pass seats the same newcomers however the block lists them.
+func capRank(a, b BondReg) bool {
+	if a.Size != b.Size {
+		return a.Size > b.Size
+	}
+	ia, ib := a.ValidatorID(), b.ValidatorID()
+	return bytes.Compare(ia[:], ib[:]) < 0
+}
+
+// capVictim is the sitting non-anchor member a newcomer must outbid when the set is full: the
+// smallest bond, and on a tie the larger id. ok is false when no non-anchor member sits.
+func capVictim(bonded map[ports.NodeID]int64, anchors map[ports.NodeID]bool) (victim ports.NodeID, size int64, ok bool) {
+	for id, sz := range bonded {
+		if anchors[id] {
+			continue
+		}
+		if !ok || sz < size || (sz == size && bytes.Compare(id[:], victim[:]) > 0) {
+			victim, size, ok = id, sz, true
+		}
+	}
+	return victim, size, ok
+}
+
+// nonAnchorBonded counts the bonded identities the cap counts.
+func nonAnchorBonded(bonded map[ports.NodeID]int64, anchors map[ports.NodeID]bool) int {
+	n := 0
+	for id := range bonded {
+		if !anchors[id] {
+			n++
+		}
+	}
+	return n
+}
+
+// seatCapped is the cap pass. Each deferred newcomer, largest first, seats while the non-anchor
+// set has room; once it is full, only by a STRICTLY larger bond than the smallest sitting member,
+// which is evicted exactly as a TTL lapse removes a bond. A newcomer that cannot seat earns
+// nothing, like a registration below the floor: the block stays valid, so a mixed set cannot fork
+// on it.
+func (c *Chain) seatCapped(deferred []BondReg, seat func(BondReg, ports.NodeID)) {
+	if len(deferred) == 0 {
+		return
+	}
+	sort.Slice(deferred, func(i, j int) bool { return capRank(deferred[i], deferred[j]) })
+	for _, r := range deferred {
+		if nonAnchorBonded(c.bonded, c.cfg.Anchors) >= c.cfg.MaxBonded {
+			victim, size, ok := capVictim(c.bonded, c.cfg.Anchors)
+			if !ok || r.Size <= size {
+				continue
+			}
+			c.evictBonded(victim)
+		}
+		seat(r, r.ValidatorID())
+	}
+}
+
+// evictBonded removes id's bond the way a TTL lapse does: bonded, its reg height and version, its
+// due-bucket entry, and its qualification. Root ownership and the declared domain stay, as on a
+// lapse.
+func (c *Chain) evictBonded(id ports.NodeID) {
+	if regH, ok := c.bondRegHeight[id]; ok && c.cfg.BondTTLBlocks > 0 {
+		c.dueBucketRemove(id, regH+c.cfg.BondTTLBlocks+1)
+	}
+	delete(c.bonded, id)
+	delete(c.bondRegHeight, id)
+	delete(c.regVersion, id)
+	c.qualifiedMaintain(id)
 }
 
 // bondRegLess reports whether a ranks BELOW b under the canonical same-id winner

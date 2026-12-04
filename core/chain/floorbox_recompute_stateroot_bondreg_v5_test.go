@@ -215,7 +215,7 @@ func (f bondFixture) bondWitness(t *testing.T, b Block, affectedBuckets []uint64
 	for id, h := range f.c.bondRegHeight {
 		preBRH[id] = h
 	}
-	delta, err := f.c.stateRootBondRegWriteSet(f.prevRoot, b, preBonded, preQualified, preSlashed, screens, preBRH)
+	delta, err := f.c.stateRootBondRegWriteSet(f.prevRoot, b, preBonded, preQualified, preSlashed, screens, preBRH, nil)
 	if err != nil {
 		t.Fatalf("stateRootBondRegWriteSet: %v", err)
 	}

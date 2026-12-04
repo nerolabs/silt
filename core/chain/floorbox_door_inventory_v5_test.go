@@ -220,6 +220,7 @@ var exportedPackageSurface = map[string]string{
 	"type StateRootChangedLeafWitness": "witness carrier",
 	"type StateRootAttScreen":          "witness carrier",
 	"type StateRootBondRegScreen":      "witness carrier",
+	"type StateRootBondedSize":         "witness carrier",
 	"type StateRootBucketWitness":      "witness carrier",
 	"type StateRootDigestWitness":      "witness carrier",
 	"type StateRootMaturityWitness":    "witness carrier",

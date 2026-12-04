@@ -1,9 +1,11 @@
 package chain
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/binary"
 	"fmt"
+	"sort"
 
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
@@ -102,6 +104,14 @@ type StateRootBucketWitness struct {
 
 // bondRegDelta is the fully-reproduced effect of one block's bond regs on the committed leaf set,
 // derived by reproducing apply's canonicalization + screens + displacement + due-bucket moves.
+// StateRootBondedSize is one non-anchor member's committed pre-state bond size, anchored by its
+// bonded||id proof against prevStateRoot. UNTRUSTED until the proof resolves.
+type StateRootBondedSize struct {
+	ID    ports.NodeID
+	Size  int64
+	Proof statehash.Witness
+}
+
 type bondRegDelta struct {
 	writes       []stateRootWrite          // per-member leaf writes (bonded/bondRegHeight/regVersion/bondDomain/owner/proven adds+changes, displaced deletes)
 	bucketMoves  map[uint64]bucketMove     // due-height → the insert/delete on that bucket
@@ -110,6 +120,7 @@ type bondRegDelta struct {
 	qualWrites   map[ports.NodeID][]byte   // per-id qualified leaf write (value or nil=delete)
 	regVerWrites map[ports.NodeID]uint8    // per-id regVersion||id write (in-block bond; fold-anchored via the class-B changed leaf)
 	registered   map[ports.NodeID]struct{} // the ids whose registration survived the screens — the TTL clocks this block reset
+	evicted      map[ports.NodeID]struct{} // the members the cap pass evicted; the TTL sweep must not expire them again
 }
 
 // bucketMove records the id-set inserts/deletes on one due-bucket this block.
@@ -133,9 +144,50 @@ func (c *Chain) stateRootBondRegWriteSet(
 	preBonded, preQualified, preSlashed map[ports.NodeID]struct{},
 	screens map[ports.Hash]StateRootBondRegScreen,
 	preBondRegHeight map[ports.NodeID]uint64,
+	sizes []StateRootBondedSize,
 ) (bondRegDelta, error) {
 	ttl := c.cfg.BondTTLBlocks
 	proven := b.Height > 0
+	capped := c.cfg.MaxBonded > 0
+	// THE CAP PASS'S INPUT. size tracks every non-anchor member's bond through the block, starting
+	// from the anchored pre-state. Each supplied size is trusted only once its proof resolves
+	// against prevStateRoot, and the list must name exactly the pre-state non-anchor members: an
+	// omitted member would hide the true victim, an injected one would invent one. Read only when a
+	// newcomer is deferred, so a capped network's renew-only block needs none.
+	size := map[ports.NodeID]int64{}
+	sizesAnchored := false
+	anchorSizes := func() error {
+		if sizesAnchored {
+			return nil
+		}
+		want := 0
+		for id := range preBonded {
+			if !c.cfg.Anchors[id] {
+				want++
+			}
+		}
+		seen := map[ports.NodeID]bool{}
+		for _, bs := range sizes {
+			if _, member := preBonded[bs.ID]; !member || c.cfg.Anchors[bs.ID] || seen[bs.ID] {
+				return fmt.Errorf("%w: bonded size for %x is not a distinct pre-state non-anchor member",
+					ErrRecomputeStateRootDigest, bs.ID[:])
+			}
+			if !statehash.Resolve(prevStateRoot, statehash.Key(tagBonded, bs.ID[:]), statehash.EncodeInt64(bs.Size), bs.Proof).IsProvenPresent() {
+				return fmt.Errorf("%w: bonded size for %x not proven against prevStateRoot",
+					ErrRecomputeStateRootDigest, bs.ID[:])
+			}
+			seen[bs.ID] = true
+			if _, overwritten := size[bs.ID]; !overwritten {
+				size[bs.ID] = bs.Size
+			}
+		}
+		if len(seen) != want {
+			return fmt.Errorf("%w: bonded sizes name %d of the %d pre-state non-anchor members",
+				ErrRecomputeStateRootDigest, len(seen), want)
+		}
+		sizesAnchored = true
+		return nil
+	}
 
 	// Post-state sets start from the anchored pre-state; ownership tracks displacement in-block.
 	postBonded := cloneIDSet(preBonded)
@@ -198,31 +250,10 @@ func (c *Chain) stateRootBondRegWriteSet(
 		regHeightKnown[id] = true
 	}
 
-	for _, r := range canonicalBondRegs(b.BondRegs) {
-		if len(r.Validator) != ed25519.PublicKeySize {
-			continue // apply's malformed guard
-		}
-		if r.Size < c.cfg.MinBondBytes {
-			continue // below the objective anti-release floor
-		}
-		id := r.ValidatorID()
-		if _, isSlashed := preSlashed[id]; isSlashed {
-			continue // a slashed equivocator cannot re-earn standing (F2)
-		}
-		if o, isClaimed := owner[r.Root]; isClaimed && o != id {
-			// PROOF BEATS DECLARATION : a verified reg displaces an unproven genesis claim.
-			if !(proven && !provenRoot[r.Root]) {
-				continue // shared root already backs another identity → no standing
-			}
-			// Displace the squatter: strip its bonded + qualified standing.
-			delete(postBonded, o)
-			writes = append(writes, stateRootWrite{key: statehash.Key(tagBonded, o[:]), newValue: nil})
-			if _, wasQual := postQual[o]; wasQual {
-				delete(postQual, o)
-				writes = append(writes, stateRootWrite{key: statehash.Key(tagQualified, o[:]), newValue: nil})
-				qualWrites[o] = nil
-			}
-		}
+	var deferred []BondReg
+	reserved := map[ports.Hash]ports.NodeID{}
+	evicted := map[ports.NodeID]struct{}{}
+	seat := func(r BondReg, id ports.NodeID) {
 		// bondRootOwner / bondRootProven writes.
 		owner[r.Root] = id
 		claimed[r.Root] = true
@@ -254,17 +285,115 @@ func (c *Chain) stateRootBondRegWriteSet(
 		regHeight[id] = b.Height
 		regHeightKnown[id] = true
 		postBonded[id] = struct{}{}
+		if !c.cfg.Anchors[id] {
+			size[id] = r.Size
+		}
 		// qualified: filter(bonded, slashed, MinBond) — the id just bonded at r.Size and is not
 		// slashed (screened above), so it qualifies iff r.Size >= MinBond.
 		if r.Size >= c.cfg.MinBond {
 			postQual[id] = struct{}{}
 			qualWrites[id] = statehash.EncodeInt64(r.Size)
 			writes = append(writes, stateRootWrite{key: statehash.Key(tagQualified, id[:]), newValue: statehash.EncodeInt64(r.Size)})
-		} else if _, wasQual := preQualified[id]; wasQual {
+		} else if _, wasQual := postQual[id]; wasQual {
 			// A resize BELOW MinBond drops a previously-qualified id.
 			delete(postQual, id)
 			qualWrites[id] = nil
 			writes = append(writes, stateRootWrite{key: statehash.Key(tagQualified, id[:]), newValue: nil})
+		}
+	}
+
+	for _, r := range canonicalBondRegs(b.BondRegs) {
+		if len(r.Validator) != ed25519.PublicKeySize {
+			continue // apply's malformed guard
+		}
+		if r.Size < c.cfg.MinBondBytes {
+			continue // below the objective anti-release floor
+		}
+		id := r.ValidatorID()
+		if _, isSlashed := preSlashed[id]; isSlashed {
+			continue // a slashed equivocator cannot re-earn standing (F2)
+		}
+		if other, held := reserved[r.Root]; held && other != id {
+			continue // apply: a deferred newcomer in this block claimed the root first
+		}
+		if o, isClaimed := owner[r.Root]; isClaimed && o != id {
+			// PROOF BEATS DECLARATION : a verified reg displaces an unproven genesis claim.
+			if !(proven && !provenRoot[r.Root]) {
+				continue // shared root already backs another identity → no standing
+			}
+			// Displace the squatter: strip its bonded + qualified standing.
+			delete(postBonded, o)
+			writes = append(writes, stateRootWrite{key: statehash.Key(tagBonded, o[:]), newValue: nil})
+			if _, wasQual := postQual[o]; wasQual {
+				delete(postQual, o)
+				writes = append(writes, stateRootWrite{key: statehash.Key(tagQualified, o[:]), newValue: nil})
+				qualWrites[o] = nil
+			}
+		}
+		if _, sitting := postBonded[id]; capped && !c.cfg.Anchors[id] && !sitting {
+			reserved[r.Root] = id
+			deferred = append(deferred, r)
+			continue
+		}
+		seat(r, id)
+	}
+
+	// THE CAP PASS (apply's seatCapped): newcomers largest first; once the non-anchor set is full,
+	// only a strictly larger bond seats, evicting the smallest member (the larger id on a tie)
+	// exactly as a TTL lapse removes a bond.
+	if len(deferred) > 0 {
+		if err := anchorSizes(); err != nil {
+			return bondRegDelta{}, err
+		}
+		sort.Slice(deferred, func(i, j int) bool { return capRank(deferred[i], deferred[j]) })
+		for _, r := range deferred {
+			members := 0
+			var victim ports.NodeID
+			var vsize int64
+			found := false
+			for id := range postBonded {
+				if c.cfg.Anchors[id] {
+					continue
+				}
+				sz, known := size[id]
+				if !known {
+					return bondRegDelta{}, fmt.Errorf("%w: no anchored size for bonded member %x", ErrRecomputeStateRootDigest, id[:])
+				}
+				members++
+				if !found || sz < vsize || (sz == vsize && bytes.Compare(id[:], victim[:]) > 0) {
+					victim, vsize, found = id, sz, true
+				}
+			}
+			if members >= c.cfg.MaxBonded {
+				if !found || r.Size <= vsize {
+					continue
+				}
+				// Evict: bonded, bondRegHeight, regVersion and qualified go, and the member leaves its
+				// due-bucket; root ownership and the domain stay, as on a lapse.
+				delete(postBonded, victim)
+				delete(size, victim)
+				evicted[victim] = struct{}{}
+				writes = append(writes,
+					stateRootWrite{key: statehash.Key(tagBonded, victim[:]), newValue: nil},
+					stateRootWrite{key: statehash.Key(tagBondRegHeight, victim[:]), newValue: nil},
+					stateRootWrite{key: statehash.Key(tagRegVersion, victim[:]), newValue: nil},
+				)
+				if ttl > 0 {
+					if h, ok := regHeight[victim]; ok && regHeightKnown[victim] {
+						touchBucket(h + ttl + 1).deletes[victim] = struct{}{}
+					} else {
+						return bondRegDelta{}, fmt.Errorf("%w: evicted member %x has no anchored reg height", ErrRecomputeStateRootDigest, victim[:])
+					}
+				}
+				delete(regHeight, victim)
+				delete(regHeightKnown, victim)
+				if _, wasQual := postQual[victim]; wasQual {
+					delete(postQual, victim)
+					qualWrites[victim] = nil
+					writes = append(writes, stateRootWrite{key: statehash.Key(tagQualified, victim[:]), newValue: nil})
+				}
+			}
+			seat(r, r.ValidatorID())
 		}
 	}
 
@@ -276,6 +405,7 @@ func (c *Chain) stateRootBondRegWriteSet(
 		qualWrites:   qualWrites,
 		regVerWrites: regVerWrites,
 		registered:   registered,
+		evicted:      evicted,
 	}, nil
 }
 
@@ -311,7 +441,7 @@ func (c *Chain) bondRegDelta(
 	for _, sc := range w.BondRegScreens {
 		screens[sc.Root] = sc
 	}
-	return c.stateRootBondRegWriteSet(prevStateRoot, b, preBonded, preQualified, preSlashed, screens, preBondRegHeight)
+	return c.stateRootBondRegWriteSet(prevStateRoot, b, preBonded, preQualified, preSlashed, screens, preBondRegHeight, w.BondedSizes)
 }
 
 // idFromTaggedKey extracts the raw NodeID from a field-tagged leaf key if it carries the given tag.

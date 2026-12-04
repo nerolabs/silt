@@ -660,7 +660,7 @@ func TestAnEmptySlashedPreSetCannotReSeatAnEquivocator(t *testing.T) {
 		preBRH[id] = hh
 	}
 	delta, dErr := f.c.stateRootBondRegWriteSet(f.prevRoot, b,
-		idSet(f.preIDsBonded()), idSet(f.preIDsQualified()), map[ports.NodeID]struct{}{}, screens, preBRH)
+		idSet(f.preIDsBonded()), idSet(f.preIDsQualified()), map[ports.NodeID]struct{}{}, screens, preBRH, nil)
 	if dErr != nil {
 		t.Fatalf("fixture: forged write-set: %v", dErr)
 	}

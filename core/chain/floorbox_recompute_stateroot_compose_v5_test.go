@@ -188,7 +188,7 @@ func composeCompoundWitness(t *testing.T, f slashFixture, b Block, affectedBucke
 		for id, h := range f.c.bondRegHeight {
 			preBRH[id] = h
 		}
-		delta, err := f.c.stateRootBondRegWriteSet(f.prevRoot, b, preBonded, preQualified, preSlashed, screens, preBRH)
+		delta, err := f.c.stateRootBondRegWriteSet(f.prevRoot, b, preBonded, preQualified, preSlashed, screens, preBRH, nil)
 		if err != nil {
 			t.Fatalf("stateRootBondRegWriteSet: %v", err)
 		}

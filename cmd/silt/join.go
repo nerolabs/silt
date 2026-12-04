@@ -113,6 +113,7 @@ var genesisFlags = []genesisFlag{
 		}
 		return strings.Join(ids, ","), true
 	}, sameSet},
+	{"max-bonded", func(p *chain.ConsensusParams) (string, bool) { return gitoa(p.MaxBonded), true }, sameString},
 }
 
 // joinNetwork reads the network's genesis (saved, else from a peer), checks it against

@@ -750,6 +750,10 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 				// replaying one captured valid reg re-pays the full verify
 				// per message (queue dedup sits after the verify).
 				n.logf(ports.LogInfo, "bond-reg submit REFUSED (relay)", "from", from, "validator", vid)
+			} else if !n.chain.BondRegSeatable(vid, reg.Size) {
+				// The bonded set is full and this bond does not outbid its smallest member, so it
+				// could not take a seat: keep it out of the queue and every block.
+				n.logf(ports.LogInfo, "bond-reg submit REFUSED (bonded set full; outbid the smallest bond to take a seat)", "from", from, "size", reg.Size)
 			} else if verr := n.chain.ValidateBondRegErr(reg); verr != nil {
 				// A "signature" refusal here is usually TEMPORAL, not forgery:
 				// the reg is signed over the submitter's head, and this
@@ -1166,7 +1170,7 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 		// The IsSlashed gate: an evicted id's BondRenewalDue is
 		// true forever (bonded[id] deleted), and self-embedding a reg the apply
 		// path will discard only bloats the block (~120 KB) for nothing.
-		if reg, ok := n.ownRegForBlock(b.Prev); ok {
+		if reg, ok := n.ownRegForBlock(b.Prev); ok && n.chain.BondRegSeatable(n.id, reg.Size) {
 			b.BondRegs = append(b.BondRegs, reg)
 		}
 	}
@@ -1198,7 +1202,7 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 			// flight. Dropping it here is proposer POLICY, not validity — an
 			// attester still accepts a block carrying such a reg, so a
 			// mixed-version swarm cannot fork on it.
-			if vid := pr.R.ValidatorID(); vid != n.id && !n.chain.IsSlashed(vid) && n.chain.ValidateBondReg(pr.R) {
+			if vid := pr.R.ValidatorID(); vid != n.id && !n.chain.IsSlashed(vid) && n.chain.BondRegSeatable(vid, pr.R.Size) && n.chain.ValidateBondReg(pr.R) {
 				fresh = append(fresh, pr)
 			}
 		}
