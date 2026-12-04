@@ -3301,17 +3301,32 @@ flow_economy_repair() {
   # into "skim growth": floor both baselines at the prepay just confirmed.
   [ "$sk_base_c" -lt 400000 ] 2>/dev/null && sk_base_c=400000
   [ "$sk_base_j" -lt 400000 ] 2>/dev/null && sk_base_j=400000
-  # sk_poll: read both observers once; sets sk_seen_c/sk_seen_j to the max seen.
+  # The skim is 1/8 of the serve mint, one credit per 8*Dlambda = 3,145,728 object-aware bytes
+  # served on one (holder, object) lane. A 4 MiB object's shards spread over the fleet, so one
+  # observer serves only a few shards per fetch: the window drives fetches until an observer has
+  # served enough to owe a skim credit, and reads its object-aware served bytes so a gap says
+  # whether the serves happened at all.
+  sk_need=$((8 * 393216))
+  sk_num() { printf '%s' "$1" | grep -oE "\"$2\":[0-9]+" | grep -oE '[0-9]+' | sort -rn | head -1; }
+  sk_oa_base_c="$(sk_num "$(ssh_node "$care" "curl -s -H 'Authorization: Bearer $sk_tok_c' http://127.0.0.1:8098/api/status" 2>/dev/null)" serveBytesObjectAware)"; sk_oa_base_c="${sk_oa_base_c:-0}"
+  sk_oa_base_j="$(sk_num "$(ssh_node "$judge" "curl -s -H 'Authorization: Bearer $sk_tok_j' http://127.0.0.1:8098/api/status" 2>/dev/null)" serveBytesObjectAware)"; sk_oa_base_j="${sk_oa_base_j:-0}"
+  sk_oa_c="$sk_oa_base_c"; sk_oa_j="$sk_oa_base_j"; sk_sk_c=0; sk_sk_j=0; sk_fetches=0
+  # sk_poll: read both observers once; sets sk_seen_* (funded), sk_oa_* (object-aware bytes served)
+  # and sk_sk_* (skimmed credits, all objects) to the max seen.
   sk_poll() {
     local b v
     b="$(ssh_node "$care" "curl -s -H 'Authorization: Bearer $sk_tok_c' http://127.0.0.1:8098/api/status" 2>/dev/null || true)"
-    v="$(printf '%s' "$b" | grep -oE '"funded":[0-9]+' | grep -oE '[0-9]+' | sort -rn | head -1)"; v="${v:-0}"
-    [ "$v" -gt "$sk_seen_c" ] 2>/dev/null && sk_seen_c="$v"
+    v="$(sk_num "$b" funded)"; v="${v:-0}"; [ "$v" -gt "$sk_seen_c" ] 2>/dev/null && sk_seen_c="$v"
+    v="$(sk_num "$b" serveBytesObjectAware)"; v="${v:-0}"; [ "$v" -gt "$sk_oa_c" ] 2>/dev/null && sk_oa_c="$v"
+    v="$(sk_num "$b" skimmedCredits)"; v="${v:-0}"; [ "$v" -gt "$sk_sk_c" ] 2>/dev/null && sk_sk_c="$v"
     b="$(ssh_node "$judge" "curl -s -H 'Authorization: Bearer $sk_tok_j' http://127.0.0.1:8098/api/status" 2>/dev/null || true)"
-    v="$(printf '%s' "$b" | grep -oE '"funded":[0-9]+' | grep -oE '[0-9]+' | sort -rn | head -1)"; v="${v:-0}"
-    [ "$v" -gt "$sk_seen_j" ] 2>/dev/null && sk_seen_j="$v"
+    v="$(sk_num "$b" funded)"; v="${v:-0}"; [ "$v" -gt "$sk_seen_j" ] 2>/dev/null && sk_seen_j="$v"
+    v="$(sk_num "$b" serveBytesObjectAware)"; v="${v:-0}"; [ "$v" -gt "$sk_oa_j" ] 2>/dev/null && sk_oa_j="$v"
+    v="$(sk_num "$b" skimmedCredits)"; v="${v:-0}"; [ "$v" -gt "$sk_sk_j" ] 2>/dev/null && sk_sk_j="$v"
     return 0
   }
+  sk_served_enough() { [ $((sk_oa_c - sk_oa_base_c)) -ge $((2 * sk_need)) ] || [ $((sk_oa_j - sk_oa_base_j)) -ge $((2 * sk_need)) ]; }
+  sk_served_detail() { echo "object-aware bytes served in the window (node-wide): $care +$((sk_oa_c - sk_oa_base_c)), $judge +$((sk_oa_j - sk_oa_base_j)) (one skim credit per $sk_need on a lane); skimmedCredits $care $sk_sk_c, $judge $sk_sk_j; $sk_fetches driven fetches"; }
   sk_grew() { [ "$sk_seen_c" -gt "$sk_base_c" ] 2>/dev/null || [ "$sk_seen_j" -gt "$sk_base_j" ] 2>/dev/null; }
   sk_verdict_detail() {
     if [ "$sk_seen_c" -gt "$sk_base_c" ] 2>/dev/null; then
@@ -3320,21 +3335,29 @@ flow_economy_repair() {
       echo "funded $sk_base_j → $sk_seen_j on $judge: +$((sk_seen_j - sk_base_j))"
     fi
   }
-  # sk_window: drive fetches (≤90s) until an armed observer's reserve grows,
-  # then record the 11b verdict. Called AFTER the repair leg (order A), and on
-  # the repair-selection GAP path so 11b is never silently ungraded.
+  # sk_window: drive fetches (≤SKIM_WINDOW_S, default 600s) until an armed observer's reserve
+  # grows or one has served twice what a skim credit needs, then record the 11b verdict. Called
+  # AFTER the repair leg (order A), and on the repair-selection GAP path so 11b is never silently
+  # ungraded.
   sk_window() {
     local sk_t0; sk_t0="$(date +%s)"
-    while ! sk_grew && [ $(( $(date +%s) - sk_t0 )) -lt 90 ]; do
+    while ! sk_grew && ! sk_served_enough && [ $(( $(date +%s) - sk_t0 )) -lt "${SKIM_WINDOW_S:-600}" ]; do
       ssh_node fetch-1 "/usr/local/bin/silt swarm get '$link' -o /tmp/ft_econ_skim.bin -peers '$PEERS' -registry '$REGREF' >/dev/null 2>&1" || true
+      sk_fetches=$((sk_fetches + 1))
       sk_poll
       sk_grew && break
       sleep 6
     done
+    # A status snapshot can lag a serve by its refresh interval: one last read before grading.
+    sk_grew || { sleep 20; sk_poll; }
+    if ! sk_grew && sk_served_enough; then
+      record "11b-economy-skim" fail major "an observer served at least two skim credits' worth of this object's shards and its reserve did not grow: the skim leg is broken on the wire ($(sk_served_detail); funded $care ${sk_base_c}→${sk_seen_c}, $judge ${sk_base_j}→${sk_seen_j})"
+      return
+    fi
     if sk_grew; then
       slo_assert "11b-economy-skim" major "the SKIM leg closed on the wire: serve traffic (reconstruction reads + driven fetches) routed revenue into the object's durability reserve on the serving holder's ledger ($(sk_verdict_detail) pure skim above the prepay baseline) — the object pays for its own repair (S7)" 1
     else
-      record "11b-economy-skim" gap major "no skim grew EITHER armed observer's reserve above its prepay baseline (repair-window reads + 90s driven fetches; $care ${sk_base_c}→${sk_seen_c}, $judge ${sk_base_j}→${sk_seen_j}) — attribute from their journals (serve accounting / proofMeta root routing) before re-running (#7)"
+      record "11b-economy-skim" gap major "no skim grew EITHER armed observer's reserve above its prepay baseline, and neither served enough to owe one within ${SKIM_WINDOW_S:-600}s ($(sk_served_detail); funded $care ${sk_base_c}→${sk_seen_c}, $judge ${sk_base_j}→${sk_seen_j})"
     fi
   }
   # ORDER): REPAIR FIRST on a NEVER-FETCHED object,
