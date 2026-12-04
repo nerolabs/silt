@@ -55,6 +55,23 @@ publishing, run your own network: [Create a new silt network](NETWORKS.md). See
 - **Paid delivery from a client that holds no chain** keeps working for 30 days from the release
   date it was built from. After that the client asks to be updated.
 
+## What a stranger can put on Aslan's chain
+
+Aslan's genesis turns on strict payloads: every block field a stranger can fill is a checked
+structure with a size limit. What anyone can still choose is small and listed here:
+
+- **Stacked-plot commitments.** Anyone, bonded or not, can add at most four per block, through any
+  proposer. Each is a hash of the plot root it commits to, which can be steered only by grinding a
+  few bits, and its record is deleted when the initialization expires. Each carries a size in
+  whole MiB up to 1 TiB: about 20 free bits.
+- **Vote rounds.** A validator's vote carries its round: at most two chosen bytes.
+- **A bond's domain.** Eight bytes per bond registration, each the price of a sealed bond.
+- **Slash evidence.** Two 32-byte values the culprit signed: 64 chosen bytes per slash, at the
+  cost of the culprit's validator seat and bond. The identity is barred from bonding again.
+
+Everything else in a block is a signature, or a proof that must verify. A stranger cannot publish
+files or names to Aslan.
+
 ## Before you bond
 
 Your bond registration, and any domain you declare, are public and permanent on Aslan's chain.
