@@ -297,7 +297,11 @@ CAP_NEW_PORT0 = 4200      # newcomer and flood processes on cap-new
 CAP_UI0 = 8100            # each cap instance's loopback UI (the rows read selfBonded from it)
 CAP_FLOOD_N = int(os.environ.get("CAP_FLOOD_N", "24"))
 CAP_INSTANCE_MEM = os.environ.get("CAP_INSTANCE_MEM", "700M")
-_CAP_ZONES = [PRIMARY_ZONE, "us-east1-b", "europe-west1-b", PRIMARY_ZONE]
+# Every fleet VM sits in the primary zone: it has no external IP, so it reaches the binary
+# bucket and the internet through Cloud NAT, which exists only in the default region. A fleet VM
+# in another region never downloads the binary (cap sheet CAP1). The throttle row shapes delay
+# and loss with tc netem, so placement does not limit what the sheet exercises.
+_CAP_ZONES = [PRIMARY_ZONE] * 4
 if CAPSHEET:
     for _v in range(CAP_VMS):
         NODES.append((f"cap-{_v+1}", "capfleet", 7101 + _v * CAP_PER_VM, f"10.20.0.{81+_v}", _CAP_ZONES[_v]))
