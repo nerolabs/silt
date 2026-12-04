@@ -85,7 +85,13 @@ type provenBonds interface {
 // the plot it sealed and is audited within one audit period; its submit is retried meanwhile.
 func (n *Node) admitPeerBondInit(from ports.NodeID, e chain.BondInit) bool {
 	if !e.IsProve() && e.Layer == 0 {
-		if pb, ok := n.ledger.(provenBonds); ok && pb.ProvenBondBytes(from) < e.Size {
+		pb, ok := n.ledger.(provenBonds)
+		if !ok && n.chain.StrictPayloads() {
+			// Fail closed: a strict network never admits a starting commit it could not price.
+			n.logf(ports.LogInfo, "bond-init submit REFUSED (this node keeps no bond-audit record to check against)", "from", from)
+			return false
+		}
+		if ok && pb.ProvenBondBytes(from) < e.Size {
 			n.logf(ports.LogInfo, "bond-init submit REFUSED (no audited plot yet)", "from", from, "size", e.Size, "proven", pb.ProvenBondBytes(from))
 			return false
 		}
