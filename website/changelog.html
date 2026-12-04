@@ -31,6 +31,15 @@
 
   <h2>4 December 2026</h2>
   <ul>
+    <li><b>A stranger who proposes blocks cannot fill them with bytes of their choosing.</b> A new
+      genesis setting, <code>-strict-payloads</code>, on for every new network, makes every block field
+      a stranger can fill a checked structure with a cap: slash evidence is two signed votes, not two
+      whole blocks, and only against a qualified validator; attestation lists hold only distinct,
+      valid signatures; proofs must be exactly their canonical encoding; advisories and tokens carry
+      no extra signatures; and a block has a size ceiling. What a stranger can still choose at no
+      cost is about 160 bytes of stacked-plot commitments and a few bytes of vote rounds per block.
+      A network whose genesis predates the setting passes <code>-strict-payloads=false</code>. The
+      daemon refuses to open bonding to strangers without it.</li>
     <li><b>A network can cap its validator set.</b> A new genesis setting, <code>-max-bonded</code>,
       sets the most validators that may hold a bond at once, not counting the launch validators. Once
       the set is full, a newcomer takes a seat only with a bond larger than the smallest one, which

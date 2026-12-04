@@ -160,6 +160,14 @@ const strictBlockBytesMax = 16 << 20
 // two chosen bytes per vote.
 const strictRoundMax = 1 << 16
 
+// strictBondInitsMax and strictBondInitCommitsMax bound a strict block's stacked-plot steps. An
+// honest proposer carries its own step and at most two peers' (one of them a commit), so these
+// leave headroom; they bound the bytes a fresh key can choose at no cost to about 160 per block.
+const (
+	strictBondInitsMax       = 8
+	strictBondInitCommitsMax = 4
+)
+
 // strictUncappedSigners bounds a strict network's attestation lists and per-block counts when its
 // genesis sets no MaxBonded.
 const strictUncappedSigners = 1024
@@ -248,12 +256,18 @@ func strictPayload(cfg Config, chainID ports.Hash, b *Block) error {
 	}
 	// Stacked-plot steps: bounded in number; a commit carries no proof fields; a proof decodes to
 	// exactly its bytes.
-	if len(b.BondInits) > limit {
-		return fmt.Errorf("%w: %d stacked-plot steps, at most %d", ErrStrictPayload, len(b.BondInits), limit)
+	if len(b.BondInits) > strictBondInitsMax {
+		return fmt.Errorf("%w: %d stacked-plot steps, at most %d", ErrStrictPayload, len(b.BondInits), strictBondInitsMax)
 	}
+	commits := 0
 	for i := range b.BondInits {
 		e := &b.BondInits[i]
 		if !e.IsProve() {
+			// A commit's root is checked only when its proof arrives, and a fresh key can commit, so
+			// its root and size are the one place a stranger chooses bytes at no cost; bound them.
+			if commits++; commits > strictBondInitCommitsMax {
+				return fmt.Errorf("%w: more than %d stacked-plot commits", ErrStrictPayload, strictBondInitCommitsMax)
+			}
 			if len(e.VDFY) != 0 || len(e.VDFPi) != 0 {
 				return fmt.Errorf("%w: stacked-plot commit %d carries proof fields", ErrStrictPayload, i)
 			}
