@@ -12,9 +12,7 @@ import (
 // else from it is dropped. They are the reads a joiner needs — find peers and providers,
 // fetch and check pieces, sync the chain, pull witnesses, learn issuer keys, test its own
 // reachability — the replies to this node's own requests, a provider record (the node keeps
-// a non-writer's only for content it already knows: knownKeyFor), and the two submissions
-// that carry a proof anyone can check: equivocation evidence and a signed advisory. It is an
-// allow-list: storing a piece, publish tokens, bond and issuer-key registration, entries, the
+// a non-writer's only for content it already knows: knownKeyFor). It is an allow-list: storing a piece, publish tokens, bond and issuer-key registration, entries, the
 // credit lanes, repair claims and consensus messages are closed, and so is any kind added
 // later until it is listed here.
 var openKinds = func() []ports.MsgKind {
@@ -24,8 +22,12 @@ var openKinds = func() []ports.MsgKind {
 		ports.MsgGetChain, ports.MsgGetChainHead, ports.MsgGetWitness,
 		ports.MsgGetIssuerKey, ports.MsgGetCanonicalIssuers, ports.MsgGetDemandIssuerKeys,
 		ports.MsgCheckReachability,
-		ports.MsgSubmitSlash, ports.MsgSubmitAdvisory,
 	}
+	// Equivocation evidence and advisories are NOT open. Both are committed to the chain
+	// whole, and both carry bytes their check does not constrain: a stranger could sign two
+	// blocks of its own choosing and have the operator's validators record them forever as
+	// "evidence", or pad an advisory with signatures that are skipped rather than refused.
+	// The operator's own nodes still detect and record real equivocation themselves.
 	// Every reply: they answer this node's own requests. The set is ports.Message.IsReply —
 	// exactly the kinds the node matches against its pending requests (by RID and sender), so
 	// one that answers nothing it asked is dropped there. TestOpenKindsAreExactlyTheGoldenList

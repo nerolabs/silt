@@ -1945,6 +1945,13 @@ func (n *Node) queueSlash(e chain.Equivocation) {
 	if n.chain == nil || n.chain.IsSlashed(cid) || n.slashQueued[cid] {
 		return
 	}
+	if n.chain.Objective() && n.chain.BondedSize(cid) <= 0 {
+		// Evidence against an identity that holds no bond slashes nothing, and it is committed
+		// to the chain whole: two blocks the "culprit" signed, with any content it chose. A
+		// throwaway key could otherwise have this node record arbitrary bytes forever.
+		n.logf(ports.LogInfo, "slash proof against an unbonded identity: not recorded", "culprit", cid)
+		return
+	}
 	if sz := chain.SlashesEncodedSize([]chain.Equivocation{e}); sz > chain.SlashesBytesCap {
 		if !n.slashOverCapLogged[cid] {
 			n.slashOverCapLogged[cid] = true

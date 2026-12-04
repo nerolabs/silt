@@ -15,8 +15,6 @@ func TestOpenKindsAreExactlyTheGoldenList(t *testing.T) {
 		"FindNode", "GetProviders", "AddProvider", "FetchChunk", "HasChunk", "Challenge",
 		"GetChain", "GetChainHead", "GetWitness", "GetIssuerKey", "GetCanonicalIssuers",
 		"GetDemandIssuerKeys", "CheckReachability",
-		// self-verifying submissions
-		"SubmitSlash", "SubmitAdvisory",
 		// replies to this node's own requests
 		"AddProviderAck", "AttestReply", "BondReply", "CanonicalIssuersReply", "ChainHeadReply",
 		"ChainReply", "ChallengeReply", "CommitAck", "DeliveryFundAck", "DeliveryOpenAck",
@@ -35,7 +33,7 @@ func TestOpenKindsAreExactlyTheGoldenList(t *testing.T) {
 	if strings.Join(got, ",") != strings.Join(golden, ",") {
 		t.Fatalf("openKinds changed.\n got: %v\nwant: %v\nA kind opened to non-writers must be added to this list on purpose.", got, golden)
 	}
-	for _, closed := range []string{"StoreChunk", "TokenRequest", "SubmitBondReg", "SubmitIssuerKeyReg", "SubmitEntry", "RepairClaim", "RepairVote", "DeliveryFund", "ProposeBlock"} {
+	for _, closed := range []string{"SubmitSlash", "SubmitAdvisory", "StoreChunk", "TokenRequest", "SubmitBondReg", "SubmitIssuerKeyReg", "SubmitEntry", "RepairClaim", "RepairVote", "DeliveryFund", "ProposeBlock"} {
 		for _, g := range got {
 			if g == closed {
 				t.Fatalf("%s is open to non-writers", closed)
