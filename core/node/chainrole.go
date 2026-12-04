@@ -7,6 +7,7 @@ package node
 import (
 	"bytes"
 	"crypto/ed25519"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"sort"
@@ -229,80 +230,104 @@ func (n *Node) fetchIssuersAndQuorum(v ports.NodeID, done func([]ports.NodeID, i
 // publish-token quorum the network requires, so a publisher that was told nothing learns
 // whether it needs a token and from how many signers.
 func (n *Node) FetchPublishRequirementsFromAny(vs []ports.NodeID, done func(issuers []ports.NodeID, quorum int, err error)) {
-	if len(vs) == 0 {
+	n.agreedIssuers(vs, done)
+}
+
+// FetchCanonicalIssuersFromAny asks EVERY validator concurrently for the canonical issuer
+// ordering. A chainless publisher used to ask only vs[0], so a single un-synced or unreachable
+// validator dropped it into the -peers fallback, which narrows the publisher anonymity set; asking
+// all of them in parallel keeps one down validator from doing that. Which answer it takes is
+// agreedIssuers' rule.
+func (n *Node) FetchCanonicalIssuersFromAny(vs []ports.NodeID, done func([]ports.NodeID, error)) {
+	n.agreedIssuers(vs, func(ids []ports.NodeID, _ int, err error) {
+		if err == nil && len(ids) == 0 {
+			err = errEmptyIssuerSet
+		}
+		done(ids, err)
+	})
+}
+
+// errIssuersDisagree: the validators asked returned different issuer lists and no two agreed. It
+// is not a no-chain answer, so a publisher does not read it as "this network needs no token".
+var errIssuersDisagree = errors.New("node: validators returned different canonical issuer lists, and no two agreed")
+
+// agreedIssuers asks every validator in vs for its canonical issuer list and the token quorum,
+// and takes an answer two of them agree on. The ranking is deterministic, so honest replicas at
+// one height return the same list. Taking the FIRST answer let a lying validator that answered
+// first choose a publisher's signers, and so narrow its anonymity set. Now:
+//
+//   - two validators returning the same list and quorum settle it, as soon as they do;
+//   - with one validator named, its answer is the answer;
+//   - if only one chain-holder answered at all, nothing contradicts it and it is taken, as before
+//     (one un-synced or unreachable validator must not push a publisher into the -peers fallback);
+//   - answers that conflict with no two agreeing are refused (errIssuersDisagree).
+//
+// A chain-holder's answer that ranks no issuers is an answer too: its quorum is what a publisher
+// on a token-free network needs to learn.
+func (n *Node) agreedIssuers(vs []ports.NodeID, done func([]ports.NodeID, int, error)) {
+	seen := make(map[ports.NodeID]bool, len(vs))
+	uniq := make([]ports.NodeID, 0, len(vs))
+	for _, v := range vs {
+		if !seen[v] {
+			seen[v] = true
+			uniq = append(uniq, v)
+		}
+	}
+	if len(uniq) == 0 {
 		done(nil, 0, errNoCanonicalIssuers)
 		return
 	}
-	pending, finished := len(vs), false
+	need := 2
+	if len(uniq) == 1 {
+		need = 1
+	}
+	type answer struct {
+		ids   []ports.NodeID
+		q     int
+		count int
+	}
+	answers := map[string]*answer{}
+	pending, finished := len(uniq), false
 	lastErr := errNoCanonicalIssuers
-	for _, v := range vs {
+	for _, v := range uniq {
 		n.fetchIssuersAndQuorum(v, func(ids []ports.NodeID, q int, err error) {
 			pending--
 			if finished {
 				return
 			}
-			if err == nil && len(ids) > 0 {
-				finished = true
-				done(ids, q, nil)
-				return
-			}
-			if errors.Is(err, errEmptyIssuerSet) {
-				// An authoritative answer with no issuers: report its quorum, not a failure, so a
-				// publisher on a token-free network is not told the requirement is unknown.
-				finished = true
-				done(nil, q, nil)
-				return
-			}
-			if err != nil {
+			if (err == nil && len(ids) > 0) || errors.Is(err, errEmptyIssuerSet) {
+				key := make([]byte, 0, 8+len(ids)*len(ports.Hash{}))
+				key = binary.BigEndian.AppendUint64(key, uint64(q))
+				for _, id := range ids {
+					key = append(key, id[:]...)
+				}
+				a := answers[string(key)]
+				if a == nil {
+					a = &answer{ids: ids, q: q}
+					answers[string(key)] = a
+				}
+				a.count++
+				if a.count >= need {
+					finished = true
+					done(a.ids, a.q, nil)
+					return
+				}
+			} else if err != nil {
 				lastErr = err
 			}
-			if pending == 0 {
-				finished = true
+			if pending > 0 {
+				return
+			}
+			finished = true
+			switch len(answers) {
+			case 0:
 				done(nil, 0, lastErr)
-			}
-		})
-	}
-}
-
-// FetchCanonicalIssuersFromAny asks EVERY validator concurrently and returns the
-// first success (or the last error once all have failed). This closes the
-// canonical-set half: a chainless publisher used to ask only vs[0], so a SINGLE
-// un-synced or transiently-unreachable validator — e.g. one that just restarted
-// mid-run — dropped the publisher into the -peers fallback, which NARROWS the
-// publisher anonymity set (swarm.go's honest privacy note). The canonical ranking
-// is DETERMINISTIC — every chain-holder computes the same bond-ranked order — so
-// racing the fetch is privacy-neutral (research stamp 2026-08-13): who answers
-// first changes nothing about WHAT is answered, so no publisher-position
-// fingerprint can enter the signer selection through this leg; it is the
-// sequential try-each-in-order collapsed to one round-trip time. (The
-// token-ACQUISITION-after-restart path — reaching enough signers for the
-// token-quorum when one is down — is a separate, privacy-sensitive residual,
-// tracked under, not addressed here.)
-func (n *Node) FetchCanonicalIssuersFromAny(vs []ports.NodeID, done func([]ports.NodeID, error)) {
-	if len(vs) == 0 {
-		done(nil, errNoCanonicalIssuers)
-		return
-	}
-	pending := len(vs)
-	finished := false
-	lastErr := errNoCanonicalIssuers
-	for _, v := range vs {
-		n.FetchCanonicalIssuers(v, func(ids []ports.NodeID, err error) {
-			pending--
-			if finished {
-				return
-			}
-			if err == nil && len(ids) > 0 {
-				finished = true
-				done(ids, nil)
-				return
-			}
-			if err != nil {
-				lastErr = err
-			}
-			if pending == 0 {
-				finished = true
-				done(nil, lastErr)
+			case 1:
+				for _, a := range answers {
+					done(a.ids, a.q, nil) // the only chain-holder that answered; nothing contradicts it
+				}
+			default:
+				done(nil, 0, errIssuersDisagree)
 			}
 		})
 	}
