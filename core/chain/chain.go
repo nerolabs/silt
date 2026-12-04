@@ -4602,7 +4602,7 @@ func (c *Chain) apply(b Block) {
 		}
 		seat(r, id)
 	}
-	c.seatCapped(deferred, seat)
+	c.seatCapped(deferred, seat, b.Height)
 	// OBJECTIVE RE-CHALLENGE: standing lapses if not renewed with a
 	// fresh proof within BondTTLBlocks. A validator that registers once and then
 	// releases its plot cannot answer the fresh challenge to renew, so its vote
@@ -4738,11 +4738,25 @@ func (c *Chain) capDefers(id ports.NodeID) bool {
 // a block carrying a registration that cannot seat stays valid, so refusing one at submit and
 // leaving it out of a proposal only keeps a flood of losing bonds off the wire.
 func (c *Chain) BondRegSeatable(id ports.NodeID, size int64) bool {
-	if !c.capDefers(id) || nonAnchorBonded(c.bonded, c.cfg.Anchors) < c.cfg.MaxBonded {
+	_, next := c.Head()
+	leaving := c.lapsingAt(next)
+	if !c.capDefers(id) || nonAnchorBonded(c.bonded, c.cfg.Anchors, leaving) < c.cfg.MaxBonded {
 		return true
 	}
-	_, smallest, ok := capVictim(c.bonded, c.cfg.Anchors)
+	_, smallest, ok := capVictim(c.bonded, c.cfg.Anchors, leaving)
 	return ok && size > smallest
+}
+
+// lapsingAt reports, for the block at height h, whether a member's bond lapses in that block's TTL
+// sweep. The cap pass runs before the sweep, so without this a member about to lapse would still
+// count as sitting, and a newcomer would evict a live member while the lapse left a seat empty.
+// A member that registered in this block reads its fresh height and does not lapse.
+func (c *Chain) lapsingAt(h uint64) func(ports.NodeID) bool {
+	ttl := c.cfg.BondTTLBlocks
+	return func(id ports.NodeID) bool {
+		regH, ok := c.bondRegHeight[id]
+		return ttl > 0 && ok && h-regH > ttl
+	}
 }
 
 // capRank orders the cap pass's newcomers: the largest bond first, then the smaller id. It is a
@@ -4757,9 +4771,9 @@ func capRank(a, b BondReg) bool {
 
 // capVictim is the sitting non-anchor member a newcomer must outbid when the set is full: the
 // smallest bond, and on a tie the larger id. ok is false when no non-anchor member sits.
-func capVictim(bonded map[ports.NodeID]int64, anchors map[ports.NodeID]bool) (victim ports.NodeID, size int64, ok bool) {
+func capVictim(bonded map[ports.NodeID]int64, anchors map[ports.NodeID]bool, leaving func(ports.NodeID) bool) (victim ports.NodeID, size int64, ok bool) {
 	for id, sz := range bonded {
-		if anchors[id] {
+		if anchors[id] || leaving(id) {
 			continue
 		}
 		if !ok || sz < size || (sz == size && bytes.Compare(id[:], victim[:]) > 0) {
@@ -4769,11 +4783,12 @@ func capVictim(bonded map[ports.NodeID]int64, anchors map[ports.NodeID]bool) (vi
 	return victim, size, ok
 }
 
-// nonAnchorBonded counts the bonded identities the cap counts.
-func nonAnchorBonded(bonded map[ports.NodeID]int64, anchors map[ports.NodeID]bool) int {
+// nonAnchorBonded counts the bonded identities the cap counts: not anchors, and not lapsing in
+// the block being applied.
+func nonAnchorBonded(bonded map[ports.NodeID]int64, anchors map[ports.NodeID]bool, leaving func(ports.NodeID) bool) int {
 	n := 0
 	for id := range bonded {
-		if !anchors[id] {
+		if !anchors[id] && !leaving(id) {
 			n++
 		}
 	}
@@ -4785,14 +4800,15 @@ func nonAnchorBonded(bonded map[ports.NodeID]int64, anchors map[ports.NodeID]boo
 // which is evicted exactly as a TTL lapse removes a bond. A newcomer that cannot seat earns
 // nothing, like a registration below the floor: the block stays valid, so a mixed set cannot fork
 // on it.
-func (c *Chain) seatCapped(deferred []BondReg, seat func(BondReg, ports.NodeID)) {
+func (c *Chain) seatCapped(deferred []BondReg, seat func(BondReg, ports.NodeID), height uint64) {
 	if len(deferred) == 0 {
 		return
 	}
+	leaving := c.lapsingAt(height)
 	sort.Slice(deferred, func(i, j int) bool { return capRank(deferred[i], deferred[j]) })
 	for _, r := range deferred {
-		if nonAnchorBonded(c.bonded, c.cfg.Anchors) >= c.cfg.MaxBonded {
-			victim, size, ok := capVictim(c.bonded, c.cfg.Anchors)
+		if nonAnchorBonded(c.bonded, c.cfg.Anchors, leaving) >= c.cfg.MaxBonded {
+			victim, size, ok := capVictim(c.bonded, c.cfg.Anchors, leaving)
 			if !ok || r.Size <= size {
 				continue
 			}

@@ -145,6 +145,7 @@ func (c *Chain) stateRootBondRegWriteSet(
 	screens map[ports.Hash]StateRootBondRegScreen,
 	preBondRegHeight map[ports.NodeID]uint64,
 	sizes []StateRootBondedSize,
+	lapsing map[ports.NodeID]struct{},
 ) (bondRegDelta, error) {
 	ttl := c.cfg.BondTTLBlocks
 	proven := b.Height > 0
@@ -355,6 +356,11 @@ func (c *Chain) stateRootBondRegWriteSet(
 				if c.cfg.Anchors[id] {
 					continue
 				}
+				if _, due := lapsing[id]; due {
+					if _, renewed := registered[id]; !renewed {
+						continue // apply's lapsingAt: this block's sweep removes it, so it holds no seat
+					}
+				}
 				sz, known := size[id]
 				if !known {
 					return bondRegDelta{}, fmt.Errorf("%w: no anchored size for bonded member %x", ErrRecomputeStateRootDigest, id[:])
@@ -441,7 +447,16 @@ func (c *Chain) bondRegDelta(
 	for _, sc := range w.BondRegScreens {
 		screens[sc.Root] = sc
 	}
-	return c.stateRootBondRegWriteSet(prevStateRoot, b, preBonded, preQualified, preSlashed, screens, preBondRegHeight, w.BondedSizes)
+	// The members this block's TTL sweep removes: the due bucket at b.Height. Read before class T
+	// anchors it, which is sound because class T always runs on the same bundle and stalls on a
+	// short or padded list (and the scope gate stalls on an occupied bucket served with no sweep).
+	lapsing := map[ports.NodeID]struct{}{}
+	if w.TTLSweep != nil && w.TTLSweep.Height == b.Height {
+		for _, id := range w.TTLSweep.Members {
+			lapsing[id] = struct{}{}
+		}
+	}
+	return c.stateRootBondRegWriteSet(prevStateRoot, b, preBonded, preQualified, preSlashed, screens, preBondRegHeight, w.BondedSizes, lapsing)
 }
 
 // idFromTaggedKey extracts the raw NodeID from a field-tagged leaf key if it carries the given tag.

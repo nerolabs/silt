@@ -39,7 +39,7 @@ func buildCapFixture(t *testing.T, ttl uint64) structFixture {
 	if err := c.Append(b1); err != nil {
 		t.Fatalf("fixture h1 must commit: %v", err)
 	}
-	if n := nonAnchorBonded(c.bonded, c.cfg.Anchors); n != 3 {
+	if n := nonAnchorBonded(c.bonded, c.cfg.Anchors, func(ports.NodeID) bool { return false }); n != 3 {
 		t.Fatalf("fixture: %d non-anchor members, want a full set of 3", n)
 	}
 	return f
@@ -111,7 +111,7 @@ func TestCapLargerBondEvictsTheSmallest(t *testing.T) {
 	if _, ok := after[idOf(f.keys[2])]; ok {
 		t.Fatal("the smallest member (2 MiB) must lose its seat")
 	}
-	if n := nonAnchorBonded(f.c.bonded, f.c.cfg.Anchors); n != 3 {
+	if n := nonAnchorBonded(f.c.bonded, f.c.cfg.Anchors, func(ports.NodeID) bool { return false }); n != 3 {
 		t.Fatalf("the non-anchor set must stay at the cap, got %d", n)
 	}
 	for _, a := range f.keys[:2] {
@@ -241,5 +241,22 @@ func TestBondRegSeatableMirrorsTheCapPass(t *testing.T) {
 	uncapped := buildStructFixture(t)
 	if !uncapped.c.BondRegSeatable(newcomer, capMiB) {
 		t.Fatal("without a cap every registration may seat")
+	}
+}
+
+// A member whose bond lapses in this same block holds no seat: the newcomer takes the seat the
+// lapse frees and evicts no live member. Here the 4 MiB member lapses (TTL 1, not renewed) while
+// the 2 and 3 MiB members renew; a 3 MiB newcomer seats without evicting the live 2 MiB member.
+func TestCapCountsSameBlockLapses(t *testing.T) {
+	f := buildCapFixture(t, 1)
+	b := f.regBlock(t, map[int]int64{0: 8, 1: 8, 2: 2, 3: 3, 5: 3}, []int{0, 1, 2, 3, 5})
+	commitAndBox(t, f, b)
+	for _, i := range []int{2, 3, 5} {
+		if _, ok := f.c.bonded[idOf(f.keys[i])]; !ok {
+			t.Fatalf("key %d must hold a seat after the block", i)
+		}
+	}
+	if _, ok := f.c.bonded[idOf(f.keys[4])]; ok {
+		t.Fatal("the unrenewed member must have lapsed")
 	}
 }
