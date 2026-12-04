@@ -181,6 +181,11 @@ type StateRootWitness struct {
 	// bucket leaf proof against prevStateRoot. Present only for a bond-reg block with TTL enabled
 	// (the dueBucketMoveOnReg leaf effect). The box reconstructs each affected bucket's MTH.
 	BondRegBuckets []StateRootBucketWitness
+	// BondedSizes carries, on a network whose genesis caps the bonded set, the committed pre-state
+	// size of every non-anchor bonded member, each with its bonded||id proof against
+	// prevStateRoot. The cap pass reads them to find the member a newcomer must outbid. Present
+	// only for a bond-reg block on a capped network.
+	BondedSizes []StateRootBondedSize
 	// AttScreens carries, per non-proposer attester, the committed pre-state qualification inputs the
 	// class-A screen reads (slashed / frozen epochSet membership / bonded). Present only for a block
 	// with non-proposer atts. The box computes qualification itself from own-cfg over these,

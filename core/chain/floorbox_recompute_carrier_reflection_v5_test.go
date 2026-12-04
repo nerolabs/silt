@@ -88,6 +88,7 @@ var foldInputCoverageTable = map[string]map[string]r12Disposition{
 		"TTLSweep":       {"already-anchored", "presence is own-cfg + height gated (BondTTLBlocks, dueBucket[h]), never witness-decided (C-6); values classified under StateRootTTLWitness"},
 		"BondRegScreens": {"already-anchored", "derived-set: one screen per payload bond-reg Root; values classified under StateRootBondRegScreen (IX gates)"},
 		"BondRegBuckets": {"already-anchored", "derived-set: one entry per payload-derived affected due-height; values classified under StateRootBucketWitness"},
+		"BondedSizes":    {"already-anchored", "completeness-anchored: read only when the payload defers a newcomer on a capped network (own-cfg MaxBonded); the id list must equal the anchored bondedRoot pre-set less the box's own-cfg anchors, distinct, or the recompute stalls; values classified under StateRootBondedSize"},
 		"AttScreens":     {"already-anchored", "derived-set: one screen per carried non-parent-proposer signer in b.LastCommit — the HASH-COVERED carrier (1), so the derived set is a pure function of signed content; values classified under StateRootAttScreen (IX gates)"},
 		// The parent-proposer EXCLUSION is not a witness field any more (floor-box structure
 		// round 1A, step 6): it is HeadRef.ProposerID, box-owned, derived by the door from
@@ -129,6 +130,11 @@ var foldInputCoverageTable = map[string]map[string]r12Disposition{
 		"BucketDeleteSiblings": {"already-anchored", "bucket-delete off-path siblings, anchored by the fold's final root equality"},
 	},
 	// ---- class B: the per-due-height bucket carrier ----
+	"StateRootBondedSize": {
+		"ID":    {"already-anchored", "completeness-anchored against the anchored bondedRoot pre-set less own-cfg anchors; an omitted, injected or repeated id stalls"},
+		"Size":  {"already-anchored", "Resolved present at bonded||ID = EncodeInt64(Size) against prevStateRoot before it is read; a forged size fails the proof and stalls"},
+		"Proof": {"already-anchored", "the bonded||ID inclusion proof against prevStateRoot"},
+	},
 	"StateRootBucketWitness": {
 		"DueHeight":      {"already-anchored", "derived-key: affected due-heights are derived from the payload's bond regs plus own-cfg BondTTLBlocks (C-6), never witness-chosen"},
 		"PreMembers":     {"already-anchored", "completeness-anchored: dueBucketMTH(PreMembers) must equal the committed bucket MTH, or the bucket is proven absent; a short or padded pre-set stalls"},

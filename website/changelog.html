@@ -31,6 +31,12 @@
 
   <h2>4 December 2026</h2>
   <ul>
+    <li><b>A network can cap its validator set.</b> A new genesis setting, <code>-max-bonded</code>,
+      sets the most validators that may hold a bond at once, not counting the launch validators. Once
+      the set is full, a newcomer takes a seat only with a bond larger than the smallest one, which
+      loses its seat. A flood of minimum bonds cannot grow the set or hold seats against bigger
+      bonds, and nodes refuse a registration that could not take a seat before it reaches a
+      block.</li>
     <li><b>A network can open bonding to anyone and keep publishing to one operator.</b> A new
       genesis setting, <code>-token-issuers</code>, names the only identities whose signatures count
       toward a publish token. Without it, anyone who bonds becomes a validator and can sign tokens for

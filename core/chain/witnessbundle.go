@@ -165,6 +165,22 @@ func (p *WitnessProvider) Bundle(b Block) (StateRootWitness, error) {
 		})
 	}
 
+	// (6b) On a capped network, every non-anchor member's committed size, so the box can find the
+	// member a newcomer must outbid. Served for any registration block; the box reads it only when
+	// a newcomer is deferred.
+	if p.snap.cfg.MaxBonded > 0 && len(b.BondRegs) > 0 {
+		for _, id := range sortIDs(idsOf(idsOfSizes(p.snap.bonded))) {
+			if p.snap.cfg.Anchors[id] {
+				continue
+			}
+			proof, pErr := p.prove(statehash.Key(tagBonded, id[:]))
+			if pErr != nil {
+				return StateRootWitness{}, pErr
+			}
+			w.BondedSizes = append(w.BondedSizes, StateRootBondedSize{ID: id, Size: p.snap.bonded[id], Proof: proof})
+		}
+	}
+
 	// (7) The epoch rotation. A boundary is the one block where the validator set is re-frozen, and
 	// it is recognised here by the epoch actually turning — epochStart advances at every boundary
 	// and at no other block — rather than by re-deriving the box's own boundary rule.
@@ -550,4 +566,13 @@ func int64Leaf(v []byte) (bool, int64) {
 		return false, 0
 	}
 	return true, int64(binary.BigEndian.Uint64(v))
+}
+
+// idsOfSizes lists the keys of an id-keyed size map.
+func idsOfSizes(m map[ports.NodeID]int64) map[ports.NodeID]struct{} {
+	out := make(map[ports.NodeID]struct{}, len(m))
+	for id := range m {
+		out[id] = struct{}{}
+	}
+	return out
 }

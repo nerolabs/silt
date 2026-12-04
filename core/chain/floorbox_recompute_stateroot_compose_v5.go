@@ -76,6 +76,8 @@ type idSetTransition struct {
 	// registered is the ids whose registration survived class B's screens — the ids whose TTL clock
 	// this block reset, and so the members of the due bucket that do NOT expire.
 	registered map[ports.NodeID]struct{}
+	// evicted is the members class B's cap pass removed; the TTL sweep does not expire them again.
+	evicted map[ports.NodeID]struct{}
 	// expired is the ids the sweep actually removes: the committed members of the bucket that comes
 	// due, less the ids that re-registered in this same block.
 	expired []ports.NodeID
@@ -123,6 +125,7 @@ func (c *Chain) composeIDSetTransition(
 		t.post[tagQualifiedRoot] = delta.postQual
 		t.writes = append(t.writes, delta.writes...)
 		t.registered = delta.registered
+		t.evicted = delta.evicted
 		t.qualWrites = delta.qualWrites
 		t.regVerWrites = delta.regVerWrites
 		mergeBucketMoves(t.buckets, delta.bucketMoves)
@@ -137,7 +140,16 @@ func (c *Chain) composeIDSetTransition(
 		if err := t.anchor(tagBondedRoot, tagQualifiedRoot); err != nil {
 			return nil, err
 		}
-		t.expired = expiredAfterRenewals(w.TTLSweep.Members, t.registered)
+		// A member the cap pass evicted has already left: apply's sweep reads bondRegHeight, which
+		// the eviction deleted, so it never expires a second time.
+		skip := make(map[ports.NodeID]struct{}, len(t.registered)+len(t.evicted))
+		for id := range t.registered {
+			skip[id] = struct{}{}
+		}
+		for id := range t.evicted {
+			skip[id] = struct{}{}
+		}
+		t.expired = expiredAfterRenewals(w.TTLSweep.Members, skip)
 		t.writes = append(t.writes, stateRootTTLWriteSet(t.expired, w.TTLSweep.Height, t.Qualified())...)
 		drained := touchBucketMove(t.buckets, w.TTLSweep.Height)
 		for _, id := range t.expired {
