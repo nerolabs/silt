@@ -73,6 +73,11 @@
     <li>A publisher that holds no chain takes the list of validators to ask for token signatures
     only when two validators agree on it. It used to take the first answer, so one dishonest
     validator could choose which validators signed, and narrow who the publisher could be.</li>
+    <li>A node's serve limits now cover chain sync and witnesses, not only pieces, so
+    <code>-serve-daily</code> bounds everything a node sends to strangers. A new
+    <code>-serve-ip-rate</code> limits all the peers on one address together (one IPv4 address, or
+    one IPv6 /64), so new identities from one machine share one rate. It defaults to twice
+    <code>-serve-rate</code>.</li>
   </ul>
 
   <h2>3 December 2026</h2>

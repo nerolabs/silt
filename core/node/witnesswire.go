@@ -133,14 +133,19 @@ const witnessBundleMaxBytes = 16 << 20
 // treat it as a lie and not to retry blindly.
 var errWitnessHeadMoved = errors.New("node: witness request names a head this server no longer holds")
 
+// witnessDeclined is the OK=false witness answer: every witness client reads it as "this provider
+// has no witness to serve" and asks another.
+func witnessDeclined() ports.Message {
+	raw, _ := cbor.Marshal(witnessResp{OK: false})
+	return ports.Message{Kind: ports.MsgWitnessReply, OK: false, Data: raw}
+}
+
 // serveWitness answers one witness request from this node's own committed chain. It is the
 // serving side and it has no discretion: it either produces what the provider holds, or it
-// answers OK=false. It never judges the asker and never varies its answer by who asked.
+// answers OK=false. It never judges the asker and never varies its answer by who asked. (The
+// serve limits run before it and may decline a stranger with the same OK=false answer.)
 func (n *Node) serveWitness(msg ports.Message) ports.Message {
-	deny := func() ports.Message {
-		raw, _ := cbor.Marshal(witnessResp{OK: false})
-		return ports.Message{Kind: ports.MsgWitnessReply, OK: false, Data: raw}
-	}
+	deny := witnessDeclined
 	if len(msg.Data) > witnessBlockMaxBytes {
 		return deny()
 	}

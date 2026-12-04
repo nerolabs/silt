@@ -149,7 +149,7 @@ bonds and strict payloads. To create a
 network of your own, or join one in a single step with `-join`, see
 [Create a new silt network](NETWORKS.md).
 
-Each of AE's nodes serves a peer at most 2 MB a second and 10 GB a day in all. A node started with
+Each of the test network's six nodes serves a peer at most 2 MB a second, and 3 GB a day in all. A node started with
 `-serve-fetched` keeps the films it fetches and serves them to other viewers. It then announces
 itself as a holder of those films, so other nodes can see which films it has watched.
 
@@ -175,15 +175,27 @@ time it is refused.
 
 ## Limiting what you serve
 
-Serving costs you bandwidth, and on a cloud host bandwidth is billed. Two flags put a bound on it:
+Serving costs you bandwidth, and on a cloud host bandwidth is billed. Three flags put a bound on
+it. Each covers everything your node sends in bulk: pieces, chain sync and witnesses.
 
-- `-serve-rate 2M` limits how many bytes a second one peer can fetch from your node.
-- `-serve-daily 200G` caps the total your node serves in a UTC day. Past it, fetches are answered
-  "not found", and the fetcher looks for the piece elsewhere.
+- `-serve-rate 2M` limits how many bytes a second one peer identity can be served.
+- `-serve-ip-rate 4M` limits how many bytes a second all the peers connecting directly from one
+  address can be served together: one IPv4 address, or one IPv6 /64. A new identity costs nothing
+  to make, so this is the rate a stranger actually gets. It defaults to twice `-serve-rate`; `0`
+  turns it off. A peer that reaches you through a relay has only its identity's limit, because
+  its address is the relay's, which many joiners share.
+- `-serve-daily 200G` caps the total your node serves in a UTC day. It can run over by one chain
+  window at most. Chain sync and witnesses for a validator with a committed bond are outside this
+  total, though not outside the two rates: a busy day for readers must not stop validators keeping
+  up and renewing their bonds.
 
-With `-writers` set, both apply only to peers outside your writer list. Your own nodes, such as a
-website's gateway node, are never throttled. Without `-writers`, both apply to every peer. The
-node's status counts refusals (`stats.ServeRefusedRate`, `stats.ServeRefusedDaily`).
+A peer past a limit is declined: a piece is answered "not found", and a chain-sync or witness
+request is refused. Either way the peer asks another node. A chain sync larger than a peer's
+allowance still finishes, a window at a time, as its allowance refills.
+
+With `-writers` set, the limits apply only to peers outside your writer list. Your own nodes, such
+as a website's gateway node, are never throttled. Without `-writers`, they apply to every peer.
+The node's status counts refusals (`stats.ServeRefusedRate`, `stats.ServeRefusedDaily`).
 
 ## Updates
 

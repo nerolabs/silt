@@ -666,14 +666,33 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		if w := msg.MaxReplyBytes; w > 0 && window > 0 && w < int64(window) {
 			window = int(w)
 		}
-		n.reply(from, msg, ports.Message{Kind: ports.MsgChainReply, OK: true,
-			Data: chain.EncodeBlocksUpTo(blocks, window)})
+		// The serve limits cover chain sync: a window is clamped to what the peer may still be
+		// served, and a peer with nothing left is declined, so it syncs from another node. A
+		// clamped window still carries one block (serveReplyBudget says why that is safe).
+		ok, budget := n.serveReplyBudget(from)
+		if !ok {
+			n.reply(from, msg, ports.Message{Kind: ports.MsgChainReply, OK: false})
+			return true
+		}
+		if budget > 0 && (window <= 0 || int64(window) > budget) {
+			window = int(budget)
+		}
+		data := chain.EncodeBlocksUpTo(blocks, window)
+		n.serveSyncCharge(from, int64(len(data)))
+		n.reply(from, msg, ports.Message{Kind: ports.MsgChainReply, OK: true, Data: data})
 	case ports.MsgGetWitness:
 		// The witness seam: a box that holds no tree asks this node, which does, for the
 		// committed leaves and proofs it needs to judge a block for itself. Serving is not a
 		// trusted role and grants the asker nothing — every answer is checked against a root
 		// the box already holds, so a lie here produces a stall and never an acceptance.
-		n.reply(from, msg, n.serveWitness(msg))
+		// The serve limits cover witnesses too; a declined asker moves to another provider.
+		if ok, _ := n.serveReplyBudget(from); !ok {
+			n.reply(from, msg, witnessDeclined())
+			return true
+		}
+		resp := n.serveWitness(msg)
+		n.serveSyncCharge(from, int64(len(resp.Data)))
+		n.reply(from, msg, resp)
 	case ports.MsgGetChainHead:
 		// Cheap head probe: answer "what is your head?" with (height, hash) so
 		// a peer whose head matches ours can SKIP the full-chain fetch + re-validate.
