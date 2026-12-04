@@ -36,6 +36,9 @@
     boundary, and the chain refused their signatures until the next boundary. On a quiet
     network that boundary never came. Publishers now ask the validators whose signatures the
     chain counts.</li>
+    <li>A publisher that holds no chain takes the list of validators to ask for token signatures
+    only when two validators agree on it. It used to take the first answer, so one dishonest
+    validator could choose which validators signed, and narrow who the publisher could be.</li>
   </ul>
 
   <h2>2 December 2026</h2>
