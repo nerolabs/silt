@@ -1546,6 +1546,9 @@ func cmdDaemon(args []string) error {
 			nd.SetHonorCurators(curators)
 			fmt.Printf("takedowns: honouring the on-chain takedowns of %d curator(s): %s\n", len(curators), strings.TrimSpace(*honorCuratorsFlag))
 		}
+		if sz, perr := parseSize(*bondSize); perr == nil && sz > 0 && *stackedActivation > 0 && *strictPayloads && (sz%(1<<20) != 0 || sz > 1<<40) {
+			return fmt.Errorf("-bond %s: on a strict-payloads network a stacked bond is a whole number of MiB, at most 1 TiB", *bondSize)
+		}
 		if sz, perr := parseSize(*bondSize); perr == nil && sz > 0 && *stackedActivation > 0 {
 			// A stacked (v6) plot: every layer on disk under <store>/plot/stack-<id>/, memory-mapped
 			// while the next is sealed; the chain walks its initialization through this node's

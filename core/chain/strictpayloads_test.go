@@ -177,6 +177,10 @@ func TestStrictStackedCommitHoldsOnlyACommitment(t *testing.T) {
 	if _, err := bondInitNext(env, BondInitRec{}, false, odd, 5, ports.Hash{}); err == nil {
 		t.Fatal("a size that is not a whole number of MiB must be refused")
 	}
+	huge := NewBondInitCommit(k, env.chainID, (1<<40)+(1<<20), 0, StackRootCommitment(root, pub))
+	if _, err := bondInitNext(env, BondInitRec{}, false, huge, 5, ports.Hash{}); err == nil {
+		t.Fatal("a size above 1 TiB must be refused")
+	}
 	commit := NewBondInitCommit(k, env.chainID, 1<<20, 0, StackRootCommitment(root, pub))
 	rec, err := bondInitNext(env, BondInitRec{}, false, commit, 5, ports.Hash{})
 	if err != nil {

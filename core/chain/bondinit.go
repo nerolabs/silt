@@ -83,9 +83,14 @@ func StackRootCommitment(root ports.Hash, validator []byte) ports.Hash {
 	return sha256.Sum256(append(b, root[:]...))
 }
 
-// stackSizeUnit is a strict network's granularity for a stacked bond's size, so the size field
-// carries no free low-order bytes.
-const stackSizeUnit = int64(1) << 20
+// stackSizeUnit and stackSizeMax are a strict network's granularity and ceiling for a stacked
+// bond's size, so the field carries about 20 free bits. Sealing needs memory of about twice the
+// bond, so no plot near the ceiling can be sealed on real hardware; it only drops impossible
+// commits.
+const (
+	stackSizeUnit = int64(1) << 20
+	stackSizeMax  = int64(1) << 40
+)
 
 // IsProve reports whether the entry proves a layer rather than committing one.
 func (e BondInit) IsProve() bool { return len(e.Proof) > 0 || e.ProofHash != (ports.Hash{}) }
@@ -254,8 +259,8 @@ func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h u
 			if e.Size < env.minBond || e.Size < env.minBondBytes {
 				return rec, fmt.Errorf("%w: validator %s size %d below the bond floor", ErrBondInit, id, e.Size)
 			}
-			if env.strict && e.Size%stackSizeUnit != 0 {
-				return rec, fmt.Errorf("%w: validator %s size %d is not a whole number of MiB", ErrBondInit, id, e.Size)
+			if env.strict && (e.Size%stackSizeUnit != 0 || e.Size > stackSizeMax) {
+				return rec, fmt.Errorf("%w: validator %s size %d is not a whole number of MiB up to 1 TiB", ErrBondInit, id, e.Size)
 			}
 			return BondInitRec{Size: e.Size, Layer: 0, Root: e.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize, ChalSeed: chalSeedOf(prev)}, nil
 		}
