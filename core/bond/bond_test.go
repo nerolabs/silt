@@ -5,13 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nerolabs/silt/core/vdf"
 	"github.com/nerolabs/silt/ports"
 )
-
-// stDelay is a small VDF delay: enough to exercise the space-time path, fast
-// enough for a unit test (the security floor is a deployment tuning knob).
-const stDelay = 300
 
 // testK is a small labeling-opens count for fast unit tests; production defaults
 // to bond.DefaultLabelSamples (64). The construction is identical at any k>0.
@@ -45,78 +40,69 @@ func TestReconstructRoundTrip(t *testing.T) {
 	}
 }
 
-// A held bond answers its own space-TIME challenge: the VDF binds elapsed
-// sequential work, the derived blocks are held, and the cheap verify passes.
+// A held bond answers its own space-time challenge: the seed label is read, the
+// derived blocks are held, and the cheap verify passes.
 func TestSpaceTimeHeldBondAnswers(t *testing.T) {
 	pkA := pk(1)
 	c := Seal(pkA, 1<<20)
-	p := vdf.Default()
 	for _, nonce := range []uint64{1, 42, 9999} {
-		ans, ok := c.AnswerSpaceTime(nonce, p, stDelay, testK)
+		ans, ok := c.AnswerSpaceTime(nonce, testK)
 		if !ok {
 			t.Fatalf("holder could not answer space-time nonce %d", nonce)
 		}
-		if ans.VDFT != stDelay || len(ans.VDFY) == 0 {
-			t.Fatalf("answer carries no VDF proof for nonce %d", nonce)
+		if len(ans.SeedLabel) != LabelSize {
+			t.Fatalf("answer carries no seed label for nonce %d", nonce)
 		}
-		if !VerifySpaceTime(pkA, c.Root, c.Size, nonce, ans, p, stDelay, testK) {
+		if !VerifySpaceTime(pkA, c.Root, c.Size, nonce, ans, testK) {
 			t.Fatalf("valid space-time answer for nonce %d rejected", nonce)
 		}
 	}
 }
 
-// The time half has teeth: an answer that skips the VDF, claims the wrong
-// amount of work, or forges the VDF output all fail — even if the block
-// (space) proofs are perfectly valid.
-func TestSpaceTimeRejectsMissingOrForgedWork(t *testing.T) {
+// The seed binding has teeth: an answer that skips the seed read, or carries a
+// seed label other than the committed one, fails — even if the block (space)
+// proofs are perfectly valid.
+func TestSpaceTimeRejectsMissingOrForgedSeed(t *testing.T) {
 	pkA := pk(1)
 	c := Seal(pkA, 1<<20)
-	p := vdf.Default()
 	const nonce = 42
 
-	// A space-ONLY answer (no VDF) must not satisfy a space-time challenge.
+	// A space-ONLY answer (no seed label) must not satisfy a space-time challenge.
 	spaceOnly, ok := c.Answer(nonce, testK)
 	if !ok {
 		t.Fatal("setup: space-only answer")
 	}
-	if VerifySpaceTime(pkA, c.Root, c.Size, nonce, spaceOnly, p, stDelay, testK) {
-		t.Fatal("an answer with no VDF proof passed a space-time challenge")
+	if VerifySpaceTime(pkA, c.Root, c.Size, nonce, spaceOnly, testK) {
+		t.Fatal("an answer with no seed label passed a space-time challenge")
 	}
 
-	honest, ok := c.AnswerSpaceTime(nonce, p, stDelay, testK)
+	honest, ok := c.AnswerSpaceTime(nonce, testK)
 	if !ok {
 		t.Fatal("setup: space-time answer")
 	}
 
-	// Claiming a different amount of work than required fails.
-	wrongT := honest
-	wrongT.VDFT = stDelay + 1
-	if VerifySpaceTime(pkA, c.Root, c.Size, nonce, wrongT, p, stDelay, testK) {
-		t.Fatal("an answer claiming the wrong VDF delay passed")
-	}
-
-	// Forging the VDF output fails (the proof no longer attests the work, and
-	// the derived block indices would shift under it anyway).
+	// Flipping one bit of the carried seed label fails (it is no longer the committed
+	// label, and the derived block indices shift under it anyway).
 	forged := honest
-	y := append([]byte(nil), honest.VDFY...)
+	y := append([]byte(nil), honest.SeedLabel...)
 	y[len(y)-1] ^= 0x01
-	forged.VDFY = y
-	if VerifySpaceTime(pkA, c.Root, c.Size, nonce, forged, p, stDelay, testK) {
-		t.Fatal("a forged VDF output passed")
+	forged.SeedLabel = y
+	if VerifySpaceTime(pkA, c.Root, c.Size, nonce, forged, testK) {
+		t.Fatal("a forged seed label passed")
 	}
 }
 
-// The opened labels are chosen by the VDF OUTPUT, not the raw nonce — so a prover
-// does not learn which labels to keep ready until it has done the work.
+// The opened labels are chosen by the SEED LABEL, not the raw nonce — so a prover
+// does not learn which labels to keep ready until it has read the plot.
 func TestSpaceTimeLabelsDerivedFromWork(t *testing.T) {
 	c := Seal(pk(1), 1<<20)
 	const nonce = 7
 	k := resolveK(testK)
 	spaceOnly := openedIndices(c.seed, c.Root, c.n, nonce, k)
-	ans, _ := c.AnswerSpaceTime(nonce, vdf.Default(), stDelay, testK)
-	spaceTime := openedIndices(c.seed, c.Root, c.n, vdfDerivedNonce(ans.VDFY), k, seedIndex(c.Root, c.n, nonce))
+	ans, _ := c.AnswerSpaceTime(nonce, testK)
+	spaceTime := openedIndices(c.seed, c.Root, c.n, sampleNonce(challengeSeedST(c.Root, nonce, ans.SeedLabel)), k, seedIndex(c.Root, c.n, nonce))
 	if slices.Equal(spaceOnly, spaceTime) {
-		t.Fatal("space-time opens equal the raw-nonce opens — the work does not steer label selection")
+		t.Fatal("space-time opens equal the raw-nonce opens — the seed label does not steer label selection")
 	}
 }
 

@@ -9,7 +9,7 @@ package chain
 //
 // Each layer's root is committed on chain BEFORE its challenge exists. Applying the Commit fixes
 // a challenge seed from the commit block's parent; the challenge is the output of a VDF of
-// BondVDFDelay squarings over (seed, identity, layer, root), carried and checked with the proof.
+// StackInitVDFDelay squarings over (seed, identity, layer, root), carried and checked with the proof.
 // So the prover cannot choose the challenge, and every attempt to grind it (a tweaked root, or a
 // proposer trying variants of the blocks around its commit) costs a full sequential VDF run (MFL
 // Council musts, 1 Dec 2026; a fixed-block challenge was replaced because a prover that proposes
@@ -166,6 +166,21 @@ type BondInitRec struct {
 	// ChalSeed is fixed when the layer's Commit applies, from the commit block's parent: the seed
 	// of the layer's challenge VDF.
 	ChalSeed ports.Hash `cbor:"11,keyasint,omitempty"`
+	// Attempt counts this identity's initializations: 0 for its first Layer-0 Commit, one more on
+	// every Layer-0 Commit after (MFL Council, 5 Dec 2026, Must 1). It is folded into the plot seed
+	// (core/bond stackSeed) and known before sealing, so a plot sealed for one attempt is invalid
+	// for the next: every retry of a failed initialization is a full reseal, which is what a fresh
+	// challenge draw costs. Every later step of an initialization carries it unchanged.
+	Attempt uint64 `cbor:"12,keyasint,omitempty"`
+}
+
+// NextAttempt is the attempt a new initialization by this identity is sealed for: 0 with no record,
+// else one more than the record's. A prover reads it from committed state before sealing.
+func NextAttempt(rec BondInitRec, exists bool) uint64 {
+	if !exists {
+		return 0
+	}
+	return rec.Attempt + 1
 }
 
 // Done reports whether every layer is proved: Root is then the final root a v6 BondReg binds.
@@ -218,8 +233,9 @@ type bondInitEnv struct {
 	chainID      ports.Hash
 	minBond      int64
 	minBondBytes int64
-	// verifyLayer checks a layer proof and its challenge VDF (core/bond + core/vdf, injected).
-	verifyLayer func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool
+	// verifyLayer checks a layer proof and its challenge VDF (core/bond + core/vdf, injected), for
+	// the plot sealed for the record's initialization attempt.
+	verifyLayer func(pk []byte, size int64, layers int, attempt uint64, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool
 	// initDelay is the init challenge VDF's squarings (StackInitVDFDelayOf), genesis-committed.
 	initDelay uint64
 	// strict: the network's genesis sets StrictPayloads, so a Commit carries a root commitment and
@@ -262,7 +278,7 @@ func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h u
 			if env.strict && (e.Size%stackSizeUnit != 0 || e.Size > stackSizeMax) {
 				return rec, fmt.Errorf("%w: validator %s size %d is not a whole number of MiB up to 1 TiB", ErrBondInit, id, e.Size)
 			}
-			return BondInitRec{Size: e.Size, Layer: 0, Root: e.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize, ChalSeed: chalSeedOf(prev)}, nil
+			return BondInitRec{Size: e.Size, Layer: 0, Root: e.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize, ChalSeed: chalSeedOf(prev), Attempt: NextAttempt(rec, exists)}, nil
 		}
 		if !exists || rec.Layer != e.Layer-1 || !rec.Proved || rec.Size != e.Size || rec.Done() {
 			return rec, fmt.Errorf("%w: validator %s commit of layer %d out of order", ErrBondInit, id, e.Layer)
@@ -270,7 +286,7 @@ func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h u
 		if expired, _ := rec.expiredAt(h); expired {
 			return rec, fmt.Errorf("%w: validator %s initialization expired", ErrBondInit, id)
 		}
-		return BondInitRec{Size: e.Size, Layer: e.Layer, Root: e.Root, Below: rec.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize, ChalSeed: chalSeedOf(prev)}, nil
+		return BondInitRec{Size: e.Size, Layer: e.Layer, Root: e.Root, Below: rec.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize, ChalSeed: chalSeedOf(prev), Attempt: rec.Attempt}, nil
 	}
 	// Prove
 	if !exists || rec.Layer != e.Layer || rec.Proved || rec.Size != e.Size {
@@ -297,7 +313,7 @@ func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h u
 		// The challenge binds what the Commit fixed (the commitment on a strict network), so it is
 		// still unknowable when the root is chosen.
 		in := StackChallengeInput(rec.ChalSeed, id, e.Layer, rec.Root)
-		if env.verifyLayer == nil || !env.verifyLayer(e.Validator, e.Size, StackLayers, int(e.Layer), root, rec.Below, in, e.VDFY, e.VDFPi, env.initDelay, StackInitK, e.Proof) {
+		if env.verifyLayer == nil || !env.verifyLayer(e.Validator, e.Size, StackLayers, rec.Attempt, int(e.Layer), root, rec.Below, in, e.VDFY, e.VDFPi, env.initDelay, StackInitK, e.Proof) {
 			return rec, fmt.Errorf("%w: validator %s layer %d proof", ErrBondInit, id, e.Layer)
 		}
 	}
@@ -361,7 +377,7 @@ func stackedActiveAt(activation, h uint64) bool { return activation > 0 && h >= 
 // SetStackedVerifiers injects the stacked-plot checks (core/bond.VerifyLayer and
 // core/bond.VerifyPossession, wrapped by the node), as SetBondVerifier does for v5.
 func (c *Chain) SetStackedVerifiers(
-	layer func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool,
+	layer func(pk []byte, size int64, layers int, attempt uint64, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool,
 	possession func(root ports.Hash, size int64, nonce uint64, answer []byte) bool,
 ) {
 	c.verifyLayer, c.verifyPossession = layer, possession

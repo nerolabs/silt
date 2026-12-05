@@ -190,3 +190,65 @@ func TestALongInitVDFRunsOffTheEventLoop(t *testing.T) {
 	}
 	<-clk.wakes // let the second worker finish before the test exits
 }
+
+// fnClock hands every AfterFunc callback (the reseal worker's wake-up, from its own goroutine) to
+// the test, which runs it on its own goroutine as the event loop would.
+type fnClock struct{ fns chan func() }
+
+func (c *fnClock) Now() ports.Time { return 0 }
+func (c *fnClock) AfterFunc(_ ports.Duration, f func()) func() {
+	c.fns <- f
+	return func() {}
+}
+
+// TestARetryResealsThePlotOffTheEventLoop (MFL Council, 5 Dec 2026, Must 1): a plot sealed for one
+// initialization attempt cannot serve the next, so a node whose initialization must start again
+// reseals for the attempt the chain will record. The reseal runs off the loop; while it runs the
+// node advertises and answers for no plot (its layer files are being rewritten); when it finishes
+// the new plot is installed, sealed for the new attempt, with different roots.
+func TestARetryResealsThePlotOffTheEventLoop(t *testing.T) {
+	sched := simclock.New()
+	net := simnet.New(sched, 1, simnet.DefaultConfig())
+	id := identity.FromSeed(9402)
+	clk := &fnClock{fns: make(chan func(), 4)}
+	nd := New(id.NodeID(), DefaultConfig(), clk, net.Endpoint(id.NodeID()), memstore.New())
+	const size = int64(256) << 10
+	stores := &memLayerStores{nb: bond.NumBlocks(size), dropped: map[int]bool{}}
+	if _, err := nd.EnableStackedBond(id.Signer(), size, stores); err != nil {
+		t.Fatal(err)
+	}
+	old := nd.stacked
+	if old.Attempt != 0 {
+		t.Fatalf("a node with no chain record sealed attempt %d, want 0", old.Attempt)
+	}
+	nd.startStackReseal(1)
+	if nd.stacked != nil || nd.bond != nil {
+		t.Fatal("the node still advertises a plot while its layer files are being rewritten")
+	}
+	nd.startStackReseal(1) // a second request while one runs is ignored
+	var finish func()
+	select {
+	case finish = <-clk.fns:
+	case <-time.After(60 * time.Second):
+		t.Fatal("the reseal worker never woke the loop")
+	}
+	finish()
+	if nd.stackReseal != nil || nd.stacked == nil || nd.bond == nil {
+		t.Fatal("the finished reseal was not installed")
+	}
+	if nd.stacked.Attempt != 1 {
+		t.Fatalf("the resealed plot is for attempt %d, want 1", nd.stacked.Attempt)
+	}
+	for j := 0; j < chain.StackLayers; j++ {
+		if nd.stacked.Roots[j] == old.Roots[j] {
+			t.Fatalf("layer %d has the same root after a reseal for another attempt: the attempt is not in the seed", j)
+		}
+	}
+	if nd.bond.Root != nd.stacked.Roots[chain.StackLayers-1] {
+		t.Fatal("the node's bond is not the resealed plot's final layer")
+	}
+	select {
+	case <-clk.fns: // offerStackedStep may arm nothing without a chain; drain anything it scheduled
+	default:
+	}
+}

@@ -44,7 +44,6 @@ func TestObjectiveBondRenewalSustainsAttestOnlyValidator(t *testing.T) {
 	// and label samples uniformly keeps them in agreement while cutting the cost
 	// of the dozens of real space-time proofs this many-round scenario runs.
 	ncfg := node.DefaultConfig()
-	ncfg.BondVDFDelay = 32
 	ncfg.BondLabelSamples = 8
 
 	// Genesis declares every validator's launch bond, so all four start in the

@@ -1359,7 +1359,7 @@ func cmdDaemon(args []string) error {
 		// the save/restore regime pairs). Reload now also REFUSES an
 		// objective-config replay with no verifier, so this ordering
 		// can never regress silently.
-		node.WireChainVerifiers(ch, cfg.BondVDFDelay, cfg.BondLabelSamples) // both: a floor box judges stacked registrations too
+		node.WireChainVerifiers(ch, cfg.BondLabelSamples) // both: a floor box judges stacked registrations too
 	}
 	if *floorBox {
 		// THE BOX'S NETWORK IDENTITY. A box that holds no blocks has no genesis to hash, and the
@@ -1371,7 +1371,7 @@ func cmdDaemon(args []string) error {
 		// and refuses every signature, rather than auditing under rules nobody agreed to. The
 		// block itself is discarded: the chain this box holds stays empty, which is the whole
 		// posture.
-		gp := ch.ConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay)
+		gp := ch.ConsensusParams(cfg.BondLabelSamples)
 		gb, _, _, gErr := genesis.Build(store, &gp)
 		if gErr != nil {
 			return fmt.Errorf("floor box: could not derive this network's identity from the configured consensus parameters: %w", gErr)
@@ -1446,18 +1446,18 @@ func cmdDaemon(args []string) error {
 		// The consequence is intended and is the whole mechanism: two operators who
 		// differ on -min-bond, -quorum, -anchors, -epoch-blocks or -bond-label-k — or who
 		// run BUILDS with different compiled defaults, since the projection reads
-		// effective values and node.Config.BondVDFDelay has no flag at all — now mint
+		// effective values — now mint
 		// DIFFERENT genesis hashes and cannot join each other's network. Divergence
 		// becomes impossible to join with, instead of fatal at validation on some later
 		// block.
 		if ch.Len() == 0 {
-			gp := ch.ConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay)
+			gp := ch.ConsensusParams(cfg.BondLabelSamples)
 			if gb, gh, _, gerr := genesis.Build(store, &gp); gerr == nil {
 				if err := ch.AppendGenesis(gb); err == nil {
 					gbh := gb.Hash()
 					fmt.Printf("genesis: %s\n", gh)
-					fmt.Printf("genesis: block %s — height 0 COMMITS this network's consensus config (-quorum=%d -min-bond=%d -min-bond-floor=%d -epoch-blocks=%d -bond-label-k=%d bond-vdf-delay=%d [compiled default, no flag], %d anchor(s), -era3-activation-height=%d -era4-activation-height=%d) and its name (-network-name=%q). A node configured differently computes a different genesis hash and cannot join this network.\n",
-						gbh, gp.Quorum, gp.MinBond, gp.MinBondBytes, gp.EpochBlocks, gp.BondLabelSamples, gp.BondVDFDelay, len(gp.Anchors),
+					fmt.Printf("genesis: block %s — height 0 COMMITS this network's consensus config (-quorum=%d -min-bond=%d -min-bond-floor=%d -epoch-blocks=%d -bond-label-k=%d, %d anchor(s), -era3-activation-height=%d -era4-activation-height=%d) and its name (-network-name=%q). A node configured differently computes a different genesis hash and cannot join this network.\n",
+						gbh, gp.Quorum, gp.MinBond, gp.MinBondBytes, gp.EpochBlocks, gp.BondLabelSamples, len(gp.Anchors),
 						gp.Era3ActivationHeight, gp.Era4ActivationHeight, gp.NetworkName)
 					if len(gp.Maintainers) > 0 {
 						fmt.Printf("genesis: version-floor advisories need %d of %d maintainer key(s) (-maintainers, -maintainer-threshold)\n", gp.MaintainerThreshold, len(gp.Maintainers))
@@ -1470,7 +1470,7 @@ func cmdDaemon(args []string) error {
 			}
 		}
 		if *joinFlag {
-			if err := joinedGenesisCheck(ch, joinedID, joinedDisplay, joinedParams, ch.ConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay)); err != nil {
+			if err := joinedGenesisCheck(ch, joinedID, joinedDisplay, joinedParams, ch.ConsensusParams(cfg.BondLabelSamples)); err != nil {
 				return err
 			}
 		}
@@ -1491,7 +1491,7 @@ func cmdDaemon(args []string) error {
 		// own chain contradicts — measured, with the source gates green over it. It returns
 		// rather than warns: a warning lets the node start and reach the divergent verdicts
 		// anyway.
-		if err := ch.CheckConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay); err != nil {
+		if err := ch.CheckConsensusParams(cfg.BondLabelSamples); err != nil {
 			return fmt.Errorf("consensus config: REFUSING TO START — %w", err)
 		}
 		// THE ERA PAIR (freeze manifest item 19). Printed HERE — after the replay and after the

@@ -106,10 +106,10 @@ func TestTokenIssuersCloseBondedPublishing(t *testing.T) {
 // as before (no existing chain id moves).
 func TestTokenIssuersAreGenesisCommitted(t *testing.T) {
 	base := Config{Quorum: 2, NetworkName: "x"}
-	a := ParamsFromConfig(base, 0, 0)
+	a := ParamsFromConfig(base, 0)
 	withIssuers := base
 	withIssuers.TokenIssuers = []ports.NodeID{idOf(key(9)), idOf(key(8)), idOf(key(9))}
-	b := ParamsFromConfig(withIssuers, 0, 0)
+	b := ParamsFromConfig(withIssuers, 0)
 	if len(b.TokenIssuers) != 2 {
 		t.Fatalf("TokenIssuers must commit sorted and deduplicated; got %v", b.TokenIssuers)
 	}

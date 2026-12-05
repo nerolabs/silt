@@ -95,9 +95,9 @@ const (
 	// NOT FIXED HERE and NOT this file's to fix; recorded so the class
 	// doc stops asserting the opposite of what the wiring does.
 	// - tokenQuorum UNBOUND. Nothing in silt makes it uniform; see its row.
-	// - verifyBond Uniform only in the sense that matters: its two divergent
-	// INPUTS (BondLabelSamples, BondVDFDelay) are genesis-covered in
-	// ConsensusParams, and core/node's own divergence gate claims them.
+	// - verifyBond Uniform only in the sense that matters: its divergent
+	// INPUT (BondLabelSamples) is genesis-covered in ConsensusParams, and
+	// core/node's own divergence gate claims it.
 	//
 	// So: injected means injected. Any uniformity claim belongs on the ROW, with
 	// the mechanism that delivers it named.
@@ -261,9 +261,8 @@ var stateClass = map[string]struct {
 	"verifyPossession": {injected, "injected stacked-plot possession verifier " +
 		"(core/bond.VerifyPossession), set by `SetStackedVerifiers`; uniform like verifyBond."},
 	"verifyBond": {injected, "injected bond verifier, set by `SetBondVerifier`. Uniform in " +
-		"the way that decides verdicts: its two divergent inputs (BondLabelSamples, " +
-		"BondVDFDelay) are carried in ConsensusParams and claimed by core/node's " +
-		"divergence gate."},
+		"the way that decides verdicts: its divergent input (BondLabelSamples) is carried " +
+		"in ConsensusParams and claimed by core/node's divergence gate."},
 
 	// RE-DERIVED 2026-09-11. Both line citations were stale — chain.go is revlog leaf
 	// bytes and retention.go is a doc comment. Symbols instead, so a move cannot

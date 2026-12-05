@@ -9,7 +9,6 @@ import (
 
 	"github.com/nerolabs/silt/core/bond"
 	"github.com/nerolabs/silt/core/chain"
-	"github.com/nerolabs/silt/core/vdf"
 )
 
 // THE CONFIG-IN-CONSENSUS GATE, node.Config HALF.
@@ -20,7 +19,8 @@ import (
 //
 // WHY THIS FILE EXISTS. chain.Config's gate (core/chain/consensus_config_divergence_test.go)
 // closes its complement over chain.Config ALONE. That is the WRONG SET, and the cost was
-// measured, not hypothetical: BondLabelSamples and BondVDFDelay live in node.Config, reach a hard
+// measured, not hypothetical: BondLabelSamples (and, while the bond carried a VDF, BondVDFDelay) live
+// in node.Config, reach a hard
 // chain Reject through core/bond's verifier, and were invisible to a reflection that never looked
 // at this struct. A k=32 node rejects EVERY bond registration a k=64 swarm accepts, and the flag
 // help states the coordination requirement in the same breath as it invites the change.
@@ -95,12 +95,6 @@ var nodeConfigDecls = map[string]nodeConfigDecl{
 			"reflection was closed over the wrong set.",
 		carriedAs: "BondLabelSamples",
 	},
-	"BondVDFDelay": {
-		class: nodeClassConsensusCritical,
-		why: "The sequential-squaring delay a bond proof must attest. VerifySpaceTime refuses outright unless " +
-			"a.VDFT == delay EXACTLY, so it is the same shape as BondLabelSamples and was latent for the same reason.",
-		carriedAs: "BondVDFDelay",
-	},
 	"MinBondBytes": {
 		class: nodeClassConsensusCritical,
 		why: "The anti-release floor. The daemon feeds THIS field into chain.Config.MinBondBytes, where it is a " +
@@ -170,8 +164,9 @@ var nodeConfigDecls = map[string]nodeConfigDecl{
 // theTwoNodeSideParams is the residue chain.Config's gate NAMES and this gate CLAIMS. The two
 // tables together must claim every chain.ConsensusParams field exactly once; each gate checks its
 // own half and names the other's, which keeps the bijection machine-checked without either
-// package importing the other's test fixtures.
-var theTwoNodeSideParams = []string{"BondLabelSamples", "BondVDFDelay"}
+// package importing the other's test fixtures. (It held two until BondVDFDelay, ConsensusParams
+// key 17, was retired with the bond's VDF; the name is kept so the other gate's reference holds.)
+var theTwoNodeSideParams = []string{"BondLabelSamples"}
 
 // THE MEMBERSHIP RULE OVER node.Config: bound to the chain, or excluded with a recorded
 // reason. Closes.
@@ -192,7 +187,7 @@ func TestNodeConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 			"THE MEMBERSHIP RULE (owner, 2026-09-10): every field that can change a validity verdict is BOUND TO\n"+
 			"THE CHAIN, or is EXPLICITLY EXCLUDED WITH A RECORDED REASON. There is no third state and no field may\n"+
 			"be silently absent.\n"+
-			"This struct is NOT off the consensus path: BondLabelSamples and BondVDFDelay reach a hard chain\n"+
+			"This struct is NOT off the consensus path: BondLabelSamples reaches a hard chain\n"+
 			"Reject through core/bond's verifier, and they were missed precisely because the only reflective gate\n"+
 			"was closed over chain.Config. Decide the class and write the justification; do not delete this check.",
 			len(undeclared), undeclared)
@@ -265,17 +260,16 @@ func TestNodeConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 	// that could never accept at baseline cannot detect divergence, because every perturbation
 	// rejects too — the vacuous shape this repo has been bitten by four times.
 	const (
-		plotSize  = 1 << 20 // 256 blocks of 4 KiB: enough for real label opens, cheap to seal
-		baseK     = 16      // below DefaultLabelSamples so the perturbation can move DOWN and UP
-		baseDelay = 64      // small but non-zero: delay 0 takes the space-only path and cannot probe BondVDFDelay
-		nonce     = 7
+		plotSize = 1 << 20 // 256 blocks of 4 KiB: enough for real label opens, cheap to seal
+		baseK    = 16      // below DefaultLabelSamples so the perturbation can move DOWN and UP
+		nonce    = 7
 	)
 	pub, _, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := bond.Seal(pub, plotSize)
-	ans, ok := c.AnswerSpaceTime(nonce, vdf.Default(), baseDelay, baseK)
+	ans, ok := c.AnswerSpaceTime(nonce, baseK)
 	if !ok {
 		t.Fatal("could not produce a space-time answer for the fixture plot — the probe cannot accept at baseline, " +
 			"so every perturbation would reject too and this gate would be vacuous")
@@ -287,13 +281,13 @@ func TestNodeConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 
 	verdict := func(cfg Config) string {
 		// The REAL production closure the daemon wires onto the replica, not a re-implementation.
-		if SpaceTimeBondVerifier(cfg.BondVDFDelay, cfg.BondLabelSamples)(pub, c.Root, plotSize, nonce, answer) {
+		if SpaceTimeBondVerifier(cfg.BondLabelSamples)(pub, c.Root, plotSize, nonce, answer) {
 			return "ACCEPT"
 		}
 		return "REJECT"
 	}
 
-	base := Config{BondLabelSamples: baseK, BondVDFDelay: baseDelay}
+	base := Config{BondLabelSamples: baseK}
 	if ref := verdict(base); ref != "ACCEPT" {
 		t.Fatalf("the baseline bond verdict is %s, not ACCEPT. A regime whose baseline REJECTS cannot observe "+
 			"divergence — every perturbation rejects as well and the gate reports a clean bill over nothing.", ref)
@@ -352,7 +346,7 @@ func TestNodeConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 		divergedList = append(divergedList, f)
 	}
 	sort.Strings(divergedList)
-	wantDiverged := []string{"BondLabelSamples", "BondVDFDelay"}
+	wantDiverged := []string{"BondLabelSamples"}
 	if !reflect.DeepEqual(divergedList, wantDiverged) {
 		t.Fatalf("the NODE CONFIG DIVERGENCE MAP changed.\n  got:  %v\n  want: %v\n"+
 			"A newly-diverging field is a new instance of the class this gate was built for: bind it to the CHAIN and "+
@@ -365,15 +359,12 @@ func TestNodeConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 // unknown perturbation is NOT a pass — it leaves the field UNPROVEN, and the gate says so.
 //
 // Only the fields the bond verifier actually reads have probes, and each one must CROSS the
-// boundary it is read against: verifyLabels compares against resolveK(k) and VerifySpaceTime
-// demands a.VDFT == delay exactly, so a nudge that lands on the same effective value is a dead
-// probe wearing a live one's clothes.
+// boundary it is read against: verifyLabels compares against resolveK(k), so a nudge that lands
+// on the same effective value is a dead probe wearing a live one's clothes.
 func perturbNodeConfig(cfg Config, field string) (Config, bool) {
 	switch field {
 	case "BondLabelSamples":
 		cfg.BondLabelSamples *= 2 // the k=32-vs-k=64 shape, at fixture scale
-	case "BondVDFDelay":
-		cfg.BondVDFDelay++ // VerifySpaceTime requires EXACT equality, so one is enough
 	default:
 		return cfg, false
 	}

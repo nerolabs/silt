@@ -213,14 +213,6 @@ type Config struct {
 	// discover the rest of the validator set. 0 disables the sparse refresh
 	// (empty-table recovery still runs).
 	BootstrapWellConnected int
-	// BondVDFDelay is the number of sequential squarings a bond proof must
-	// bind (core/vdf) — the "time" in proof-of-space-time: a prover cannot
-	// answer until it has done this much non-parallelisable work over the
-	// fresh challenge, so it cannot have released the pledged space and
-	// re-plotted just-in-time. A tuning knob (Evolving): raise it in a real
-	// deployment for a stronger elapsed-time floor; the modest default keeps
-	// the deterministic sim fast. 0 disables the time binding (space-only).
-	BondVDFDelay uint64
 	// BondMaxAnswerLatency is the reply-deadline on a LIVE bond challenge — the
 	// enforcing leg of the partial-storage-recompute residual. A prover that deleted ε of its plot recomputes
 	// the dropped blocks on demand; recomputed bytes are content-identical to stored
@@ -261,8 +253,8 @@ type Config struct {
 	// recomputes one block's label from its opened DRSample parents, catching a
 	// prover that committed bytes it did not correctly plot for its (identity,
 	// size). Against an ε-short prover the soundness error is ≤ (1-ε)^k. A
-	// per-network EVOLVING knob: prover and verifier must agree (like
-	// BondVDFDelay), so a deployment sets it uniformly. 0 resolves to
+	// per-network EVOLVING knob: prover and verifier must agree, so a
+	// deployment sets it uniformly. 0 resolves to
 	// bond.DefaultLabelSamples (64) — the check is never disabled by leaving it
 	// unset (safe-by-default; sims/tests inherit the full k).
 	BondLabelSamples int
@@ -324,7 +316,6 @@ func DefaultConfig() Config {
 		ChainSyncInterval:      30 * ports.Second,  // catch-up retries so a restart rejoins once bond audits re-establish peer standing
 		BootstrapRetryInterval: 15 * ports.Second,  // isolated-node self-heal: re-join while the table is empty
 		BootstrapWellConnected: 8,                  // keep bucket-refreshing until a node knows ~this many peers (sparse cold-start convergence)
-		BondVDFDelay:           1000,               // modest; a real deployment raises it for a stronger time floor
 		BondLabelSamples:       64,                 // bond.DefaultLabelSamples: labeling-consistency opens per challenge (G2)
 	}
 }
@@ -852,6 +843,7 @@ type Node struct {
 	ownInitSubmitGen  uint64 // bumped per new step, so a pending retry of an old one stops
 	peerStepArmed     bool   // a prompt proposal is armed for a queued peer step
 	stackVDF          *stackVDFJob
+	stackReseal       *stackResealJob // a reseal for a new initialization attempt, sealing in the background
 	peerBonds         map[ports.NodeID]bondInfo
 	// evictionLogged latches the one-time "permanently evicted" warning: once
 	// this node observes its own F2 slash on the committed chain it stops

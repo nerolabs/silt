@@ -54,15 +54,20 @@ const (
 	stackLabelInput = 1 + LabelSize + 4 + 8 + (1+stackDRSParents+ExpanderDegree)*LabelSize
 )
 
-// stackSeed is the public v6 seed H(domain ‖ pk ‖ n ‖ L). Folding L binds the plot to its depth:
-// a plot sealed with fewer layers is not a valid deeper one.
-func stackSeed(pk []byte, n, layers int) []byte {
+// stackSeed is the public v6 seed H(domain ‖ pk ‖ n ‖ L ‖ attempt). Folding L binds the plot to its
+// depth: a plot sealed with fewer layers is not a valid deeper one. Folding the initialization
+// attempt binds the plot to one attempt: the chain counts an identity's initializations
+// (BondInitRec.Attempt, known before sealing), so a plot sealed for one attempt is not valid for
+// the next, and every retry of a failed initialization is a full reseal. That reseal is the price
+// of drawing another challenge (MFL Council, 5 Dec 2026), now that no delay function prices it.
+func stackSeed(pk []byte, n, layers int, attempt uint64) []byte {
 	h := sha256.New()
 	h.Write([]byte(stackDomain))
 	h.Write(pk)
-	var b [12]byte
+	var b [20]byte
 	binary.BigEndian.PutUint64(b[:8], uint64(n))
-	binary.BigEndian.PutUint32(b[8:], uint32(layers))
+	binary.BigEndian.PutUint32(b[8:12], uint32(layers))
+	binary.BigEndian.PutUint64(b[12:], attempt)
 	h.Write(b[:])
 	return h.Sum(nil)
 }
@@ -146,13 +151,15 @@ type LayerStores interface {
 // layer at initialization. Layers holds the commitments still on disk (nil once dropped);
 // Final is the last layer, the plot that renewals and audits prove possession of.
 type StackedPlot struct {
-	Size   int64
-	L      int
-	Roots  []ports.Hash
-	Layers []*Commitment
-	pk     []byte
-	seed   []byte
-	n      int
+	Size int64
+	L    int
+	// Attempt is the initialization attempt the plot is sealed for (stackSeed).
+	Attempt uint64
+	Roots   []ports.Hash
+	Layers  []*Commitment
+	pk      []byte
+	seed    []byte
+	n       int
 }
 
 // Final is the last layer's commitment.
@@ -162,10 +169,10 @@ func (s *StackedPlot) Final() *Commitment { return s.Layers[s.L-1] }
 // layer 0). It keeps the most recent window bytes of layer j in memory and reads older same-layer
 // parents back from dst. Layer j−1 is read at random (the expander parents), through a small
 // block cache; on a real disk that is the cost the stacking adds.
-func SealLayer(pk []byte, size int64, layers, j int, below *Commitment, dst ports.PlotBlocks, window int) (*Commitment, error) {
+func SealLayer(pk []byte, size int64, layers int, attempt uint64, j int, below *Commitment, dst ports.PlotBlocks, window int) (*Commitment, error) {
 	nb := NumBlocks(size)
 	n := nb * LabelsPerBlock
-	seed := stackSeed(pk, n, layers)
+	seed := stackSeed(pk, n, layers, attempt)
 	if j > 0 && below == nil {
 		return nil, fmt.Errorf("bond: sealing layer %d needs layer %d", j, j-1)
 	}
@@ -226,13 +233,13 @@ func SealLayer(pk []byte, size int64, layers, j int, below *Commitment, dst port
 // layer j is sealed, so the result holds only the last layer. Use it where no initialization
 // proof is needed between layers (tests, measurement); a node initializing on chain seals with
 // SealLayer and proves each layer before dropping the one below it.
-func SealStacked(pk []byte, size int64, layers int, stores LayerStores, window int) (*StackedPlot, error) {
+func SealStacked(pk []byte, size int64, layers int, attempt uint64, stores LayerStores, window int) (*StackedPlot, error) {
 	if layers < 1 {
 		return nil, fmt.Errorf("bond: a stacked plot needs at least one layer")
 	}
 	n := NumLabels(size)
-	sp := &StackedPlot{Size: size, L: layers, Roots: make([]ports.Hash, layers),
-		Layers: make([]*Commitment, layers), pk: append([]byte(nil), pk...), seed: stackSeed(pk, n, layers), n: n}
+	sp := &StackedPlot{Size: size, L: layers, Attempt: attempt, Roots: make([]ports.Hash, layers),
+		Layers: make([]*Commitment, layers), pk: append([]byte(nil), pk...), seed: stackSeed(pk, n, layers, attempt), n: n}
 	for j := 0; j < layers; j++ {
 		dst, err := stores.Layer(j)
 		if err != nil {
@@ -242,7 +249,7 @@ func SealStacked(pk []byte, size int64, layers int, stores LayerStores, window i
 		if j > 0 {
 			below = sp.Layers[j-1]
 		}
-		c, err := SealLayer(pk, size, layers, j, below, dst, window)
+		c, err := SealLayer(pk, size, layers, attempt, j, below, dst, window)
 		if err != nil {
 			return nil, err
 		}
@@ -341,12 +348,12 @@ func (s *StackedPlot) ProveLayer(j int, chal ports.Hash, k int) (LayerProof, err
 // roots, and every target's label recomputes from its opened parents under the public seed for
 // (pk, size, L). rootBelow is ignored for layer 0. An ε-inconsistent layer passes with
 // probability (1−ε)^k per challenge; the chain bounds how many challenges an identity can draw.
-func VerifyLayer(pk []byte, size int64, layers, j int, root, rootBelow, chal ports.Hash, k int, p LayerProof) bool {
+func VerifyLayer(pk []byte, size int64, layers int, attempt uint64, j int, root, rootBelow, chal ports.Hash, k int, p LayerProof) bool {
 	if j < 0 || j >= layers || p.Layer != j || k <= 0 {
 		return false
 	}
 	n := NumLabels(size)
-	seed := stackSeed(pk, n, layers)
+	seed := stackSeed(pk, n, layers, attempt)
 	targets := initTargets(seed, j, root, chal, n, k)
 	same, prev := layerOpenings(seed, j, n, targets)
 	sameL, ok := checkOpened(root, n, same, Answer{Labels: p.Labels, Siblings: p.Siblings})
@@ -438,7 +445,7 @@ func (bc *blockCache) label(x int) (ports.Hash, bool) {
 const PossessionSamples = 64
 
 // possessionIndices derives the labels a v6 possession proof opens from public data: the final
-// root, n, and the effective nonce (from the VDF output), plus the seed index.
+// root, n, and the effective nonce (sampleNonce over the seed label), plus the seed index.
 func possessionIndices(root ports.Hash, n int, effNonce uint64, seedIdx int) []int {
 	set := []int{seedIdx}
 	buf := make([]byte, 0, 64)
@@ -455,61 +462,48 @@ func possessionIndices(root ports.Hash, n int, effNonce uint64, seedIdx int) []i
 	return slices.Compact(set)
 }
 
-// possessionNonce turns a VDF output into the sampling nonce, through the canonical value so y
-// and N−y draw the same samples (R3-6).
-func possessionNonce(p vdf.Params, y []byte) uint64 {
-	h := sha256.Sum256(append([]byte("silt/bond/v6/st"), vdf.CanonicalY(p, y)...))
-	return binary.BigEndian.Uint64(h[:8])
-}
-
-// AnswerPossession is the v6 proof of space-time over the final layer: read the seed label,
-// run delay sequential squarings from it, then open PossessionSamples labels drawn from the VDF
-// output. It carries no labeling opens. delay must be positive: a v6 proof is always space-time.
-func (c *Commitment) AnswerPossession(nonce uint64, p vdf.Params, delay uint64) (Answer, bool) {
-	if delay == 0 {
-		return Answer{}, false
-	}
+// AnswerPossession is the v6 possession proof over the final layer: read the seed label, then open
+// PossessionSamples labels drawn from one hash of it (sampleNonce over challengeSeedST). It carries
+// no labeling opens. The sample set is unique per (root, nonce, seed label) and unknowable until
+// the seed label is read; it is not a time proof (see the package note on SPACE-TIME).
+func (c *Commitment) AnswerPossession(nonce uint64) (Answer, bool) {
 	si := seedIndex(c.Root, c.n, nonce)
 	seedLabel, ok := c.label(si)
 	if !ok {
 		return Answer{}, false
 	}
-	proof, err := vdf.Eval(p, challengeSeedST(c.Root, nonce, seedLabel[:]), delay)
-	if err != nil {
-		return Answer{}, false
-	}
-	labels, sib, ok := c.open(possessionIndices(c.Root, c.n, possessionNonce(p, proof.Y), si))
+	labels, sib, ok := c.open(possessionIndices(c.Root, c.n, sampleNonce(challengeSeedST(c.Root, nonce, seedLabel[:])), si))
 	if !ok {
 		return Answer{}, false
 	}
-	return Answer{PK: c.pk, Labels: labels, Siblings: sib, VDFY: proof.Y, VDFPi: proof.Pi, VDFT: proof.T}, true
+	return Answer{PK: c.pk, Labels: labels, Siblings: sib, SeedLabel: seedLabel[:]}, true
 }
 
 // VerifyPossession checks a v6 possession proof against the final layer's root, which the chain
-// bound to the identity at initialization: the VDF attests exactly delay squarings seeded from the
-// opened seed label, and every sampled label folds to the root.
-func VerifyPossession(root ports.Hash, size int64, nonce uint64, a Answer, p vdf.Params, delay uint64) bool {
-	if delay == 0 || a.VDFT != delay {
+// bound to the identity at initialization: the samples are the ones the carried seed label
+// derives, every sampled label folds to the root, and the carried seed label is the committed one.
+func VerifyPossession(root ports.Hash, size int64, nonce uint64, a Answer) bool {
+	if len(a.SeedLabel) != LabelSize {
 		return false
 	}
 	n := NumLabels(size)
 	si := seedIndex(root, n, nonce)
-	idx := possessionIndices(root, n, possessionNonce(p, a.VDFY), si)
+	idx := possessionIndices(root, n, sampleNonce(challengeSeedST(root, nonce, a.SeedLabel)), si)
 	labels, ok := checkOpened(root, n, idx, a)
 	if !ok {
 		return false
 	}
 	j, _ := slices.BinarySearch(idx, si)
-	return vdf.Verify(p, challengeSeedST(root, nonce, labels[j][:]), vdf.Proof{Y: a.VDFY, Pi: a.VDFPi, T: a.VDFT})
+	return string(labels[j][:]) == string(a.SeedLabel)
 }
 
 // NewStackedPlot starts a stacked plot for key pk, size and depth, to be sealed layer by layer
 // with SealLayerInto: the initializing node's flow, which proves each layer on chain before
 // dropping the one below it.
-func NewStackedPlot(pk []byte, size int64, layers int) *StackedPlot {
+func NewStackedPlot(pk []byte, size int64, layers int, attempt uint64) *StackedPlot {
 	n := NumLabels(size)
-	return &StackedPlot{Size: size, L: layers, Roots: make([]ports.Hash, layers),
-		Layers: make([]*Commitment, layers), pk: append([]byte(nil), pk...), seed: stackSeed(pk, n, layers), n: n}
+	return &StackedPlot{Size: size, L: layers, Attempt: attempt, Roots: make([]ports.Hash, layers),
+		Layers: make([]*Commitment, layers), pk: append([]byte(nil), pk...), seed: stackSeed(pk, n, layers, attempt), n: n}
 }
 
 // SealLayerInto seals layer j into dst. Layer j−1 must still be held (for j > 0).
@@ -523,7 +517,7 @@ func (s *StackedPlot) SealLayerInto(j int, dst ports.PlotBlocks, window int) err
 			return fmt.Errorf("bond: sealing layer %d needs layer %d, which was dropped", j, j-1)
 		}
 	}
-	c, err := SealLayer(s.pk, s.Size, s.L, j, below, dst, window)
+	c, err := SealLayer(s.pk, s.Size, s.L, s.Attempt, j, below, dst, window)
 	if err != nil {
 		return err
 	}
@@ -559,11 +553,11 @@ func LayerChallenge(p vdf.Params, y []byte) ports.Hash {
 // VerifyLayerWithVDF checks a layer proof whose challenge comes from a VDF of delay squarings over
 // chalInput: the VDF first (sequential work over the committed input), then the layer proof under
 // the challenge derived from its output.
-func VerifyLayerWithVDF(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof LayerProof, p vdf.Params, delay uint64) bool {
+func VerifyLayerWithVDF(pk []byte, size int64, layers int, attempt uint64, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof LayerProof, p vdf.Params, delay uint64) bool {
 	if delay == 0 || !vdf.Verify(p, chalInput, vdf.Proof{Y: vdfY, Pi: vdfPi, T: delay}) {
 		return false
 	}
-	return VerifyLayer(pk, size, layers, layer, root, below, LayerChallenge(p, vdfY), k, proof)
+	return VerifyLayer(pk, size, layers, attempt, layer, root, below, LayerChallenge(p, vdfY), k, proof)
 }
 
 // AdoptFinal installs a reloaded final layer (a restart after the chain bound it): the plot then

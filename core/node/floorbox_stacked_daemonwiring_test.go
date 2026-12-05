@@ -24,8 +24,8 @@ func TestAFloorBoxWiredAsTheDaemonWiresItAcceptsAStackedRegistration(t *testing.
 			continue
 		}
 		c2 := chain.New(cfg, func(ports.NodeID) int64 { return 0 })
-		c2.SetBondVerifier(SpaceTimeBondVerifier(nd.cfg.BondVDFDelay, nd.cfg.BondLabelSamples))
-		c2.SetStackedVerifiers(StackedVerifiers(nd.cfg.BondVDFDelay))
+		c2.SetBondVerifier(SpaceTimeBondVerifier(nd.cfg.BondLabelSamples))
+		c2.SetStackedVerifiers(StackedVerifiers())
 		if err := c2.AppendGenesis(blocks[0]); err != nil {
 			t.Fatal(err)
 		}
@@ -44,7 +44,7 @@ func TestAFloorBoxWiredAsTheDaemonWiresItAcceptsAStackedRegistration(t *testing.
 		}
 		// The box's cold chain exactly as cmd/silt/daemon.go builds it for -floor-box.
 		bc := chain.New(cfg, func(ports.NodeID) int64 { return 0 })
-		WireChainVerifiers(bc, nd.cfg.BondVDFDelay, nd.cfg.BondLabelSamples)
+		WireChainVerifiers(bc, nd.cfg.BondLabelSamples)
 		box, err := chain.NewBox(bc, blocks[k-1], chain.BoxConfig{BudgetBytes: 64 << 20, ChainID: blocks[0].Hash()}, p)
 		if err != nil {
 			t.Fatalf("block %d: NewBox: %v", k, err)
@@ -70,7 +70,7 @@ func TestAFloorBoxRefusesToStartWithoutTheStackedVerifiers(t *testing.T) {
 		t.Fatal("no provider")
 	}
 	bc := chain.New(cfg, func(ports.NodeID) int64 { return 0 })
-	bc.SetBondVerifier(SpaceTimeBondVerifier(nd.cfg.BondVDFDelay, nd.cfg.BondLabelSamples)) // the old, partial wiring
+	bc.SetBondVerifier(SpaceTimeBondVerifier(nd.cfg.BondLabelSamples)) // the old, partial wiring
 	if _, err := chain.NewBox(bc, blocks[len(blocks)-1], chain.BoxConfig{BudgetBytes: 64 << 20, ChainID: blocks[0].Hash()}, p); !errors.Is(err, chain.ErrBoxStackedUnwired) {
 		t.Fatalf("a box without the stacked verifiers started (err %v); it must refuse", err)
 	}
