@@ -430,6 +430,19 @@ func (n *Node) lightWalk(peer ports.NodeID, h uint64, done func(map[ports.NodeID
 		done(nil, serr)
 		return
 	}
+	if st.seen.Set != nil && st.seen.Keys == nil {
+		// Light state that verified a set but holds no frozen keys for it: written before keys
+		// existed, or by an earlier format. Re-fetch the record at the verified boundary and prove
+		// its keys before anything else; until then this client accepts no head (fail closed).
+		n.lightRestoreKeys(peer, func(err error) {
+			if err != nil {
+				done(nil, err)
+				return
+			}
+			n.lightWalk(peer, h, done)
+		})
+		return
+	}
 	if st.seen.Set != nil && st.seen.SetHeight == need {
 		done(st.seen.Set, nil)
 		return
@@ -775,4 +788,64 @@ func (n *Node) lightLeaf(peer ports.NodeID, head ports.Hash, key []byte, done fu
 		}
 		done(r.Value, r.Proof, nil)
 	})
+}
+
+// lightRestoreKeys re-fetches the epoch record at the boundary this client verified and proves its
+// frozen keys (chain.LightRecheckRecord), for light state that holds a set but no keys.
+func (n *Node) lightRestoreKeys(peer ports.NodeID, done func(error)) {
+	st := n.light
+	raw, err := cbor.Marshal(witnessReq{Call: witnessCallEpochRecords, K: int(st.seen.SetHeight)})
+	if err != nil {
+		done(err)
+		return
+	}
+	n.request(peer, ports.Message{Kind: ports.MsgGetWitness, Data: raw}, func(resp ports.Message, rerr error) {
+		if rerr != nil {
+			done(rerr)
+			return
+		}
+		r, derr := decodeWitnessResp(resp.Data, ports.Hash{})
+		if derr != nil || !r.OK || len(r.Records) == 0 {
+			done(fmt.Errorf("%w: %s holds no epoch record at the verified boundary %d", ErrLightNoProvider, peer, st.seen.SetHeight))
+			return
+		}
+		if err := n.lightRestoreKeysFrom(r.Records[0]); err != nil {
+			done(err)
+			return
+		}
+		done(st.save())
+	})
+}
+
+// lightRestoreKeysFrom proves one re-fetched record's keys against the boundary this client
+// verified and keeps them.
+func (n *Node) lightRestoreKeysFrom(raw []byte) error {
+	st := n.light
+	var rec epochRecordWire
+	if err := cbor.Unmarshal(raw, &rec); err != nil {
+		return fmt.Errorf("%w: undecodable epoch record", chain.ErrLightRecheck)
+	}
+	b, err := chain.DecodeIngress(rec.Block)
+	if err != nil {
+		return fmt.Errorf("%w: %v", chain.ErrLightRecheck, err)
+	}
+	dw, err := witnessFromProof(rec.Digest.Proof)
+	if err != nil {
+		return err
+	}
+	weights, err := provenLeaves(rec.Weights)
+	if err != nil {
+		return err
+	}
+	keyLeaves, err := provenLeaves(rec.Keys)
+	if err != nil {
+		return err
+	}
+	keys, err := chain.LightRecheckRecord(st.seen.SetBlock, st.seen.Set, *b, rec.Members,
+		chain.ProvenLeaf{Value: rec.Digest.Value, W: dw}, weights, keyLeaves)
+	if err != nil {
+		return err
+	}
+	st.seen.Keys = keys
+	return nil
 }

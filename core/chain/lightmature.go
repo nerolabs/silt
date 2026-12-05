@@ -199,3 +199,33 @@ func VerifyMatureCommittedHead(chainID ports.Hash, set map[ports.NodeID]int64, k
 	}
 	return *x.StateRoot, nil
 }
+
+// ErrLightRecheck: a re-fetched record does not reproduce the boundary this client already verified.
+var ErrLightRecheck = errors.New("chain: light client: the re-fetched epoch record is not the boundary this client verified")
+
+// LightRecheckRecord re-proves the frozen keys for a boundary this client verified before it kept
+// keys (light state written before they existed, or by an earlier format): the record's block must
+// be the one the client verified (setBlock), its set must prove against that block's committed
+// root and equal the set the client holds, and its keys must prove against the same root
+// (LightFrozenKeys). Nothing is believed that the client did not already verify, except keys it
+// proves here.
+func LightRecheckRecord(setBlock ports.Hash, set map[ports.NodeID]int64, b Block, members []ports.NodeID,
+	digest ProvenLeaf, weights, keyLeaves []ProvenLeaf) (map[ports.NodeID][]byte, error) {
+	bh, err := b.VerifiedHash()
+	if err != nil || setBlock == (ports.Hash{}) || bh != setBlock || b.StateRoot == nil {
+		return nil, fmt.Errorf("%w: block %s, verified %s", ErrLightRecheck, bh, setBlock)
+	}
+	got, err := LightEpochSet(*b.StateRoot, members, digest, weights)
+	if err != nil {
+		return nil, err
+	}
+	if len(got) != len(set) {
+		return nil, fmt.Errorf("%w: %d members, verified %d", ErrLightRecheck, len(got), len(set))
+	}
+	for id, w := range got {
+		if set[id] != w {
+			return nil, fmt.Errorf("%w: member %s weight %d, verified %d", ErrLightRecheck, id, w, set[id])
+		}
+	}
+	return LightFrozenKeys(*b.StateRoot, members, keyLeaves)
+}

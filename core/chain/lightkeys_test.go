@@ -113,3 +113,63 @@ func TestLightHeadResolvesSignersFromTheRecordOnly(t *testing.T) {
 		t.Fatalf("an inline key for a frozen member must count for nothing, got %v", err)
 	}
 }
+
+// TestLightStateWithoutKeysReprovesItsRecord: light state that verified boundary 8's set but holds
+// no keys (written before keys existed, or by an earlier format) refuses head 9 until it re-proves
+// boundary 8's record. The re-fetched record must be the block the client verified, prove the same
+// set, and prove its keys against that block's root; then head 9 is accepted. Negative controls: a
+// record whose keys do not prove, the wrong block, and a different set are refused.
+func TestLightStateWithoutKeysReprovesItsRecord(t *testing.T) {
+	f := buildKeyFixture(t, 0)
+	runKeySchedule(t, f, 8, nil)
+	prov, _ := NewWitnessProvider(f.c)
+	members, _ := prov.Members(LightEpochSetDigestTag)
+	leaf := func(key []byte) ProvenLeaf {
+		v, w, ok := prov.Leaf(key)
+		if !ok {
+			t.Fatalf("no leaf %x", key)
+		}
+		return ProvenLeaf{Value: v, W: w}
+	}
+	var weights, keyLeaves []ProvenLeaf
+	for _, id := range members {
+		weights = append(weights, leaf(LightEpochSetMemberKey(id)))
+		keyLeaves = append(keyLeaves, leaf(LightFrozenKeyKey(id)))
+	}
+	digest := leaf(LightEpochSetDigestKey())
+	b8 := f.c.Blocks(8)[0]
+	setBlock := b8.Hash()
+	_, set, _, _ := lightRecordAt(t, f)
+	commitAndBox(t, f, f.keyScheduleBlock(t))
+	x := f.c.Blocks(9)[0]
+	chainID := f.c.ChainID()
+
+	// The persisted state: the set, no keys. It accepts no head.
+	if _, err := VerifyMatureCommittedHead(chainID, set, nil, x, x.Atts); !errors.Is(err, ErrLightWeight) {
+		t.Fatalf("state without keys must fail closed, got %v", err)
+	}
+	// Negative controls.
+	swapped := append([]ProvenLeaf(nil), keyLeaves...)
+	swapped[1].Value = pubOf(f.keys[6])
+	if _, err := LightRecheckRecord(setBlock, set, b8, members, digest, weights, swapped); !errors.Is(err, ErrLightKeys) {
+		t.Fatalf("a re-fetched record whose keys do not prove must be refused, got %v", err)
+	}
+	if _, err := LightRecheckRecord(setBlock, set, f.c.Blocks(4)[0], members, digest, weights, keyLeaves); !errors.Is(err, ErrLightRecheck) {
+		t.Fatalf("a record for another block must be refused, got %v", err)
+	}
+	other := map[ports.NodeID]int64{}
+	for id, w := range set {
+		other[id] = w + 1
+	}
+	if _, err := LightRecheckRecord(setBlock, other, b8, members, digest, weights, keyLeaves); !errors.Is(err, ErrLightRecheck) {
+		t.Fatalf("a record whose set differs from the verified one must be refused, got %v", err)
+	}
+	// The re-fetch proves, and the head is accepted.
+	keys, err := LightRecheckRecord(setBlock, set, b8, members, digest, weights, keyLeaves)
+	if err != nil {
+		t.Fatalf("the honest record must re-prove: %v", err)
+	}
+	if _, err := VerifyMatureCommittedHead(chainID, set, keys, x, x.Atts); err != nil {
+		t.Fatalf("after the re-fetch head 9 must be accepted: %v", err)
+	}
+}
