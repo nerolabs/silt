@@ -28,12 +28,14 @@ The genesis cannot be edited. Changing a network's rules means creating a new ne
 ## What you need
 
 - Silt built from source: `go build ./cmd/silt` (see the [README](../README.md)).
-- Two or three machines for the anchors, each with a public address, 2 GB of RAM and 2 GB of free
+- Two or more machines for the anchors, each with a public address, 2 GB of RAM and 2 GB of free
   disk. A validator's default storage bond is 256 MiB; while it initializes, its four layers take
   1 GiB of disk. A bigger bond (`-bond`) needs more memory to seal: about 1.5 GB plus twice the
   bond (a 1 GiB bond needs a 4 GB machine; on a 2 GB machine it never finishes sealing).
 - An untrusted network refuses to start with fewer than two anchors, so no single machine can
-  commit blocks alone. Three anchors keep the network running while one is down.
+  commit blocks alone. Until the hand-off, a block needs every anchor but a third of them
+  (rounded down): 2 of 2, 3 of 3, 3 of 4, 4 of 5. So a network keeps running with one anchor
+  down only from four anchors up; with two or three, every anchor must be up.
 
 ## Create the network
 
