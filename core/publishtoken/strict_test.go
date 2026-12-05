@@ -11,8 +11,9 @@ import (
 	"github.com/nerolabs/silt/ports"
 )
 
-// VerifyStrict refuses what Verify skips: a wrong-length serial, a repeated or unknown signer, and
-// more signatures than the cap.
+// VerifyStrict refuses what an attacker controls and every node sees alike: a wrong-length serial,
+// a repeated signer, more signatures than the cap. A signer whose key this node lacks is skipped,
+// as Verify skips it: an honest token can carry one while a node is still fetching its key.
 func TestVerifyStrictRefusesWhatVerifySkips(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -45,17 +46,15 @@ func TestVerifyStrictRefusesWhatVerifySkips(t *testing.T) {
 	cases := map[string]ports.PublishToken{
 		"long serial":     {Serial: append(append([]byte(nil), serial...), 'x'), Sigs: good.Sigs},
 		"repeated signer": {Serial: serial, Sigs: []ports.TokenSig{good.Sigs[0], good.Sigs[0]}},
-		"unknown signer":  {Serial: serial, Sigs: []ports.TokenSig{good.Sigs[0], {Validator: ports.NodeID{0x02}, Sig: []byte("free bytes")}}},
 	}
 	for name, tok := range cases {
 		if err := VerifyStrict(tok, 1, 4, issuerKey, qualified); err == nil {
 			t.Fatalf("%s: must be refused", name)
 		}
-		if name != "long serial" {
-			if err := Verify(tok, 1, issuerKey, qualified); err != nil {
-				t.Fatalf("%s: the lenient Verify accepts it (that is the gap VerifyStrict closes): %v", name, err)
-			}
-		}
+	}
+	unknown := ports.PublishToken{Serial: serial, Sigs: []ports.TokenSig{good.Sigs[0], {Validator: ports.NodeID{0x02}, Sig: []byte("not yet checkable")}}}
+	if err := VerifyStrict(unknown, 1, 4, issuerKey, qualified); err != nil {
+		t.Fatalf("a signer whose key this node lacks is skipped, not refused: %v", err)
 	}
 	over := ports.PublishToken{Serial: serial, Sigs: []ports.TokenSig{good.Sigs[0], good.Sigs[0]}}
 	if err := VerifyStrict(over, 1, 1, issuerKey, qualified); !errors.Is(err, ErrBadSig) {

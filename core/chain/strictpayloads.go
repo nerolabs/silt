@@ -317,7 +317,14 @@ func (cfg Config) verifyToken(tok ports.PublishToken, k int, issuerKey func(port
 	}
 	maxSigs := cfg.strictSignerCap()
 	if len(cfg.TokenIssuers) > 0 {
+		// The issuer list is fixed by the genesis, so whether a signer is on it is the same on
+		// every node: a signature from anyone else is refused, not skipped.
 		maxSigs = len(cfg.TokenIssuers)
+		for _, s := range tok.Sigs {
+			if !cfg.IsTokenIssuer(s.Validator) {
+				return fmt.Errorf("%w: %s is not one of this network's token issuers", publishtoken.ErrBadSig, s.Validator)
+			}
+		}
 	}
 	return publishtoken.VerifyStrict(tok, k, maxSigs, issuerKey, signers)
 }
