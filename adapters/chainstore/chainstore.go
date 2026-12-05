@@ -267,8 +267,28 @@ func (w *Writer) Durable() uint64 {
 	return uint64(w.held)
 }
 
-// Block reads the block at height back from the file.
+// Block reads the block at height back from the file, whole: a carrier stored in its shed form
+// takes its signatures back from the parent's certificate. A shed carrier with no parent to restore
+// it from is refused, so the storage form never leaves the store.
 func (w *Writer) Block(height uint64) (chain.Block, error) {
+	b, err := w.stored(height)
+	if err != nil || b.LastCommitSigsDigest == nil {
+		return b, err
+	}
+	if height == 0 {
+		return chain.Block{}, fmt.Errorf("%w: block 0 holds a shed carrier with no parent to restore it from", ErrCorruptFrame)
+	}
+	// Only the parent's certificate is read, and a certificate is never shed, so the parent is read
+	// as stored: restoring its own carrier would walk the whole file back to the genesis.
+	parent, err := w.stored(height - 1)
+	if err != nil {
+		return chain.Block{}, err
+	}
+	return fromRest(b, &parent)
+}
+
+// stored reads the block at height exactly as the file holds it, its carrier possibly shed.
+func (w *Writer) stored(height uint64) (chain.Block, error) {
 	if w.f == nil || height >= uint64(len(w.offs)) {
 		return chain.Block{}, fmt.Errorf("chainstore: block %d is not in %s", height, w.path)
 	}
@@ -292,14 +312,7 @@ func (w *Writer) Block(height uint64) (chain.Block, error) {
 	if err != nil {
 		return chain.Block{}, fmt.Errorf("block %d: %w", height, err)
 	}
-	if b.LastCommitSigsDigest == nil || height == 0 {
-		return *b, nil
-	}
-	parent, err := w.Block(height - 1) // its certificate is whole on disk; only carriers are shed
-	if err != nil {
-		return chain.Block{}, err
-	}
-	return fromRest(*b, &parent)
+	return *b, nil
 }
 
 // Sync makes the file hold c's committed chain. When c still extends what the
@@ -514,6 +527,17 @@ func (w *Writer) Replay(c *chain.Chain) (int, error) {
 		if err != nil {
 			return failed(fmt.Errorf("frame %d: %w", len(w.offs), err))
 		}
+		// A carrier stored shed is made whole from the block before it BEFORE the block reaches
+		// validation, which refuses the storage form: the frame is replayed as it was committed.
+		var parent *chain.Block
+		if len(w.offs) > 0 {
+			parent = &last
+		}
+		whole, err := fromRest(*b, parent)
+		if err != nil {
+			return failed(fmt.Errorf("frame %d: %w", len(w.offs), err))
+		}
+		b = &whole
 		if _, err := c.Reload([]chain.Block{*b}); err != nil {
 			return failed(err)
 		}

@@ -20,6 +20,9 @@ type objectiveWorld struct {
 	prop *hybridsig.PrivateKey
 	// answer is the bond proof each renewal carries.
 	answer []byte
+	// carrier makes every block from height 2 carry its parent's commit certificate in LastCommit,
+	// as a live proposer's does (HeadCarrier), so the store keeps those carriers shed.
+	carrier bool
 }
 
 const renewEvery = 7
@@ -73,6 +76,9 @@ func (w objectiveWorld) commit(t *testing.T, c *chain.Chain, wr *Writer, i int) 
 			Token:          &ports.PublishToken{Serial: []byte(fmt.Sprintf("serial-%d", i))}}}}
 	if i%renewEvery == 0 {
 		b.BondRegs = []chain.BondReg{chain.NewBondReg(w.prop, w.bondRoot(), 8<<20, w.answer, prev, 1)}
+	}
+	if w.carrier {
+		b.LastCommit = c.HeadCarrier()
 	}
 	if err := c.PopulateEra4Roots(&b); err != nil {
 		t.Fatalf("roots at %d: %v", h, err)
