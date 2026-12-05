@@ -10,7 +10,6 @@ package node
 import (
 	"github.com/nerolabs/silt/core/bond"
 	"github.com/nerolabs/silt/core/chain"
-	"github.com/nerolabs/silt/core/vdf"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -21,7 +20,7 @@ import (
 // wired silently falls to the LEGACY rep-gated qualification — with an empty
 // boot ledger, validatorsSeen rebuilds EMPTY and the everMature latch is
 // lost.
-func SpaceTimeBondVerifier(delay uint64, k int) func(pk []byte, root ports.Hash, size int64, nonce uint64, answer []byte) bool {
+func SpaceTimeBondVerifier(k int) func(pk []byte, root ports.Hash, size int64, nonce uint64, answer []byte) bool {
 	return func(pk []byte, root ports.Hash, size int64, nonce uint64, answer []byte) bool {
 		ans, err := bond.DecodeAnswer(answer)
 		if err != nil {
@@ -30,7 +29,7 @@ func SpaceTimeBondVerifier(delay uint64, k int) func(pk []byte, root ports.Hash,
 		// pk is the authoritative validator key from BondReg.Validator (the chain
 		// verifies the ed25519 signature over it). Labels are recomputed from
 		// H(pk, n), so a plot sealed for another identity or size fails (G2).
-		return bond.VerifySpaceTime(pk, root, size, nonce, ans, vdf.Default(), delay, k)
+		return bond.VerifySpaceTime(pk, root, size, nonce, ans, k)
 	}
 }
 
@@ -46,7 +45,7 @@ func (n *Node) EnableObjectiveChain() {
 	if n.chain == nil {
 		return
 	}
-	WireChainVerifiers(n.chain, n.cfg.BondVDFDelay, n.cfg.BondLabelSamples)
+	WireChainVerifiers(n.chain, n.cfg.BondLabelSamples)
 }
 
 // RegisterBondReg builds this node's signed on-chain bond registration for the
@@ -597,7 +596,7 @@ func (n *Node) peerReportedHolding(v ports.NodeID, d *ports.Hash) bool {
 // goes through it, so none is wired partly. A floor box's chain was given only the first: past
 // stacked activation every registration is checked by possession, which a nil verifier refuses, so
 // the box refused blocks every full node committed (field sheets 36ede2a8-62819, a81a6beb-21145).
-func WireChainVerifiers(c *chain.Chain, bondVDFDelay uint64, bondLabelSamples int) {
-	c.SetBondVerifier(SpaceTimeBondVerifier(bondVDFDelay, bondLabelSamples))
-	c.SetStackedVerifiers(StackedVerifiers(bondVDFDelay))
+func WireChainVerifiers(c *chain.Chain, bondLabelSamples int) {
+	c.SetBondVerifier(SpaceTimeBondVerifier(bondLabelSamples))
+	c.SetStackedVerifiers(StackedVerifiers())
 }

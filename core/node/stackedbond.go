@@ -21,17 +21,17 @@ import (
 const stackSealWindow = 256 << 20
 
 // StackedVerifiers returns the chain's v6 verifiers (core/bond), for SetStackedVerifiers.
-func StackedVerifiers(delay uint64) (
-	func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool,
+func StackedVerifiers() (
+	func(pk []byte, size int64, layers int, attempt uint64, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool,
 	func(root ports.Hash, size int64, nonce uint64, answer []byte) bool,
 ) {
-	layer := func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool {
+	layer := func(pk []byte, size int64, layers int, attempt uint64, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool {
 		p, err := bond.DecodeLayerProof(proof)
-		return err == nil && bond.VerifyLayerWithVDF(pk, size, layers, layer, root, below, chalInput, vdfY, vdfPi, k, p, vdf.Default(), delay)
+		return err == nil && bond.VerifyLayerWithVDF(pk, size, layers, attempt, layer, root, below, chalInput, vdfY, vdfPi, k, p, vdf.Default(), delay)
 	}
 	possession := func(root ports.Hash, size int64, nonce uint64, answer []byte) bool {
 		a, err := bond.DecodeAnswer(answer)
-		return err == nil && bond.VerifyPossession(root, size, nonce, a, vdf.Default(), delay)
+		return err == nil && bond.VerifyPossession(root, size, nonce, a)
 	}
 	return layer, possession
 }
@@ -44,7 +44,7 @@ func (n *Node) EnableStackedBond(signer ed25519.PrivateKey, size int64, stores b
 		n.signer = signer
 	}
 	pk := plotPubKey(signer)
-	sp := bond.NewStackedPlot(pk, size, chain.StackLayers)
+	sp := bond.NewStackedPlot(pk, size, chain.StackLayers, n.stackedSealAttempt(size))
 	// A restart after the chain bound this node's final root reloads that layer (re-verified from
 	// its own bytes against the bound root) instead of re-sealing every layer.
 	if ex, ok := stores.(interface {
@@ -74,6 +74,86 @@ func (n *Node) EnableStackedBond(signer ed25519.PrivateKey, size int64, stores b
 	n.stacked, n.stackStores = sp, stores
 	n.bond = sp.Final()
 	return false, nil
+}
+
+// stackedSealAttempt is the initialization attempt a plot sealed now should be sealed for, from
+// this node's committed record (the plot seed folds it in, core/bond stackSeed):
+//   - no record: 0;
+//   - an unfinished, unexpired record: its own attempt, so a restart mid-initialization resumes it;
+//   - a record whose final root is this size's bound plot: its attempt, which is the plot reloaded;
+//   - otherwise (expired, or a new plot after a bound one): the next attempt.
+//
+// A node that seals before it has synced reads no record and seals attempt 0. If the chain then
+// shows earlier attempts, bondInitStep reseals for the right one before committing (Must 1: every
+// retry is a reseal).
+func (n *Node) stackedSealAttempt(size int64) uint64 {
+	if n.chain == nil {
+		return 0
+	}
+	rec, ok := n.chain.BondInitOf(n.id)
+	if !ok {
+		return 0
+	}
+	if rec.Done() {
+		if rec.Final != (ports.Hash{}) && rec.FinalSize == size {
+			return rec.Attempt
+		}
+		return chain.NextAttempt(rec, ok)
+	}
+	_, next := n.chain.Head()
+	if expired, _ := rec.Expired(next); expired {
+		return chain.NextAttempt(rec, ok)
+	}
+	return rec.Attempt
+}
+
+// stackResealJob seals a fresh stacked plot for a new initialization attempt off the event loop.
+type stackResealJob struct {
+	attempt uint64
+}
+
+// startStackReseal begins resealing this node's stacked plot for attempt, in the background. A
+// plot sealed for an earlier attempt cannot initialize again (its seed folds the attempt in), so a
+// retry after an expired or failed initialization, or a first one by a node that sealed before it
+// synced, needs a full reseal. Until it finishes the node advertises and answers for no plot: the
+// layer files are being rewritten underneath the old one.
+func (n *Node) startStackReseal(attempt uint64) {
+	if n.stackReseal != nil || n.stacked == nil || n.signer == nil {
+		return
+	}
+	job := &stackResealJob{attempt: attempt}
+	n.stackReseal = job
+	size, stores := n.stacked.Size, n.stackStores
+	pk := plotPubKey(n.signer)
+	n.stacked, n.bond = nil, nil
+	n.logf(ports.LogInfo, "stacked bond: resealing for a new initialization attempt", "attempt", attempt, "size", size)
+	go func() {
+		sp := bond.NewStackedPlot(pk, size, chain.StackLayers, attempt)
+		var err error
+		for j := 0; j < chain.StackLayers && err == nil; j++ {
+			var dst ports.PlotBlocks
+			if dst, err = stores.Layer(j); err == nil {
+				err = sp.SealLayerInto(j, dst, stackSealWindow)
+			}
+		}
+		n.clock.AfterFunc(0, func() { n.finishStackReseal(job, sp, stores, err) })
+	}()
+}
+
+// finishStackReseal installs a finished reseal on the event loop and offers its first step.
+func (n *Node) finishStackReseal(job *stackResealJob, sp *bond.StackedPlot, stores bond.LayerStores, err error) {
+	if n.stackReseal != job {
+		return
+	}
+	n.stackReseal = nil
+	if err != nil {
+		n.logf(ports.LogWarn, "stacked bond: the reseal failed; this node holds no plot until it restarts", "attempt", job.attempt, "err", err)
+		return
+	}
+	n.stacked, n.stackStores, n.bond = sp, stores, sp.Final()
+	n.stackedBoundLogged = false
+	n.logf(ports.LogInfo, "stacked bond: resealed", "attempt", job.attempt, "root", sp.Roots[chain.StackLayers-1])
+	n.offerStackedStep()
 }
 
 // stackedFinal is this node's stacked final root, if it holds a stacked plot.
@@ -135,14 +215,23 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 		return chain.NewBondInitCommit(n.signer, id, sp.Size, uint32(j), committed(j)), true
 	}
 	rec, ok := n.chain.BondInitOf(n.id)
+	// A new initialization: the plot must be sealed for the attempt the chain will record, or its
+	// layer proofs fail (the seed folds the attempt in). If it is not, reseal first.
+	first := func() (chain.BondInit, bool) {
+		if want := chain.NextAttempt(rec, ok); sp.Attempt != want {
+			n.startStackReseal(want)
+			return chain.BondInit{}, false
+		}
+		return commit(0)
+	}
 	if !ok || rec.Done() {
-		return commit(0) // first initialization, or a re-plot of a node whose old plot was bound
+		return first() // first initialization, or a re-plot of a node whose old plot was bound
 	}
 	if expired, until := rec.Expired(h); expired {
 		if h < until {
 			return chain.BondInit{}, false // in cooldown
 		}
-		return commit(0)
+		return first()
 	}
 	j := int(rec.Layer)
 	want := sp.Roots[j]
@@ -215,9 +304,9 @@ func (n *Node) dropStackedLowerLayers() {
 // plot, else the v5 space-time answer.
 func (n *Node) answerBond(nonce uint64) (bond.Answer, bool) {
 	if n.stacked != nil {
-		return n.bond.AnswerPossession(nonce, vdf.Default(), n.cfg.BondVDFDelay)
+		return n.bond.AnswerPossession(nonce)
 	}
-	return n.bond.AnswerSpaceTime(nonce, vdf.Default(), n.cfg.BondVDFDelay, n.cfg.BondLabelSamples)
+	return n.bond.AnswerSpaceTime(nonce, n.cfg.BondLabelSamples)
 }
 
 // verifyPeerBond checks a peer's audit answer. On a chain where stacked bonds are active every
@@ -229,10 +318,10 @@ func (n *Node) answerBond(nonce uint64) (bond.Answer, bool) {
 func (n *Node) verifyPeerBond(id ports.NodeID, root ports.Hash, size int64, nonce uint64, ans bond.Answer) bool {
 	if n.chain != nil {
 		if _, next := n.chain.Head(); n.chain.StackedActiveAt(next) {
-			return root != (ports.Hash{}) && bond.VerifyPossession(root, size, nonce, ans, vdf.Default(), n.cfg.BondVDFDelay)
+			return root != (ports.Hash{}) && bond.VerifyPossession(root, size, nonce, ans)
 		}
 	}
-	return bond.VerifySpaceTime(ans.PK, root, size, nonce, ans, vdf.Default(), n.cfg.BondVDFDelay, n.cfg.BondLabelSamples)
+	return bond.VerifySpaceTime(ans.PK, root, size, nonce, ans, n.cfg.BondLabelSamples)
 }
 
 // stackedStepDelay is how soon after a commit a due initialization step is offered.

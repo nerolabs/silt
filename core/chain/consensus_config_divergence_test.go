@@ -533,7 +533,8 @@ var configMemberships = map[string]configMembership{
 // (TestNodeConsensusVerdictIsNotAFunctionOfLocalConfig) claims exactly these, and asserts the same
 // list from its side. Naming the residue in both places is what makes the two tables a checked
 // bijection onto ConsensusParams without either package importing the other's test fixtures.
-var theTwoNodeSideParams = []string{"BondLabelSamples", "BondVDFDelay"}
+// (BondVDFDelay, key 17, left with the bond's VDF.)
+var theTwoNodeSideParams = []string{"BondLabelSamples"}
 
 // The driven regimes. A LOCAL field is DRIVEN-SAFE only if a regime naming it actually ran.
 const (

@@ -33,24 +33,27 @@
 //
 // THE ANSWER. The verifier derives every opened index from public data, so an answer
 // carries no indices: only the opened labels in index order, one Merkle multiproof
-// covering all of them (a path node shared by several opens is sent once), and the
-// VDF proof. A challenge opens
+// covering all of them (a path node shared by several opens is sent once). A
+// challenge opens
 //   - Samples possession labels, which catch a prover missing part of its plot;
 //   - k labeling opens, each a node with its predecessor and DRSample parents. The
 //     verifier recomputes the node's label from the opened parents and requires a
 //     match, which catches a prover holding bytes it did not plot for (pk, n).
 //     Against an ε-short prover the soundness error is ≤ (1-ε)^k;
-//   - for a space-time answer, the seed label read before the VDF runs.
+//   - for a space-time answer, the seed label, read before anything else is known.
 //
-// Verification is O((Samples + 5k)·log n) hashes and one VDF check: no fetch, no VDF
-// re-run.
+// Verification is O((Samples + 5k)·log n) hashes: no fetch, and nothing but SHA-256.
 //
-// SPACE-TIME. The challenge first selects one label (seedIndex), and the VDF is
-// seeded from that label (challengeSeedST), so the sequential work starts only after
-// the plot is read. The VDF output then selects the possession samples and the
-// labeling opens, so which labels must be resident is unknown until the work is
-// done. Tuned so re-plotting takes far longer than one epoch, this makes releasing
-// the plot and recomputing it on demand uneconomical.
+// SPACE-TIME. The challenge first selects one label (seedIndex), and one
+// domain-separated hash of that label (sampleNonce over challengeSeedST) selects the
+// possession samples and the labeling opens. That gives two properties and only two:
+// the sample set is UNIQUE (one value per root, nonce and seed label, so there is
+// nothing to re-roll), and it is ORDERED after the plot read (it cannot be known until
+// the seed label is). It is not a time proof. Elapsed-time binding comes from
+// continuous re-proof within the TTL and from the recompute-versus-trigger margin on
+// the live audit (-bond-answer-latency), as decided on 2 Dec 2026. An earlier build ran
+// a VDF over the RSA-2048 modulus here; at 1,000 squarings it never bound time either,
+// and one factoring would have skipped it for every bond.
 //
 // WHAT THIS DOES NOT PROVE. The tight ε→k constant through indegree-4 DRSample and
 // the re-plot-≫-epoch floor are claimed, not proven here. There is no replication
@@ -71,7 +74,6 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 
-	"github.com/nerolabs/silt/core/vdf"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -82,9 +84,20 @@ func EncodeAnswer(a Answer) ([]byte, error) { return cbor.Marshal(a) }
 
 func DecodeAnswer(b []byte) (Answer, error) {
 	var a Answer
-	err := cbor.Unmarshal(b, &a)
+	err := answerDecMode.Unmarshal(b, &a)
 	return a, err
 }
+
+// answerDecMode refuses an answer carrying a field Answer does not define. Keys 4 to 6 once
+// carried a VDF output, proof and delay; an answer that still sends them is from a format this
+// build does not speak, and is refused rather than read with those keys ignored.
+var answerDecMode = func() cbor.DecMode {
+	dm, err := cbor.DecOptions{ExtraReturnErrors: cbor.ExtraDecErrorUnknownField}.DecMode()
+	if err != nil {
+		panic(err) // static options; cannot fail
+	}
+	return dm
+}()
 
 const (
 	// BlockSize is the unit a plot is stored, read and written in. A block holds
@@ -408,8 +421,8 @@ func commitBlocks(pk []byte, size int64, seed []byte, blocks [][]byte) *Commitme
 
 // Answer is a prover's response to a challenge. The verifier derives every opened
 // index itself from public data (the root, the size, the nonce and, for space-time,
-// the VDF output), so the answer carries only the opened labels and what it takes to
-// check them.
+// the seed label the answer opens), so the answer carries only the opened labels and
+// what it takes to check them.
 type Answer struct {
 	// PK is the prover's ed25519 public key. The plot seed is H(PK, n), so the
 	// verifier needs PK to recompute labels; the caller BINDS it (the live audit
@@ -424,15 +437,18 @@ type Answer struct {
 	// compute from the opened labels, LabelSize bytes each, in the order foldProof
 	// consumes them.
 	Siblings []byte `cbor:"3,keyasint,omitempty"`
-	// VDF proof (core/vdf) for a space-time answer: it attests that the prover did
-	// VDFT sequential squarings over the challenge, and the opened labels are derived
-	// from VDFY — so the prover cannot know which labels to hold until the sequential
-	// work is done. Empty ⇒ space-only.
+	// Keys 4, 5 and 6 are retired: they carried a VDF output, proof and delay. Never reuse
+	// them; DecodeAnswer refuses an answer that sends them.
 	//
-	// ADVERSARY-SHAPE: capability=VDFOutputPrediction UNCOVERED: no fixture GRANTS AND CONTROLS FOR a prover that learns the probed indices before the sequential work completes.
-	VDFY  []byte `cbor:"4,keyasint,omitempty"`
-	VDFPi []byte `cbor:"5,keyasint,omitempty"`
-	VDFT  uint64 `cbor:"6,keyasint,omitempty"`
+	// For a space-time answer the opened set is derived from the seed label it opens, so
+	// the prover cannot know which labels to hold until it has read that label.
+	//
+	// ADVERSARY-SHAPE: capability=SampleSetPrediction UNCOVERED: no fixture GRANTS AND CONTROLS FOR a prover that learns the probed indices before it reads the seed label.
+	//
+	// SeedLabel is a space-time answer's seed label, carried so the verifier can derive
+	// the opened set before reading the opens. It must equal the opened label at the
+	// seed index, which the multiproof pins to the committed root. Empty ⇒ space-only.
+	SeedLabel []byte `cbor:"7,keyasint,omitempty"`
 }
 
 // Answer builds the space-only response for nonce from the held plot, including k
@@ -446,34 +462,26 @@ func (c *Commitment) Answer(nonce uint64, k int) (Answer, bool) {
 	return Answer{PK: c.pk, Labels: labels, Siblings: sib}, true
 }
 
-// AnswerSpaceTime is the proof-of-space-TIME response. It binds the VDF to a plot
-// READ done before the VDF runs: it first reads the label at seedIndex(root, nonce),
-// seeds the VDF from it, runs `delay` sequential squarings, then derives the
-// possession samples AND the k labeling opens from the VDF output. The seed requires
-// a plot label, and re-deriving that label on demand is the depth-robust recompute,
-// so a prover that released the plot cannot cheaply produce the seed, and releasing
-// the plot forfeits the answer. delay == 0 falls back to a space-only answer.
+// AnswerSpaceTime is the space-time response. It first reads the label at
+// seedIndex(root, nonce), then derives the possession samples AND the k labeling opens
+// from one hash of that label (sampleNonce over challengeSeedST). The seed requires a
+// plot label, and re-deriving that label on demand is the depth-robust recompute, so a
+// prover that released the plot cannot cheaply produce it, and releasing the plot
+// forfeits the answer.
 //
 // ADVERSARY-SHAPE: capability=OnDemandPlotRecompute UNCOVERED: no fixture GRANTS AND CONTROLS FOR a zero-resident prover a cheap recompute of an arbitrary plot block.
-func (c *Commitment) AnswerSpaceTime(nonce uint64, p vdf.Params, delay uint64, k int) (Answer, bool) {
-	if delay == 0 {
-		return c.Answer(nonce, k)
-	}
+func (c *Commitment) AnswerSpaceTime(nonce uint64, k int) (Answer, bool) {
 	si := seedIndex(c.Root, c.n, nonce)
 	seedLabel, ok := c.label(si)
 	if !ok {
 		return Answer{}, false
 	}
-	proof, err := vdf.Eval(p, challengeSeedST(c.Root, nonce, seedLabel[:]), delay)
-	if err != nil {
-		return Answer{}, false
-	}
-	idx := openedIndices(c.seed, c.Root, c.n, vdfDerivedNonce(proof.Y), resolveK(k), si)
+	idx := openedIndices(c.seed, c.Root, c.n, sampleNonce(challengeSeedST(c.Root, nonce, seedLabel[:])), resolveK(k), si)
 	labels, sib, ok := c.open(idx)
 	if !ok {
 		return Answer{}, false
 	}
-	return Answer{PK: c.pk, Labels: labels, Siblings: sib, VDFY: proof.Y, VDFPi: proof.Pi, VDFT: proof.T}, true
+	return Answer{PK: c.pk, Labels: labels, Siblings: sib, SeedLabel: seedLabel[:]}, true
 }
 
 // label reads plot label j.
@@ -554,34 +562,32 @@ func Verify(pk []byte, root ports.Hash, size int64, nonce uint64, a Answer, k in
 	return ok && checkLabels(seed, root, n, nonce, kk, idx, labels)
 }
 
-// VerifySpaceTime checks a proof-of-space-time answer: the opened labels must fold
-// to the committed root, the k labeling opens must recompute correctly for (pk,
-// size), and the VDF must attest the required delay over a challenge seeded from the
-// committed seed label. The seed label is opened under the same multiproof, so a
-// prover that released the plot cannot present a seed label that folds to the
-// committed root. It stays O(log n) on the verifier: the whole point of the VDF is
-// that checking it is fast even though producing it was slow.
+// VerifySpaceTime checks a space-time answer: the opened labels must fold to the
+// committed root, the k labeling opens must recompute correctly for (pk, size), and the
+// opened set must be exactly the one derived from the committed seed label. The seed
+// label is opened under the same multiproof, so a prover that released the plot cannot
+// present a seed label that folds to the committed root. O(log n) hashes.
 //
 // ADVERSARY-SHAPE: capability=SeedBlockInclusionProof UNCOVERED: no fixture GRANTS AND CONTROLS FOR a prover that presents a seed block it does not store with a proof this verifier accepts.
-func VerifySpaceTime(pk []byte, root ports.Hash, size int64, nonce uint64, a Answer, p vdf.Params, delay uint64, k int) bool {
-	if delay == 0 {
-		return Verify(pk, root, size, nonce, a, k)
-	}
-	if a.VDFT != delay {
-		return false // must attest exactly the required amount of work
-	}
+func VerifySpaceTime(pk []byte, root ports.Hash, size int64, nonce uint64, a Answer, k int) bool {
 	n := NumLabels(size)
 	seed := plotSeedN(pk, n)
 	kk := resolveK(k)
 	si := seedIndex(root, n, nonce)
-	eff := vdfDerivedNonce(a.VDFY)
+	if len(a.SeedLabel) != LabelSize {
+		return false
+	}
+	eff := sampleNonce(challengeSeedST(root, nonce, a.SeedLabel))
 	idx := openedIndices(seed, root, n, eff, kk, si)
 	labels, ok := checkOpened(root, n, idx, a)
 	if !ok || !checkLabels(seed, root, n, eff, kk, idx, labels) {
 		return false
 	}
+	// The carried seed label must be the committed one: the opened label at si, which the
+	// multiproof folded to the root. Otherwise a prover could carry any label and pick the
+	// sample set it derives.
 	j, _ := slices.BinarySearch(idx, si)
-	return vdf.Verify(p, challengeSeedST(root, nonce, labels[j][:]), vdf.Proof{Y: a.VDFY, Pi: a.VDFPi, T: a.VDFT})
+	return string(labels[j][:]) == string(a.SeedLabel)
 }
 
 // checkOpened verifies that a.Labels are the committed labels at idx: exactly one
@@ -652,11 +658,10 @@ func openedIndices(seed []byte, root ports.Hash, n int, effNonce uint64, k int, 
 	return slices.Compact(set)
 }
 
-// seedIndex picks the single plot label that seeds the space-time VDF, from the
-// PUBLIC (root, n, nonce). Holding this label is required to start the VDF (see
-// challengeSeedST), which is what binds the "time" half to held space: a prover that
-// released the plot cannot produce the seed label without recomputing it through the
-// graph.
+// seedIndex picks the single plot label the space-time samples are derived from, from
+// the PUBLIC (root, n, nonce). Holding this label is required to learn the samples (see
+// challengeSeedST): a prover that released the plot cannot produce the seed label
+// without recomputing it through the graph.
 // Domain-separated from challengeIndices so the seed label and the sampled labels
 // are chosen independently.
 //
@@ -672,15 +677,15 @@ func seedIndex(root ports.Hash, n int, nonce uint64) int {
 	return int(binary.BigEndian.Uint64(sum[:8]) % uint64(n))
 }
 
-// challengeSeedST binds the VDF challenge to this bond, the nonce, AND the seed
-// label — so the VDF cannot even be started without reading the plot. A proof for
+// challengeSeedST binds the sample derivation to this bond, the nonce, AND the seed
+// label, so the samples cannot even be derived without reading the plot. A proof for
 // one bond or epoch cannot be replayed for another, and a zero-resident prover cannot
 // produce the seed label without recomputing it through the graph.
 //
 // ADVERSARY-SHAPE: capability=CrossEpochProofReplay UNCOVERED: no fixture GRANTS AND CONTROLS FOR a prover that holds a valid answer for one bond/epoch and replays it against another.
 func challengeSeedST(root ports.Hash, nonce uint64, seedLabel []byte) []byte {
 	h := sha256.New()
-	h.Write([]byte("silt/bond/st/v2/vdfseed"))
+	h.Write([]byte("silt/bond/st/v3/seed"))
 	h.Write(root[:])
 	var nb [8]byte
 	binary.BigEndian.PutUint64(nb[:], nonce)
@@ -689,10 +694,12 @@ func challengeSeedST(root ports.Hash, nonce uint64, seedLabel []byte) []byte {
 	return h.Sum(nil)
 }
 
-// vdfDerivedNonce turns the VDF output into the label-sampling nonce, so the labels
-// a prover must hold are unknowable until the sequential work is done.
-func vdfDerivedNonce(y []byte) uint64 {
-	h := sha256.Sum256(append([]byte("silt/bond/st/v1"), y...))
+// sampleNonce turns the seed-bound challenge into the label-sampling nonce: one
+// domain-separated SHA-256, so the samples are a single value per (root, nonce, seed
+// label) with no second encoding to re-roll (red team R3-5, R3-6), and unknowable until
+// the seed label is read.
+func sampleNonce(x []byte) uint64 {
+	h := sha256.Sum256(append([]byte("silt/bond/samples/v1"), x...))
 	return binary.BigEndian.Uint64(h[:8])
 }
 

@@ -317,7 +317,7 @@ type Config struct {
 	// omitempty so every genesis that does not set it keeps its encoding and chain id).
 	StackedActivationHeight uint64
 	// StackInitVDFDelay is the squarings of a stacked-plot layer's challenge VDF (bondinit.go),
-	// separate from BondVDFDelay so renewals do not pay it. 0 = DefaultStackInitVDFDelay (tests).
+	// renewals pay no delay at all. 0 = DefaultStackInitVDFDelay (tests).
 	// Genesis-committed (ConsensusParams key 24, omitempty).
 	StackInitVDFDelay uint64
 	// TokenIssuers, when set, closes publishing: only these identities' signatures count toward a
@@ -486,8 +486,10 @@ const BlockVersionWitnessable = 5
 // (~363 MiB of 256 real space-time regs) is bounded by real Sybil seal cost, not a free DoS
 // surface (each reg needs a distinct sealed MinBond plot).
 //
-// RE-DERIVATION GATE: N = f(B, k, Samples, BlockSize, BondVDFDelay, MinBond, proof scheme) —
-// all SEVEN determinants of the minimum valid reg size. Any change to any one re-derives N
+// RE-DERIVATION GATE: N = f(B, k, Samples, BlockSize, MinBond, proof scheme) — the
+// determinants of the minimum valid reg size. (A seventh, BondVDFDelay, left with the VDF: the
+// answer lost its VDF output and proof and gained one 32-byte seed label, so the minimum valid reg
+// only shrank, and a count cap needs no re-derivation for that.) Any change to any one re-derives N
 // at the NEXT BlockVersion mint (the value is a frozen v5-format constant until then, like
 // SProofMax). (succinct proofs) is the sharpest single determinant — it shrinks the
 // min reg ~1000× and raises the honest ceiling above 256, forcing a re-mint — but it is NOT
@@ -1734,7 +1736,7 @@ type Chain struct {
 	bonded     map[ports.NodeID]int64
 	verifyBond func(pk []byte, root ports.Hash, size int64, nonce uint64, answer []byte) bool
 	// verifyLayer and verifyPossession are the stacked-plot (v6) checks (SetStackedVerifiers).
-	verifyLayer      func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool
+	verifyLayer      func(pk []byte, size int64, layers int, attempt uint64, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool
 	verifyPossession func(root ports.Hash, size int64, nonce uint64, answer []byte) bool
 	// bondRootOwner enforces, in the OBJECTIVE set, the same per-root dedup
 	// the credit ledger has (credit.rootOwner): a bond Root builds standing

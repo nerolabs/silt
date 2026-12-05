@@ -13,8 +13,9 @@ import (
 // group Z_N^*/{±1}, mapping every element to min(y, N-y).
 func TestVerifyAcceptsOnlyOneOutputPerInput(t *testing.T) {
 	t.Skip("R3-6: Verify keeps accepting y and N−y (changing it would break replay of registered " +
-		"bonds); the v6 bond proof derives its nonce from vdf.CanonicalY, so the second output draws " +
-		"nothing new — see core/bond TestPossessionNonceIsTheSameForYAndNMinusY")
+		"bonds); the stacked layer challenge derives from vdf.CanonicalY (core/bond LayerChallenge), so " +
+		"the second output draws nothing new, and bond answers no longer use a VDF at all — see core/bond " +
+		"TestStackedPossessionCannotGrindTheSampleSet")
 	p := Default()
 	N := p.Modulus
 	seed := []byte("one input")

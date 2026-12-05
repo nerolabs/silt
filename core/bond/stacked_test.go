@@ -2,12 +2,10 @@ package bond
 
 import (
 	"crypto/sha256"
-	"math/big"
 	"os"
+	"slices"
 	"testing"
 	"time"
-
-	"github.com/nerolabs/silt/core/vdf"
 
 	"github.com/nerolabs/silt/ports"
 )
@@ -42,7 +40,7 @@ func sealAllLayers(t *testing.T, pk []byte, size int64, layers int) *StackedPlot
 	t.Helper()
 	n := NumLabels(size)
 	sp := &StackedPlot{Size: size, L: layers, Roots: make([]ports.Hash, layers),
-		Layers: make([]*Commitment, layers), pk: pk, seed: stackSeed(pk, n, layers), n: n}
+		Layers: make([]*Commitment, layers), pk: pk, seed: stackSeed(pk, n, layers, 0), n: n}
 	st := newMemLayers(size, true)
 	for j := 0; j < layers; j++ {
 		dst, _ := st.Layer(j)
@@ -50,7 +48,7 @@ func sealAllLayers(t *testing.T, pk []byte, size int64, layers int) *StackedPlot
 		if j > 0 {
 			below = sp.Layers[j-1]
 		}
-		c, err := SealLayer(pk, size, layers, j, below, dst, 64<<10)
+		c, err := SealLayer(pk, size, layers, 0, j, below, dst, 64<<10)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -68,7 +66,7 @@ func TestStackedSealIsDeterministicAndDropsLowerLayers(t *testing.T) {
 	pk := []byte("validator-key-A")
 	const size = 256 << 10
 	st := newMemLayers(size, false)
-	a, err := SealStacked(pk, size, 4, st, 64<<10)
+	a, err := SealStacked(pk, size, 4, 0, st, 64<<10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,16 +105,16 @@ func TestStackedLayerProofsVerify(t *testing.T) {
 		if j > 0 {
 			below = sp.Roots[j-1]
 		}
-		if !VerifyLayer(pk, size, L, j, sp.Roots[j], below, chal, k, p) {
+		if !VerifyLayer(pk, size, L, 0, j, sp.Roots[j], below, chal, k, p) {
 			t.Fatalf("honest proof for layer %d rejected", j)
 		}
-		if VerifyLayer(pk, size, L, j, sp.Roots[j], below, chalOf("another head"), k, p) {
+		if VerifyLayer(pk, size, L, 0, j, sp.Roots[j], below, chalOf("another head"), k, p) {
 			t.Fatalf("layer %d proof verified under another challenge", j)
 		}
-		if VerifyLayer([]byte("validator-key-B"), size, L, j, sp.Roots[j], below, chal, k, p) {
+		if VerifyLayer([]byte("validator-key-B"), size, L, 0, j, sp.Roots[j], below, chal, k, p) {
 			t.Fatalf("layer %d proof verified under another key", j)
 		}
-		if j > 0 && VerifyLayer(pk, size, L, j, sp.Roots[j], chalOf("not the lower root"), chal, k, p) {
+		if j > 0 && VerifyLayer(pk, size, L, 0, j, sp.Roots[j], chalOf("not the lower root"), chal, k, p) {
 			t.Fatalf("layer %d proof verified against the wrong lower root", j)
 		}
 	}
@@ -150,7 +148,7 @@ func TestStackedLayerProofCatchesAnInconsistentLayer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	re.seed = stackSeed(pk, n, L)
+	re.seed = stackSeed(pk, n, L, 0)
 	sp.Layers[1], sp.Roots[1] = re, re.Root
 	for c := 0; c < 5; c++ {
 		chal := chalOf("challenge-" + string(rune('a'+c)))
@@ -158,7 +156,7 @@ func TestStackedLayerProofCatchesAnInconsistentLayer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if VerifyLayer(pk, size, L, 1, sp.Roots[1], sp.Roots[0], chal, k, p) {
+		if VerifyLayer(pk, size, L, 0, 1, sp.Roots[1], sp.Roots[0], chal, k, p) {
 			t.Fatalf("a layer with %d of %d blocks never computed passed initialization (challenge %d)", bad, len(src.b), c)
 		}
 	}
@@ -174,7 +172,7 @@ func TestStackedRebuildCostOfOneDroppedLabel(t *testing.T) {
 	const size = 256 << 10
 	n := NumLabels(size)
 	for L := 1; L <= 6; L++ {
-		seed := stackSeed([]byte("validator-key-A"), n, L)
+		seed := stackSeed([]byte("validator-key-A"), n, L, 0)
 		// Cost to rebuild layer-(L-1) label x when the last layer is otherwise intact: its
 		// same-layer parents are stored (1 hash for them: none), but its expander parents need
 		// layer L-2, which is absent entirely, and so on down.
@@ -216,52 +214,103 @@ func TestStackedRebuildCostOfOneDroppedLabel(t *testing.T) {
 }
 
 // TestStackedPossessionProofs: the final layer's possession proof verifies against its root;
-// fails with another delay, another root or nonce; and a prover whose final layer was released
-// cannot answer.
+// fails with another seed label, another root or nonce; and a prover whose final layer was
+// released cannot answer.
 func TestStackedPossessionProofs(t *testing.T) {
 	pk := []byte("validator-key-A")
 	const size, L = 256 << 10, 3
-	sp, err := SealStacked(pk, size, L, newMemLayers(size, false), 64<<10)
+	sp, err := SealStacked(pk, size, L, 0, newMemLayers(size, false), 64<<10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	final := sp.Final()
-	p := vdf.Default()
-	const delay = 200
-	a, ok := final.AnswerPossession(7, p, delay)
+	a, ok := final.AnswerPossession(7)
 	if !ok {
 		t.Fatal("an honest holder could not answer")
 	}
-	if !VerifyPossession(sp.Roots[L-1], size, 7, a, p, delay) {
+	if !VerifyPossession(sp.Roots[L-1], size, 7, a) {
 		t.Fatal("an honest possession proof was rejected")
 	}
-	if VerifyPossession(sp.Roots[L-1], size, 7, a, p, delay+1) {
-		t.Fatal("a proof of fewer squarings than required verified")
+	forged := a
+	forged.SeedLabel = append([]byte(nil), a.SeedLabel...)
+	forged.SeedLabel[0] ^= 1
+	if VerifyPossession(sp.Roots[L-1], size, 7, forged) {
+		t.Fatal("a proof carrying another seed label verified")
 	}
-	if VerifyPossession(sp.Roots[L-1], size, 8, a, p, delay) {
+	if VerifyPossession(sp.Roots[L-1], size, 7, Answer{PK: a.PK, Labels: a.Labels, Siblings: a.Siblings}) {
+		t.Fatal("a proof carrying no seed label verified")
+	}
+	if VerifyPossession(sp.Roots[L-1], size, 8, a) {
 		t.Fatal("a proof for another nonce verified")
 	}
-	if VerifyPossession(sp.Roots[0], size, 7, a, p, delay) {
+	if VerifyPossession(sp.Roots[0], size, 7, a) {
 		t.Fatal("a proof verified against another layer's root")
 	}
 	final.ReleaseBlocks()
-	if _, ok := final.AnswerPossession(9, p, delay); ok {
+	if _, ok := final.AnswerPossession(9); ok {
 		t.Fatal("a prover that released its final layer still answered")
 	}
 }
 
-// TestPossessionNonceIsTheSameForYAndNMinusY (R3-6): both y and N−y verify for one VDF input, so
-// the sampling nonce is derived from the canonical value: the second output draws nothing new.
-func TestPossessionNonceIsTheSameForYAndNMinusY(t *testing.T) {
-	p := vdf.Default()
-	proof, err := vdf.Eval(p, []byte("any seed"), 50)
+// TestStackedPossessionCannotGrindTheSampleSet (R3-6, ported): the possession samples are drawn
+// from the carried seed label, so a prover that dropped part of its final layer could re-roll them
+// if it could carry any label it liked. VerifyPossession binds the carried label to the committed
+// one; the control verifier, with only that binding removed, accepts a ground draw.
+func TestStackedPossessionCannotGrindTheSampleSet(t *testing.T) {
+	pk := []byte("validator-key-A")
+	const size, L = 1 << 20, 2
+	sp, err := SealStacked(pk, size, L, 0, newMemLayers(size, false), 64<<10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	y := new(big.Int).SetBytes(proof.Y)
-	alt := new(big.Int).Sub(p.Modulus, y).Bytes()
-	if possessionNonce(p, proof.Y) != possessionNonce(p, alt) {
-		t.Fatal("y and N−y draw different possession samples (R3-6)")
+	c := sp.Final()
+	root := sp.Roots[L-1]
+	// The partial prover is missing every 12th block of its final layer. It is modelled by refusing
+	// any draw that touches a missing block: the opens below come from the full layer only for
+	// draws that avoid them, which is exactly what such a prover could produce.
+	missing := func(idx []int) bool {
+		return slices.ContainsFunc(idx, func(x int) bool { return (x/LabelsPerBlock)%12 == 0 })
+	}
+	trusting := func(nonce uint64, a Answer) bool {
+		n := NumLabels(size)
+		idx := possessionIndices(root, n, sampleNonce(challengeSeedST(root, nonce, a.SeedLabel)), seedIndex(root, n, nonce))
+		_, ok := checkOpened(root, n, idx, a)
+		return ok
+	}
+	// A nonce whose seed label is held and whose committed draw touches a missing block.
+	var nonce uint64
+	for nonce = 1; ; nonce++ {
+		si := seedIndex(root, c.n, nonce)
+		if (si/LabelsPerBlock)%12 == 0 {
+			continue
+		}
+		seedLabel, _ := c.label(si)
+		if missing(possessionIndices(root, c.n, sampleNonce(challengeSeedST(root, nonce, seedLabel[:])), si)) {
+			break
+		}
+	}
+	si := seedIndex(root, c.n, nonce)
+	ground := -1
+	for i := 0; i < 8192; i++ {
+		y := fakeSeed(i)
+		idx := possessionIndices(root, c.n, sampleNonce(challengeSeedST(root, nonce, y)), si)
+		if missing(idx) {
+			continue
+		}
+		labels, sib, ok := c.open(idx)
+		if !ok {
+			t.Fatal("setup: the full layer could not open a draw")
+		}
+		a := Answer{PK: c.pk, Labels: labels, Siblings: sib, SeedLabel: y}
+		if VerifyPossession(root, size, nonce, a) {
+			t.Fatalf("a partial final layer passed nonce %d with a chosen seed label (try %d)", nonce, i)
+		}
+		if ground < 0 && trusting(nonce, a) {
+			ground = i
+		}
+	}
+	if ground < 0 {
+		t.Fatal("CONTROL FAILED: no chosen seed label passed even the verifier that trusts it")
 	}
 }
 
@@ -276,7 +325,7 @@ func TestStackedSealRateInMemory(t *testing.T) {
 	}
 	size := int64(256 << 20)
 	start := time.Now()
-	if _, err := SealStacked([]byte("validator-key-A"), size, 4, newMemLayers(size, false), 256<<20); err != nil {
+	if _, err := SealStacked([]byte("validator-key-A"), size, 4, 0, newMemLayers(size, false), 256<<20); err != nil {
 		t.Fatal(err)
 	}
 	d := time.Since(start)

@@ -107,7 +107,7 @@ func TestTheGenesisWiringIsOnTheProductionPath_Source(t *testing.T) {
 	// The params must be projected off the CHAIN, not rebuilt from the Config literal. Both arms
 	// — the mint and the refuse-to-start check — must read ONE source, or the node that founded
 	// the network refuses its own genesis at the next restart.
-	const project = "ch.ConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay)"
+	const project = "ch.ConsensusParams(cfg.BondLabelSamples)"
 	projAt := strings.Index(s, project)
 	if projAt < 0 {
 		t.Fatalf("SOURCE GATE: the string %q is absent from daemon.go. The committed params must be projected "+
@@ -163,7 +163,7 @@ func TestTheParamsRefusalIsWiredAtStartup_Source(t *testing.T) {
 	}
 	s := string(src)
 
-	const call = "ch.CheckConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay)"
+	const call = "ch.CheckConsensusParams(cfg.BondLabelSamples)"
 	callAt := strings.Index(s, call)
 	if callAt < 0 {
 		t.Fatalf("SOURCE GATE: the string %q is absent from daemon.go, so the refuse-to-start arm has NO "+
@@ -203,7 +203,7 @@ func TestTheParamsRefusalIsWiredAtStartup_Source(t *testing.T) {
 		t.Fatal("SOURCE GATE: by string OFFSET the params check follows nd.EnableChain in daemon.go, so " +
 			"this node arms its consensus role with the chain before anything compares its config against " +
 			"what that chain commits. What this gate LOCATES is the predicate INVOCATION STRING " +
-			"`ch.CheckConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay)` and its offset, and nothing " +
+			"`ch.CheckConsensusParams(cfg.BondLabelSamples)` and its offset, and nothing " +
 			"else: a closure that contains that string between the two landmarks and is never invoked is " +
 			"GREEN here (measured). e2e TestDaemonRefusesToStartOnADivergentConsensusConfig is what decides " +
 			"whether the check actually runs." + ungatedDisclosure)

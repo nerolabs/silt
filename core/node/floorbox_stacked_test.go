@@ -19,8 +19,8 @@ func TestAFloorBoxAcceptsAStackedInitialization(t *testing.T) {
 			continue
 		}
 		c2 := chain.New(cfg, func(ports.NodeID) int64 { return 0 })
-		c2.SetBondVerifier(SpaceTimeBondVerifier(nd.cfg.BondVDFDelay, nd.cfg.BondLabelSamples))
-		c2.SetStackedVerifiers(StackedVerifiers(nd.cfg.BondVDFDelay))
+		c2.SetBondVerifier(SpaceTimeBondVerifier(nd.cfg.BondLabelSamples))
+		c2.SetStackedVerifiers(StackedVerifiers())
 		if err := c2.AppendGenesis(blocks[0]); err != nil {
 			t.Fatal(err)
 		}
@@ -38,8 +38,8 @@ func TestAFloorBoxAcceptsAStackedInitialization(t *testing.T) {
 			t.Fatalf("block %d: bundle: %v", k, err)
 		}
 		bc := chain.New(cfg, func(ports.NodeID) int64 { return 0 })
-		bc.SetBondVerifier(SpaceTimeBondVerifier(nd.cfg.BondVDFDelay, nd.cfg.BondLabelSamples))
-		bc.SetStackedVerifiers(StackedVerifiers(nd.cfg.BondVDFDelay))
+		bc.SetBondVerifier(SpaceTimeBondVerifier(nd.cfg.BondLabelSamples))
+		bc.SetStackedVerifiers(StackedVerifiers())
 		box, err := chain.NewBox(bc, blocks[k-1], chain.BoxConfig{BudgetBytes: 64 << 20, ChainID: blocks[0].Hash()}, p)
 		if err != nil {
 			t.Fatalf("block %d: NewBox: %v", k, err)
