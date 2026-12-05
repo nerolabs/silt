@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -27,8 +27,8 @@ type slashFixture struct {
 	c        *Chain
 	prevRoot ports.Hash
 	prover   *statehash.Prover
-	proposer ed25519.PrivateKey
-	culprit  ed25519.PrivateKey
+	proposer *hybridsig.PrivateKey
+	culprit  *hybridsig.PrivateKey
 }
 
 // buildSlashFixture seats a proposer (objective) and a culprit, both bonded above MinBond so both

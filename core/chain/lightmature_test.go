@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -12,7 +12,7 @@ import (
 // (weights 8 MiB and 4 MiB), and a provider serving its current state.
 type matureLightFixture struct {
 	c        *Chain
-	prop, v2 ed25519.PrivateKey
+	prop, v2 *hybridsig.PrivateKey
 	root     ports.Hash
 	prov     *WitnessProvider
 }
@@ -86,7 +86,7 @@ func TestLightMatureHeadNeedsMoreThanTwoThirdsOfTheWeight(t *testing.T) {
 	root := ports.Hash{0x5e}
 	x := Block{Version: BlockVersionWitnessable, Height: 9, Prev: ports.Hash{0x09}, StateRoot: &root}
 	Sign(&x, f.v2) // the 4 MiB member proposes
-	pre := func(k ed25519.PrivateKey) Attestation { return AttestAt(&x, k, 0, PhasePrecommit, chainID) }
+	pre := func(k *hybridsig.PrivateKey) Attestation { return AttestAt(&x, k, 0, PhasePrecommit, chainID) }
 
 	if _, err := VerifyMatureCommittedHead(chainID, set, x, nil); !errors.Is(err, ErrLightWeight) {
 		t.Fatalf("a third of the weight (the proposer alone) must not commit: %v", err)

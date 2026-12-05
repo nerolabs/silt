@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"reflect"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -48,13 +48,13 @@ func TestRegVersionIntraBlockOrderIndependent(t *testing.T) {
 	// higher version/domain, so `hi` is the winner under BOTH orderings.
 	build := func(hiFirst bool) (*Chain, error) {
 		v := key(90001)
-		gov := []ed25519.PrivateKey{key(90002), key(90003)} // committing quorum
+		gov := []*hybridsig.PrivateKey{key(90002), key(90003)} // committing quorum
 		cfg := Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true,
 			EpochBlocks: 2, MatureValidators: 2}
 		c := New(cfg, func(ports.NodeID) int64 { return 0 })
 		c.SetBondVerifier(objectiveVerify)
 
-		all := append([]ed25519.PrivateKey{v}, gov...)
+		all := append([]*hybridsig.PrivateKey{v}, gov...)
 		g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
 		for _, k := range all {
 			g.BondRegs = append(g.BondRegs, bondReg(k, twoMiB, ports.Hash{}))
@@ -65,7 +65,7 @@ func TestRegVersionIntraBlockOrderIndependent(t *testing.T) {
 		}
 
 		prev := g.Hash()
-		rootV := ports.HashBytes(v.Public().(ed25519.PublicKey))
+		rootV := ports.HashBytes(v.Public())
 		// Two regs for v on its OWN root, distinct in ALL three total-order keys:
 		// lo: size twoMiB, version 2, domain 0x11
 		// hi: size 2*twoMiB, version BlockVersionRegGate(3), domain 0x22

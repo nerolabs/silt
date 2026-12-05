@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"fmt"
 	"testing"
 
@@ -57,7 +56,7 @@ func newPrunableNode(t *testing.T, id *identity.Identity, cfg chain.Config, g *c
 func commitTo(t *testing.T, h uint64, prev ports.Hash, a1, a2 *identity.Identity, targets ...*chain.Chain) ports.Hash {
 	t.Helper()
 	v := identity.FromSeed(int64(6500 + h)) // a fresh bonded identity per height
-	pub := append([]byte(nil), v.Signer().Public().(ed25519.PublicKey)...)
+	pub := append([]byte(nil), v.Signer().Public()...)
 	reg := chain.NewBondReg(v.Signer(), ports.HashBytes(pub), 2<<20, []byte("stub"), prev, h)
 	b := &chain.Block{Version: 1, Height: h, Prev: prev, Entries: []ports.Entry{mkEntry(fmt.Sprintf("blk-%d", h))}, BondRegs: []chain.BondReg{reg}}
 	chain.Sign(b, a1.Signer())

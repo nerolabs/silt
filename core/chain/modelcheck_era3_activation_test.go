@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -24,7 +24,7 @@ import (
 // authorship), and every key signs both phases. This is the era-2/era-3 (v2/v4) commit
 // certificate shape (mirrors archival_fixture_test.go's era2Block). b's roots and
 // Version must already be set — the signatures cover them.
-func twoPhaseSign(b *Block, keys []ed25519.PrivateKey, chainID ports.Hash) {
+func twoPhaseSign(b *Block, keys []*hybridsig.PrivateKey, chainID ports.Hash) {
 	Sign(b, keys[0])
 	for _, k := range keys {
 		b.PrepareQC = append(b.PrepareQC, AttestAt(b, k, 0, PhasePrepare, chainID))
@@ -39,7 +39,7 @@ func twoPhaseSign(b *Block, keys []ed25519.PrivateKey, chainID ports.Hash) {
 // a v4 boundary block populates the committed roots over the block's own post-apply
 // state (the same PopulateEra3Roots the propose path calls), then signs a full
 // two-phase certificate so ValidateCommit accepts it. Below the boundary it stamps v2.
-func mintNext(t *testing.T, c *Chain, keys []ed25519.PrivateKey, regs ...BondReg) *Block {
+func mintNext(t *testing.T, c *Chain, keys []*hybridsig.PrivateKey, regs ...BondReg) *Block {
 	t.Helper()
 	prev, next := c.Head()
 	b := &Block{Height: next, Prev: prev, Entries: []ports.Entry{entry(byte(next))}, BondRegs: regs}
@@ -66,9 +66,9 @@ func mustAppend(t *testing.T, c *Chain, b *Block) {
 // the genesis-declared era-3 activation boundary. Anchors let a two-phase v2/v4 block
 // commit at the launch phase without the mature-epoch machinery, so the mint-flip and
 // boundary-validity rules are exercised in isolation.
-func era3AnchorChain(t *testing.T, activation uint64) (*Chain, []ed25519.PrivateKey) {
+func era3AnchorChain(t *testing.T, activation uint64) (*Chain, []*hybridsig.PrivateKey) {
 	t.Helper()
-	keys := []ed25519.PrivateKey{key(52301), key(52302), key(52303), key(52304)}
+	keys := []*hybridsig.PrivateKey{key(52301), key(52302), key(52303), key(52304)}
 	anchors := map[ports.NodeID]bool{}
 	for _, k := range keys {
 		anchors[idOf(k)] = true
@@ -171,7 +171,7 @@ func TestEra3PreLatchMintFlipAndBoundary2c(t *testing.T) {
 // TestRegGateLockInIsWeightCountedAndBoundaryExact.
 func TestEra3PostLatchReadinessGatesActivation2c(t *testing.T) {
 	whale := key(52311)
-	minnows := []ed25519.PrivateKey{key(52312), key(52313), key(52314)}
+	minnows := []*hybridsig.PrivateKey{key(52312), key(52313), key(52314)}
 	const whaleMiB = 8 << 20
 	cfg := Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true,
 		EpochBlocks: 4, BondTTLBlocks: 64}
@@ -247,7 +247,7 @@ func TestEra3PostLatchReadinessGatesActivation2c(t *testing.T) {
 // un-enforce it). Cert Q5.
 func TestEra3ActivationIsReorgStableAndReplayDerived2c(t *testing.T) {
 	whale := key(52321)
-	minnows := []ed25519.PrivateKey{key(52322), key(52323), key(52324)}
+	minnows := []*hybridsig.PrivateKey{key(52322), key(52323), key(52324)}
 	cfg := Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true,
 		EpochBlocks: 4, BondTTLBlocks: 64}
 	build := func() *Chain {

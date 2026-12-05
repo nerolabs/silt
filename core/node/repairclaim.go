@@ -157,6 +157,7 @@ func (n *Node) handleRepairClaim(from ports.NodeID, msg ports.Message) {
 			Data: []byte(repairClaimRetry), Height: uint64(n.repairClaimRetryAfter(from) / ports.Second)})
 		return
 	}
+	n.Stats.RepairClaimsJudged++
 	n.logf(ports.LogDebug, "repair claim received",
 		"root", claim.Root, "shard", claim.ShardID, "holder", claim.Holder, "claimant", from)
 	ch, ok := n.careHandleFor(claim.Root)

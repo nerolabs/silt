@@ -2,7 +2,7 @@ package relaypay
 
 // The relay-lane prepayment anchor: the WIRE-tier RED-first gates. (k_max "must be DERIVED in code: ⌈MaxChainLength /
 // fee⌉ with a test that the wire bound covers it at the shipped fee"), §8 (decode bounds, the F5 shape: "len(Anchors) ≤
-// MaxAnchorsPerSession; each Serial ≤ blindtoken.SerialSize (32); each Sig ≤ MaxModulusBits/8 = 1,024 B; Fetcher == 32; Sig == 64.
+// MaxAnchorsPerSession; each Serial ≤ blindtoken.SerialSize (32); each Sig ≤ MaxModulusBits/8 = 1,024 B; Fetcher and Sig at the hybrid widths (hybridsig.PublicKeySize, hybridsig.SignatureSize).
 // Refuse before any map write or modexp"; and "v1 open at a v2 relay: len(Anchors) == 0 ⇒ errRelayNoAnchor" — the v1 payload must still
 // DECODE). Build shape: (RelayOpen v2 = Root, S, Funding, Anchors[k], Fetcher, Sig) and §5 step 4.
 //
@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/fxamacker/cbor/v2"
+	"github.com/nerolabs/silt/core/hybridsig"
 )
 
 // shippedFee is cmd/silt's default --fee (50,000 credits), the face of one
@@ -40,8 +41,8 @@ func wellFormedV2(k int) relayOpenV2ForTest {
 		Root:    make([]byte, 32),
 		S:       8,
 		Funding: 0,
-		Fetcher: make([]byte, 32),
-		Sig:     make([]byte, 64),
+		Fetcher: make([]byte, hybridsig.PublicKeySize),
+		Sig:     make([]byte, hybridsig.SignatureSize),
 	}
 	for i := 0; i < k; i++ {
 		o.Anchors = append(o.Anchors, anchorForTest{Serial: make([]byte, 32), Sig: make([]byte, 256)})
@@ -110,10 +111,12 @@ func TestRelayOpenDecodeBoundsRefuseOversizedAnchors(t *testing.T) {
 		}},
 		{"serial 33 B > blindtoken.SerialSize", func(o *relayOpenV2ForTest) { o.Anchors[0].Serial = make([]byte, 33) }},
 		{"anchor sig 1025 B > MaxModulusBits/8", func(o *relayOpenV2ForTest) { o.Anchors[0].Sig = make([]byte, 1025) }},
-		{"Fetcher 31 B != 32", func(o *relayOpenV2ForTest) { o.Fetcher = make([]byte, 31) }},
-		{"Fetcher 33 B != 32", func(o *relayOpenV2ForTest) { o.Fetcher = make([]byte, 33) }},
-		{"Sig 63 B != 64", func(o *relayOpenV2ForTest) { o.Sig = make([]byte, 63) }},
-		{"Sig 65 B != 64", func(o *relayOpenV2ForTest) { o.Sig = make([]byte, 65) }},
+		{"Fetcher one byte short", func(o *relayOpenV2ForTest) { o.Fetcher = make([]byte, hybridsig.PublicKeySize-1) }},
+		{"Fetcher one byte long", func(o *relayOpenV2ForTest) { o.Fetcher = make([]byte, hybridsig.PublicKeySize+1) }},
+		{"Fetcher at the bare Ed25519 width", func(o *relayOpenV2ForTest) { o.Fetcher = make([]byte, 32) }},
+		{"Sig one byte short", func(o *relayOpenV2ForTest) { o.Sig = make([]byte, hybridsig.SignatureSize-1) }},
+		{"Sig one byte long", func(o *relayOpenV2ForTest) { o.Sig = make([]byte, hybridsig.SignatureSize+1) }},
+		{"Sig at the bare Ed25519 width", func(o *relayOpenV2ForTest) { o.Sig = make([]byte, 64) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -127,7 +130,7 @@ func TestRelayOpenDecodeBoundsRefuseOversizedAnchors(t *testing.T) {
 
 	t.Run("well-formed v2 decodes", func(t *testing.T) {
 		if _, err := UnmarshalRelayOpen(mustCBOR(t, wellFormedV2(MaxAnchorsPerSession))); err != nil {
-			t.Fatalf("a well-formed v2 RelayOpen (k = k_max, 32-B serials, 256-B sigs, 32-B Fetcher, 64-B Sig) failed to decode: %v", err)
+			t.Fatalf("a well-formed v2 RelayOpen (k = k_max, 32-B serials, 256-B sigs, hybrid-width Fetcher and Sig) failed to decode: %v", err)
 		}
 	})
 	t.Run("v1 payload still decodes (skew fails safe at the node, not the codec)", func(t *testing.T) {

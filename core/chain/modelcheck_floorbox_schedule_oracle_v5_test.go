@@ -1,9 +1,9 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -65,7 +65,7 @@ import (
 // boundary. Era4ActivationHeight=1 makes v5 admissible independent of lock-in; the gate/era3
 // tallies stay LIVE (guarded by *ActivationHeight==0). Head is left at h=2 (the next block is
 // a boundary). Returns the chain and the proposer key.
-func unfiredLockInChain(t *testing.T) (*Chain, ed25519.PrivateKey) {
+func unfiredLockInChain(t *testing.T) (*Chain, *hybridsig.PrivateKey) {
 	t.Helper()
 	cfg := Config{Quorum: 1, MinBond: era4MinBond, ByzantineQuorum: true,
 		EpochBlocks: 2, MatureValidators: 0, BondTTLBlocks: 0, Era4ActivationHeight: 1}

@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/nerolabs/silt/adapters/markstore"
 	"github.com/nerolabs/silt/core/chain"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -265,7 +265,7 @@ func itoa(n int) string {
 // would lose its era discriminator (the wedge) or the watermark would gain one (the replay above).
 func TestWireCarriesTheFormWhileTheWatermarkCarriesTheStep(t *testing.T) {
 	cid := ports.HashBytes([]byte("a chain"))
-	_, k, err := ed25519.GenerateKey(nil)
+	_, k, err := hybridsig.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -46,9 +46,9 @@ func TestModelCheck_FrozenWeightBoundaryWedge(t *testing.T) {
 	const maturerBond = int64(64) << 20
 	const sybilBond = int64(1) << 20
 
-	ak := make([]ed25519.PrivateKey, 4) // anchors 64M
-	mk := make([]ed25519.PrivateKey, 4) // maturers 64M
-	yk := make([]ed25519.PrivateKey, 4) // sybils 1M
+	ak := make([]*hybridsig.PrivateKey, 4) // anchors 64M
+	mk := make([]*hybridsig.PrivateKey, 4) // maturers 64M
+	yk := make([]*hybridsig.PrivateKey, 4) // sybils 1M
 	for i := range ak {
 		ak[i] = key(int64(53500 + i))
 		mk[i] = key(int64(53600 + i))

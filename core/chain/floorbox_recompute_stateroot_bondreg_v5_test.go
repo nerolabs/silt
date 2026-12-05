@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -28,8 +28,8 @@ type bondFixture struct {
 	c          *Chain
 	prevRoot   ports.Hash
 	prover     *statehash.Prover
-	proposer   ed25519.PrivateKey
-	squatter   ed25519.PrivateKey
+	proposer   *hybridsig.PrivateKey
+	squatter   *hybridsig.PrivateKey
 	sharedRoot ports.Hash
 }
 

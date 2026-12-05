@@ -326,7 +326,7 @@ func (c *Chain) assembleStateRootRecomputeOps(
 	// committed state, no witness, no clone — and it takes NO *Chain receiver, so it cannot read live
 	// box state (the compiler enforces that here; the AST allowlist pin is not widened).
 	//
-	// COST, and the coupling that comes with it: |b.LastCommit| x ed25519.Verify (52.6 us/op
+	// COST, and the coupling that comes with it: |b.LastCommit| x a hybrid verify (Ed25519 at 52.6 us/op
 	// measured at ~68 s single-core at the ~1.3M-entry frame ceiling). Calling it from the
 	// box promotes that cost from a stamp-raise item to a FLIP precondition — the box's
 	// per-block verification cost is now frame-bounded, not witness-bounded. Both candidate bounds

@@ -10,6 +10,7 @@ import (
 	"github.com/nerolabs/silt/core/advisory"
 	"github.com/nerolabs/silt/core/blindtoken"
 	"github.com/nerolabs/silt/core/bond"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/publishtoken"
 	"github.com/nerolabs/silt/ports"
 )
@@ -171,8 +172,13 @@ const (
 )
 
 // strictUncappedSigners bounds a strict network's attestation lists and per-block counts when its
-// genesis sets no MaxBonded.
-const strictUncappedSigners = 1024
+// genesis sets no MaxBonded. It is sized so the signature lists fit well inside the block cap with
+// hybrid signatures: an entry is a hybrid public key (1344 B) plus a hybrid signature (2484 B) plus
+// its few scalar fields, about 3.85 KB, and a block carries three lists (the prepare QC, the
+// attestations and the carrier). 3 × 640 × 3.85 KB ≈ 7.4 MB, leaving about 9 MB of the 16 MiB cap
+// for registrations (a 2 MiB budget), stacked-plot steps and entries. At the Ed25519 widths it was
+// 1024; 3 × 1024 × 3.85 KB ≈ 11.8 MB would leave too little.
+const strictUncappedSigners = 640
 
 // ErrStrictPayload: a strict network refused a block field a stranger could fill with unchecked
 // bytes.
@@ -204,11 +210,12 @@ func strictPayload(cfg Config, chainID ports.Hash, b *Block) error {
 	s := attScope{ChainID: chainID, Height: b.Height}
 	for name, list := range map[string][]Attestation{"prepare QC": b.PrepareQC, "attestations": b.Atts} {
 		if len(list) > limit {
-			return fmt.Errorf("%w: %s carry %d entries, at most %d", ErrStrictPayload, name, len(list), limit)
+			return fmt.Errorf("%w: %s carry %d entries, at most %d (with no MaxBonded the cap is %d: 3 lists × %d × ~3.85 KB hybrid entries ≈ 7.4 MB of the %d-byte block cap)",
+				ErrStrictPayload, name, len(list), limit, strictUncappedSigners, strictUncappedSigners, strictBlockBytesMax)
 		}
 		seen := map[ports.NodeID]bool{}
 		for _, a := range list {
-			if len(a.PubKey) != 32 || len(a.Sig) != 64 {
+			if len(a.PubKey) != hybridsig.PublicKeySize || len(a.Sig) != hybridsig.SignatureSize {
 				return fmt.Errorf("%w: a malformed entry in the %s", ErrStrictPayload, name)
 			}
 			id := a.AttesterID()

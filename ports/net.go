@@ -11,8 +11,9 @@
 package ports
 
 import (
-	"crypto/ed25519"
 	"fmt"
+
+	"github.com/nerolabs/silt/core/hybridsig"
 )
 
 // ProviderRecord is a self-certifying "I hold content under key Key" DHT
@@ -31,6 +32,9 @@ type ProviderRecord struct {
 	Expiry int64  `cbor:"4,keyasint,omitempty"`
 	Sig    []byte `cbor:"5,keyasint,omitempty"`
 }
+
+// ProviderSigDomain is the hybrid-signature domain of a provider record.
+const ProviderSigDomain = "silt/provider/v1"
 
 // ProviderSigningBytes is the domain-separated message a provider signs to claim
 // a record — binding the content key, the claimant's own NodeID, and the expiry
@@ -63,7 +67,7 @@ func (r ProviderRecord) Expired(now int64) bool { return r.Expiry != 0 && now > 
 // record never verifies — callers that accept legacy records must decide that
 // separately (see RequireSignedProviders).
 func (r ProviderRecord) Verify(now int64) bool {
-	if !r.Signed() || len(r.PubKey) != ed25519.PublicKeySize {
+	if !r.Signed() || len(r.PubKey) != hybridsig.PublicKeySize {
 		return false
 	}
 	if HashBytes(r.PubKey) != r.ID {
@@ -72,7 +76,7 @@ func (r ProviderRecord) Verify(now int64) bool {
 	if r.Expired(now) {
 		return false
 	}
-	return ed25519.Verify(ed25519.PublicKey(r.PubKey), ProviderSigningBytes(r.Key, r.ID, r.Expiry), r.Sig)
+	return hybridsig.Verify(r.PubKey, ProviderSigDomain, ProviderSigningBytes(r.Key, r.ID, r.Expiry), r.Sig)
 }
 
 // NodeID identifies a node. Same 256-bit space as chunk hashes, which

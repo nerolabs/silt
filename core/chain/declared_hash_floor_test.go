@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"strings"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -18,7 +18,7 @@ import (
 // be an unauthenticated input; the cases below record each one's outcome explicitly.
 
 type floorForgeryFixture struct {
-	a1, a2 ed25519.PrivateKey
+	a1, a2 *hybridsig.PrivateKey
 	cfg    Config
 	blocks []Block // g, b1, b2 (v1), b3 (v4: whole, with committed roots)
 }
@@ -48,7 +48,7 @@ func buildFloorForgeryFixture(t *testing.T) floorForgeryFixture {
 			b.Version = 1
 		}
 		if b.Version >= BlockVersionStateRoot {
-			twoPhaseSign(b, []ed25519.PrivateKey{a1, a2}, c.ChainID())
+			twoPhaseSign(b, []*hybridsig.PrivateKey{a1, a2}, c.ChainID())
 		} else {
 			Sign(b, a1)
 			b.Atts = []Attestation{Attest(b, a2)}

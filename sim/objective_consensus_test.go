@@ -1,7 +1,6 @@
 package sim
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -47,7 +46,7 @@ func TestObjectiveForkChoiceHealsWithSeparateLedgers(t *testing.T) {
 	for i := 0; i < N; i++ {
 		id := identity.FromSeed(seed*1000 + int64(i))
 		ids = append(ids, id.NodeID())
-		pub := id.Signer().Public().(ed25519.PublicKey)
+		pub := id.Signer().Public()
 		regs = append(regs, chain.BondReg{Validator: append([]byte(nil), pub...), Root: ports.HashBytes(pub), Size: bondSize})
 	}
 	gsigner := identity.FromSeed(1).Signer() // a distinct genesis signer

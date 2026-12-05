@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -147,11 +148,15 @@ func NewBox(ch *Chain, parent Block, cfg BoxConfig, src WitnessSource) (*Box, er
 	if parent.HeavyProofsShed() {
 		return nil, ErrBoxParentPruned
 	}
-	if len(parent.Proposer) != ed25519.PublicKeySize {
+	if !keyWidthOK(parent.Version, parent.Proposer) {
 		return nil, ErrBoxParentUnsigned
 	}
 	ph := parent.Hash()
-	if !ed25519.Verify(ed25519.PublicKey(parent.Proposer), ph[:], parent.ProposerSig) {
+	if legacyEd(parent.Version, parent.Proposer, parent.ProposerSig) {
+		if !ed25519.Verify(parent.Proposer, ph[:], parent.ProposerSig) {
+			return nil, ErrBoxParentUnsigned
+		}
+	} else if !hybridsig.Verify(parent.Proposer, BlockSigDomain, ph[:], parent.ProposerSig) {
 		return nil, ErrBoxParentUnsigned
 	}
 	// The box's NETWORK IDENTITY, taken from its OWN config (see BoxConfig.ChainID) and

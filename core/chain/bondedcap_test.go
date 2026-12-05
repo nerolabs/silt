@@ -2,9 +2,9 @@ package chain
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -15,7 +15,7 @@ const capMiB = int64(1) << 20
 
 func buildCapFixture(t *testing.T, ttl uint64) structFixture {
 	t.Helper()
-	keys := make([]ed25519.PrivateKey, 9)
+	keys := make([]*hybridsig.PrivateKey, 9)
 	for i := range keys {
 		keys[i] = key(int64(78000 + i))
 	}

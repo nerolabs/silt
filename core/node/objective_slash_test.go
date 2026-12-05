@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -10,6 +9,7 @@ import (
 	"github.com/nerolabs/silt/adapters/simnet"
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -27,7 +27,7 @@ func TestObjectiveEquivocationSlashEvictsOverTheLoop(t *testing.T) {
 	idB := identity.FromSeed(502)
 	culprit := identity.FromSeed(503) // a genesis-bonded validator that double-signs
 	pub := func(id *identity.Identity) []byte {
-		return append([]byte(nil), id.Signer().Public().(ed25519.PublicKey)...)
+		return append([]byte(nil), id.Signer().Public()...)
 	}
 
 	// Objective genesis bonds A, B (the honest quorum) and the culprit, each on a
@@ -65,7 +65,7 @@ func TestObjectiveEquivocationSlashEvictsOverTheLoop(t *testing.T) {
 	// The culprit double-signs: it attests TWO different blocks at height 1 on two
 	// forks (each proposed by a throwaway key). This is the evidence A reconciles.
 	pA, pB := identity.FromSeed(901).Signer(), identity.FromSeed(902).Signer()
-	fork := func(prop ed25519.PrivateKey, tag string) chain.Block {
+	fork := func(prop *hybridsig.PrivateKey, tag string) chain.Block {
 		blk := chain.Block{Version: 1, Height: 1, Prev: g.Hash(), Entries: []ports.Entry{mkEntry(tag)}}
 		chain.Sign(&blk, prop)
 		blk.Atts = []chain.Attestation{chain.Attest(&blk, culprit.Signer())}

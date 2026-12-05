@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -10,6 +9,7 @@ import (
 	"github.com/nerolabs/silt/adapters/simnet"
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -38,7 +38,7 @@ func TestReconcileSlashesEquivocator(t *testing.T) {
 
 	g := &chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{mkEntry("g")}}
 	chain.Sign(g, prop)
-	fork := func(name string, atts ...ed25519.PrivateKey) *chain.Block {
+	fork := func(name string, atts ...*hybridsig.PrivateKey) *chain.Block {
 		b := &chain.Block{Version: 1, Height: 1, Prev: g.Hash(), Entries: []ports.Entry{mkEntry(name)}}
 		chain.Sign(b, prop)
 		for _, a := range atts {

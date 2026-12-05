@@ -12,13 +12,12 @@ package node
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rsa"
 	"errors"
 	"fmt"
-	"github.com/nerolabs/silt/core/advisory"
 	"slices"
 
+	"github.com/nerolabs/silt/core/advisory"
 	"github.com/nerolabs/silt/core/blindtoken"
 	"github.com/nerolabs/silt/core/bond"
 	"github.com/nerolabs/silt/core/chain"
@@ -26,6 +25,7 @@ import (
 	"github.com/nerolabs/silt/core/demand"
 	"github.com/nerolabs/silt/core/denylist"
 	"github.com/nerolabs/silt/core/dht"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/link"
 	"github.com/nerolabs/silt/ports"
 )
@@ -537,7 +537,10 @@ type Stats struct {
 	// RepairClaimsDeferred counts claims this judge refused for the claimant's window budget
 	// and asked to be re-sent; RepairClaimsResent counts deferred claims this paramedic re-sent.
 	RepairClaimsDeferred int
-	RepairClaimsResent   int
+	// RepairClaimsJudged counts claims that passed the per-claimant budget and went on to be judged
+	// (deferred ones count when their re-send is judged).
+	RepairClaimsJudged int
+	RepairClaimsResent int
 	// FloorRefused counts consensus messages refused from nodes advertising a release below an
 	// enforced version floor (versionfloor.go).
 	FloorRefused int
@@ -1126,7 +1129,7 @@ type Node struct {
 	// validator role (M12): the local chain replica and the signing key
 	// (nil = not a validator).
 	chain  *chain.Chain
-	signer ed25519.PrivateKey
+	signer *hybridsig.PrivateKey
 	// witnessProviders caches the SERVING side of the witness seam: one prover over the
 	// committed leaf set, rebuilt only when the head moves. Serving a witness is otherwise
 	// dominated by building that prover, which would let a stranger make this node redo the

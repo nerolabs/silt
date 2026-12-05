@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -24,8 +24,8 @@ type attFixture struct {
 	c        *Chain
 	prevRoot ports.Hash
 	prover   *statehash.Prover
-	proposer ed25519.PrivateKey
-	att      ed25519.PrivateKey
+	proposer *hybridsig.PrivateKey
+	att      *hybridsig.PrivateKey
 }
 
 // buildAttFixture seats a proposer + an attester, both bonded above MinBond → both qualified and in
@@ -355,7 +355,7 @@ func TestRecomputeStateRootAttProposerOnlyNoWrite(t *testing.T) {
 // fixture that minted one was driving the box with a block no full node would accept, so its "the
 // box agrees with apply" baseline was asserting agreement on an unreachable block. This is fixture
 // repair, not a weakening of the rule.
-func advancePastHeightOne(c *Chain, proposer ed25519.PrivateKey) {
+func advancePastHeightOne(c *Chain, proposer *hybridsig.PrivateKey) {
 	prev, h := c.Head()
 	b := &Block{Version: BlockVersionWitnessable, Height: h, Prev: prev, Entries: []ports.Entry{entry(31)}}
 	Sign(b, proposer)

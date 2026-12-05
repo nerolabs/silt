@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -31,10 +31,10 @@ type offBoundaryMaturityFixture struct {
 	c        *Chain
 	prevRoot ports.Hash
 	prover   *statehash.Prover
-	proposer ed25519.PrivateKey
-	att1     ed25519.PrivateKey
-	att2     ed25519.PrivateKey
-	att3     ed25519.PrivateKey
+	proposer *hybridsig.PrivateKey
+	att1     *hybridsig.PrivateKey
+	att2     *hybridsig.PrivateKey
+	att3     *hybridsig.PrivateKey
 }
 
 func buildOffBoundaryMaturityFixture(t *testing.T) offBoundaryMaturityFixture {

@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"fmt"
 	"reflect"
 	"sort"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/nerolabs/silt/core/bond"
 	"github.com/nerolabs/silt/core/chain"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/vdf"
 )
 
@@ -270,7 +270,7 @@ func TestNodeConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 		baseDelay = 64      // small but non-zero: delay 0 takes the space-only path and cannot probe BondVDFDelay
 		nonce     = 7
 	)
-	pub, _, err := ed25519.GenerateKey(nil)
+	pub, _, err := hybridsig.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

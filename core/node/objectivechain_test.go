@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -14,7 +13,7 @@ import (
 )
 
 func pubOf(id *identity.Identity) []byte {
-	return append([]byte(nil), id.Signer().Public().(ed25519.PublicKey)...)
+	return append([]byte(nil), id.Signer().Public()...)
 }
 
 // Integration (node ↔ chain) for the canonical issuer set (F4 §2c): a node

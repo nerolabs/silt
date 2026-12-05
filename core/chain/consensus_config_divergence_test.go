@@ -1,7 +1,6 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"reflect"
@@ -9,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -622,7 +622,7 @@ func perturbConfig(cfg Config, field string) (Config, bool) {
 		// moved the field, and this category's whole complement rests on that zero being MEASURED.
 		cfg.NetworkName = "a DIFFERENT network's name"
 	case "Maintainers":
-		cfg.Maintainers = [][]byte{key(7).Public().(ed25519.PublicKey), key(8).Public().(ed25519.PublicKey)}
+		cfg.Maintainers = [][]byte{key(7).Public(), key(8).Public()}
 	case "MaintainerThreshold":
 		cfg.MaintainerThreshold = 2
 	case "WSCheckpoint":
@@ -762,7 +762,7 @@ func TestConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 
 	// ---- the runtime half: perturb one field, re-run the REAL validity path ----
 	prop := key(1)
-	vals := []ed25519.PrivateKey{key(2), key(3), key(4), key(5)}
+	vals := []*hybridsig.PrivateKey{key(2), key(3), key(4), key(5)}
 
 	// rep is the LOCAL reputation view. It is deliberately generous so the legacy regime ACCEPTS
 	// at baseline: a regime whose baseline is REJECT cannot detect divergence, because every
@@ -789,10 +789,10 @@ func TestConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 	// proposal, so a non-anchor proposer makes the baseline REJECT and the whole regime
 	// vacuous.
 	anchorSet := map[ports.NodeID]bool{
-		ports.HashBytes(prop.Public().(ed25519.PublicKey)): true,
+		ports.HashBytes(prop.Public()): true,
 	}
 	for _, v := range vals {
-		anchorSet[ports.HashBytes(v.Public().(ed25519.PublicKey))] = true
+		anchorSet[ports.HashBytes(v.Public())] = true
 	}
 
 	regimes := []struct {

@@ -69,7 +69,7 @@ var (
 	// ErrCarrierTooLarge marks a carrier holding more precommits than the chain's own rules allow a
 	// qualified set to contain. It is a COST rule before it is a correctness one: validateCarrier
 	// verifies every entry, so without a count checked FIRST the work a block can demand is bounded
-	// only by the transport frame — about 1.3M entries, ~68 s of single-core ed25519 at the measured
+	// only by the transport frame — about 1.3M entries, ~68 s of single-core Ed25519 at the measured (more with the hybrid's ML-DSA half)
 	// 52.6 us/op, from one block any peer may send. The ceiling below is not a new number; it is the
 	// most entries a carrier could ever legitimately hold, which is one per qualified validator.
 	ErrCarrierTooLarge = errors.New("chain: LastCommit carries more precommits than the chain's qualified set can contain")
@@ -142,7 +142,7 @@ func validateCarrier(b *Block, chainID ports.Hash, maxEntries int) error {
 	if len(b.LastCommit) == 0 {
 		return nil // the empty carrier is always valid — including at height 1 and on every prior era
 	}
-	// THE COUNT, FIRST. Every check below this line costs an ed25519 verify per entry; this one
+	// THE COUNT, FIRST. Every check below this line costs a hybrid verify per entry; this one
 	// costs a comparison. A carrier can hold at most one precommit per qualified validator (the
 	// duplicate-id refusal below enforces the "at most one"), and the qualified set is bounded by
 	// the per-block registration cap and the re-challenge cadence together, so a carrier larger

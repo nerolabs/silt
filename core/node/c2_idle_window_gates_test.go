@@ -34,7 +34,6 @@ package node
 // and row `10a-stall-drill` ("within the computed 430s bound").
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"testing"
@@ -46,6 +45,7 @@ import (
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/core/demand"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/relaypay"
 	"github.com/nerolabs/silt/ports"
 )
@@ -105,7 +105,7 @@ func c2Server(t *testing.T, idle ports.Duration, epoch int) (*Node, *rsa.Private
 	nd.SetLedger(ledger)
 	nd.EnableChain(c, signer)
 	nd.SetDemandIssuerKey(rand.Reader, 0, key0)
-	c3Advance(t, c, []ed25519.PrivateKey{signer}, epoch)
+	c3Advance(t, c, []*hybridsig.PrivateKey{signer}, epoch)
 	nd.SetDemandIssuerKey(rand.Reader, uint64(epoch), keyE)
 	nd.EnableDemandBank(nd.id)
 	nd.EnableDeliverySessions(idle)

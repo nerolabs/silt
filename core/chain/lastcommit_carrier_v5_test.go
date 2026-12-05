@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -42,7 +42,7 @@ func carrierFor(t *testing.T, c *Chain) []Attestation {
 // mintNext4WithCarrier is mintNext4 plus the honest producer step O1 adds: a v5 block carries
 // the parent's precommits in LastCommit, set BEFORE the roots are populated (the roots must
 // cover the carrier's transition effect) and therefore before the block is signed.
-func mintNext4Carrier(t *testing.T, c *Chain, keys []ed25519.PrivateKey, regs ...BondReg) *Block {
+func mintNext4Carrier(t *testing.T, c *Chain, keys []*hybridsig.PrivateKey, regs ...BondReg) *Block {
 	t.Helper()
 	prev, next := c.Head()
 	b := &Block{Height: next, Prev: prev, Entries: []ports.Entry{entry(byte(next))}, BondRegs: regs}
@@ -123,7 +123,7 @@ func TestStubAttsDoNotMoveTheRecomputedRoot(t *testing.T) {
 
 	// The same block with a fifth, never-seen identity's UNSIGNED stub attestation bolted on.
 	stub := *clean
-	stub.Atts = []Attestation{{PubKey: []byte(key(59901).Public().(ed25519.PublicKey)), Sig: make([]byte, ed25519.SignatureSize), Phase: PhasePrecommit}}
+	stub.Atts = []Attestation{{PubKey: []byte(key(59901).Public()), Sig: make([]byte, hybridsig.SignatureSize), Phase: PhasePrecommit}}
 	sr, _, err := c.postApplyRoots(stub)
 	if err != nil {
 		t.Fatalf("recompute: %v", err)
@@ -228,7 +228,7 @@ func TestCarrierValidityRules(t *testing.T) {
 // carrierEntry builds the LastCommit entry a proposer at c's head attaches for signer k: a genuine
 // PhasePrecommit over the HEAD (= parent) block. It is the test-side twin of HeadCarrier for
 // fixtures that mint a signer's carried precommit directly.
-func carrierEntry(c *Chain, k ed25519.PrivateKey) Attestation {
+func carrierEntry(c *Chain, k *hybridsig.PrivateKey) Attestation {
 	head, _ := c.headBlock()
 	return AttestAt(&head, k, 0, PhasePrecommit, c.ChainID())
 }
@@ -422,7 +422,7 @@ func TestNewOperatorsRaiseTheCoefficient(t *testing.T) {
 	mustAppend(t, c, mintNext4Carrier(t, c, keys, reg)) // h3: the reg commits
 
 	// h4: the joiner attests; h5 carries its precommit and seats it. Two heights, as stated.
-	h4 := mintNext4Carrier(t, c, append(append([]ed25519.PrivateKey(nil), keys...), joiner))
+	h4 := mintNext4Carrier(t, c, append(append([]*hybridsig.PrivateKey(nil), keys...), joiner))
 	mustAppend(t, c, h4)
 	h5 := mintNext4Carrier(t, c, keys)
 	mustAppend(t, c, h5)
@@ -477,7 +477,7 @@ func TestStampFiveImpliesTheCarrierIsHashCovered(t *testing.T) {
 // accepting it: stamping an epoch of regs at 4 first opens a v4 window.
 func TestNoV4WindowOnTheTallyPath(t *testing.T) {
 	whale := key(58301)
-	minnows := []ed25519.PrivateKey{key(58302), key(58303), key(58304)}
+	minnows := []*hybridsig.PrivateKey{key(58302), key(58303), key(58304)}
 	build := func(stamp uint8) *Chain {
 		cfg := Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, EpochBlocks: 4, BondTTLBlocks: 64}
 		c := New(cfg, func(ports.NodeID) int64 { return 0 })
@@ -513,7 +513,7 @@ func TestNoV4WindowOnTheTallyPath(t *testing.T) {
 		t.Fatalf("G6a RED: the first root-checked block (height %d) mints v%d, not v5 — a v4 window", c.era4Height, v)
 	}
 	for c.Len() <= int(c.era4Height)+2 {
-		mustAppend(t, c, mintNext4Carrier(t, c, append([]ed25519.PrivateKey{whale}, minnows...)))
+		mustAppend(t, c, mintNext4Carrier(t, c, append([]*hybridsig.PrivateKey{whale}, minnows...)))
 	}
 	for _, b := range c.Blocks(0) {
 		if b.Version == BlockVersionStateRoot {

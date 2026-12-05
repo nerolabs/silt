@@ -29,10 +29,12 @@ import (
 	"crypto/ed25519"
 	"crypto/hkdf"
 	"crypto/mldsa"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
 	"errors"
 	"fmt"
+	"io"
 )
 
 // Sizes of the fixed encodings. Every length check in silt that used to read ed25519.PublicKeySize
@@ -99,6 +101,31 @@ func MustPrivateKey(seed [SeedSize]byte) *PrivateKey {
 		panic(err) // a 32-byte seed cannot fail
 	}
 	return k
+}
+
+// NewKeyFromSeed is NewPrivateKey for a seed the caller guarantees is 32 bytes, shaped like
+// ed25519.NewKeyFromSeed. It panics on any other length.
+func NewKeyFromSeed(seed []byte) *PrivateKey {
+	k, err := NewPrivateKey(seed)
+	if err != nil {
+		panic(err)
+	}
+	return k
+}
+
+// GenerateKey draws a fresh identity from r (crypto/rand.Reader in production), shaped like
+// ed25519.GenerateKey: it returns the encoded public key and the private key. A nil r reads
+// crypto/rand.
+func GenerateKey(r io.Reader) ([]byte, *PrivateKey, error) {
+	if r == nil {
+		r = rand.Reader // as ed25519.GenerateKey: a nil reader means crypto/rand
+	}
+	var seed [SeedSize]byte
+	if _, err := io.ReadFull(r, seed[:]); err != nil {
+		return nil, nil, fmt.Errorf("hybridsig: %w", err)
+	}
+	k := MustPrivateKey(seed)
+	return k.Public(), k, nil
 }
 
 // Seed returns the master seed: the whole secret.

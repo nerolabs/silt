@@ -1,9 +1,9 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -50,7 +50,7 @@ const (
 func TestTrustPlaneGrowthFitsAVolunteerArchivalTier(t *testing.T) {
 	blocksPerYear := (365.0 * 24 * 3600) / secondsPerBlock
 
-	keys := make([]ed25519.PrivateKey, 128)
+	keys := make([]*hybridsig.PrivateKey, 128)
 	for i := range keys {
 		keys[i] = key(int64(20000 + i))
 	}

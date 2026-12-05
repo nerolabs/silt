@@ -1,7 +1,6 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"os"
 	"regexp"
@@ -9,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -44,7 +44,7 @@ func TestSlashProofBindsHeightToTheSignedHash_Era1(t *testing.T) {
 		t.Fatal(err)
 	}
 	culprit := w.vals[0]
-	culpritPub := culprit.Public().(ed25519.PublicKey)
+	culpritPub := culprit.Public()
 	culpritID := idOf(culprit)
 
 	// Two HONEST, SEQUENTIAL blocks proposed by the culprit at DIFFERENT heights — what
@@ -99,7 +99,7 @@ func TestSlashProofBindsHeightToTheSignedHash_Era2(t *testing.T) {
 		t.Fatal(err)
 	}
 	culprit := w.vals[1]
-	culpritPub := culprit.Public().(ed25519.PublicKey)
+	culpritPub := culprit.Public()
 	culpritID := idOf(culprit)
 
 	h0, _ := w.c.Head()
@@ -148,7 +148,7 @@ func TestSlashProofBindsHeightToTheSignedHash_Era2(t *testing.T) {
 func TestGenuineDoubleSignStillConvictsThroughAppend(t *testing.T) {
 	w := newWorld(DefaultConfig())
 	g := w.genesis()
-	a, b := w.conflicting(g, w.prop, w.vals[3], []ed25519.PrivateKey{w.vals[0]}, []ed25519.PrivateKey{w.vals[0]})
+	a, b := w.conflicting(g, w.prop, w.vals[3], []*hybridsig.PrivateKey{w.vals[0]}, []*hybridsig.PrivateKey{w.vals[0]})
 	culpritID := idOf(w.vals[0])
 
 	e := Equivocation{Culprit: pubOf(w.vals[0]), A: *a, B: *b}
@@ -299,7 +299,7 @@ func TestSlashesAtCeilingAccepted(t *testing.T) {
 func TestFindEquivocationsNeverPairsAPrunedBlock(t *testing.T) {
 	w := newWorld(DefaultConfig())
 	g := w.genesis()
-	a, b := w.conflicting(g, w.prop, w.vals[3], []ed25519.PrivateKey{w.vals[0]}, []ed25519.PrivateKey{w.vals[0]})
+	a, b := w.conflicting(g, w.prop, w.vals[3], []*hybridsig.PrivateKey{w.vals[0]}, []*hybridsig.PrivateKey{w.vals[0]})
 
 	// The peer's served history carries the SAME conflicting block, payload-pruned — a
 	// legitimate late-reveal shape (or an attacker manufacturing the same effect).
@@ -337,7 +337,7 @@ func TestVerifyEquivocationNotSatisfiableByStaleMemo(t *testing.T) {
 		t.Fatal(err)
 	}
 	culprit := w.vals[2]
-	culpritPub := culprit.Public().(ed25519.PublicKey)
+	culpritPub := culprit.Public()
 	culpritID := idOf(culprit)
 
 	h0, _ := w.c.Head()

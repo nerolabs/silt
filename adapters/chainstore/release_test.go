@@ -2,13 +2,13 @@ package chainstore
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/nerolabs/silt/core/chain"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -17,7 +17,7 @@ import (
 // node sheds and releases.
 type objectiveWorld struct {
 	cfg  chain.Config
-	prop ed25519.PrivateKey
+	prop *hybridsig.PrivateKey
 	// answer is the bond proof each renewal carries.
 	answer []byte
 }
@@ -44,7 +44,7 @@ func (w objectiveWorld) fresh() *chain.Chain {
 }
 
 func (w objectiveWorld) bondRoot() ports.Hash {
-	return ports.HashBytes(w.prop.Public().(ed25519.PublicKey))
+	return ports.HashBytes(w.prop.Public())
 }
 
 func (w objectiveWorld) genesis(t *testing.T, c *chain.Chain) {

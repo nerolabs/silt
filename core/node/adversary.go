@@ -10,7 +10,6 @@ package node
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"fmt"
 
 	"github.com/fxamacker/cbor/v2"
@@ -128,7 +127,7 @@ func (n *Node) proposeAndCommitTo(b *chain.Block, target ports.NodeID, done func
 // target's head with a valid entry, so the ONLY thing wrong is the fault under test:
 //
 // - forge=true (forged-block→reject): the proposer signature is corrupted AFTER
-// signing, so ValidateProposal's ed25519.Verify fails — refused for a bad signature,
+// signing, so ValidateProposal's hybrid signature check fails — refused for a bad signature,
 // regardless of this node's standing.
 // - forge=false (low-bond→reject): the block is correctly signed and well-formed, so
 // The only reason to refuse is that this node is not a qualified (sufficiently
@@ -435,7 +434,7 @@ func (n *Node) PlaceConflictingSigned() (uint64, error) {
 	if len(blocks) < 2 {
 		return 0, fmt.Errorf("place-conflicting-signed: no committed block above genesis to fork")
 	}
-	selfPub := n.signer.Public().(ed25519.PublicKey)
+	selfPub := n.signer.Public()
 
 	// Find the most recent committed block whose PrepareQC carries THIS node's
 	// prepare (as proposer or attester) — the signature the detection matches

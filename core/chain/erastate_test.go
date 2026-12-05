@@ -1,12 +1,12 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"fmt"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -28,10 +28,10 @@ import (
 // ALONE clears the >⅔ frozen-weight bar (32 of 38 MiB). With four equal bonds no coalition below
 // three could commit, and the attestation-carrier widths this file needs — 1 through 4 — would be
 // unreachable, leaving a near-uniform distribution under which a wrong reducer still looks right.
-func eraProbeChain(t *testing.T, stamp uint8) (*Chain, ed25519.PrivateKey, []ed25519.PrivateKey) {
+func eraProbeChain(t *testing.T, stamp uint8) (*Chain, *hybridsig.PrivateKey, []*hybridsig.PrivateKey) {
 	t.Helper()
 	whale := key(77001)
-	minnows := []ed25519.PrivateKey{key(77002), key(77003), key(77004)}
+	minnows := []*hybridsig.PrivateKey{key(77002), key(77003), key(77004)}
 	cfg := Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, EpochBlocks: 4, BondTTLBlocks: 64}
 	c := New(cfg, func(ports.NodeID) int64 { return 0 })
 	c.SetBondVerifier(objectiveVerify)
@@ -134,7 +134,7 @@ func TestEraStateDrivesEveryPhaseFromCommittedState(t *testing.T) {
 
 	// --- ACTIVE. Commit past H_era4; the chain mints v5 and the phase advances. ---
 	for c.Len() <= int(c.era4Height) {
-		mustAppend(t, c, mintNext4Carrier(t, c, append([]ed25519.PrivateKey{whale}, minnows...)))
+		mustAppend(t, c, mintNext4Carrier(t, c, append([]*hybridsig.PrivateKey{whale}, minnows...)))
 	}
 	st = c.EraState()
 	if st.Era4.Phase != EraActive {
@@ -226,7 +226,7 @@ func TestEraStateIgnoresDivergentLocalConfig(t *testing.T) {
 // rather than on a hypothetical era-4 one.
 func TestCensusMeasuresMaxAttsOnANonUniformChain(t *testing.T) {
 	c, whale, minnows := eraProbeChain(t, BlockVersionRegGate)
-	all := append([]ed25519.PrivateKey{whale}, minnows...)
+	all := append([]*hybridsig.PrivateKey{whale}, minnows...)
 
 	// Widths per height, by how many of the four bonded keys attest. Height 0 (genesis) carries
 	// none. The whale alone clears the >⅔ frozen-weight bar, so every coalition below commits.

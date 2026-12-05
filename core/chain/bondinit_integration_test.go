@@ -1,11 +1,11 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"fmt"
 	"testing"
 
 	"github.com/nerolabs/silt/core/bond"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/vdf"
 	"github.com/nerolabs/silt/ports"
 )
@@ -58,13 +58,13 @@ func wireStackedVerifiers(c *Chain) {
 // no initialization proved, and a proof submitted before its challenge exists.
 func TestStackedInitializationEndToEnd(t *testing.T) {
 	prop := key(1)
-	vals := []ed25519.PrivateKey{key(2), key(3), key(4)}
+	vals := []*hybridsig.PrivateKey{key(2), key(3), key(4)}
 	const size = 256 << 10
 	c := New(Config{Quorum: 3, MinBond: 128 << 10, StackedActivationHeight: 1}, func(ports.NodeID) int64 { return 0 })
 	c.SetBondVerifier(objectiveVerify)
 	wireStackedVerifiers(c)
 	g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
-	for _, k := range append([]ed25519.PrivateKey{prop}, vals...) {
+	for _, k := range append([]*hybridsig.PrivateKey{prop}, vals...) {
 		g.BondRegs = append(g.BondRegs, bondReg(k, twoMiB, ports.Hash{}))
 	}
 	Sign(g, prop)
@@ -92,7 +92,7 @@ func TestStackedInitializationEndToEnd(t *testing.T) {
 
 	staker := key(77)
 	id := ports.NodeID(stakerID(staker))
-	sp := bond.NewStackedPlot(staker.Public().(ed25519.PublicKey), size, StackLayers)
+	sp := bond.NewStackedPlot(staker.Public(), size, StackLayers)
 	chainID := c.ChainID()
 	for j := 0; j < StackLayers; j++ {
 		if err := sp.SealLayerInto(j, &memPlotBlocks{b: make([][]byte, bond.NumBlocks(size))}, 64<<10); err != nil {
@@ -155,8 +155,8 @@ func TestStackedInitializationEndToEnd(t *testing.T) {
 	}
 }
 
-func stakerID(k ed25519.PrivateKey) [32]byte {
-	return BondReg{Validator: k.Public().(ed25519.PublicKey)}.ValidatorID()
+func stakerID(k *hybridsig.PrivateKey) [32]byte {
+	return BondReg{Validator: k.Public()}.ValidatorID()
 }
 
 // TestStackedLayerProofSheds: pruning sheds a layer proof to its digest, the shed block keeps its

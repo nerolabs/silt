@@ -39,7 +39,15 @@ type netgetRig struct {
 // nodes[2]; replication 1 so every shard has exactly one original holder (a
 // killed holder takes its columns — the field placement, and what makes the
 // "third node discovers the retainer" assertion sharp).
-func newNetgetRig(t *testing.T) *netgetRig {
+func newNetgetRig(t *testing.T) *netgetRig { return newNetgetRigAt(t, netgetSeedBase) }
+
+// netgetSeedBase is the identity seed of the rig's first node. Placement is by XOR distance from
+// the nodes' IDs, so the base decides which node holds what; it is chosen so the consumer
+// (nodes[1]) holds none of the object after distribution, which the rig asserts rather than
+// assumes. The hybrid NodeIDs moved it from 3000.
+var netgetSeedBase = int64(3112)
+
+func newNetgetRigAt(t *testing.T, base int64) *netgetRig {
 	t.Helper()
 	const N = 16
 	sched := simclock.New()
@@ -50,7 +58,7 @@ func newNetgetRig(t *testing.T) *netgetRig {
 
 	var nodes []*Node
 	for i := 0; i < N; i++ {
-		id := identity.FromSeed(int64(3000 + i)).NodeID()
+		id := identity.FromSeed(base + int64(i)).NodeID()
 		nodes = append(nodes, New(id, cfg, sched, net.Endpoint(id), memstore.New()))
 	}
 	for i, nd := range nodes {
@@ -81,7 +89,11 @@ func newNetgetRig(t *testing.T) *netgetRig {
 	}
 	nodes[0].Distribute(entry, m, false, func(int, error) {})
 	sched.Run()
-	return &netgetRig{sched: sched, net: net, nodes: nodes, reg: reg, m: m, h: h, data: data}
+	r := &netgetRig{sched: sched, net: net, nodes: nodes, reg: reg, m: m, h: h, data: data}
+	if held := r.heldOf(nodes[1], r.candidates(t)); held != 0 {
+		t.Fatalf("rig: the consumer (nodes[1]) was placed %d of the object's chunks; it must start with none — pick another netgetSeedBase", held)
+	}
+	return r
 }
 
 // candidates is every id a NetGet may pull: manifest chunks + all leaves.

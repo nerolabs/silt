@@ -1,9 +1,9 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -13,7 +13,7 @@ import (
 
 // signBoundary builds a signed v5 boundary block on chain c (head is one below a boundary),
 // optionally carrying a bond reg. proposer is c's proposer private key.
-func signBoundary(t *testing.T, c *Chain, proposer ed25519.PrivateKey, entryByte byte, bondReg *BondReg) Block {
+func signBoundary(t *testing.T, c *Chain, proposer *hybridsig.PrivateKey, entryByte byte, bondReg *BondReg) Block {
 	t.Helper()
 	prev, h := c.Head()
 	b := Block{Version: BlockVersionWitnessable, Height: h, Prev: prev, Entries: []ports.Entry{entry(entryByte)}}

@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -40,7 +40,7 @@ import (
 // bondRegHeight is set to 0), so re-registering them in a later block is a genuine RENEWAL
 // (bondRegHeight[id] present), not a fresh reg — the distinction the fresh-only rule turned
 // on and the total rule ignores.
-func era4RegCapChain(t *testing.T, renewIDs []ed25519.PrivateKey) (*Chain, ed25519.PrivateKey) {
+func era4RegCapChain(t *testing.T, renewIDs []*hybridsig.PrivateKey) (*Chain, *hybridsig.PrivateKey) {
 	t.Helper()
 	prop := key(40301)
 	att1 := key(40302)
@@ -71,8 +71,8 @@ func era4RegCapChain(t *testing.T, renewIDs []ed25519.PrivateKey) (*Chain, ed255
 // regKeys deterministically derives n distinct validator keys from a base seed. Distinct
 // seeds → distinct pubkeys → distinct ValidatorIDs AND distinct bond Roots (bondReg roots
 // are HashBytes(pub)), so the per-root distinct-id dedup never fires on these.
-func regKeys(base, n int) []ed25519.PrivateKey {
-	out := make([]ed25519.PrivateKey, n)
+func regKeys(base, n int) []*hybridsig.PrivateKey {
+	out := make([]*hybridsig.PrivateKey, n)
 	for i := 0; i < n; i++ {
 		out[i] = key(int64(base + i))
 	}
@@ -83,7 +83,7 @@ func regKeys(base, n int) []ed25519.PrivateKey {
 // `regs`, with honest v5 roots (post-apply recompute via the v5 leaf marshaller) so the
 // block is otherwise VALID — only the RegCap count is under test. Roots are set before
 // signing so the signature covers them.
-func buildV5WithRegs(t *testing.T, c *Chain, prop ed25519.PrivateKey, regs []ed25519.PrivateKey) *Block {
+func buildV5WithRegs(t *testing.T, c *Chain, prop *hybridsig.PrivateKey, regs []*hybridsig.PrivateKey) *Block {
 	t.Helper()
 	prev, next := c.Head()
 	b := &Block{
@@ -166,7 +166,7 @@ func TestRegCapMixedOverCapRejected(t *testing.T) {
 	renew := regKeys(430000, nRenew)
 	c, prop := era4RegCapChain(t, renew)
 	fresh := regKeys(431000, nFresh)
-	mix := append(append([]ed25519.PrivateKey(nil), fresh...), renew...)
+	mix := append(append([]*hybridsig.PrivateKey(nil), fresh...), renew...)
 
 	if len(mix) != overCap {
 		t.Fatalf("fixture: mix size = %d, want %d", len(mix), overCap)
@@ -236,7 +236,7 @@ func TestRegCapAtCeilingAccepted(t *testing.T) {
 	renew := regKeys(450000, nRenew)
 	c, prop := era4RegCapChain(t, renew)
 	fresh := regKeys(451000, atCeiling-nRenew) // 156 fresh + 100 renewal = 256 total
-	mix := append(append([]ed25519.PrivateKey(nil), fresh...), renew...)
+	mix := append(append([]*hybridsig.PrivateKey(nil), fresh...), renew...)
 
 	if len(mix) != atCeiling {
 		t.Fatalf("fixture: at-ceiling size = %d, want %d", len(mix), atCeiling)
@@ -302,7 +302,7 @@ func TestRegCapDoesNotAffectV4(t *testing.T) {
 func TestReloadRejectsResignedWrongStateRootV5(t *testing.T) {
 	c, prop := era3ValidityChain(t)
 	att1, att2, att3 := key(30202), key(30203), key(30204)
-	keys := []ed25519.PrivateKey{prop, att1, att2, att3}
+	keys := []*hybridsig.PrivateKey{prop, att1, att2, att3}
 
 	// Commit an HONEST v5 block on disk (roots = post-apply v5 recompute), through the
 	// commit path (which now accepts v5). This is the block the tamper then corrupts.
@@ -337,7 +337,7 @@ func TestReloadRejectsResignedWrongStateRootV5(t *testing.T) {
 	tb.hashMemoSet = false
 	Sign(&tb, prop)
 	tb.Atts = nil
-	for _, k := range []ed25519.PrivateKey{att1, att2, att3} {
+	for _, k := range []*hybridsig.PrivateKey{att1, att2, att3} {
 		tb.Atts = append(tb.Atts, Attest(&tb, k))
 	}
 	tampered[li] = tb

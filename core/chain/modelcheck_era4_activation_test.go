@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -27,7 +27,7 @@ import (
 // v4 boundary block it populates the era-3 roots; below both it stamps v2. It signs a full
 // two-phase certificate so ValidateCommit accepts it. This is the chain-tier analogue of
 // core/node's proposeBlock mint-flip (chainrole.go).
-func mintNext4(t *testing.T, c *Chain, keys []ed25519.PrivateKey, regs ...BondReg) *Block {
+func mintNext4(t *testing.T, c *Chain, keys []*hybridsig.PrivateKey, regs ...BondReg) *Block {
 	t.Helper()
 	prev, next := c.Head()
 	b := &Block{Height: next, Prev: prev, Entries: []ports.Entry{entry(byte(next))}, BondRegs: regs}
@@ -52,9 +52,9 @@ func mintNext4(t *testing.T, c *Chain, keys []ed25519.PrivateKey, regs ...BondRe
 // v2/v4/v5 block commit at the launch phase without the mature-epoch machinery, so the
 // mint-flip and boundary-validity rules are exercised in isolation. era4 MUST be >= era3
 // (the layering constraint New enforces).
-func era4AnchorChain(t *testing.T, era3Activation, era4Activation uint64) (*Chain, []ed25519.PrivateKey) {
+func era4AnchorChain(t *testing.T, era3Activation, era4Activation uint64) (*Chain, []*hybridsig.PrivateKey) {
 	t.Helper()
-	keys := []ed25519.PrivateKey{key(53401), key(53402), key(53403), key(53404)}
+	keys := []*hybridsig.PrivateKey{key(53401), key(53402), key(53403), key(53404)}
 	anchors := map[ports.NodeID]bool{}
 	for _, k := range keys {
 		anchors[idOf(k)] = true
@@ -259,7 +259,7 @@ func TestEra4BoundaryIsExactNoOffByOne4d(t *testing.T) {
 // GATE (PACE): "Boundary determinism: all nodes agree" AND "Cross-activation continuity".
 func TestEra4ActivationIsReorgStableAndReplayDerived4d(t *testing.T) {
 	whale := key(53421)
-	minnows := []ed25519.PrivateKey{key(53422), key(53423), key(53424)}
+	minnows := []*hybridsig.PrivateKey{key(53422), key(53423), key(53424)}
 	cfg := Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true,
 		EpochBlocks: 4, BondTTLBlocks: 64}
 	build := func() *Chain {

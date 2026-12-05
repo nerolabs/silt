@@ -6,7 +6,6 @@ package node
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -14,13 +13,14 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 	"github.com/nerolabs/silt/core/chain"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
 // EnableChain turns on the validator role: ch is this node's replica,
 // priv its signing key (the SAME key whose hash is its NodeID — M10's
 // identity doing double duty).
-func (n *Node) EnableChain(ch *chain.Chain, priv ed25519.PrivateKey) {
+func (n *Node) EnableChain(ch *chain.Chain, priv *hybridsig.PrivateKey) {
 	n.chain = ch
 	n.signer = priv
 	n.retainWitnessHead() // the head it starts on is servable after it commits past it
@@ -469,10 +469,10 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		// precommit it. The lock is what a round-change carries forward.
 		//
 		// THE SENDER SCREEN RUNS FIRST.
-		// VerifyPrepareQC below pays one ed25519.Verify per entry of the
+		// VerifyPrepareQC below pays one hybrid verify per entry of the
 		// sender's list, and collectQuorumSigs records seen[id] only for
 		// QUALIFIED ids — so byte-identical entries are never deduplicated.
-		// One offline ed25519.Sign over a block the attacker chooses itself,
+		// One offline hybrid sign over a block the attacker chooses itself,
 		// replayed to the CBOR decoder's 131,072-element ceiling, buys 131,072
 		// verifies (4.19-6.89 s of one core) for 13.1 MiB of wire, from ANY
 		// peer, at line rate: ~3.8-6.3 cores at 100 Mbit/s, with no bond, no
@@ -1010,7 +1010,8 @@ func (n *Node) holdsAll(served []chain.Block) bool {
 // quorum/commit re-proof, bond re-verification), so a lying peer wastes only
 // the suffix's validation time and cannot feed us an invalid block.
 //
-// Returns ext=false when the window is not a provable extension (no block at
+// A window made only of blocks this node already holds (holdsAll) is an extension of zero: the
+// caller fetches the next window. Returns ext=false when the window is not a provable extension (no block at
 // our next height, or its Prev differs — a divergent or equal-height fork, a
 // peer behind us, or a gap): the caller falls back to the slow reconcile
 // path, which keeps the reorg/equivocation/finality-gate guarantees for
@@ -1029,6 +1030,15 @@ func (n *Node) appendExtension(window []chain.Block) (appended int, ext bool, er
 	i := 0
 	for i < len(window) && window[i].Height < next {
 		i++
+	}
+	if i == len(window) && n.holdsAll(window) {
+		// Every served block is one this node already holds, byte for byte: the window is the
+		// overlap at our own finalized head and nothing past it. That happens whenever the
+		// head block alone fills the reply window (a block larger than the window is still
+		// served, alone) — with hybrid signatures and a full registration budget, an ordinary
+		// event. It is an extension of zero blocks, not a fork, so the caller asks for the
+		// next window rather than falling back to a full reconcile from genesis.
+		return 0, true, nil
 	}
 	if i == len(window) || window[i].Height != next || window[i].Prev != head {
 		return 0, false, nil
@@ -1118,7 +1128,7 @@ func (n *Node) ValidateEntryProposal(e ports.Entry) error {
 	if n.chain == nil {
 		return ErrNoChain
 	}
-	return n.chain.ValidateSubmission(n.signer.Public().(ed25519.PublicKey), e)
+	return n.chain.ValidateSubmission(n.signer.Public(), e)
 }
 
 // ValidateEntrySubmission checks an entry this node will hand to the mempool for whichever validator
@@ -2858,7 +2868,7 @@ func bondRegDecode(raw []byte) (chain.BondReg, error) {
 
 // issuerKeyRegEncode / issuerKeyRegDecode ride the same block-CBOR wrapper. The
 // decoder pins the payload to exactly ONE registration BEFORE any verify: the per-sender
-// budget bounds messages, so an unbounded list would let one budget unit buy N ed25519
+// budget bounds messages, so an unbounded list would let one budget unit buy N hybrid
 // verifies on the consensus loop (8,192 regs pack into ~1.1 MB).
 func issuerKeyRegEncode(r chain.IssuerKeyReg) []byte {
 	b := chain.Block{Version: chain.BlockVersion, IssuerKeys: []chain.IssuerKeyReg{r}}

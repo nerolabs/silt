@@ -17,11 +17,11 @@ package repairproof
 // ADVERSARY-SHAPE: capability=ClaimantChosenSurvivorSet UNCOVERED: no fixture GRANTS AND CONTROLS FOR a claimant any influence over which survivors the judge fetches. TestSurvivorFetchIsBoundedPerClaimant measures what a claim costs the judge; the out-of-range influence it used to show is now screened before the fetch and the width is budgeted to k, but neither is a control that removes claimant influence, so this is still not declared as cover.
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 
 	"github.com/fxamacker/cbor/v2"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -71,7 +71,7 @@ func UnmarshalClaim(b []byte) (RepairClaim, error) {
 // lie in the claimant's own hand, and the chain slashes the claimant's bond for it.
 type SignedClaim struct {
 	Claim RepairClaim `cbor:"1,keyasint"`
-	Pub   []byte      `cbor:"2,keyasint"` // the claimant's ed25519 public key
+	Pub   []byte      `cbor:"2,keyasint"` // the claimant's hybrid public key
 	Sig   []byte      `cbor:"3,keyasint"`
 }
 
@@ -96,13 +96,13 @@ func ClaimSigBytes(chainID ports.Hash, c RepairClaim) ([]byte, error) {
 }
 
 // SignClaim signs c with the claimant's identity key.
-func SignClaim(priv ed25519.PrivateKey, chainID ports.Hash, c RepairClaim) (SignedClaim, error) {
+func SignClaim(priv *hybridsig.PrivateKey, chainID ports.Hash, c RepairClaim) (SignedClaim, error) {
 	msg, err := ClaimSigBytes(chainID, c)
 	if err != nil {
 		return SignedClaim{}, err
 	}
-	pub := priv.Public().(ed25519.PublicKey)
-	return SignedClaim{Claim: c, Pub: append([]byte(nil), pub...), Sig: ed25519.Sign(priv, msg)}, nil
+	pub := priv.Public()
+	return SignedClaim{Claim: c, Pub: append([]byte(nil), pub...), Sig: priv.Sign(claimDomain, msg)}, nil
 }
 
 // Claimant is the NodeID of the key that signed the claim.
@@ -110,14 +110,14 @@ func (s SignedClaim) Claimant() ports.NodeID { return sha256.Sum256(s.Pub) }
 
 // Verify checks the signature under chainID.
 func (s SignedClaim) Verify(chainID ports.Hash) error {
-	if len(s.Pub) != ed25519.PublicKeySize || len(s.Sig) != ed25519.SignatureSize {
+	if len(s.Pub) != hybridsig.PublicKeySize || len(s.Sig) != hybridsig.SignatureSize {
 		return ErrBadClaimSignature
 	}
 	msg, err := ClaimSigBytes(chainID, s.Claim)
 	if err != nil {
 		return err
 	}
-	if !ed25519.Verify(ed25519.PublicKey(s.Pub), msg, s.Sig) {
+	if !hybridsig.Verify(s.Pub, claimDomain, msg, s.Sig) {
 		return ErrBadClaimSignature
 	}
 	return nil

@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"runtime"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -36,7 +36,7 @@ func scaleChain(t *testing.T, nblocks, perBlock int) (*Chain, float64) {
 		if err := c.PopulateEra4Roots(&b); err != nil {
 			t.Fatalf("roots at %d: %v", h, err)
 		}
-		twoPhaseSign(&b, []ed25519.PrivateKey{prop}, c.ChainID())
+		twoPhaseSign(&b, []*hybridsig.PrivateKey{prop}, c.ChainID())
 		if err := c.Append(b); err != nil {
 			t.Fatalf("append %d: %v", h, err)
 		}

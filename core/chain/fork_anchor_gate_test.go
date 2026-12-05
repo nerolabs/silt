@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -37,16 +37,16 @@ import (
 // (one shared domain), all banked at genesis, wheels engaged (never matures). It
 // returns the chain plus the anchor and sybil keys. AnchorQuorum is set to `aq` to
 // let a test model the OLD knob; the fixed objective rule ignores it (derived).
-func launchObjective(t *testing.T, nAnchors, nSybils, aq int) (*Chain, []ed25519.PrivateKey, []ed25519.PrivateKey) {
+func launchObjective(t *testing.T, nAnchors, nSybils, aq int) (*Chain, []*hybridsig.PrivateKey, []*hybridsig.PrivateKey) {
 	t.Helper()
 	const bond = int64(64) << 20
-	ak := make([]ed25519.PrivateKey, nAnchors)
+	ak := make([]*hybridsig.PrivateKey, nAnchors)
 	anchors := map[ports.NodeID]bool{}
 	for i := range ak {
 		ak[i] = key(int64(9000 + i))
 		anchors[idOf(ak[i])] = true
 	}
-	sk := make([]ed25519.PrivateKey, nSybils)
+	sk := make([]*hybridsig.PrivateKey, nSybils)
 	for i := range sk {
 		sk[i] = key(int64(9100 + i))
 	}

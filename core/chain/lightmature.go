@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -107,8 +108,9 @@ func VerifyMatureCommittedHead(chainID ports.Hash, set map[ports.NodeID]int64, x
 		return ports.Hash{}, fmt.Errorf("%w: the set carries no weight", ErrLightWeight)
 	}
 	proposer := x.ProposerID()
-	proposerSupports := set[proposer] > 0 && len(x.Proposer) == ed25519.PublicKeySize &&
-		ed25519.Verify(ed25519.PublicKey(x.Proposer), xh[:], x.ProposerSig)
+	proposerSupports := set[proposer] > 0 && keyWidthOK(x.Version, x.Proposer) &&
+		(legacyEd(x.Version, x.Proposer, x.ProposerSig) && ed25519.Verify(x.Proposer, xh[:], x.ProposerSig) ||
+			!legacyEd(x.Version, x.Proposer, x.ProposerSig) && hybridsig.Verify(x.Proposer, BlockSigDomain, xh[:], x.ProposerSig))
 	scope := attScope{ChainID: chainID, Height: x.Height}
 	byRound := map[uint64]map[ports.NodeID]bool{}
 	for _, a := range cert {

@@ -1,9 +1,9 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"encoding/binary"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -431,7 +431,7 @@ func encodeEntryPresence(_ ports.Entry) []byte { return statehash.Present }
 // to derive the old due-bucket on a renew. This is O(payload), never O(registry).
 func (c *Chain) readSetBondRegs(b Block, acc *readSetAcc) {
 	for _, r := range canonicalBondRegs(b.BondRegs) {
-		if len(r.Validator) != ed25519.PublicKeySize {
+		if len(r.Validator) != hybridsig.PublicKeySize {
 			continue
 		}
 		if r.Size < c.cfg.MinBondBytes {
@@ -533,7 +533,7 @@ func (c *Chain) readSetSlashes(b Block, acc *readSetAcc) {
 // for none of that — it requires only PhasePrecommit, a verifying signature over b.Prev, and a
 // distinct id, all three of which ANY freshly minted keypair satisfies. An unqualified entry writes
 // nothing here, so it never enters the bounded set, but it is still hash-covered, still permanently
-// committed, and still ed25519-verified by every replica on every validation and reload. There is no
+// committed, and still hybrid-verified by every replica on every validation and reload. There is no
 // size rule. Derived ceiling: maxFrame = 132 MiB (adapters/tcpnet) / ~105 B per canonical-CBOR
 // Attestation ≈ 1.3M entries in one block; the verification wall-clock is UNMEASURED. Tracked as
 // open — a size rule on hash-covered content is a v5 VALIDITY rule and needs research.

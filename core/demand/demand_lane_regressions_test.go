@@ -4,7 +4,6 @@ package demand
 // the CLOSE.
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
@@ -12,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -154,7 +154,7 @@ func TestDegenerateKeysAreRefusedEverywhere(t *testing.T) {
 // ---------------------------------------------------------------------------
 func TestOversizedSerialIsRefusedAtTheSessionWire(t *testing.T) {
 	k := rtKey(t)
-	fpriv := ed25519.NewKeyFromSeed(make([]byte, 32))
+	fpriv := hybridsig.NewKeyFromSeed(make([]byte, 32))
 	server := ports.HashBytes([]byte{9})
 
 	const oversized = 1 << 20 // 1 MiB; the wire frame allows ~132x this

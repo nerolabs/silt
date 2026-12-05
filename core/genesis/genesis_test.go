@@ -63,12 +63,15 @@ func TestGenesisIsDeterministic(t *testing.T) {
 // from a geometry change without reading the diff. The 2026-11-24 move IS a geometry change,
 // so the root moves too: the manifesto's single frame is padded to its Padmé length
 // (2,050 → 2,176 B, pipeline.DataFrameSize) and the entry publishes that frame's payload
-// room (2,168 B) instead of the exact 2,042. From here the genesis hash moves ONLY by an
+// room (2,168 B) instead of the exact 2,042. The 2026-12-05 move is the hybrid signatures: the
+// fixed public genesis key became an Ed25519 + ML-DSA-44 key, so the block's Proposer and
+// ProposerSig grew; the root and the manifest chunk ID stand, and only the block hash moves.
+// From here the genesis hash moves ONLY by an
 // explicit, recorded decision; any drift turns this RED. ABLATION: set ManifestFrameBytes: 64 << 10 in
 // genesis.Options → RED on the manifest chunk ID and on the block hash, GREEN on the root.
 func TestGenesisBlockHashIsPinned(t *testing.T) {
 	const (
-		wantHash  = "c445f7e05700cd330c7b4936cb6d017c6f586049c80cc56790f0908e3b9037e5"
+		wantHash  = "c4d38e6d35a294c0f11479a6b02ecb0d6cd4c4ce65f34d2a611b045784789dc6"
 		wantRoot  = "f175832cfc9c3166dfcc4bf64071a54c2c3a620753ed4c11cfc265e96f9bc032"
 		wantChunk = "97c7f266460df3e34b8f1247a1c801c5aab6231525ba530577e1e73e24534726"
 	)

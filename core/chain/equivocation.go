@@ -13,6 +13,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -23,7 +24,7 @@ import (
 // signing sequential heights is never implicated (the heights differ); a
 // forged accusation fails (the signatures won't verify under the culprit key).
 type Equivocation struct {
-	Culprit []byte `cbor:"1,keyasint"` // the equivocator's ed25519 public key
+	Culprit []byte `cbor:"1,keyasint"` // the equivocator's hybrid public key
 	A       Block  `cbor:"2,keyasint"`
 	B       Block  `cbor:"3,keyasint"`
 	// FalseRepair, when set, makes this record the OTHER self-attributing offence the
@@ -146,7 +147,7 @@ func CheckEquivocation(e *Equivocation, chainID ports.Hash, floor EraFloor) erro
 		// check precedes the floor READ, so a chainless node never evaluates one.
 		return ErrNotEquivocation
 	}
-	if len(e.Culprit) != ed25519.PublicKeySize {
+	if len(e.Culprit) != hybridsig.PublicKeySize {
 		return ErrNotEquivocation
 	}
 	if e.Votes != nil {
@@ -293,11 +294,24 @@ func consensusSigScopes(pub []byte, b *Block, chainID ports.Hash, h ports.Hash) 
 // signedBlock reports whether pub's ERA-1 signature over h appears in b — as
 // its proposer or as one of its attesters — and verifies.
 func signedBlock(pub []byte, b *Block, h ports.Hash) bool {
-	if bytes.Equal(b.Proposer, pub) && ed25519.Verify(ed25519.PublicKey(pub), h[:], b.ProposerSig) {
-		return true
+	if bytes.Equal(b.Proposer, pub) {
+		if legacyEd(b.Version, pub, b.ProposerSig) {
+			if ed25519.Verify(pub, h[:], b.ProposerSig) {
+				return true
+			}
+		} else if hybridsig.Verify(pub, BlockSigDomain, h[:], b.ProposerSig) {
+			return true
+		}
 	}
 	for _, a := range b.Atts {
-		if bytes.Equal(a.PubKey, pub) && ed25519.Verify(ed25519.PublicKey(a.PubKey), h[:], a.Sig) {
+		if !bytes.Equal(a.PubKey, pub) {
+			continue
+		}
+		if legacyEd(b.Version, a.PubKey, a.Sig) {
+			if ed25519.Verify(a.PubKey, h[:], a.Sig) {
+				return true
+			}
+		} else if hybridsig.Verify(a.PubKey, VoteSigDomain, h[:], a.Sig) {
 			return true
 		}
 	}
@@ -363,12 +377,12 @@ func FindEquivocations(a, b []Block, chainID ports.Hash, floor EraFloor) []Equiv
 // 496-height1-equivocation-undetected-
 func signers(b *Block) [][]byte {
 	out := make([][]byte, 0, 1+len(b.PrepareQC)+len(b.Atts))
-	if len(b.Proposer) == ed25519.PublicKeySize {
+	if len(b.Proposer) == hybridsig.PublicKeySize {
 		out = append(out, b.Proposer)
 	}
 	for _, set := range [][]Attestation{b.PrepareQC, b.Atts} {
 		for _, a := range set {
-			if len(a.PubKey) == ed25519.PublicKeySize {
+			if len(a.PubKey) == hybridsig.PublicKeySize {
 				out = append(out, a.PubKey)
 			}
 		}

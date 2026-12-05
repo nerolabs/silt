@@ -1,9 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"fmt"
+
+	"github.com/nerolabs/silt/core/hybridsig"
 )
 
 // era-4 (v5) — THE ONE ACCEPT COMPOSITION, with TWO entry points.
@@ -249,11 +250,11 @@ func ValidateProposalV5(v StateView, b *Block) (FloorBoxOutcome, error) {
 	}
 
 	// ---- 2. P2/P3 proposer key size and proposer signature over b.Hash. ----
-	if len(b.Proposer) != ed25519.PublicKeySize {
+	if len(b.Proposer) != hybridsig.PublicKeySize {
 		return Reject, ErrBadSignature
 	}
 	bh := b.Hash()
-	if !ed25519.Verify(ed25519.PublicKey(b.Proposer), bh[:], b.ProposerSig) {
+	if !hybridsig.Verify(b.Proposer, BlockSigDomain, bh[:], b.ProposerSig) {
 		return Reject, fmt.Errorf("%w: proposer", ErrBadSignature)
 	}
 

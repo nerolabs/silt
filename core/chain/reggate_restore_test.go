@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -21,7 +21,7 @@ func TestRegGate_RestoreExemptionForReturningFrozenMember(t *testing.T) {
 	const bond = int64(64) << 20
 	// 4 frozen-epoch members (mature at genesis via MatureValidators=0), gate
 	// active from h>1, TTL 32 ⇒ R = 10.
-	k := make([]ed25519.PrivateKey, 4)
+	k := make([]*hybridsig.PrivateKey, 4)
 	for i := range k {
 		k[i] = key(int64(53900 + i))
 	}
@@ -42,7 +42,7 @@ func TestRegGate_RestoreExemptionForReturningFrozenMember(t *testing.T) {
 		t.Fatal("setup: member must be seated in the frozen genesis epoch")
 	}
 	member := idOf(k[1])
-	root := ports.HashBytes(k[1].Public().(ed25519.PublicKey))
+	root := ports.HashBytes(k[1].Public())
 	if c.bondRootOwner[root] != member {
 		t.Fatal("setup: member must own its genesis root")
 	}
@@ -91,7 +91,7 @@ func TestRegGate_RestoreExemptionForReturningFrozenMember(t *testing.T) {
 	}
 	// (b) an identity NOT in the frozen epoch (a fresh joiner) is not restoring.
 	fresh := key(53990)
-	freshRoot := ports.HashBytes(fresh.Public().(ed25519.PublicKey))
+	freshRoot := ports.HashBytes(fresh.Public())
 	c.bondRootOwner[freshRoot] = idOf(fresh) // it owns a root, but is not epoch-seated
 	if c.restoresHeldStanding(idOf(fresh), freshRoot) {
 		t.Fatal("restore exemption must require CURRENT frozen-epoch membership — a fresh joiner is not restoring")

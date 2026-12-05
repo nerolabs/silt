@@ -4,7 +4,7 @@
 // proof-of-work: blocks commit by reputation-weighted quorum.
 //
 // - A block is proposed by a node whose reputation clears
-// MinProposerRep, and commits only with attestations (Ed25519
+// MinProposerRep, and commits only with attestations (hybrid
 // signatures over the block hash) from at least Quorum DISTINCT
 // validators, each clearing MinAttesterRep, none of them the
 // proposer. No single node's say-so writes a block.
@@ -33,13 +33,13 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"github.com/nerolabs/silt/core/advisory"
 	"sort"
 	"sync"
 	"sync/atomic"
 
 	"github.com/fxamacker/cbor/v2"
-
+	"github.com/nerolabs/silt/core/advisory"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/core/translog"
 	"github.com/nerolabs/silt/ports"
@@ -372,7 +372,7 @@ type Config struct {
 	NetworkName string
 
 	// Maintainers and MaintainerThreshold are who may declare a version-floor advisory
-	// (core/advisory): ed25519 public keys, and how many of them must sign. Genesis commits both,
+	// (core/advisory): hybrid public keys, and how many of them must sign. Genesis commits both,
 	// so every node honours the same signers. A threshold below 2 — or no keys — accepts no
 	// advisory at all: no single key may declare a floor (TENETS R4).
 	Maintainers         [][]byte
@@ -685,7 +685,7 @@ type Block struct {
 	Height      uint64        `cbor:"1,keyasint"`
 	Prev        ports.Hash    `cbor:"2,keyasint"`
 	Entries     []ports.Entry `cbor:"3,keyasint"`
-	Proposer    []byte        `cbor:"4,keyasint"` // Ed25519 public key
+	Proposer    []byte        `cbor:"4,keyasint"` // hybrid public key
 	ProposerSig []byte        `cbor:"5,keyasint,omitempty"`
 	Atts        []Attestation `cbor:"6,keyasint,omitempty"`
 	// Revocations are append-only takedown records: opaque roots that a
@@ -880,7 +880,7 @@ type Attestation struct {
 }
 
 // BondReg registers (or renews) a validator's on-chain PoST bond for objective
-// fork-choice (F6). Validator is the ed25519 public key; Root/Size are the bond
+// fork-choice (F6). Validator is the hybrid public key; Root/Size are the bond
 // commitment; Answer is a CBOR-encoded bond space-time answer for the fresh
 // nonce derived from the block's parent (BondRegNonce), so it cannot be replayed
 // to another height or fork; Sig is the validator's signature binding the claim
@@ -1286,20 +1286,20 @@ func (a Attestation) AttesterID() ports.NodeID { return sha256.Sum256(a.PubKey) 
 // Sign fills in the proposer key and signature. Setting Proposer mutates
 // hashed content, so the memo is invalidated first — Sign must never sign a
 // stale hash.
-func Sign(b *Block, priv ed25519.PrivateKey) {
-	b.Proposer = append([]byte(nil), priv.Public().(ed25519.PublicKey)...)
+func Sign(b *Block, priv *hybridsig.PrivateKey) {
+	b.Proposer = append([]byte(nil), priv.Public()...)
 	b.hashMemoSet = false
 	h := b.Hash()
-	b.ProposerSig = ed25519.Sign(priv, h[:])
+	b.ProposerSig = priv.Sign(BlockSigDomain, h[:])
 }
 
 // Attest produces a validator's era-1 (legacy, bare-hash) attestation for b.
 // Era-2 consensus uses AttestAt with an explicit round and phase.
-func Attest(b *Block, priv ed25519.PrivateKey) Attestation {
+func Attest(b *Block, priv *hybridsig.PrivateKey) Attestation {
 	h := b.Hash()
 	return Attestation{
-		PubKey: append([]byte(nil), priv.Public().(ed25519.PublicKey)...),
-		Sig:    ed25519.Sign(priv, h[:]),
+		PubKey: append([]byte(nil), priv.Public()...),
+		Sig:    priv.Sign(VoteSigDomain, h[:]),
 	}
 }
 
@@ -1427,7 +1427,7 @@ type attScope struct {
 //
 // chainID is ignored for a sub-v5 block. For a v5 block it must be the signer's own chain id;
 // signing under the zero hash mints a signature no verifier will accept.
-func AttestAt(b *Block, priv ed25519.PrivateKey, round uint64, step uint8, chainID ports.Hash) Attestation {
+func AttestAt(b *Block, priv *hybridsig.PrivateKey, round uint64, step uint8, chainID ports.Hash) Attestation {
 	phase := AttPhase(b.Version, step)
 	h := b.Hash()
 	msg := consensusSigBytes(phase, round, h)
@@ -1435,8 +1435,8 @@ func AttestAt(b *Block, priv ed25519.PrivateKey, round uint64, step uint8, chain
 		msg = consensusSigBytesV5(chainID, phase, b.Height, round, h)
 	}
 	return Attestation{
-		PubKey: append([]byte(nil), priv.Public().(ed25519.PublicKey)...),
-		Sig:    ed25519.Sign(priv, msg),
+		PubKey: append([]byte(nil), priv.Public()...),
+		Sig:    priv.Sign(VoteSigDomain, msg),
 		Round:  round,
 		Phase:  phase,
 	}
@@ -1457,19 +1457,27 @@ func AttestAt(b *Block, priv ed25519.PrivateKey, round uint64, step uint8, chain
 // form outright: an un-populated scope must be a refusal, not a verification against network
 // zero.
 func verifyAtt(a Attestation, s attScope, h ports.Hash) bool {
-	if len(a.PubKey) != ed25519.PublicKeySize {
+	// A pre-v5 phase may carry its era's bare Ed25519 form (legacyEd); a v5 phase is hybrid only.
+	ed := legacyPhase(a.Phase) && legacyEd(0, a.PubKey, a.Sig)
+	if !ed && len(a.PubKey) != hybridsig.PublicKeySize {
 		return false
 	}
 	switch a.Phase {
 	case PhaseLegacy:
-		return a.Round == 0 && ed25519.Verify(ed25519.PublicKey(a.PubKey), h[:], a.Sig)
+		if ed {
+			return a.Round == 0 && ed25519.Verify(a.PubKey, h[:], a.Sig)
+		}
+		return a.Round == 0 && hybridsig.Verify(a.PubKey, VoteSigDomain, h[:], a.Sig)
 	case PhasePrepare, PhasePrecommit:
-		return ed25519.Verify(ed25519.PublicKey(a.PubKey), consensusSigBytes(a.Phase, a.Round, h), a.Sig)
+		if ed {
+			return ed25519.Verify(a.PubKey, consensusSigBytes(a.Phase, a.Round, h), a.Sig)
+		}
+		return hybridsig.Verify(a.PubKey, VoteSigDomain, consensusSigBytes(a.Phase, a.Round, h), a.Sig)
 	case PhasePrepareV5, PhasePrecommitV5:
 		if s.ChainID == (ports.Hash{}) {
 			return false // a zero chain id is not a chain
 		}
-		return ed25519.Verify(ed25519.PublicKey(a.PubKey), consensusSigBytesV5(s.ChainID, a.Phase, s.Height, a.Round, h), a.Sig)
+		return hybridsig.Verify(a.PubKey, VoteSigDomain, consensusSigBytesV5(s.ChainID, a.Phase, s.Height, a.Round, h), a.Sig)
 	default:
 		return false
 	}
@@ -1994,7 +2002,7 @@ func New(cfg Config, rep func(ports.NodeID) int64) *Chain {
 // SetBondVerifier wires the objective-fork-choice bond check (F6): given a
 // registration's (pk, root, size, nonce, answer), it re-verifies the space-time
 // proof (typically bond.VerifySpaceTime with the node's VDF params). pk is the
-// registrant's ed25519 public key (BondReg.Validator) — the labeling check (G2)
+// registrant's hybrid public key (BondReg.Validator) — the labeling check (G2)
 // recomputes labels from H(pk, n), so the plot is bound to this identity and
 // size, not to an attacker-chosen root. Required for Config.MinBond > 0 to take
 // effect; injected so core/chain does not depend on core/bond or core/vdf.
@@ -2560,9 +2568,9 @@ func BondRegNonce(prev ports.Hash) uint64 {
 // for BondRegNonce(prev); the chain re-verifies it via the injected bond verifier
 // (SetBondVerifier). The signature binds the (root, size, nonce) claim to the
 // validator's key so a non-holder cannot register a bond it does not own.
-func NewBondReg(signer ed25519.PrivateKey, root ports.Hash, size int64, answer []byte, prev ports.Hash, domain uint64) BondReg {
+func NewBondReg(signer *hybridsig.PrivateKey, root ports.Hash, size int64, answer []byte, prev ports.Hash, domain uint64) BondReg {
 	r := BondReg{
-		Validator: append([]byte(nil), signer.Public().(ed25519.PublicKey)...),
+		Validator: append([]byte(nil), signer.Public()...),
 		Root:      root,
 		Size:      size,
 		Answer:    answer,
@@ -2572,7 +2580,7 @@ func NewBondReg(signer ed25519.PrivateKey, root ports.Hash, size int64, answer [
 		// era's rules, so every reg it produces says so (signed via signingBytes).
 		Version: BlockVersionRegGate,
 	}
-	r.Sig = ed25519.Sign(signer, r.signingBytes(BondRegNonce(prev)))
+	r.Sig = signer.Sign(BondRegSigDomain, r.signingBytes(BondRegNonce(prev)))
 	return r
 }
 
@@ -2797,10 +2805,17 @@ func (c *Chain) validateBondRegs(b *Block) error {
 // release floor, and a space-time proof the injected verifier accepts. Shared by
 // validateBondRegs (whole block) and ValidateBondReg (one peer-submitted renewal).
 func (c *Chain) validateBondReg(r BondReg, nonce, height uint64) error {
-	if len(r.Validator) != ed25519.PublicKeySize {
+	// A registration in a block below the witnessable era may carry that era's bare Ed25519
+	// form (legacyEd); from v5 on it is hybrid only.
+	v := c.MintVersion(height)
+	if !keyWidthOK(v, r.Validator) {
 		return fmt.Errorf("%w: bond registration has no valid validator key", ErrBadBondReg)
 	}
-	if !ed25519.Verify(ed25519.PublicKey(r.Validator), r.signingBytes(nonce), r.Sig) {
+	if legacyEd(v, r.Validator, r.Sig) {
+		if !ed25519.Verify(r.Validator, r.signingBytes(nonce), r.Sig) {
+			return fmt.Errorf("%w: validator %s signature", ErrBadBondReg, r.ValidatorID())
+		}
+	} else if !hybridsig.Verify(r.Validator, BondRegSigDomain, r.signingBytes(nonce), r.Sig) {
 		return fmt.Errorf("%w: validator %s signature", ErrBadBondReg, r.ValidatorID())
 	}
 	if r.Size < c.cfg.MinBond {
@@ -3635,11 +3650,15 @@ func (c *Chain) ValidateProposal(b *Block) error {
 		return fmt.Errorf("%w: got height %d prev %s, want height %d prev %s",
 			ErrWrongParent, b.Height, b.Prev, height, prev)
 	}
-	if len(b.Proposer) != ed25519.PublicKeySize {
+	if !keyWidthOK(b.Version, b.Proposer) {
 		return ErrBadSignature
 	}
 	h := b.Hash()
-	if !ed25519.Verify(ed25519.PublicKey(b.Proposer), h[:], b.ProposerSig) {
+	if legacyEd(b.Version, b.Proposer, b.ProposerSig) {
+		if !ed25519.Verify(b.Proposer, h[:], b.ProposerSig) {
+			return fmt.Errorf("%w: proposer", ErrBadSignature)
+		}
+	} else if !hybridsig.Verify(b.Proposer, BlockSigDomain, h[:], b.ProposerSig) {
 		return fmt.Errorf("%w: proposer", ErrBadSignature)
 	}
 	if !c.proposerQualifiedAt(b.ProposerID(), b.Height) {
@@ -3984,7 +4003,7 @@ func (c *Chain) collectQuorumSigs(b *Block, sigs []Attestation, step uint8, roun
 	phase := AttPhase(b.Version, step)
 	seen := make(map[ports.NodeID]bool)
 	for _, a := range sigs {
-		if len(a.PubKey) != ed25519.PublicKeySize {
+		if !keyWidthOK(b.Version, a.PubKey) {
 			continue
 		}
 		id := a.AttesterID()
@@ -4327,11 +4346,15 @@ func (c *Chain) validateStructural(b *Block) error {
 		return fmt.Errorf("%w: got height %d prev %s, want height %d prev %s",
 			ErrWrongParent, b.Height, b.Prev, height, prev)
 	}
-	if len(b.Proposer) != ed25519.PublicKeySize {
+	if !keyWidthOK(b.Version, b.Proposer) {
 		return ErrBadSignature
 	}
 	h := b.Hash()
-	if !ed25519.Verify(ed25519.PublicKey(b.Proposer), h[:], b.ProposerSig) {
+	if legacyEd(b.Version, b.Proposer, b.ProposerSig) {
+		if !ed25519.Verify(b.Proposer, h[:], b.ProposerSig) {
+			return fmt.Errorf("%w: proposer", ErrBadSignature)
+		}
+	} else if !hybridsig.Verify(b.Proposer, BlockSigDomain, h[:], b.ProposerSig) {
 		return fmt.Errorf("%w: proposer", ErrBadSignature)
 	}
 	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
@@ -4355,7 +4378,7 @@ func (c *Chain) validateStructural(b *Block) error {
 	seen := make(map[ports.NodeID]bool)
 	valid := 0
 	for _, a := range b.Atts {
-		if len(a.PubKey) != ed25519.PublicKeySize {
+		if !keyWidthOK(b.Version, a.PubKey) {
 			continue
 		}
 		id := a.AttesterID()
@@ -4404,11 +4427,15 @@ func (c *Chain) AppendGenesis(b Block) error {
 	if b.Height != 0 || b.Prev != (ports.Hash{}) {
 		return fmt.Errorf("chain: malformed genesis (height %d, non-zero prev?)", b.Height)
 	}
-	if len(b.Proposer) != ed25519.PublicKeySize {
+	if !keyWidthOK(b.Version, b.Proposer) {
 		return ErrBadSignature
 	}
 	h := b.Hash()
-	if !ed25519.Verify(ed25519.PublicKey(b.Proposer), h[:], b.ProposerSig) {
+	if legacyEd(b.Version, b.Proposer, b.ProposerSig) {
+		if !ed25519.Verify(b.Proposer, h[:], b.ProposerSig) {
+			return fmt.Errorf("%w: genesis proposer", ErrBadSignature)
+		}
+	} else if !hybridsig.Verify(b.Proposer, BlockSigDomain, h[:], b.ProposerSig) {
 		return fmt.Errorf("%w: genesis proposer", ErrBadSignature)
 	}
 	if len(b.Entries) == 0 {
@@ -4610,7 +4637,7 @@ func (c *Chain) apply(b Block) {
 	var deferred []BondReg
 	reserved := map[ports.Hash]ports.NodeID{}
 	for _, r := range canonicalBondRegs(b.BondRegs) {
-		if len(r.Validator) != ed25519.PublicKeySize {
+		if !keyWidthOK(b.Version, r.Validator) {
 			continue
 		}
 		if r.Size < c.cfg.MinBondBytes {
@@ -4748,8 +4775,8 @@ func canonicalBondRegs(regs []BondReg) []BondReg {
 	winners := make(map[ports.NodeID]int, len(regs)) // id → index into out
 	out := make([]BondReg, 0, len(regs))
 	for _, r := range regs {
-		if len(r.Validator) != ed25519.PublicKeySize {
-			continue // malformed regs are dropped by apply's own guard; skip here too
+		if !keyWidthOK(0, r.Validator) {
+			continue // malformed regs are dropped by apply's own guard; skip here too (either width: apply decides by era)
 		}
 		id := r.ValidatorID()
 		if idx, seen := winners[id]; seen {

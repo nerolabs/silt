@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -26,7 +25,7 @@ func TestGenesisBogusSlashCannotCorruptObjectiveSet(t *testing.T) {
 	victim := identity.FromSeed(701)
 	other := identity.FromSeed(702)
 	pub := func(id *identity.Identity) []byte {
-		return append([]byte(nil), id.Signer().Public().(ed25519.PublicKey)...)
+		return append([]byte(nil), id.Signer().Public()...)
 	}
 	cfg := chain.Config{Quorum: 1, MinBond: 1 << 20}
 
