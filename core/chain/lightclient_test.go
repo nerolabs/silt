@@ -34,7 +34,7 @@ func buildLightFixture(t *testing.T) lightFixture {
 		anchors[idOf(keys[i])] = true
 	}
 	cfg := withMaintainers(Config{
-		Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true,
+		Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, StackedActivationHeight: 1, // a committed genesis is stacked from height 1
 		Anchors: anchors, AnchorQuorum: 1, MatureValidators: 64, // stays in launch mode
 	})
 	c := New(cfg, func(ports.NodeID) int64 { return 0 })
