@@ -191,6 +191,10 @@ type StateRootWitness struct {
 	// bucket at b.Height (proven absent when empty), and every reap height a step moves a record
 	// from or to.
 	InitBuckets []StateRootBucketWitness
+	// BeaconWeights carries, on a beacon block that counts a reveal after the hand-off, the
+	// governing set's committed weights (epochSet in a mature epoch, else qualified), each with
+	// its proof against prevStateRoot; complete per the set's digest root (beacon.go, class BC).
+	BeaconWeights []StateRootBondedSize
 	// AttScreens carries, per non-proposer attester, the committed pre-state qualification inputs the
 	// class-A screen reads (slashed / frozen epochSet membership / bonded). Present only for a block
 	// with non-proposer atts. The box computes qualification itself from own-cfg over these,
@@ -448,6 +452,13 @@ func (c *Chain) assembleStateRootRecomputeOps(
 		return nil, biErr
 	}
 	writeSet = append(writeSet, biWrites...)
+	// Class BC (the init-challenge beacon), after BI as apply orders it: the beacon, the proposer's
+	// onion and any milestone closed or pruned (floorbox_recompute_stateroot_beacon_v5.go).
+	bcWrites, bcErr := c.beaconWrites(prevStateRoot, b, w, witByKey, pre)
+	if bcErr != nil {
+		return nil, bcErr
+	}
+	writeSet = append(writeSet, bcWrites...)
 	// Strict networks: the reap index's moves and this height's reap (floorbox_recompute_stateroot_initdue_v5.go).
 	if c.cfg.StrictPayloads {
 		idWrites, idErr := c.initDueWrites(prevStateRoot, b, w, witByKey, biTrans)

@@ -235,7 +235,6 @@ func representativeParams() chain.ConsensusParams {
 		MatureBondedBytes:       16 << 40,
 		MatureWindowBlocks:      128,
 		StackedActivationHeight: 4242,
-		StackInitVDFDelay:       31337,
 		TokenIssuers:            []ports.NodeID{{0xc3}, {0xd4}},
 		MaxBonded:               32,
 		StrictPayloads:          true,

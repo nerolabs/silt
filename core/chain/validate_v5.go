@@ -264,9 +264,11 @@ func ValidateProposalV5(v StateView, b *Block) (FloorBoxOutcome, error) {
 
 	// ---- 4. P5 non-empty block — EIGHT clauses (IssuerKeys the sixth, Advisory the seventh,
 	// BondInits the eighth: a stacked-plot initialization step is work, as a registration is). ----
-	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 &&
-		len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil &&
-		len(b.BondInits) == 0 {
+	// A block carrying nothing else is admitted while the init-challenge beacon awaits a milestone
+	// (beacon.go, emptyBlockRefused); the box reads that state through the view.
+	if refused, out, err := v5EmptyBlockRefused(v, b); out != Accept {
+		return out, err
+	} else if refused {
 		return Reject, errors.New("chain: empty block")
 	}
 	if err := strictPayload(v.Params().Config, v.Head().ChainID, b); err != nil {
@@ -283,6 +285,9 @@ func ValidateProposalV5(v StateView, b *Block) (FloorBoxOutcome, error) {
 		return out, err
 	}
 	if out, err := v5ValidateBondInits(v, b); out != Accept {
+		return out, err
+	}
+	if out, err := v5ValidateBeacon(v, b); out != Accept {
 		return out, err
 	}
 	if out, err := v5ValidateSlashes(v, b); out != Accept {

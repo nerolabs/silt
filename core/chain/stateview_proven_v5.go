@@ -95,7 +95,7 @@ type provenView struct {
 	objective  bool
 	verifyBond func(pub []byte, root ports.Hash, size int64, nonce uint64, answer []byte) bool
 	// verifyLayer / verifyPossession: the v6 verifiers (SetStackedVerifiers), wired like verifyBond.
-	verifyLayer      func(pk []byte, size int64, layers int, attempt uint64, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool
+	verifyLayer      func(pk []byte, size int64, layers int, attempt uint64, layer int, root, below, chal ports.Hash, k int, proof []byte) bool
 	verifyPossession func(root ports.Hash, size int64, nonce uint64, answer []byte) bool
 	budget           Budget
 	head             HeadRef
@@ -560,8 +560,53 @@ func (v provenView) StackedActive(h uint64) bool {
 	return stackedActiveAt(v.params.StackedActivationHeight, h)
 }
 
-func (v provenView) VerifyLayer(pk []byte, size int64, layers int, attempt uint64, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool {
-	return v.verifyLayer != nil && v.verifyLayer(pk, size, layers, attempt, layer, root, below, chalInput, vdfY, vdfPi, delay, k, proof)
+func (v provenView) VerifyLayer(pk []byte, size int64, layers int, attempt uint64, layer int, root, below, chal ports.Hash, k int, proof []byte) bool {
+	return v.verifyLayer != nil && v.verifyLayer(pk, size, layers, attempt, layer, root, below, chal, k, proof)
+}
+
+func (v provenView) Beacon() (BeaconState, Availability) {
+	raw, av := v.resolveLeaf(tagBeacon, nil)
+	switch av {
+	case Present:
+		s, ok := decodeBeaconState(raw)
+		if !ok {
+			return BeaconState{}, NoWitness
+		}
+		return s, Present
+	case ProvenAbsent:
+		return BeaconState{}, ProvenAbsent
+	}
+	return BeaconState{}, NoWitness
+}
+
+func (v provenView) OnionOf(id ports.NodeID) (OnionState, bool, Availability) {
+	raw, av := v.resolveLeaf(tagOnion, id[:])
+	switch av {
+	case Present:
+		o, ok := decodeOnionState(raw)
+		if !ok {
+			return OnionState{}, false, NoWitness
+		}
+		return o, true, Present
+	case ProvenAbsent:
+		return OnionState{}, false, ProvenAbsent
+	}
+	return OnionState{}, false, NoWitness
+}
+
+func (v provenView) MilestoneOf(ms uint64) (Milestone, bool, Availability) {
+	raw, av := v.resolveLeaf(tagMilestone, milestoneRawKey(ms))
+	switch av {
+	case Present:
+		m, ok := decodeMilestone(raw)
+		if !ok {
+			return Milestone{}, false, NoWitness
+		}
+		return m, true, Present
+	case ProvenAbsent:
+		return Milestone{}, false, ProvenAbsent
+	}
+	return Milestone{}, false, NoWitness
 }
 
 func (v provenView) VerifyPossession(root ports.Hash, size int64, nonce uint64, answer []byte) bool {

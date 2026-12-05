@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/nerolabs/silt/core/bond"
-	"github.com/nerolabs/silt/core/vdf"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -125,10 +124,5 @@ func TestStackedFloorBondMeasure(t *testing.T) {
 		sample()
 		t.Logf("layer %d sealed in %v (heap in use %d MiB)", j, time.Since(start).Round(time.Second), peak>>20)
 	}
-	t.Logf("all 4 layers: %v; peak heap %d MiB; disk while initializing: %d MiB", time.Since(total).Round(time.Second), peak>>20, 4*size>>20)
-	start := time.Now()
-	if _, err := vdf.Eval(vdf.Default(), []byte("challenge input"), 10_000_000); err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("one 10M-squaring init VDF: %v (four per initialization)", time.Since(start).Round(time.Second))
+	t.Logf("all 4 layers: %v; peak heap %d MiB; disk while initializing: %d MiB (no challenge delay: the init challenge comes from the beacon)", time.Since(total).Round(time.Second), peak>>20, 4*size>>20)
 }

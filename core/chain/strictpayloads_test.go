@@ -128,11 +128,6 @@ func TestStrictPayloadFieldRules(t *testing.T) {
 	k := key(91003)
 	pub := k.Public().(ed25519.PublicKey)
 
-	commit := BondInit{Validator: append([]byte(nil), pub...), Size: 256 << 20, Root: ports.Hash{1}, VDFY: []byte("smuggled")}
-	if err := strictPayload(cfg, chainID, &Block{BondInits: []BondInit{commit}}); !errors.Is(err, ErrStrictPayload) {
-		t.Fatalf("a stacked-plot commit carrying VDF bytes must be refused; got %v", err)
-	}
-
 	honestAnswer := []byte{0xa0} // the canonical empty answer map
 	reg := BondReg{Validator: append([]byte(nil), pub...), Answer: append(honestAnswer, 0xff, 0xfe)}
 	if err := strictPayload(cfg, chainID, &Block{BondRegs: []BondReg{reg}}); !errors.Is(err, ErrStrictPayload) {
@@ -164,7 +159,8 @@ func TestStrictPayloadFieldRules(t *testing.T) {
 		t.Fatalf("a carrier over the signer cap must be refused; got %v", err)
 	}
 
-	if err := strictPayload(Config{}, chainID, &Block{BondInits: []BondInit{commit}}); err != nil {
+	plain := BondInit{Validator: append([]byte(nil), pub...), Size: (256 << 20) + 1, Root: ports.Hash{1}}
+	if err := strictPayload(Config{}, chainID, &Block{BondInits: []BondInit{plain}}); err != nil {
 		t.Fatalf("a network whose genesis predates strict payloads keeps its old rules: %v", err)
 	}
 }
@@ -190,15 +186,15 @@ func TestStrictStackedCommitHoldsOnlyACommitment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a commitment commit must apply: %v", err)
 	}
-	wrong := NewBondInitProveRevealing(k, env.chainID, 1<<20, 0, ports.Hash{0x43}, []byte("p"), nil, nil)
+	wrong := NewBondInitProveRevealing(k, env.chainID, 1<<20, 0, ports.Hash{0x43}, []byte("p"))
 	if _, err := bondInitNext(env, rec, true, wrong, 6, ports.Hash{}); err == nil {
 		t.Fatal("a Prove revealing a root other than the committed one must be refused")
 	}
-	none := NewBondInitProve(k, env.chainID, 1<<20, 0, []byte("p"), nil, nil)
+	none := NewBondInitProve(k, env.chainID, 1<<20, 0, []byte("p"))
 	if _, err := bondInitNext(env, rec, true, none, 6, ports.Hash{}); err == nil {
 		t.Fatal("a Prove revealing nothing must be refused on a strict network")
 	}
-	good := NewBondInitProveRevealing(k, env.chainID, 1<<20, 0, root, []byte("p"), nil, nil)
+	good := NewBondInitProveRevealing(k, env.chainID, 1<<20, 0, root, []byte("p"))
 	next, err := bondInitNext(env, rec, true, good, 6, ports.Hash{})
 	if err != nil || next.Root != root {
 		t.Fatalf("the revealing Prove must apply and record the true root: %+v %v", next, err)
@@ -225,7 +221,7 @@ func TestStrictReapRemovesAnAbandonedInit(t *testing.T) {
 	}), func(ports.NodeID) int64 { return 0 })
 	ch.SetBondVerifier(objectiveVerify)
 	ch.SetStackedVerifiers(
-		func([]byte, int64, int, uint64, int, ports.Hash, ports.Hash, []byte, []byte, []byte, uint64, int, []byte) bool {
+		func([]byte, int64, int, uint64, int, ports.Hash, ports.Hash, ports.Hash, int, []byte) bool {
 			return true
 		},
 		func(ports.Hash, int64, uint64, []byte) bool { return true },

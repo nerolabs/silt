@@ -1419,7 +1419,10 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 	// SMT path) and the signature — makes a workless attempt cost nothing; the as-built
 	// first cut paid PopulateEra4Roots + Sign ~40 times in one round on a designee whose
 	// forward had not landed. Same predicate as chain.go "chain: empty block".
-	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
+	// The init-challenge beacon's fields, after every other fold: whether a block with nothing
+	// else is work depends on them (chain beacon.go).
+	n.foldBeacon(b)
+	if n.chain.EmptyBlockRefused(b) {
 		done(fmt.Errorf("propose: nothing to carry (empty block — waiting for forwarded or submitted work)"))
 		return
 	}
@@ -2629,7 +2632,10 @@ func (n *Node) proposeDrain(early bool) {
 	// never carry it, and the initialization would expire.
 	_, nextH := n.chain.Head()
 	initDue := n.ownBondInitDue(nextH)
-	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !ownDue && !issuerKeysDue && !n.advisoryPending() && !initDue && !n.peerBondInitsDue() {
+	// A committed layer waiting for its challenge milestone is designee work too (chain beacon.go):
+	// on an idle chain nothing else would move the beacon, and the initialization would expire.
+	beaconDue := n.chain.BeaconAwaiting(nextH)
+	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !ownDue && !issuerKeysDue && !n.advisoryPending() && !initDue && !n.peerBondInitsDue() && !beaconDue {
 		n.drainWaitSweeps = 0
 		return // nothing pending — stay quiet (B6)
 	}

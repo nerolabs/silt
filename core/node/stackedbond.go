@@ -7,13 +7,10 @@ package node
 // A validator that does not propose submits its steps for a proposer to carry (stackedsubmit.go).
 
 import (
-	"bytes"
 	"crypto/ed25519"
-	"sync"
 
 	"github.com/nerolabs/silt/core/bond"
 	"github.com/nerolabs/silt/core/chain"
-	"github.com/nerolabs/silt/core/vdf"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -22,12 +19,12 @@ const stackSealWindow = 256 << 20
 
 // StackedVerifiers returns the chain's v6 verifiers (core/bond), for SetStackedVerifiers.
 func StackedVerifiers() (
-	func(pk []byte, size int64, layers int, attempt uint64, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool,
+	chain.LayerVerifier,
 	func(root ports.Hash, size int64, nonce uint64, answer []byte) bool,
 ) {
-	layer := func(pk []byte, size int64, layers int, attempt uint64, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool {
+	layer := func(pk []byte, size int64, layers int, attempt uint64, layer int, root, below, chal ports.Hash, k int, proof []byte) bool {
 		p, err := bond.DecodeLayerProof(proof)
-		return err == nil && bond.VerifyLayerWithVDF(pk, size, layers, attempt, layer, root, below, chalInput, vdfY, vdfPi, k, p, vdf.Default(), delay)
+		return err == nil && bond.VerifyLayer(pk, size, layers, attempt, layer, root, below, chal, k, p)
 	}
 	possession := func(root ports.Hash, size int64, nonce uint64, answer []byte) bool {
 		a, err := bond.DecodeAnswer(answer)
@@ -247,33 +244,16 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 		}
 		return chain.BondInit{}, false
 	}
-	// The challenge VDF: delay squarings over the committed input. A real network's delay is
-	// about a minute, which must never run on the event loop (the node could neither attest nor
-	// sync meanwhile), so it runs on a background worker and the step is due only once it is done.
-	// A small delay (tests, sims) runs inline, which keeps them deterministic.
-	vp := vdf.Default()
-	in := chain.StackChallengeInput(rec.ChalSeed, n.id, rec.Layer, rec.Root)
-	delay := n.chain.StackInitVDFDelay()
-	var vo vdf.Proof
-	if delay <= stackVDFInlineMax {
-		if !build {
-			return chain.BondInit{}, true
-		}
-		var err error
-		if vo, err = vdf.Eval(vp, in, delay); err != nil {
-			n.logf(ports.LogWarn, "stacked bond: challenge VDF failed", "layer", j, "err", err)
-			return chain.BondInit{}, false
-		}
-	} else {
-		var ready bool
-		if vo, ready = n.stackVDFResult(in, delay); !ready {
-			return chain.BondInit{}, false // the worker is still squaring; it wakes the loop when done
-		}
-		if !build {
-			return chain.BondInit{}, true
-		}
+	// The challenge: the closing value of the beacon milestone the Commit fixed (chain beacon.go).
+	// Until that milestone closes the step is not due; proposers move the beacon meanwhile.
+	ms, closed := n.chain.MilestoneOf(rec.ChalMs)
+	if !closed {
+		return chain.BondInit{}, false
 	}
-	p, err := sp.ProveLayer(j, bond.LayerChallenge(vp, vo.Y), chain.StackInitK)
+	if !build {
+		return chain.BondInit{}, true
+	}
+	p, err := sp.ProveLayer(j, chain.InitChallenge(ms.R, n.id, rec.Layer, rec.Root), chain.StackInitK)
 	if err != nil {
 		n.logf(ports.LogWarn, "stacked bond: cannot prove layer", "layer", j, "err", err)
 		return chain.BondInit{}, false
@@ -283,9 +263,9 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 		return chain.BondInit{}, false
 	}
 	if strict {
-		return chain.NewBondInitProveRevealing(n.signer, id, sp.Size, uint32(j), sp.Roots[j], raw, vo.Y, vo.Pi), true
+		return chain.NewBondInitProveRevealing(n.signer, id, sp.Size, uint32(j), sp.Roots[j], raw), true
 	}
-	return chain.NewBondInitProve(n.signer, id, sp.Size, uint32(j), raw, vo.Y, vo.Pi), true
+	return chain.NewBondInitProve(n.signer, id, sp.Size, uint32(j), raw), true
 }
 
 // dropStackedLowerLayers releases every layer below the final once the chain has bound it.
@@ -358,48 +338,4 @@ func (n *Node) offerStackedStep() {
 		n.stackedStepArmed = false
 		n.proposeDrain(true)
 	})
-}
-
-// stackVDFInlineMax is the largest init VDF delay run inline on the event loop: milliseconds.
-const stackVDFInlineMax = 1 << 16
-
-// stackVDFJob is the background challenge VDF for one committed layer. The worker writes the
-// result under mu; the loop reads it.
-type stackVDFJob struct {
-	mu    sync.Mutex
-	input []byte
-	delay uint64
-	done  bool
-	out   vdf.Proof
-	err   error
-}
-
-// stackVDFResult returns the challenge VDF for (input, delay) if the background worker has
-// finished it, starting the worker if this is a new input. When it finishes, the worker wakes the
-// event loop (clock.AfterFunc, the same marshalling the relay authorizer uses) to offer the step.
-func (n *Node) stackVDFResult(input []byte, delay uint64) (vdf.Proof, bool) {
-	if j := n.stackVDF; j != nil && j.delay == delay && bytes.Equal(j.input, input) {
-		j.mu.Lock()
-		defer j.mu.Unlock()
-		if !j.done {
-			return vdf.Proof{}, false
-		}
-		if j.err != nil {
-			n.stackVDF = nil // retried on the next check
-			n.logf(ports.LogWarn, "stacked bond: challenge VDF failed", "err", j.err)
-			return vdf.Proof{}, false
-		}
-		return j.out, true
-	}
-	j := &stackVDFJob{input: append([]byte(nil), input...), delay: delay}
-	n.stackVDF = j
-	n.logf(ports.LogInfo, "stacked bond: computing the layer challenge VDF in the background", "squarings", delay)
-	go func() {
-		out, err := vdf.Eval(vdf.Default(), j.input, j.delay)
-		j.mu.Lock()
-		j.out, j.err, j.done = out, err, true
-		j.mu.Unlock()
-		n.clock.AfterFunc(0, n.offerStackedStep)
-	}()
-	return vdf.Proof{}, false
 }

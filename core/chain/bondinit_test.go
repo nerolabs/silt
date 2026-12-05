@@ -15,9 +15,11 @@ func bondInitTestEnv() bondInitEnv {
 		chainID:      ports.Hash{1},
 		minBond:      1 << 20,
 		minBondBytes: 1 << 20,
-		verifyLayer: func(_ []byte, _ int64, layers int, _ uint64, _ int, _, _ ports.Hash, _, _, _ []byte, _ uint64, k int, proof []byte) bool {
+		verifyLayer: func(_ []byte, _ int64, layers int, _ uint64, _ int, _, _, _ ports.Hash, k int, proof []byte) bool {
 			return layers == StackLayers && k == StackInitK && bytes.Equal(proof, []byte("good"))
 		},
+		// Every challenge milestone has closed, so a step's only gate is its own ordering.
+		milestone: func(ms uint64) (Milestone, bool) { return Milestone{R: ports.Hash{byte(ms)}, Close: 1}, true },
 	}
 }
 
@@ -33,8 +35,8 @@ func runInit(t *testing.T, env bondInitEnv, key ed25519.PrivateKey, rec BondInit
 			t.Fatalf("commit layer %d at %d: %v", j, h, err)
 		}
 		exists = true
-		h++ // the proof may ride the very next block (its VDF is the delay)
-		if rec, err = bondInitNext(env, rec, true, NewBondInitProve(key, env.chainID, size, j, []byte("good"), nil, nil), h, ports.Hash{0x9}); err != nil {
+		h++ // the proof may ride the very next block once its milestone has closed
+		if rec, err = bondInitNext(env, rec, true, NewBondInitProve(key, env.chainID, size, j, []byte("good")), h, ports.Hash{0x9}); err != nil {
 			t.Fatalf("prove layer %d at %d: %v", j, h, err)
 		}
 		h++
@@ -54,7 +56,7 @@ func TestBondInitHappyPathBindsTheFinalRoot(t *testing.T) {
 // ADVERSARY-HOLDS: ChosenInitChallenge -- the prover submits a layer proof in its own commit block
 // (before the committed seed exists), out of order, at another size, signed by another key, or
 // one the verifier rejects (a proof for a challenge of its own choosing: see
-// TestStackedInitializationEndToEnd for the real VDF-derived challenge).
+// TestStackedInitializationEndToEnd for the real beacon-derived challenge).
 // CAPABILITY-CONTROL: ChosenInitChallenge -- TestBondInitHappyPathBindsTheFinalRoot: the same
 // proofs in the next block are accepted.
 func TestBondInitRefusesOutOfOrderAndEarlyAndForged(t *testing.T) {
@@ -70,11 +72,11 @@ func TestBondInitRefusesOutOfOrderAndEarlyAndForged(t *testing.T) {
 		e BondInit
 		h uint64
 	}{
-		"prove in its own commit block":   {NewBondInitProve(key, env.chainID, size, 0, []byte("good"), nil, nil), 100},
-		"a bad proof":                     {NewBondInitProve(key, env.chainID, size, 0, []byte("bad"), nil, nil), 106},
+		"prove in its own commit block":   {NewBondInitProve(key, env.chainID, size, 0, []byte("good")), 100},
+		"a bad proof":                     {NewBondInitProve(key, env.chainID, size, 0, []byte("bad")), 106},
 		"commit layer 1 before proving 0": {NewBondInitCommit(key, env.chainID, size, 1, ports.Hash{8}), 106},
 		"restart while initializing":      {NewBondInitCommit(key, env.chainID, size, 0, ports.Hash{7}), 106},
-		"prove at another size":           {NewBondInitProve(key, env.chainID, size*2, 0, []byte("good"), nil, nil), 106},
+		"prove at another size":           {NewBondInitProve(key, env.chainID, size*2, 0, []byte("good")), 106},
 		"a layer beyond L":                {NewBondInitCommit(key, env.chainID, size, StackLayers, ports.Hash{6}), 106},
 	}
 	for name, c := range cases {
@@ -82,7 +84,7 @@ func TestBondInitRefusesOutOfOrderAndEarlyAndForged(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	forged := NewBondInitProve(other, env.chainID, size, 0, []byte("good"), nil, nil)
+	forged := NewBondInitProve(other, env.chainID, size, 0, []byte("good"))
 	forged.Validator = key.Public().(ed25519.PublicKey)
 	if _, err := bondInitNext(env, rec, true, forged, 106, ports.Hash{0x9}); err == nil {
 		t.Error("a proof signed by another key was accepted")
@@ -90,7 +92,7 @@ func TestBondInitRefusesOutOfOrderAndEarlyAndForged(t *testing.T) {
 	if _, err := bondInitNext(env, BondInitRec{}, false, NewBondInitCommit(key, env.chainID, 1<<10, 0, ports.Hash{9}), 100, ports.Hash{0x9}); err == nil {
 		t.Error("a commit below the bond floor was accepted")
 	}
-	if _, err := bondInitNext(env, rec, true, NewBondInitProve(key, env.chainID, size, 0, []byte("good"), nil, nil), 100, ports.Hash{0x9}); !errors.Is(err, ErrBondInitTooSoon) {
+	if _, err := bondInitNext(env, rec, true, NewBondInitProve(key, env.chainID, size, 0, []byte("good")), 100, ports.Hash{0x9}); !errors.Is(err, ErrBondInitTooSoon) {
 		t.Errorf("a proof in its own commit block: %v, want too soon", err)
 	}
 }
@@ -104,7 +106,7 @@ func TestBondInitExpiryAndCooldownBoundTheTries(t *testing.T) {
 	const size = 2 << 20
 	rec, _ := bondInitNext(env, BondInitRec{}, false, NewBondInitCommit(key, env.chainID, size, 0, ports.Hash{9}), 100, ports.Hash{0x9})
 	dl := rec.deadline()
-	if _, err := bondInitNext(env, rec, true, NewBondInitProve(key, env.chainID, size, 0, []byte("good"), nil, nil), dl+1, ports.Hash{0x9}); err == nil {
+	if _, err := bondInitNext(env, rec, true, NewBondInitProve(key, env.chainID, size, 0, []byte("good")), dl+1, ports.Hash{0x9}); err == nil {
 		t.Fatal("a proof after the deadline was accepted")
 	}
 	if _, err := bondInitNext(env, rec, true, NewBondInitCommit(key, env.chainID, size, 0, ports.Hash{5}), dl+1, ports.Hash{0x9}); err == nil {

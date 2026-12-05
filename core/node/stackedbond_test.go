@@ -13,7 +13,6 @@ import (
 	"github.com/nerolabs/silt/core/bond"
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
-	"github.com/nerolabs/silt/core/vdf"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -147,48 +146,6 @@ func stackedFixtureWith(t *testing.T, bondSize int64, strict bool) (*chain.Chain
 	}
 	t.Logf("initialized and bonded by head %d", h)
 	return ch, cfg, nd
-}
-
-// wakeClock records AfterFunc calls (the worker's wake-up, from its own goroutine) on a channel.
-type wakeClock struct{ wakes chan struct{} }
-
-func (c *wakeClock) Now() ports.Time { return 0 }
-func (c *wakeClock) AfterFunc(_ ports.Duration, _ func()) func() {
-	c.wakes <- struct{}{}
-	return func() {}
-}
-
-// TestALongInitVDFRunsOffTheEventLoop: a challenge VDF above the inline limit (a real network's
-// is about a minute) is computed by a background worker. The first check starts it and reports
-// not-ready instead of blocking the loop; the worker wakes the loop when done; the next check
-// returns a proof that verifies.
-func TestALongInitVDFRunsOffTheEventLoop(t *testing.T) {
-	sched := simclock.New()
-	net := simnet.New(sched, 1, simnet.DefaultConfig())
-	id := identity.FromSeed(9401)
-	clk := &wakeClock{wakes: make(chan struct{}, 4)}
-	nd := New(id.NodeID(), DefaultConfig(), clk, net.Endpoint(id.NodeID()), memstore.New())
-	input := []byte("a committed layer's challenge input")
-	const delay = stackVDFInlineMax + 1
-	if _, ready := nd.stackVDFResult(input, delay); ready {
-		t.Fatal("a long VDF reported ready at once: it ran on the caller's goroutine")
-	}
-	select {
-	case <-clk.wakes:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the background worker never woke the loop")
-	}
-	out, ready := nd.stackVDFResult(input, delay)
-	if !ready {
-		t.Fatal("the worker finished but the result is not ready")
-	}
-	if !vdf.Verify(vdf.Default(), input, out) || out.T != delay {
-		t.Fatal("the background VDF does not verify")
-	}
-	if _, ready := nd.stackVDFResult([]byte("another layer's input"), delay); ready {
-		t.Fatal("a new input reused the previous layer's VDF")
-	}
-	<-clk.wakes // let the second worker finish before the test exits
 }
 
 // fnClock hands every AfterFunc callback (the reseal worker's wake-up, from its own goroutine) to

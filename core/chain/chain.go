@@ -316,10 +316,6 @@ type Config struct {
 	// stacked root with a possession proof. 0 = never. Genesis-committed (ConsensusParams key 23,
 	// omitempty so every genesis that does not set it keeps its encoding and chain id).
 	StackedActivationHeight uint64
-	// StackInitVDFDelay is the squarings of a stacked-plot layer's challenge VDF (bondinit.go),
-	// renewals pay no delay at all. 0 = DefaultStackInitVDFDelay (tests).
-	// Genesis-committed (ConsensusParams key 24, omitempty).
-	StackInitVDFDelay uint64
 	// TokenIssuers, when set, closes publishing: only these identities' signatures count toward a
 	// publish token, or toward a curated takedown's fee token, whatever the bonded set. Unset, any
 	// qualified validator may sign (the rule every network had before). It lets a network open
@@ -848,6 +844,12 @@ type Block struct {
 	// BondInits carries stacked-plot initialization steps (bondinit.go). Nil on every block
 	// without one, so omitempty keeps their encoding and hash unchanged.
 	BondInits []BondInit `cbor:"23,keyasint,omitempty"`
+	// Reveal and OnionTip are the proposer's part of the init-challenge beacon (beacon.go). On a
+	// beacon network the round-0 designee of the height carries Reveal, the next preimage of its
+	// committed hash onion; a proposer with no live onion carries OnionTip, its new onion's tip,
+	// instead; every other block carries neither. Both are signed with the block.
+	Reveal   *ports.Hash `cbor:"24,keyasint,omitempty"`
+	OnionTip *ports.Hash `cbor:"25,keyasint,omitempty"`
 
 	// hashMemo caches Hash. A block's hashed content is immutable once minted
 	// (Sign computes the hash it signs) or decoded, but Hash re-marshaled the
@@ -1134,13 +1136,13 @@ func (b *Block) bodyHash() ports.Hash {
 		// sha256 of its content — so coverage of Answer/Slashes on v5 is TRANSITIVE through that
 		// rule, not direct. Mutating either makes the block INVALID rather than differently
 		// hashed, which is the property the era-aware runtime pin encodes.
-		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: v5PreimageBondRegs(b.BondRegs), Slashes: nil, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: v5PreimageBondInits(b.BondInits)}
+		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: v5PreimageBondRegs(b.BondRegs), Slashes: nil, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: v5PreimageBondInits(b.BondInits), Reveal: b.Reveal, OnionTip: b.OnionTip}
 	} else {
 		// pre-v5: BYTE-IDENTICAL to before the digests landed. AnswerDigest and SlashesDigest are POINTERS and
 		// are nil on every pre-v5 block (validity refuses a pre-v5 block that carries either), so
 		// omitempty omits them and no committed v2/v4 hash moves. That is the frozen-format
 		// immutable, and TestCarrierHashDriftGuard's WITH-a-bond-reg cases are what hold it.
-		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: b.BondRegs, Slashes: b.Slashes, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: b.BondInits}
+		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: b.BondRegs, Slashes: b.Slashes, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: b.BondInits, Reveal: b.Reveal, OnionTip: b.OnionTip}
 	}
 	buf := hashBufPool.Get().(*bytes.Buffer)
 	buf.Reset()
@@ -1736,7 +1738,7 @@ type Chain struct {
 	bonded     map[ports.NodeID]int64
 	verifyBond func(pk []byte, root ports.Hash, size int64, nonce uint64, answer []byte) bool
 	// verifyLayer and verifyPossession are the stacked-plot (v6) checks (SetStackedVerifiers).
-	verifyLayer      func(pk []byte, size int64, layers int, attempt uint64, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool
+	verifyLayer      func(pk []byte, size int64, layers int, attempt uint64, layer int, root, below, chal ports.Hash, k int, proof []byte) bool
 	verifyPossession func(root ports.Hash, size int64, nonce uint64, answer []byte) bool
 	// bondRootOwner enforces, in the OBJECTIVE set, the same per-root dedup
 	// the credit ledger has (credit.rootOwner): a bond Root builds standing
@@ -1868,6 +1870,13 @@ type Chain struct {
 	// record (strictpayloads.go sweepInits), so a key that commits and never proves leaves no
 	// state behind. Committed per occupied height (tagInitDue), like dueBucket.
 	initDue map[uint64]map[ports.NodeID]struct{}
+	// beacon, onion and milestone are the init-challenge beacon's committed state (beacon.go):
+	// the running value R and its open milestone, each proposer's hash onion, and every closed
+	// milestone still inside the prove window. Committed under the state root (tagBeacon,
+	// tagOnion, tagMilestone); all empty until stacked initialization is active.
+	beacon    BeaconState
+	onion     map[ports.NodeID]OnionState
+	milestone map[uint64]Milestone
 	// dueBucket is the era-4 (v5) T-3 due-height index: for each due-height h, the
 	// SET of bonded ids scheduled to expire at h (due height D(id) =
 	// bondRegHeight[id] + BondTTLBlocks + 1). One in-memory bucket per occupied
@@ -1987,6 +1996,8 @@ func New(cfg Config, rep func(ports.NodeID) int64) *Chain {
 		bondInit:  make(map[ports.NodeID]BondInitRec),
 		initDue:   make(map[uint64]map[ports.NodeID]struct{}),
 		dueBucket: make(map[uint64]map[ports.NodeID]struct{}),
+		onion:     make(map[ports.NodeID]OnionState),
+		milestone: make(map[uint64]Milestone),
 		// Per-epoch demand-issuer key binding. Always initialised so apply
 		// and the dry-run clone operate on a real map even on a chain that never
 		// sees one.
@@ -3670,7 +3681,7 @@ func (c *Chain) ValidateProposal(b *Block) error {
 		return fmt.Errorf("%w: proposer %s has %d, needs %d",
 			ErrLowReputation, b.ProposerID(), c.rep(b.ProposerID()), c.cfg.MinProposerRep)
 	}
-	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
+	if c.emptyBlock(b) {
 		return errors.New("chain: empty block")
 	}
 	if err := strictPayload(c.cfg, c.ChainID(), b); err != nil {
@@ -3683,6 +3694,9 @@ func (c *Chain) ValidateProposal(b *Block) error {
 		return err
 	}
 	if err := c.validateBondInits(b); err != nil {
+		return err
+	}
+	if err := c.validateBeacon(b); err != nil {
 		return err
 	}
 	if err := c.validateSlashes(b); err != nil {
@@ -4336,7 +4350,7 @@ func (c *Chain) validateStructural(b *Block) error {
 	if !ed25519.Verify(ed25519.PublicKey(b.Proposer), h[:], b.ProposerSig) {
 		return fmt.Errorf("%w: proposer", ErrBadSignature)
 	}
-	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
+	if c.emptyBlock(b) {
 		return errors.New("chain: empty block")
 	}
 	if err := strictPayload(c.cfg, c.ChainID(), b); err != nil {
@@ -4512,6 +4526,13 @@ func (c *Chain) apply(b Block) {
 	// one id the carrier fold excludes (the parent's proposer does not seat itself off its
 	// own block). Absent only for the genesis, which carries no attestations by rule.
 	parentProposer, _ := c.headProposerID()
+	// The beacon's inputs (the governing set, the designee, the proposer's onion) are the parent
+	// state's: captured before this block's registrations, slashes or rotation change them.
+	var beaconIn *beaconInputs
+	if c.beaconActive(b.Height) {
+		in := c.beaconInputsFor(&b)
+		beaconIn = &in
+	}
 	c.blocks.Append(b)
 	for _, e := range b.Entries {
 		had := c.byRoot.Has(e.Root)
@@ -4588,6 +4609,9 @@ func (c *Chain) apply(b Block) {
 	// Stacked-plot initialization steps (bondinit.go). Validated against the parent state, so
 	// a BondReg in this block never sees this block's steps.
 	c.applyBondInits(b)
+	if beaconIn != nil {
+		c.applyBeacon(*beaconIn, &b) // after applyBondInits, which reads the parent's milestones
+	}
 	seat := func(r BondReg, id ports.NodeID) {
 		c.bondRootOwner[r.Root] = id
 		if proven {
@@ -5378,6 +5402,7 @@ func (c *Chain) adopt(t *Chain) {
 	c.bondDomain = t.bondDomain
 	c.bondInit = t.bondInit
 	c.initDue = t.initDue
+	c.beacon, c.onion, c.milestone = t.beacon, t.onion, t.milestone
 	c.slashed = t.slashed
 	c.everMature = t.everMature // the maturity latch is a function of the adopted history
 	// The epoch machinery is derived state like everything above: the replayed

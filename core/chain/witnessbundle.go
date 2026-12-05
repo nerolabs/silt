@@ -204,6 +204,26 @@ func (p *WitnessProvider) Bundle(b Block) (StateRootWitness, error) {
 		}
 	}
 
+	// (6d) The beacon's governing weights, when the block counts a reveal after the hand-off: every
+	// member of the governing set (complete per its digest root, served in (2)).
+	if b.Reveal != nil && p.snap.beaconActive(b.Height) {
+		s := p.snap
+		mature := s.epochsEnabled() && s.matureEpoch
+		if mature || !(len(s.cfg.Anchors) > 0 && !s.handedOff()) {
+			tag, set := tagQualified, s.qualified
+			if mature {
+				tag, set = tagEpochSet, s.epochSet
+			}
+			for _, id := range sortIDs(idsOf(idsOfSizes(set))) {
+				proof, pErr := p.prove(statehash.Key(tag, id[:]))
+				if pErr != nil {
+					return StateRootWitness{}, pErr
+				}
+				w.BeaconWeights = append(w.BeaconWeights, StateRootBondedSize{ID: id, Size: set[id], Proof: proof})
+			}
+		}
+	}
+
 	// (7) The epoch rotation. A boundary is the one block where the validator set is re-frozen, and
 	// it is recognised here by the epoch actually turning — epochStart advances at every boundary
 	// and at no other block — rather than by re-deriving the box's own boundary rule.
@@ -262,6 +282,10 @@ func (p *WitnessProvider) bundleKeys(b Block, post map[string][]byte) [][]byte {
 	}
 	// Class BI reads (and writes) each stepping identity's bondInit record.
 	for _, k := range bondInitReadKeys(b) {
+		add(k)
+	}
+	// Class BC reads the beacon, the proposer's onion and the milestones it consults.
+	for _, k := range beaconReadKeys(p.snap, b) {
 		add(k)
 	}
 	// The advisory leaf: read for the sequence check, and written by the block.

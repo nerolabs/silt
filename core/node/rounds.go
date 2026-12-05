@@ -334,6 +334,13 @@ func (n *Node) newViewFor(height, round uint64, raws [][]byte) (forced *nodeLock
 // the height, so a crashed or wedged designated proposer is escaped by the
 // next round instead of stalling the height (build-plan risk iii).
 func (n *Node) designatedProposer(height, round uint64) ports.NodeID {
+	// On a beacon network the rotation is the governing set ranked per height by the beacon value
+	// (chain beacon.go), so the round-0 designee whose reveal counts cannot be steered by grinding
+	// identities into adjacent sorted positions.
+	if n.chain.BeaconActiveAt(height) {
+		d, _ := n.chain.DesignatedProposer(height, round)
+		return d
+	}
 	props := n.chain.EligibleProposers()
 	if len(props) == 0 {
 		return ports.NodeID{}
@@ -658,8 +665,8 @@ func (n *Node) mempoolSig() uint64 {
 	if n.bond != nil && n.chain.BondRenewalDue(n.id) {
 		sig |= 2
 	}
-	if _, h := n.chain.Head(); n.ownBondInitDue(h) || n.peerBondInitsDue() {
-		sig |= 2 // bond work: a stacked-plot initialization step, this node's or a peer's
+	if _, h := n.chain.Head(); n.ownBondInitDue(h) || n.peerBondInitsDue() || n.chain.BeaconAwaiting(h) {
+		sig |= 2 // bond work: a stacked-plot initialization step, this node's or a peer's, or its beacon
 	}
 	return sig
 }

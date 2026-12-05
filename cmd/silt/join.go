@@ -105,7 +105,6 @@ var genesisFlags = []genesisFlag{
 	{"mature-bonded", func(p *chain.ConsensusParams) (string, bool) { return gitoa(p.MatureBondedBytes), true }, sameSize},
 	{"mature-window", func(p *chain.ConsensusParams) (string, bool) { return gitoa(p.MatureWindowBlocks), true }, sameString},
 	{"stacked-activation-height", func(p *chain.ConsensusParams) (string, bool) { return gitoa(p.StackedActivationHeight), true }, sameString},
-	{"stack-init-vdf-delay", func(p *chain.ConsensusParams) (string, bool) { return gitoa(p.StackInitVDFDelay), true }, sameString},
 	{"token-issuers", func(p *chain.ConsensusParams) (string, bool) {
 		ids := make([]string, len(p.TokenIssuers))
 		for i, a := range p.TokenIssuers {

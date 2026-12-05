@@ -1,0 +1,412 @@
+package chain
+
+// THE INIT-CHALLENGE BEACON (post-quantum build; MFL Council review of 5 Dec 2026).
+//
+// A stacked-plot layer's challenge must be unknowable when its root is committed and unsteerable
+// by the prover or by a proposer colluding with it. It was the output of an RSA-2048 VDF, which one
+// factoring would skip for every bond at once. It is now drawn from a hash-onion commit-reveal
+// beacon (RANDAO-style), which rests on SHA-256 alone:
+//
+//   - ONIONS. Every proposer commits once to a tip c = H^M(s) and reveals successive preimages.
+//     A reveal is unique (the next preimage) and costs one hash to check. s is derived from the
+//     identity's own seed (core/node), so an onion is lost or leaked only with the identity.
+//   - ONLY THE ROUND-0 DESIGNEE COUNTS (Must 2). The designee of height h is the first identity of
+//     the governing set ranked by H(R ‖ h ‖ id): a ranking re-drawn every height, so grinding
+//     identities buys no adjacent positions. A block by the round-0 designee must carry its next
+//     reveal, and R becomes H(R ‖ reveal); every other block (a later round's, a competing one, a
+//     non-designee's) carries none and leaves R unchanged. So an adversarial designee chooses
+//     between exactly two outcomes, its fixed reveal or nothing, by proposing or withholding.
+//   - MILESTONES. A milestone closes once the distinct identities whose reveals it absorbed hold
+//     more than a third of the governing weight (the frozen epoch weight after the hand-off, one
+//     per anchor before it). A Commit's challenge is the R of the first milestone that STARTS after
+//     it: against an adversary below a third, that milestone holds at least one honest reveal made
+//     after the root was committed, so the challenge was unknowable then.
+//
+// The council's arithmetic for k and the attempt price is in deploy/pq/SEQUENTIAL-WORK.md §3.4.
+// The beacon rests on BFT finality: one committed block per height, never reorged. An untrusted
+// network always has it (the daemon defaults -byzantine-quorum on, and every committed block is
+// then super-quorum final). A trusted configuration that opts out can reorg a committed block,
+// and its beacon is only as strong as the operators it already trusts; it still works, so a local
+// or demo network initializes stacked bonds the same way.
+//
+// The transition is one pure function, beaconNext, over inputs every validation path supplies
+// from its own view of the parent state, so the chain and the floor box cannot disagree.
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/fxamacker/cbor/v2"
+
+	"github.com/nerolabs/silt/ports"
+)
+
+// OnionDepth is M, the number of reveals one onion holds. At one round-0 designee slot every few
+// dozen blocks it lasts months; when it is used up the proposer's next block carries a new tip.
+const OnionDepth = 1 << 16
+
+// Errors a block's beacon fields are refused with.
+var ErrBeacon = errors.New("chain: beacon field refused")
+
+// BeaconState is the beacon's committed scalar state (tagBeacon).
+type BeaconState struct {
+	// R is the running beacon value.
+	R ports.Hash `cbor:"1,keyasint,omitempty"`
+	// Ms is the index of the open milestone; MsStart the height of its first block.
+	Ms      uint64 `cbor:"2,keyasint,omitempty"`
+	MsStart uint64 `cbor:"3,keyasint,omitempty"`
+	// Revealers are the distinct identities whose reveals the open milestone has absorbed, sorted.
+	Revealers []ports.NodeID `cbor:"4,keyasint,omitempty"`
+	// MsFloor is the lowest closed milestone not yet pruned.
+	MsFloor uint64 `cbor:"5,keyasint,omitempty"`
+	// Wanted is the highest milestone any Commit has asked for. While Wanted ≥ Ms some layer is
+	// waiting for its challenge, and a block with no other work is admitted (emptyBlockRefused).
+	Wanted uint64 `cbor:"6,keyasint,omitempty"`
+}
+
+func (s BeaconState) clone() BeaconState {
+	s.Revealers = slices.Clone(s.Revealers)
+	return s
+}
+
+func (s BeaconState) isZero() bool {
+	return s.R == (ports.Hash{}) && s.Ms == 0 && s.MsStart == 0 && len(s.Revealers) == 0 && s.MsFloor == 0 && s.Wanted == 0
+}
+
+// Awaiting reports whether some committed layer is still waiting for its challenge milestone.
+func (s BeaconState) Awaiting() bool { return s.Wanted >= s.Ms && s.Wanted > 0 }
+
+// OnionState is one proposer's committed onion (tagOnion).
+type OnionState struct {
+	// Gen is the onion's generation: 0 for the first, one more per exhaustion re-tip.
+	Gen uint32 `cbor:"1,keyasint,omitempty"`
+	// Last is the tip, then the most recent reveal: the next reveal must hash to it.
+	Last ports.Hash `cbor:"2,keyasint"`
+	// Used is how many reveals the onion has given.
+	Used uint32 `cbor:"3,keyasint,omitempty"`
+}
+
+// Live reports whether the onion has reveals left.
+func (o OnionState) Live() bool { return o.Used < OnionDepth }
+
+// Milestone is a closed milestone (tagMilestone): the beacon value it closed on, and the height.
+type Milestone struct {
+	R     ports.Hash `cbor:"1,keyasint"`
+	Close uint64     `cbor:"2,keyasint"`
+}
+
+// milestoneRawKey is a milestone leaf's raw key: its index, uint64BE.
+func milestoneRawKey(ms uint64) []byte {
+	var k [8]byte
+	binary.BigEndian.PutUint64(k[:], ms)
+	return k[:]
+}
+
+func encodeCanon(v any) []byte {
+	b, err := encModeBuf.Marshal(v)
+	if err != nil {
+		panic(err) // canonical encoding of our own value types cannot fail
+	}
+	return b
+}
+
+func decodeBeaconState(raw []byte) (BeaconState, bool) {
+	var s BeaconState
+	if err := cbor.Unmarshal(raw, &s); err != nil || !bytes.Equal(encodeCanon(s), raw) {
+		return BeaconState{}, false
+	}
+	return s, true
+}
+
+func decodeOnionState(raw []byte) (OnionState, bool) {
+	var o OnionState
+	if err := cbor.Unmarshal(raw, &o); err != nil || !bytes.Equal(encodeCanon(o), raw) {
+		return OnionState{}, false
+	}
+	return o, true
+}
+
+func decodeMilestone(raw []byte) (Milestone, bool) {
+	var m Milestone
+	if err := cbor.Unmarshal(raw, &m); err != nil || !bytes.Equal(encodeCanon(m), raw) {
+		return Milestone{}, false
+	}
+	return m, true
+}
+
+// OnionStep is one hash step of an onion: H("silt/onion/step/v1" ‖ x).
+func OnionStep(x ports.Hash) ports.Hash {
+	return sha256.Sum256(append([]byte("silt/onion/step/v1"), x[:]...))
+}
+
+// beaconMix folds a counted reveal into the beacon value.
+func beaconMix(r, reveal ports.Hash) ports.Hash {
+	b := append([]byte("silt/beacon/v1"), r[:]...)
+	return sha256.Sum256(append(b, reveal[:]...))
+}
+
+// beaconRank is an identity's rank key at height h under beacon value r: the designee rotation
+// is the governing set sorted by it.
+func beaconRank(r ports.Hash, h uint64, id ports.NodeID) ports.Hash {
+	b := append([]byte("silt/beacon/rank/v1"), r[:]...)
+	b = binary.BigEndian.AppendUint64(b, h)
+	return sha256.Sum256(append(b, id[:]...))
+}
+
+// designeeOrder is the designee rotation of height h: the governing set ranked by beaconRank.
+func designeeOrder(r ports.Hash, h uint64, governing map[ports.NodeID]int64) []ports.NodeID {
+	ids := make([]ports.NodeID, 0, len(governing))
+	for id := range governing {
+		ids = append(ids, id)
+	}
+	slices.SortFunc(ids, func(a, b ports.NodeID) int {
+		ra, rb := beaconRank(r, h, a), beaconRank(r, h, b)
+		if c := bytes.Compare(ra[:], rb[:]); c != 0 {
+			return c
+		}
+		return bytes.Compare(a[:], b[:])
+	})
+	return ids
+}
+
+// InitChallenge is a committed layer's challenge: the closing value of its milestone, bound to the
+// identity, the layer and what its Commit committed.
+func InitChallenge(msR ports.Hash, id ports.NodeID, layer uint32, committed ports.Hash) ports.Hash {
+	b := append([]byte("silt/chain/bondinit/chal/v3"), msR[:]...)
+	b = append(b, id[:]...)
+	b = binary.BigEndian.AppendUint32(b, layer)
+	return sha256.Sum256(append(b, committed[:]...))
+}
+
+// beaconInputs is everything beaconNext reads, each taken from the parent state by the caller.
+type beaconInputs struct {
+	state     BeaconState
+	proposer  ports.NodeID
+	onion     OnionState
+	hasOnion  bool
+	designee  ports.NodeID           // the height's round-0 designee
+	governing map[ports.NodeID]int64 // the governing set and its weights
+	// floor is the milestone at state.MsFloor, if one exists, for pruning.
+	floor    Milestone
+	hasFloor bool
+}
+
+// beaconDelta is what a block changes.
+type beaconDelta struct {
+	state      BeaconState
+	onion      OnionState
+	writeOnion bool
+	closed     *Milestone // the milestone closed by this block, at index (old state).Ms
+	closedIdx  uint64
+	pruned     bool // the milestone at (old state).MsFloor is deleted
+	prunedIdx  uint64
+}
+
+// beaconNext validates b's beacon fields against the parent-state inputs and returns the change.
+// It is the ONLY definition of the transition.
+func beaconNext(in beaconInputs, b *Block) (beaconDelta, error) {
+	d := beaconDelta{state: in.state.clone()}
+	// Every Commit in the block asks for the milestone after the open one (bondInitNext).
+	for _, e := range b.BondInits {
+		if !e.IsProve() {
+			d.state.Wanted = max(d.state.Wanted, in.state.Ms+1)
+			break
+		}
+	}
+	live := in.hasOnion && in.onion.Live()
+	switch {
+	case !live:
+		// No live onion: the block must start one, and contributes nothing to R.
+		if b.Reveal != nil {
+			return d, fmt.Errorf("%w: proposer %s reveals with no live onion", ErrBeacon, in.proposer)
+		}
+		if b.OnionTip == nil {
+			return d, fmt.Errorf("%w: proposer %s has no live onion and carries no tip", ErrBeacon, in.proposer)
+		}
+		var gen uint32
+		if in.hasOnion {
+			gen = in.onion.Gen + 1
+		}
+		d.onion, d.writeOnion = OnionState{Gen: gen, Last: *b.OnionTip}, true
+	case b.OnionTip != nil:
+		return d, fmt.Errorf("%w: proposer %s re-tips a live onion", ErrBeacon, in.proposer)
+	case in.proposer == in.designee:
+		if b.Reveal == nil {
+			return d, fmt.Errorf("%w: the round-0 designee %s proposes without its reveal", ErrBeacon, in.proposer)
+		}
+		if OnionStep(*b.Reveal) != in.onion.Last {
+			return d, fmt.Errorf("%w: designee %s's reveal is not its onion's next preimage", ErrBeacon, in.proposer)
+		}
+		d.onion, d.writeOnion = OnionState{Gen: in.onion.Gen, Last: *b.Reveal, Used: in.onion.Used + 1}, true
+		d.state.R = beaconMix(d.state.R, *b.Reveal)
+		if _, gov := in.governing[in.proposer]; gov {
+			if i, found := slices.BinarySearchFunc(d.state.Revealers, in.proposer, func(a, t ports.NodeID) int { return bytes.Compare(a[:], t[:]) }); !found {
+				d.state.Revealers = slices.Insert(d.state.Revealers, i, in.proposer)
+			}
+		}
+		var got, total int64
+		for _, w := range in.governing {
+			total += w
+		}
+		for _, id := range d.state.Revealers {
+			got += in.governing[id]
+		}
+		if total > 0 && 3*got > total {
+			d.closed, d.closedIdx = &Milestone{R: d.state.R, Close: b.Height}, d.state.Ms
+			d.state.Ms++
+			d.state.MsStart = b.Height + 1
+			d.state.Revealers = nil
+		}
+	default:
+		if b.Reveal != nil {
+			return d, fmt.Errorf("%w: proposer %s is not the round-0 designee and may not reveal", ErrBeacon, in.proposer)
+		}
+	}
+	// Prune the oldest closed milestone once nothing can reference it: a Commit referencing it was
+	// made before it closed, so its prove window ended by Close + stackProveWindow.
+	if in.hasFloor && in.floor.Close+stackProveWindow < b.Height {
+		d.pruned, d.prunedIdx = true, in.state.MsFloor
+		d.state.MsFloor++
+	}
+	return d, nil
+}
+
+// beaconActive reports whether the beacon governs a block at height h: an objective chain with
+// stacked bonds active.
+func (c *Chain) beaconActive(h uint64) bool { return c.objective() && c.stackedActive(h) }
+
+// BeaconActiveAt is beaconActive, for the node.
+func (c *Chain) BeaconActiveAt(h uint64) bool { return c.beaconActive(h) }
+
+// beaconGoverning is the governing set at height h with its beacon weights: the frozen epoch set
+// in a mature epoch, the anchors (one each) before the hand-off, otherwise the qualified bonded
+// set. Slashed identities never count. It is also the designee set: exactly who may propose at h.
+func (c *Chain) beaconGoverning(h uint64) map[ports.NodeID]int64 {
+	out := map[ports.NodeID]int64{}
+	for id, w := range c.beaconGoverningBase(h) {
+		if !c.slashed[id] {
+			out[id] = w
+		}
+	}
+	return out
+}
+
+// beaconGoverningBase is beaconGoverning before the slashed filter.
+func (c *Chain) beaconGoverningBase(h uint64) map[ports.NodeID]int64 {
+	switch {
+	case c.epochsEnabled() && c.matureEpoch:
+		return c.effectiveEpochSet(h)
+	case len(c.cfg.Anchors) > 0 && !c.handedOff():
+		out := make(map[ports.NodeID]int64, len(c.cfg.Anchors))
+		for id := range c.cfg.Anchors {
+			out[id] = 1
+		}
+		return out
+	}
+	return c.qualified
+}
+
+// DesignatedProposer is the designee of (h, round) on a beacon network: the governing set ranked
+// by H(R ‖ h ‖ id), round r taking the r-th. It reads committed state only, so every replica
+// agrees. The bool is false when no identity governs.
+func (c *Chain) DesignatedProposer(h, round uint64) (ports.NodeID, bool) {
+	order := designeeOrder(c.beacon.R, h, c.beaconGoverning(h))
+	if len(order) == 0 {
+		return ports.NodeID{}, false
+	}
+	return order[round%uint64(len(order))], true
+}
+
+// beaconInputsFor gathers beaconNext's inputs for b from this chain's parent state.
+func (c *Chain) beaconInputsFor(b *Block) beaconInputs {
+	gov := c.beaconGoverning(b.Height)
+	in := beaconInputs{state: c.beacon, proposer: b.ProposerID(), governing: gov}
+	if order := designeeOrder(c.beacon.R, b.Height, gov); len(order) > 0 {
+		in.designee = order[0]
+	}
+	in.onion, in.hasOnion = c.onion[in.proposer]
+	in.floor, in.hasFloor = c.milestone[c.beacon.MsFloor]
+	return in
+}
+
+// emptyOfWork reports whether b carries no work at all, beacon fields aside.
+func emptyOfWork(b *Block) bool {
+	return len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 &&
+		len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0
+}
+
+// emptyBlockRefused is the non-empty rule: a block must carry work. While the beacon is active and
+// a committed layer is waiting for its challenge milestone, moving the beacon IS the work, so a
+// block with nothing else is admitted: the round-0 designee's carries its reveal, and any later
+// round's carries nothing but lets the height pass a designee that never proposes. Free Layer-0
+// commits can keep a layer waiting, which amplifies each commit by at most one milestone of
+// blocks; the commits themselves are bounded per block and reaped (strictpayloads.go).
+func emptyBlockRefused(b *Block, beaconActive bool, st BeaconState) bool {
+	if !emptyOfWork(b) {
+		return false
+	}
+	return !(beaconActive && st.Awaiting())
+}
+
+// emptyBlock is emptyBlockRefused against this chain's parent state.
+func (c *Chain) emptyBlock(b *Block) bool {
+	return emptyBlockRefused(b, c.beaconActive(b.Height), c.beacon)
+}
+
+// validateBeacon checks b's beacon fields: none before the beacon is active, else beaconNext.
+func (c *Chain) validateBeacon(b *Block) error {
+	if !c.beaconActive(b.Height) {
+		if b.Reveal != nil || b.OnionTip != nil {
+			return fmt.Errorf("%w: beacon fields at height %d, before the beacon is active", ErrBeacon, b.Height)
+		}
+		return nil
+	}
+	_, err := beaconNext(c.beaconInputsFor(b), b)
+	return err
+}
+
+// applyBeacon writes a validated block's beacon change. in must be taken from the parent state,
+// before apply mutates anything the governing set or the designee depend on.
+func (c *Chain) applyBeacon(in beaconInputs, b *Block) {
+	d, err := beaconNext(in, b)
+	if err != nil {
+		return // validated before apply; unreachable for a committed block
+	}
+	c.beacon = d.state
+	if d.writeOnion {
+		c.onion[in.proposer] = d.onion
+	}
+	if d.closed != nil {
+		c.milestone[d.closedIdx] = *d.closed
+	}
+	if d.pruned {
+		delete(c.milestone, d.prunedIdx)
+	}
+}
+
+// EmptyBlockRefused reports whether b would be refused as empty at the head: the proposer's
+// pre-check, the same rule validation applies.
+func (c *Chain) EmptyBlockRefused(b *Block) bool { return c.emptyBlock(b) }
+
+// BeaconAwaiting reports whether the beacon is active at h and a committed layer is waiting for
+// its challenge milestone: then moving the beacon is proposer work.
+func (c *Chain) BeaconAwaiting(h uint64) bool { return c.beaconActive(h) && c.beacon.Awaiting() }
+
+// BeaconState returns the committed beacon state, and OnionOf a proposer's onion.
+func (c *Chain) BeaconState() BeaconState { return c.beacon.clone() }
+
+// OnionOf returns id's committed onion.
+func (c *Chain) OnionOf(id ports.NodeID) (OnionState, bool) {
+	o, ok := c.onion[id]
+	return o, ok
+}
+
+// MilestoneOf returns a closed milestone.
+func (c *Chain) MilestoneOf(ms uint64) (Milestone, bool) {
+	m, ok := c.milestone[ms]
+	return m, ok
+}

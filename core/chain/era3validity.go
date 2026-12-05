@@ -200,6 +200,16 @@ func (c *Chain) cloneForDryRun() *Chain {
 	s.qualified = cloneInt64MapID(c.qualified)
 	s.dueBucket = cloneDueBucket(c.dueBucket)
 	s.initDue = cloneDueBucket(c.initDue)
+	// the beacon: copied, so apply on the clone cannot reach the live onion and milestone maps.
+	s.beacon = c.beacon.clone()
+	s.onion = make(map[ports.NodeID]OnionState, len(c.onion))
+	for k, v := range c.onion {
+		s.onion[k] = v
+	}
+	s.milestone = make(map[uint64]Milestone, len(c.milestone))
+	for k, v := range c.milestone {
+		s.milestone[k] = v
+	}
 	// per-epoch issuer-key binding: deep-copied for the same reason —
 	// apply on the clone must maintain the copy, not the live chain.
 	s.issuerKeyCommit = cloneIssuerKeyCommit(c.issuerKeyCommit)
