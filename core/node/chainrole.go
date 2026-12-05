@@ -2713,16 +2713,26 @@ func (n *Node) proposeDrain(early bool) {
 	// proposeBlock, so a fresh drain here can never succeed. Re-propose the forced value instead,
 	// as the round's designee does from fireDesignee.
 	//
-	// Who may: the designee at once; any other member after one sweep in the round without a
-	// commit. The rank walk below exists to keep two members from proposing DIFFERENT fresh blocks
-	// at one (h, r); a forced re-proposal is the same block under the same certificate whoever
-	// carries it, so there is no second value to race and no reason to make the round wait out its
-	// whole duration for a designee that is silent, or whose single attempt was lost. Without this,
-	// a cohort that catch-up landed on a dead designee's round could leave it only by its timeout,
-	// and the timeout grows with the round (sweepsForRound).
+	// Who may: the designee and the first LIVE member after it at once, and the k-th live member
+	// once k-1 sweeps have passed in the round without a commit. The first live rank goes with the
+	// designee because the designee's one attempt may already be spent, and a member that entered
+	// the round late (by timeout rather than catch-up) starts its sweep count a sweep behind the
+	// cohort: waiting one sweep for rank 1 cost a rotation on one of 60 proposer orders. The rank walk below exists to keep two members from proposing
+	// DIFFERENT fresh blocks at one (h, r); a forced re-proposal is the same block under the same
+	// certificate whoever carries it, so there is no second value to race and no reason to make the
+	// round wait out its whole duration for a designee that is silent, or whose single attempt was
+	// lost. Without this, a cohort that catch-up landed on a dead designee's round could leave it
+	// only by its timeout, and the timeout grows with the round (sweepsForRound).
+	//
+	// STAGGERED, because a gather is not cheap: every prepare leg carries the whole block (only the
+	// bond proofs inside it are relayed by digest, and only to a peer that evidences holding them),
+	// so N members gathering at once is N full block broadcasts per sweep. Two carriers at entry
+	// and one more per sweep keep the escape inside the bound and the load small. Ranks whose member
+	// has sent no round-change for this round are skipped: the certificate is the evidence of who is
+	// live, so a dead rank does not cost the cohort a sweep (liveRankFrom).
 	if rs := n.roundsFor(); rs.Round > 0 && rs.Height == height {
 		if c := rs.Certs[rs.Round]; c != nil && c.Forced != nil {
-			if dist == 0 || rs.Sweeps >= 1 {
+			if dist == 0 || rs.Sweeps >= n.liveRankFrom(rs, height, dist)-1 {
 				n.drainWaitSweeps = 0
 				n.Stats.DrainProposalsArmed++
 				n.proposeAtNewView(rs, rs.Round, c.Raws, c.Forced)
@@ -2785,6 +2795,27 @@ func (n *Node) proposeDrain(early bool) {
 		}
 		n.logf(ports.LogInfo, "bond-reg drain: pending registrations committed", "height", height)
 	})
+}
+
+// liveRankFrom is this node's rank among the round's LIVE members, counting from the round's
+// designee: 1 for the first live member after it. dist is the raw rank distance. A member counts as
+// live when it has declared this round or a later one (a round-change it signed), which is what
+// the round's certificate is assembled from; a rank with no such declaration is skipped, the way a
+// dead rank should not hold up the takeover.
+func (n *Node) liveRankFrom(rs *heightRounds, height uint64, dist int) int {
+	props := n.chain.EligibleProposers()
+	if len(props) == 0 || dist <= 0 {
+		return dist
+	}
+	declared := rs.declaredRounds()
+	d := int((height + rs.Round) % uint64(len(props)))
+	rank := 1
+	for k := 1; k < dist; k++ {
+		if declared[props[(d+k)%len(props)]] >= rs.Round {
+			rank++
+		}
+	}
+	return rank
 }
 
 // syncTargets is the set of validators to reconcile against this sweep: the

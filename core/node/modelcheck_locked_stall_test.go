@@ -346,6 +346,79 @@ func TestModelCheck_StaggeredSweepsConvergeUnderEveryArrangement(t *testing.T) {
 
 func staggeredSweepsMustConverge(t *testing.T, plan []int) {
 	t.Helper()
+	staggeredSweeps(t, plan, nil)
+}
+
+// TestModelCheck_ASignedMemberNeverReProposesTheForcedValue is the forced re-proposal's safety arm.
+// At GST under the dead-later-designee arrangement every live member holds a round certificate that
+// forces the locked value. One member has already signed a DIFFERENT prepare at (h, r): it must
+// not carry the forced value (a second prepare at one slot is a double-sign), and its watermark must
+// be exactly what it was. The control is a member in the same position that has not signed at
+// (h, r): it does carry the value, which is what makes the refusal evidence rather than silence.
+func TestModelCheck_ASignedMemberNeverReProposesTheForcedValue(t *testing.T) {
+	staggeredSweeps(t, []int{10, 2, 6, 5, 11, 7, 4, 1, 0, 8, 9, 3}, func(live []*Node, net *simnet.Network, refill func()) {
+		var eligible []*Node
+		for _, nd := range live {
+			rs := nd.roundsFor()
+			c := rs.Certs[rs.Round]
+			if rs.Round == 0 || c == nil || c.Forced == nil {
+				continue
+			}
+			if nd.signMarkSet && slotCompare(rs.Height, rs.Round, chain.PhasePrepare, nd.signMark) <= 0 {
+				continue // already signed at (h, r): not a clean subject for either arm
+			}
+			eligible = append(eligible, nd)
+		}
+		if len(eligible) < 2 {
+			t.Fatalf("setup: %d live members hold a forced certificate with an unsigned (h, r) slot; need 2", len(eligible))
+		}
+		// Let every member's stagger have elapsed, so only the watermark can stop a re-proposal.
+		for _, nd := range eligible[:2] {
+			nd.roundsFor().Sweeps = 64
+		}
+		signed, control := eligible[0], eligible[1]
+		rs := signed.roundsFor()
+		other := ports.HashBytes([]byte("a different value at this slot"))
+		if !signed.recordSign(rs.Height, rs.Round, chain.PhasePrepare, other) {
+			t.Fatal("setup: could not record the different prepare")
+		}
+		markBefore := signed.signMark
+
+		proposalsFrom := func(nd *Node) int {
+			c := 0
+			for _, m := range net.Pending() {
+				if m.From == nd.id && m.Kind == ports.MsgProposeBlock {
+					c++
+				}
+			}
+			return c
+		}
+		refill()
+		armedBefore := signed.Stats.DrainProposalsArmed
+		signed.maybeProposeBondDrain()
+		if got := proposalsFrom(signed); got != 0 || signed.Stats.DrainProposalsArmed != armedBefore {
+			t.Fatalf("a member that signed a different prepare at (h%d, r%d) carried the forced value anyway: "+
+				"%d proposal messages, %d drains armed — a second prepare at one slot is a double-sign",
+				rs.Height, rs.Round, got, signed.Stats.DrainProposalsArmed-armedBefore)
+		}
+		if signed.signMark.Height != markBefore.Height || signed.signMark.Round != markBefore.Round ||
+			signed.signMark.Phase != markBefore.Phase || signed.signMark.Hash != markBefore.Hash {
+			t.Fatalf("the refused member's watermark moved: %+v → %+v", markBefore, signed.signMark)
+		}
+
+		control.maybeProposeBondDrain()
+		if got := proposalsFrom(control); got == 0 {
+			t.Fatal("CONTROL: a member in the same position that has NOT signed at (h, r) did not carry the " +
+				"forced value either, so the refusal above is not evidence of the watermark")
+		}
+		drainHeld(t, net, fifo)
+	})
+}
+
+// staggeredSweeps runs the staggered-sweep schedule under plan. With atGST nil it asserts the
+// post-GST bound; otherwise it hands the GST state to atGST and stops there.
+func staggeredSweeps(t *testing.T, plan []int, atGST func(live []*Node, net *simnet.Network, refill func())) {
+	t.Helper()
 	nodes, ids, net, sched, refill := matureWorld12Planned(t, plan)
 	all := make([]ports.NodeID, len(ids))
 	for i := range ids {
@@ -459,6 +532,13 @@ func staggeredSweepsMustConverge(t *testing.T, plan []int) {
 	preGSTCommitted := false
 	if _, h := nodes[0].chain.Head(); h > contested {
 		preGSTCommitted = true // the synchronized system may converge even mid-chaos
+	}
+	if atGST != nil {
+		if preGSTCommitted {
+			t.Fatal("setup: the contested height committed before GST, so there is no forced round to test")
+		}
+		atGST(live, net, refill)
+		return
 	}
 
 	// GST: the network stabilizes. A synchronized escape converges within
