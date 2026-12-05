@@ -842,6 +842,7 @@ type Node struct {
 	ownInitSubmitAcks map[ports.NodeID]bool
 	ownInitSubmitGen  uint64          // bumped per new step, so a pending retry of an old one stops
 	peerStepArmed     bool            // a prompt proposal is armed for a queued peer step
+	beaconArmed       bool            // a paced beacon-only proposal is armed (offerBeaconWork)
 	onion             *onionChain     // this node's beacon onion, for the generation it last used
 	stackReseal       *stackResealJob // a reseal for a new initialization attempt, sealing in the background
 	peerBonds         map[ports.NodeID]bondInfo

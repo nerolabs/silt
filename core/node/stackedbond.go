@@ -341,13 +341,21 @@ func (n *Node) offerStackedStep() {
 	})
 }
 
-// offerBeaconWork runs after every commit: while a committed layer (anyone's) waits for its
-// challenge draw, the next height's round-0 designee offers a proposal promptly instead of at the
-// next sync sweep, so the draw closes in a few blocks rather than a few sweeps. A proposer-loop rule
-// of the same kind as offerPeerWork: policy, not validity (chain beacon.go). Later rounds' designees
-// are reached by the round machinery as for any other work.
+// beaconPace is how long after a commit the round-0 designee offers a beacon-only proposal. It is
+// the ceiling on the rate of blocks the empty-block exception produces: at most one per 10 s,
+// 8,640 a day, and then only while a layer this node counts as work (beaconWorkDue) is waiting.
+// An honest initialization waits about two draws per layer, so at 37 equal validators (a draw
+// closes after about 15 heights) its four layers take at most about 20 minutes of beacon-only
+// blocks.
+const beaconPace = 10 * ports.Second
+
+// offerBeaconWork runs after every commit: while a committed layer waits for its challenge draw
+// and beaconWorkDue counts it, the next height's round-0 designee offers a proposal beaconPace
+// later instead of at the next sync sweep, so the draw closes in minutes rather than many sweeps.
+// A proposer-loop rule of the same kind as offerPeerWork: policy, not validity (chain beacon.go).
+// Later rounds' designees are reached by the round machinery as for any other work.
 func (n *Node) offerBeaconWork() {
-	if n.chain == nil || n.signer == nil {
+	if n.chain == nil || n.signer == nil || n.beaconArmed {
 		return
 	}
 	_, h := n.chain.Head()
@@ -357,7 +365,13 @@ func (n *Node) offerBeaconWork() {
 	if d, ok := n.chain.DesignatedProposer(h, 0); !ok || d != n.id {
 		return
 	}
-	n.offerPeerWork()
+	n.beaconArmed = true
+	n.clock.AfterFunc(beaconPace, func() {
+		n.beaconArmed = false
+		if _, now := n.chain.Head(); now == h {
+			n.proposeDrain(true)
+		}
+	})
 }
 
 // beaconWorkDue reports whether moving the beacon at h is work this node should propose for: the

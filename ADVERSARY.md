@@ -114,10 +114,16 @@ plus a full reseal for every failed initialization attempt: the plot is bound to
 sealed for, so drawing another initialization challenge means sealing again. Initialization costs
 no time beyond sealing: each layer's challenge comes from a hash-onion beacon the validators' own
 proposals move, sampled once identities holding more than a third of the governing weight have
-revealed since the layer was committed, so the prover cannot know or steer it. A plot that cheats a
-fraction of its labels passes at most `(1−ε)^k` per attempt (k = 320), and at worst-case beacon bias
-the bound is about 4% for an adversary willing to wait a month per identity. Nothing in a bond rests
-on factoring or discrete logarithms: it is SHA-256 throughout.
+revealed since the layer was committed, so the prover cannot know or steer it. Each height's
+counted reveal comes from one designee chosen by governing weight, so an adversary under a third of
+the weight is designee at under a third of heights however many seats it holds. A plot that cheats
+a fraction ε of its labels passes an attempt with at most `2^a·(1−ε)^k` (k = 320), where `a` is the
+adversary's beacon bias in bits, withholding included. Sized at a = 12, more than the measured
+one-in-a-thousand tail for any governing set up to about twenty thousand equal validators, the
+bound is about 4% for an adversary willing to wait a month per identity. The beacon needs every
+committed block to be final, so an objective network with stacked bonds refuses to start without
+the Byzantine quorum. Nothing in a bond rests on factoring or discrete logarithms: it is SHA-256
+throughout.
 
 **The claim, half two — no quiet capture.** A young network leans on explicit, time-boxed anchor
 validators. They shed through a **one-way latch** that, once tripped, never re-arms — so a later
@@ -144,8 +150,9 @@ adversary below that bound.
   identities cheaply, or by any route that makes the *N*th standing cheaper than the first;
 - hold standing without continuously re-proving the storage that backs it;
 - predict or steer a stacked layer's initialization challenge before its root is committed, draw a
-  fresh challenge without resealing, or move the init-challenge beacon by any block other than the
-  height's round-0 designee's;
+  fresh challenge without resealing, move the init-challenge beacon by any block other than the
+  height's round-0 designee's, or be that designee at a larger share of heights than your share of
+  the governing weight;
 - make the maturity measure report the network mature while its non-anchor bonded storage is
   below the floor, before the window has held, or with its bonded weight more concentrated than
   the coefficient requires — or report it immature when all three hold;
