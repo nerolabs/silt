@@ -1,6 +1,10 @@
 package node
 
 import (
+	"bytes"
+	"fmt"
+	"math/rand"
+	"sort"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -32,7 +36,20 @@ import (
 // high rounds, round-change quorum composition with a third of the epoch
 // silent) — NO unilateral fix; parked on its branch per the wedge-oracle
 // pattern.
+// world12Plan is matureWorld12's proposer order: position k of EligibleProposers() is node
+// world12Plan[k]. It is the order these oracles were written and verified against (nodes 0–3 the
+// anchors, 4–7 the maturers, 8–11 the sybils). A scenario that needs another arrangement should
+// state its own plan rather than reach for different seeds.
+var world12Plan = []int{5, 9, 11, 2, 4, 1, 8, 10, 0, 3, 6, 7}
+
 func matureWorld12(t *testing.T) (nodes []*Node, ids []*identity.Identity, net *simnet.Network, sched *simclock.Scheduler, refill func()) {
+	t.Helper()
+	return matureWorld12Planned(t, world12Plan)
+}
+
+// matureWorld12Planned is matureWorld12 under a stated proposer order: position k of
+// EligibleProposers() is node plan[k]. A scenario that needs a different arrangement names it here.
+func matureWorld12Planned(t *testing.T, plan []int) (nodes []*Node, ids []*identity.Identity, net *simnet.Network, sched *simclock.Scheduler, refill func()) {
 	t.Helper()
 	const nAnchors, nMaturers, nSybils = 4, 4, 4
 	total := nAnchors + nMaturers + nSybils
@@ -40,10 +57,26 @@ func matureWorld12(t *testing.T) (nodes []*Node, ids []*identity.Identity, net *
 	net = simnet.New(sched, 1, simnet.DefaultConfig())
 	net.EnableHeldDelivery()
 
+	// THE ARRANGEMENT IS PINNED, NOT DRAWN. Every oracle on this world is about who proposes when:
+	// the designee of (height, round) is EligibleProposers()[(height+round) % 12], and that list is
+	// the members sorted by NodeID. Which node sits at which position is therefore a fact about the
+	// IDs, and drawing IDs from seeds made it seed luck — a change to how a NodeID is derived would
+	// silently rearrange every scenario below. So the twelve identities are drawn, sorted, and
+	// handed out by an explicit plan: position k of the proposer order is node world12Plan[k].
+	pool := make([]*identity.Identity, total)
+	for i := range pool {
+		pool[i] = identity.FromSeed(int64(8800 + i))
+	}
+	sort.Slice(pool, func(a, b int) bool {
+		x, y := pool[a].NodeID(), pool[b].NodeID()
+		return bytes.Compare(x[:], y[:]) < 0
+	})
 	ids = make([]*identity.Identity, total)
+	for k, node := range plan {
+		ids[node] = pool[k]
+	}
 	anchors := map[ports.NodeID]bool{}
 	for i := range ids {
-		ids[i] = identity.FromSeed(int64(8800 + i))
 		if i < nAnchors {
 			anchors[ids[i].NodeID()] = true
 		}
@@ -285,7 +318,107 @@ func TestModelCheck_SilentAuthorLockedValueMustStillCommit(t *testing.T) {
 // eventually outlast the smear; f+1/weight catch-up collapses it at
 // message speed).
 func TestModelCheck_StaggeredSweepsMustStillConverge(t *testing.T) {
-	nodes, ids, net, sched, refill := matureWorld12(t)
+	staggeredSweepsMustConverge(t, world12Plan)
+}
+
+// TestModelCheck_StaggeredSweepsConvergeUnderADeadLaterDesignee is the same oracle under an
+// arrangement world12Plan happens to avoid: at GST most live members sit in a round whose designee
+// is live and a minority has climbed one round further, onto a SILENT member's designation. Catch-up
+// pulls the whole cohort up to that round, and the post-GST bound must still hold.
+func TestModelCheck_StaggeredSweepsConvergeUnderADeadLaterDesignee(t *testing.T) {
+	staggeredSweepsMustConverge(t, []int{10, 2, 6, 5, 11, 7, 4, 1, 0, 8, 9, 3})
+}
+
+// TestModelCheck_StaggeredSweepsConvergeUnderEveryArrangement runs the oracle over 24 proposer
+// orders drawn from a fixed source. Which member designates which round is a fact about NodeIDs,
+// so an oracle checked under one order holds under that order only; before the forced-value
+// takeover, 23 of 60 such orders failed the post-GST bound.
+func TestModelCheck_StaggeredSweepsConvergeUnderEveryArrangement(t *testing.T) {
+	r := rand.New(rand.NewSource(1))
+	for i := 0; i < 24; i++ {
+		plan := r.Perm(12)
+		if !t.Run(fmt.Sprintf("plan-%d", i), func(t *testing.T) { staggeredSweepsMustConverge(t, plan) }) {
+			t.Logf("failing proposer order: %v", plan)
+		}
+	}
+}
+
+func staggeredSweepsMustConverge(t *testing.T, plan []int) {
+	t.Helper()
+	staggeredSweeps(t, plan, nil)
+}
+
+// TestModelCheck_ASignedMemberNeverReProposesTheForcedValue is the forced re-proposal's safety arm.
+// At GST under the dead-later-designee arrangement every live member holds a round certificate that
+// forces the locked value. One member has already signed a DIFFERENT prepare at (h, r): it must
+// not carry the forced value (a second prepare at one slot is a double-sign), and its watermark must
+// be exactly what it was. The control is a member in the same position that has not signed at
+// (h, r): it does carry the value, which is what makes the refusal evidence rather than silence.
+func TestModelCheck_ASignedMemberNeverReProposesTheForcedValue(t *testing.T) {
+	staggeredSweeps(t, []int{10, 2, 6, 5, 11, 7, 4, 1, 0, 8, 9, 3}, func(live []*Node, net *simnet.Network, refill func()) {
+		var eligible []*Node
+		for _, nd := range live {
+			rs := nd.roundsFor()
+			c := rs.Certs[rs.Round]
+			if rs.Round == 0 || c == nil || c.Forced == nil {
+				continue
+			}
+			if nd.signMarkSet && slotCompare(rs.Height, rs.Round, chain.PhasePrepare, nd.signMark) <= 0 {
+				continue // already signed at (h, r): not a clean subject for either arm
+			}
+			eligible = append(eligible, nd)
+		}
+		if len(eligible) < 2 {
+			t.Fatalf("setup: %d live members hold a forced certificate with an unsigned (h, r) slot; need 2", len(eligible))
+		}
+		// Let every member's stagger have elapsed, so only the watermark can stop a re-proposal.
+		for _, nd := range eligible[:2] {
+			nd.roundsFor().Sweeps = 64
+		}
+		signed, control := eligible[0], eligible[1]
+		rs := signed.roundsFor()
+		other := ports.HashBytes([]byte("a different value at this slot"))
+		if !signed.recordSign(rs.Height, rs.Round, chain.PhasePrepare, other) {
+			t.Fatal("setup: could not record the different prepare")
+		}
+		markBefore := signed.signMark
+
+		proposalsFrom := func(nd *Node) int {
+			c := 0
+			for _, m := range net.Pending() {
+				if m.From == nd.id && m.Kind == ports.MsgProposeBlock {
+					c++
+				}
+			}
+			return c
+		}
+		refill()
+		armedBefore := signed.Stats.DrainProposalsArmed
+		signed.maybeProposeBondDrain()
+		if got := proposalsFrom(signed); got != 0 || signed.Stats.DrainProposalsArmed != armedBefore {
+			t.Fatalf("a member that signed a different prepare at (h%d, r%d) carried the forced value anyway: "+
+				"%d proposal messages, %d drains armed — a second prepare at one slot is a double-sign",
+				rs.Height, rs.Round, got, signed.Stats.DrainProposalsArmed-armedBefore)
+		}
+		if signed.signMark.Height != markBefore.Height || signed.signMark.Round != markBefore.Round ||
+			signed.signMark.Phase != markBefore.Phase || signed.signMark.Hash != markBefore.Hash {
+			t.Fatalf("the refused member's watermark moved: %+v → %+v", markBefore, signed.signMark)
+		}
+
+		control.maybeProposeBondDrain()
+		if got := proposalsFrom(control); got == 0 {
+			t.Fatal("CONTROL: a member in the same position that has NOT signed at (h, r) did not carry the " +
+				"forced value either, so the refusal above is not evidence of the watermark")
+		}
+		drainHeld(t, net, fifo)
+	})
+}
+
+// staggeredSweeps runs the staggered-sweep schedule under plan. With atGST nil it asserts the
+// post-GST bound; otherwise it hands the GST state to atGST and stops there.
+func staggeredSweeps(t *testing.T, plan []int, atGST func(live []*Node, net *simnet.Network, refill func())) {
+	t.Helper()
+	nodes, ids, net, sched, refill := matureWorld12Planned(t, plan)
 	all := make([]ports.NodeID, len(ids))
 	for i := range ids {
 		all[i] = ids[i].NodeID()
@@ -398,6 +531,13 @@ func TestModelCheck_StaggeredSweepsMustStillConverge(t *testing.T) {
 	preGSTCommitted := false
 	if _, h := nodes[0].chain.Head(); h > contested {
 		preGSTCommitted = true // the synchronized system may converge even mid-chaos
+	}
+	if atGST != nil {
+		if preGSTCommitted {
+			t.Fatal("setup: the contested height committed before GST, so there is no forced round to test")
+		}
+		atGST(live, net, refill)
+		return
 	}
 
 	// GST: the network stabilizes. A synchronized escape converges within
@@ -563,4 +703,24 @@ func TestModelCheck_DeadPeersMustNotTaxTheGather(t *testing.T) {
 		t.Fatalf("REPRODUCED (coarsely-timed): the live designee's commit took %v of simulated time with 4 dead members — the SEQUENTIAL gather put every dead peer's timeout on the critical path (bound: %v = 3× the per-ask timeout; the concurrent gather pays ~one)", elapsed, bound)
 	}
 	t.Logf("gather completed in %v simulated (bound %v)", elapsed, bound)
+}
+
+// TestWorld12ArrangementIsThePlan holds matureWorld12 to its stated proposer order: the
+// committed EligibleProposers list, read back from the world, is world12Plan position by
+// position. A NodeID derivation that changes must not quietly rearrange the oracles' scenarios.
+func TestWorld12ArrangementIsThePlan(t *testing.T) {
+	nodes, _, _, _, _ := matureWorld12(t)
+	idx := map[ports.NodeID]int{}
+	for i, nd := range nodes {
+		idx[nd.id] = i
+	}
+	props := nodes[0].chain.EligibleProposers()
+	if len(props) != len(world12Plan) {
+		t.Fatalf("matureWorld12 has %d eligible proposers, the plan names %d", len(props), len(world12Plan))
+	}
+	for k, p := range props {
+		if idx[p] != world12Plan[k] {
+			t.Fatalf("proposer position %d is node %d, the plan says node %d", k, idx[p], world12Plan[k])
+		}
+	}
 }
