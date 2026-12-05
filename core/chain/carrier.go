@@ -1,6 +1,7 @@
 package chain
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -385,4 +386,71 @@ func (b Block) ShedCarrierSignatures() Block {
 	out.LastCommitSigsDigest = &d
 	out.hashMemoSet = false
 	return out
+}
+
+// attKey names an attestation by who signed what: the signer, the round and the phase. A carrier
+// entry and the parent's certificate entry it republishes share it.
+func attKey(a Attestation) string {
+	var b [9]byte
+	binary.BigEndian.PutUint64(b[:8], a.Round)
+	b[8] = a.Phase
+	return string(a.PubKey) + string(b[:])
+}
+
+// CarrierRestorableFrom reports whether every entry of b's carrier appears, signature and all, in
+// parentAtts — the parent's own commit certificate, which an honest proposer's carrier republishes
+// (HeadCarrier). When it does, a store may keep b in its shed form and restore the signatures from
+// the parent it already holds: carrier deduplication at rest, with no information lost.
+func CarrierRestorableFrom(b Block, parentAtts []Attestation) bool {
+	if b.Version < BlockVersionWitnessable || len(b.LastCommit) == 0 || b.LastCommitSigsDigest != nil {
+		return false
+	}
+	have := make(map[string][]byte, len(parentAtts))
+	for _, a := range parentAtts {
+		have[attKey(a)] = a.Sig
+	}
+	for _, a := range b.LastCommit {
+		if s, ok := have[attKey(a)]; !ok || !bytes.Equal(s, a.Sig) {
+			return false
+		}
+	}
+	return true
+}
+
+// ErrCarrierNotRestorable is a shed carrier whose signatures cannot be restored exactly from the
+// parent it is paired with: an entry with no match, or a restored set whose digest differs from the
+// one the shed block committed.
+var ErrCarrierNotRestorable = errors.New("chain: shed carrier cannot be restored exactly from its parent's certificate")
+
+// RestoreCarrierSignatures returns b whole again: each shed carrier entry takes its signature from
+// the parent certificate entry with the same signer, round and phase, and the result must reproduce
+// the committed signature digest exactly, or it is refused. The block then hashes as before (the
+// preimage is the same either way) and validates like any whole block.
+func RestoreCarrierSignatures(b Block, parentAtts []Attestation) (Block, error) {
+	if b.LastCommitSigsDigest == nil {
+		return b, nil
+	}
+	have := make(map[string][]byte, len(parentAtts))
+	for _, a := range parentAtts {
+		have[attKey(a)] = a.Sig
+	}
+	out := b
+	out.LastCommit = make([]Attestation, len(b.LastCommit))
+	for i, a := range b.LastCommit {
+		if len(a.Sig) != 0 {
+			return b, fmt.Errorf("%w: entry %d is not shed", ErrCarrierNotRestorable, i)
+		}
+		s, ok := have[attKey(a)]
+		if !ok {
+			return b, fmt.Errorf("%w: entry %d has no match in the parent's certificate", ErrCarrierNotRestorable, i)
+		}
+		a.Sig = append([]byte(nil), s...)
+		out.LastCommit[i] = a
+	}
+	if carrierSigsDigest(out.LastCommit) != *b.LastCommitSigsDigest {
+		return b, fmt.Errorf("%w: the restored signatures do not reproduce the committed digest", ErrCarrierNotRestorable)
+	}
+	out.LastCommitSigsDigest = nil
+	out.hashMemoSet = false
+	return out, nil
 }

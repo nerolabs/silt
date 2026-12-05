@@ -94,16 +94,31 @@ func Load(path string) ([]chain.Block, error) {
 		if err != nil {
 			return blocks, fmt.Errorf("frame %d: %w", len(blocks), err)
 		}
-		blocks = append(blocks, *b)
+		var prev *chain.Block
+		if len(blocks) > 0 {
+			prev = &blocks[len(blocks)-1]
+		}
+		whole, err := fromRest(*b, prev)
+		if err != nil {
+			return blocks, fmt.Errorf("frame %d: %w", len(blocks), err)
+		}
+		blocks = append(blocks, whole)
 		off = end
 	}
 	return blocks, nil
 }
 
-// appendFrames appends one frame per block to buf.
-func appendFrames(buf []byte, blocks []chain.Block) []byte {
+// appendFrames appends one frame per block to buf. parent is the block before blocks[0] (nil when
+// blocks[0] is the genesis or the first block of the file): each block's carrier is stored in its
+// shed form when the block before it holds every carrier signature (atRest).
+func appendFrames(buf []byte, parent *chain.Block, blocks []chain.Block) []byte {
 	for i := range blocks {
-		payload := chain.Encode(&blocks[i])
+		prev := parent
+		if i > 0 {
+			prev = &blocks[i-1]
+		}
+		stored := atRest(blocks[i], prev)
+		payload := chain.Encode(&stored)
 		buf = binary.BigEndian.AppendUint32(buf, uint32(len(payload)))
 		buf = append(buf, payload...)
 		buf = binary.BigEndian.AppendUint32(buf, crc32.Checksum(payload, crcTable))
@@ -132,7 +147,7 @@ func save(path string, blocks []chain.Block) (int64, error) {
 		os.Remove(tmpName)
 		return 0, err
 	}
-	data := appendFrames(append([]byte(nil), logMagic...), blocks)
+	data := appendFrames(append([]byte(nil), logMagic...), nil, blocks)
 	if _, err := tmp.Write(data); err != nil {
 		return fail(err)
 	}
@@ -277,7 +292,14 @@ func (w *Writer) Block(height uint64) (chain.Block, error) {
 	if err != nil {
 		return chain.Block{}, fmt.Errorf("block %d: %w", height, err)
 	}
-	return *b, nil
+	if b.LastCommitSigsDigest == nil || height == 0 {
+		return *b, nil
+	}
+	parent, err := w.Block(height - 1) // its certificate is whole on disk; only carriers are shed
+	if err != nil {
+		return chain.Block{}, err
+	}
+	return fromRest(*b, &parent)
 }
 
 // Sync makes the file hold c's committed chain. When c still extends what the
@@ -287,13 +309,13 @@ func (w *Writer) Block(height uint64) (chain.Block, error) {
 func (w *Writer) Sync(c *chain.Chain) error {
 	if w.held > 0 && w.held <= c.Len() && w.size < w.compactAt && !w.shedOutweighs(c) {
 		if last := c.BlockAt(uint64(w.held - 1)); last.Hash() == w.head {
-			return w.append(c.Blocks(uint64(w.held)))
+			return w.append(&last, c.Blocks(uint64(w.held)))
 		}
 	}
 	return w.rewrite(c)
 }
 
-func (w *Writer) append(blocks []chain.Block) error {
+func (w *Writer) append(parent *chain.Block, blocks []chain.Block) error {
 	if len(blocks) == 0 {
 		return nil
 	}
@@ -301,7 +323,11 @@ func (w *Writer) append(blocks []chain.Block) error {
 	data := make([]byte, 0, 4096)
 	for i := range blocks {
 		offs = append(offs, w.size+int64(len(data)))
-		data = appendFrames(data, blocks[i:i+1])
+		prev := parent
+		if i > 0 {
+			prev = &blocks[i-1]
+		}
+		data = appendFrames(data, prev, blocks[i:i+1])
 	}
 	if _, err := w.f.WriteAt(data, w.size); err != nil {
 		return w.reset(err)
@@ -344,9 +370,12 @@ func (w *Writer) rewrite(c *chain.Chain) error {
 	var heavy []heavyFrame
 	var frame []byte
 	var head ports.Hash
+	var prev *chain.Block
 	for h := 0; h < n; h++ {
 		b := c.BlockAt(uint64(h))
-		frame = appendFrames(frame[:0], []chain.Block{b})
+		frame = appendFrames(frame[:0], prev, []chain.Block{b})
+		prevBlock := b
+		prev = &prevBlock
 		if _, err := bw.Write(frame); err != nil {
 			return fail(err)
 		}
@@ -585,4 +614,33 @@ func (w *Writer) Recover(c *chain.Chain, acceptLoss bool) (restored int, loss *L
 // how many blocks were restored.
 func Replay(path string, c *chain.Chain) (int, error) {
 	return NewWriter(path).Replay(c)
+}
+
+// CARRIER DEDUPLICATION AT REST. A v5 block's LastCommit carrier republishes its parent's commit
+// certificate (HeadCarrier builds it from the parent's own Atts), so a file that holds both stores
+// every carrier signature twice. When the parent holds each carrier entry signature and all
+// (chain.CarrierRestorableFrom), the block is written in the carrier's shed form — entries and a
+// signature digest, which the block's hash commits exactly as it commits the whole carrier — and
+// read back whole by taking each signature from the parent, refused unless the restored set
+// reproduces the committed digest (chain.RestoreCarrierSignatures). Nothing is lost: the block
+// that leaves the store is byte-identical to the one that entered it. A carrier the parent cannot
+// supply is written whole.
+
+// atRest is the form b is written in, given the block before it.
+func atRest(b chain.Block, parent *chain.Block) chain.Block {
+	if parent == nil || !chain.CarrierRestorableFrom(b, parent.Atts) {
+		return b
+	}
+	return b.ShedCarrierSignatures()
+}
+
+// fromRest is b whole again, given the block before it (already whole).
+func fromRest(b chain.Block, parent *chain.Block) (chain.Block, error) {
+	if b.LastCommitSigsDigest == nil {
+		return b, nil
+	}
+	if parent == nil {
+		return b, fmt.Errorf("%w: a shed carrier with no parent to restore it from", ErrCorruptFrame)
+	}
+	return chain.RestoreCarrierSignatures(b, parent.Atts)
 }

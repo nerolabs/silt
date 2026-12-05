@@ -215,7 +215,7 @@ func TestRecoverKeepsTheBlocksBeforeATornFinalFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	last := len(appendFrames(nil, c.Blocks(1)))
+	last := len(appendFrames(nil, nil, c.Blocks(1)))
 	for _, cut := range []int{1, 3, 5, last / 2, last - 1} {
 		if err := os.WriteFile(path, raw[:len(raw)-last+cut], 0o644); err != nil {
 			t.Fatal(err)
@@ -241,7 +241,7 @@ func TestRecoverRefusesAFrameThatFailsItsChecksum(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	last := len(appendFrames(nil, c.Blocks(1)))
+	last := len(appendFrames(nil, nil, c.Blocks(1)))
 	raw[len(raw)-last/2] ^= 0x01 // one bit inside the final frame's payload
 	if err := os.WriteFile(path, raw, 0o644); err != nil {
 		t.Fatal(err)

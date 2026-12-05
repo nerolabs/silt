@@ -79,7 +79,7 @@ func TestWriterAppendsOnlyTheNewBlocks(t *testing.T) {
 			continue // this sync was a compaction
 		}
 		appends++
-		if grew, frame := fileSize(t, path)-before, int64(len(appendFrames(nil, []chain.Block{b}))); grew != frame {
+		if grew, frame := fileSize(t, path)-before, int64(len(appendFrames(nil, nil, []chain.Block{b}))); grew != frame {
 			t.Fatalf("commit %d grew the file by %d bytes; its frame is %d", i, grew, frame)
 		}
 	}
