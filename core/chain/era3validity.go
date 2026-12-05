@@ -200,6 +200,7 @@ func (c *Chain) cloneForDryRun() *Chain {
 	s.qualified = cloneInt64MapID(c.qualified)
 	s.validatorKey = cloneKeyMapID(c.validatorKey)
 	s.epochKey = cloneKeyMapID(c.epochKey)
+	s.retiredEpochKey = cloneKeyMapID(c.retiredEpochKey)
 	s.dueBucket = cloneDueBucket(c.dueBucket)
 	s.initDue = cloneDueBucket(c.initDue)
 	// per-epoch issuer-key binding: deep-copied for the same reason —

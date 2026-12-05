@@ -110,6 +110,7 @@ func (n *Node) proposeAndCommitTo(b *chain.Block, target ports.NodeID, done func
 			b.CommitRound = 0
 			b.PrepareQC = qc
 			b.Atts = []chain.Attestation{chain.AttestAt(b, n.signer, 0, chain.PhasePrecommit, n.chainID()), pc}
+			n.chain.CanonicalCertificate(b)
 			n.request(target, ports.Message{Kind: ports.MsgCommitBlock, Data: chain.Encode(b)}, func(ack ports.Message, err3 error) {
 				if err3 != nil {
 					done(false, err3)

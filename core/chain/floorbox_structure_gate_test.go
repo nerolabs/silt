@@ -92,6 +92,7 @@ func (f structFixture) mkBlock(t *testing.T, mutate func(*Block)) Block {
 		b.PrepareQC = append(b.PrepareQC, AttestAt(b, k, 0, PhasePrepare, f.c.ChainID()))
 		b.Atts = append(b.Atts, AttestAt(b, k, 0, PhasePrecommit, f.c.ChainID()))
 	}
+	f.c.CanonicalCertificate(b) // frozen signers by id, as a proposer commits them
 	return *b
 }
 

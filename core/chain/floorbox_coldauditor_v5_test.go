@@ -786,10 +786,16 @@ func TestColdAuditor_TheKnobIsGoneFromTheTypeSystem(t *testing.T) {
 	//	 config-bearing chain holds no blocks on the deployment target (the fold-file
 	//	 pin denies `blocks` by name for exactly that reason).
 	//
+	//	KeyCache a CACHE of proven frozen-key reads (FrozenKeyCache), opaque to the driver: its only
+	//	 constructor is empty and only the box fills it, from reads it Resolved. Membership is
+	//	 keyed by the parent's PROVEN epochKeyRoot, which fixes the id set, and every key is
+	//	 re-checked against its id on use. nil is no cache. No value of it changes a verdict;
+	//	 the worst it can be is empty.
+	//
 	// What this pin exists to keep out is the RECOVERY DIRECTIVE: a field that could tell the
 	// box to PROCEED past an ambiguous boundary. That is the widening direction and no entry
 	// above is in it.
-	anchors := map[string]bool{"BudgetBytes": true, "ChainID": true}
+	anchors := map[string]bool{"BudgetBytes": true, "ChainID": true, "KeyCache": true}
 	ct := reflect.TypeOf(BoxConfig{})
 	for i := 0; i < ct.NumField(); i++ {
 		if !anchors[ct.Field(i).Name] {

@@ -282,6 +282,10 @@ type StateView interface {
 	BondRootOwner(r ports.Hash) (ports.NodeID, Availability)
 	BondRegHeight(id ports.NodeID) (uint64, Availability)
 	BondDomain(id ports.NodeID) (uint64, Availability)
+	// FrozenKey is the epochKey[id] leaf: the key a Signer-form attestation resolves to, Present,
+	// or ProvenAbsent when the epoch's frozen set does not hold id (an inline attestation's
+	// canonical-form check reads exactly that absence).
+	FrozenKey(id ports.NodeID) ([]byte, Availability)
 
 	// ---- class 2: committed SCALARS, in their committed leaf encoding ----
 	// tags: tagEverMature, tagMatureEpoch, tagGateLockedIn, tagGateHeight, tagEra3LockedIn,

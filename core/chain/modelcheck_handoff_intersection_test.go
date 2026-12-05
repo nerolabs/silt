@@ -233,13 +233,13 @@ func TestModelCheck_HandoffRulesFollowHistoryNotDeliveryOrder(t *testing.T) {
 
 	// Order A: the maturing block lands. Order B: the plain block lands first and the
 	// maturing block arrives as a competing sibling at the same height.
-	if err := first.Append(*matures); err != nil {
+	if err := appendCanon(first, matures); err != nil {
 		t.Fatalf("order A: %v", err)
 	}
-	if err := second.Append(*plain); err != nil {
+	if err := appendCanon(second, plain); err != nil {
 		t.Fatalf("order B: %v", err)
 	}
-	_ = second.Append(*matures) // a same-height sibling: adopted or refused, both are fine
+	_ = appendCanon(second, matures) // a same-height sibling: adopted or refused, both are fine
 
 	// Whatever each replica ended up holding, the phase must be a function of THAT head,
 	// not of the order it saw. Replicas on the same head hold the same rules.
@@ -297,7 +297,7 @@ func assertShedHolds(t *testing.T, era3, era4, epochBlocks uint64) {
 	var driveErr error
 	for h := 0; h < 16 && !w.c.handedOff(); h++ {
 		b := w.mint(t, w.ak, w.vk, byte(0xB0+h))
-		if driveErr = w.c.Append(*b); driveErr != nil {
+		if driveErr = appendCanon(w.c, b); driveErr != nil {
 			break
 		}
 	}
@@ -324,7 +324,7 @@ func assertShedHolds(t *testing.T, era3, era4, epochBlocks uint64) {
 	rival := newSeamEra(t, 3, 4, era3, era4, epochBlocks)
 	for rival.c.blocks.Len() < w.c.blocks.Len()+2 {
 		b := rival.mint(t, rival.ak, rival.ak, byte(0xF0+rival.c.blocks.Len()))
-		if err := rival.c.Append(*b); err != nil {
+		if err := appendCanon(rival.c, b); err != nil {
 			t.Fatalf("building the rival history at height %d (v%d): %v", b.Height, b.Version, err)
 		}
 	}
@@ -360,7 +360,7 @@ func assertShedHolds(t *testing.T, era3, era4, epochBlocks uint64) {
 	ext := w.c.blocks.Slice(0)
 	for i := 0; i < 2; i++ {
 		b := w.mint(t, w.vk, w.vk, byte(0xE0+i))
-		if err := w.c.Append(*b); err != nil {
+		if err := appendCanon(w.c, b); err != nil {
 			t.Fatalf("extending our own history at height %d (v%d): %v", b.Height, b.Version, err)
 		}
 		ext = append(ext, *b)

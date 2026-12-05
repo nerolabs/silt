@@ -97,6 +97,7 @@ func CompactEquivocation(e Equivocation, chainID ports.Hash) (Equivocation, bool
 		var out []Attestation
 		for _, set := range [][]Attestation{b.PrepareQC, b.Atts} {
 			for _, a := range set {
+				a = withCulpritKey(a, e.Culprit)
 				if (a.Phase == PhasePrepareV5 || a.Phase == PhasePrecommitV5) && bytes.Equal(a.PubKey, e.Culprit) && verifyAtt(a, s, h) {
 					out = append(out, a)
 				}

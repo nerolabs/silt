@@ -268,7 +268,7 @@ func v5RequireProposerPrepare(v StateView, b *Block) (FloorBoxOutcome, error) {
 	want := AttPhase(b.Version, PhasePrepare)
 	for _, a := range b.PrepareQC {
 		if a.Phase == want && a.Round <= b.CommitRound &&
-			bytes.Equal(a.PubKey, b.Proposer) && verifyAtt(a, s, h) {
+			a.AttesterID() == b.ProposerID() && verifyAtt(a, s, h) {
 			return Accept, nil
 		}
 	}

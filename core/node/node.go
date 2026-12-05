@@ -621,6 +621,10 @@ type pending struct {
 }
 
 type Node struct {
+	// floorBoxKeys is the frozen-key cache this node's floor boxes share across the blocks of an
+	// epoch (chain.FrozenKeyCache); created on first audit.
+	floorBoxKeys *chain.FrozenKeyCache
+
 	cfg   Config
 	id    ports.NodeID
 	clock ports.Clock

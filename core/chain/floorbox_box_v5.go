@@ -95,6 +95,9 @@ type BoxConfig struct {
 	// number a deployment should use is not fixed here (the pony measurement is owed,
 	// build-plan).
 	BudgetBytes int
+	// KeyCache, if set, holds the frozen-key reads this box proves, for the next box over a parent
+	// in the same epoch to reuse (FrozenKeyCache says why a hit is sound). nil: no cache.
+	KeyCache *FrozenKeyCache
 	// ChainID is the box's NETWORK IDENTITY: the height-0 block's Hash of the chain it audits.
 	// The era-4 consensus preimage binds it (consensusSigBytesV5), so the box needs it to
 	// verify any v5 carrier entry or quorum signature. It MUST be non-zero: NewBox refuses the
@@ -123,6 +126,7 @@ type Box struct {
 	head   HeadRef
 	budget Budget
 	src    WitnessSource
+	keys   *FrozenKeyCache
 }
 
 // NewBox constructs a box over `ch` (its own config + injected bond verifier; NOT a state source),
@@ -167,7 +171,7 @@ func NewBox(ch *Chain, parent Block, cfg BoxConfig, src WitnessSource) (*Box, er
 	if cfg.ChainID == (ports.Hash{}) {
 		return nil, ErrBoxNoChainID
 	}
-	return &Box{c: ch, head: headRefOf(parent, cfg.ChainID), budget: bud, src: src}, nil
+	return &Box{c: ch, head: headRefOf(parent, cfg.ChainID), budget: bud, src: src, keys: cfg.KeyCache}, nil
 }
 
 // headRefOf derives the box's head record from the parent block it holds and its own chain id —
@@ -201,6 +205,7 @@ func (s *Box) view() provenView {
 		budget:           s.budget,
 		head:             s.head,
 		src:              s.src,
+		keys:             s.keys,
 	}
 }
 

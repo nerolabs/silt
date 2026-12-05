@@ -205,7 +205,7 @@ func newCarrierWorld(t *testing.T, mature bool) *carrierWorld {
 		t.Fatalf("populate era-4 roots at height 1: %v", err)
 	}
 	signCert(h1, w.cert, 0, w.c.ChainID())
-	if err := w.c.Append(*h1); err != nil {
+	if err := appendCanon(w.c, h1); err != nil {
 		t.Fatalf("height 1: %v", err)
 	}
 	w.parentProposer = idOf(w.cert[0])
@@ -625,8 +625,17 @@ func TestModelCheck_CarrierSeating_AgreementOverCarrierVariation(t *testing.T) {
 					"non-empty — the producer path is not being exercised at all")
 			}
 			prodBlock := mintSubject(t, w, prod, 0, nil)
-			// It must satisfy the validity rule BY CONSTRUCTION (HeadCarrier's own claim).
-			if err := validateCarrier(prodBlock, w.c.ChainID(), 0); err != nil {
+			// It must satisfy the validity rule BY CONSTRUCTION (HeadCarrier's own claim): the
+			// canonical-form rule over this head's frozen key set, then validateCarrier on the
+			// resolved carrier, as every caller runs them.
+			resolved := *prodBlock
+			var out FloorBoxOutcome
+			var rerr error
+			resolved.LastCommit, out, rerr = resolveAtts(prodBlock.LastCommit, w.c.frozenLookup())
+			if out != Accept {
+				t.Fatalf("HeadCarrier emitted a carrier the canonical-form rule REFUSES: %v", rerr)
+			}
+			if err := validateCarrier(&resolved, w.c.ChainID(), 0); err != nil {
 				t.Fatalf("HeadCarrier emitted a carrier its own validity rule REFUSES: %v", err)
 			}
 			gotProd, _ := replicaSeats(t, w.c, *prodBlock)
@@ -661,7 +670,7 @@ func TestModelCheck_CarrierSeating_AgreementOverCarrierVariation(t *testing.T) {
 			// Everything above rides cloneForDryRun+apply. This one commits through Append, so the
 			// committed-root predicate re-runs the transition and would reject a block whose
 			// recomputed seating differed from the proposer's.
-			if err := w.c.Append(*refBlock); err != nil {
+			if err := appendCanon(w.c, refBlock); err != nil {
 				t.Fatalf("the reference subject block must COMMIT through the real validity path: %v", err)
 			}
 			if got := seenSet(w.c); !sameIDs(got, refSeats) {
@@ -872,7 +881,7 @@ func newCarrierWorldTTL(t *testing.T, ttl uint64) *carrierWorld {
 		t.Fatalf("ttl populate: %v", err)
 	}
 	signCert(h1, w2.cert, 0, w2.c.ChainID())
-	if err := w2.c.Append(*h1); err != nil {
+	if err := appendCanon(w2.c, h1); err != nil {
 		t.Fatalf("ttl height 1: %v", err)
 	}
 	w2.parentProposer = idOf(w2.cert[0])
@@ -971,7 +980,7 @@ func TestModelCheck_CarrierSeating_EraSeamV4ParentV5Child(t *testing.T) {
 	for _, k := range seaters {
 		h1.Atts = append(h1.Atts, AttestAt(h1, k, 0, PhasePrecommit, c.ChainID()))
 	}
-	if err := c.Append(*h1); err != nil {
+	if err := appendCanon(c, h1); err != nil {
 		t.Fatalf("v4 parent: %v", err)
 	}
 	afterParent := seenSet(c)
@@ -1013,7 +1022,7 @@ func TestModelCheck_CarrierSeating_EraSeamV4ParentV5Child(t *testing.T) {
 	// NO root re-population this time — and that is the property: under v5 the Atts are not a
 	// transition input, so bolting one on cannot move the recomputed root. If it did, Append
 	// would reject the block here.
-	if err := c.Append(*h2); err != nil {
+	if err := appendCanon(c, h2); err != nil {
 		t.Fatalf("the v5 seam child must COMMIT with an extra attester bolted onto its Atts — under v5 the "+
 			"Atts are NOT a transition input, so they cannot move the recomputed root: %v", err)
 	}

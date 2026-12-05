@@ -1721,6 +1721,9 @@ func (n *Node) gatherTwoPhase(b *chain.Block, attesters, broadcast []ports.NodeI
 				// mutate a committed certificate's backing array. One entry per signer, so a
 				// retried reply never puts a signer in twice (a strict network refuses that).
 				b.Atts = chain.DedupAttestations(pcs)
+				// The wire votes are inline; the block carries each in the form its validation
+				// demands: by id for a signer in the frozen key set, inline otherwise.
+				n.chain.CanonicalCertificate(b)
 				if err := n.chain.Append(*b); err != nil {
 					done(fmt.Errorf("propose: commit rejected by own replica: %w", err))
 					return
@@ -2152,7 +2155,7 @@ func (n *Node) slashEquivocators(a, b []chain.Block) {
 	if n.ledger == nil {
 		return
 	}
-	for _, e := range chain.FindEquivocations(a, b, n.chainID(), n.eraFloor()) {
+	for _, e := range chain.FindEquivocationsWithKeys(a, b, n.chainID(), n.eraFloor(), n.chain.KnownKey) {
 		cid := e.CulpritID()
 		// Idempotent-once: a live fork is re-observed by EVERY reconcile sweep
 		// until it heals, so the same double-sign is re-detected over and over —

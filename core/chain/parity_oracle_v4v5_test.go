@@ -130,6 +130,7 @@ func (w *parityWorld) mint(version uint64, proposer *hybridsig.PrivateKey, attes
 	b.StateRoot, b.LogRoot = &state, &log
 	Sign(b, proposer)
 	attach()
+	w.c.CanonicalCertificate(b) // frozen signers by id, as a proposer commits them
 	return *b
 }
 

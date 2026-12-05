@@ -113,6 +113,7 @@ func (c *Chain) WitnessReadSetV5(b Block) []statehash.ReadEntry {
 	c.readSetIssuerKeys(b, acc)   // issuer-key reg: the epoch index + every named and every pruned bucket
 	c.readSetVersionFloor(b, acc) // advisory: the advisory in force, present or absent
 	c.readSetBondInits(b, acc)    // stacked init: each stepping identity's record; a v6 reg's record
+	c.readSetAttKeys(b, acc)      // attester keys by id: each v5 signer's frozen-key leaf, present or absent
 
 	// ---- (2) the attestation loop (apply:3293-3298) ----
 	// Per attester in b.Atts that is a qualified non-proposer, the recompute reads the
@@ -945,6 +946,25 @@ func (c *Chain) readSetBondInits(b Block, acc *readSetAcc) {
 		if next, err := bondInitNext(env, rec, ok, e, b.Height, b.Prev); err == nil {
 			if h, due := next.reapHeight(); due {
 				bucket(h)
+			}
+		}
+	}
+}
+
+// readSetAttKeys emits the frozen-key read of every v5 attestation the block carries (PrepareQC,
+// Atts, LastCommit): the epochKey[id] leaf, present for a signer named by id (its key) and absent
+// for an inline signer (the canonical-form check reads that absence).
+func (c *Chain) readSetAttKeys(b Block, acc *readSetAcc) {
+	for _, set := range [][]Attestation{b.PrepareQC, b.Atts, b.LastCommit} {
+		for i := range set {
+			if !isV5Phase(set[i].Phase) {
+				continue
+			}
+			id := set[i].AttesterID()
+			if k, ok := c.epochKey[id]; ok {
+				acc.addPresent(tagEpochKey, id[:], k)
+			} else {
+				acc.addAbsent(tagEpochKey, id[:])
 			}
 		}
 	}

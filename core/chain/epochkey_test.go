@@ -283,6 +283,7 @@ func forgeStaleFreeze(t *testing.T, f structFixture, honest Block) Block {
 		b.PrepareQC = append(b.PrepareQC, AttestAt(&b, k, 0, PhasePrepare, f.c.ChainID()))
 		b.Atts = append(b.Atts, AttestAt(&b, k, 0, PhasePrecommit, f.c.ChainID()))
 	}
+	f.c.CanonicalCertificate(&b)
 	return b
 }
 
@@ -488,4 +489,11 @@ func withKeyLeaves(t *testing.T, pre *Chain, prover *statehash.Prover, b Block, 
 		}
 	}
 	return w
+}
+
+// appendCanon commits b the way a proposer does: its certificate in the canonical form for the
+// chain's frozen key set (CanonicalCertificate), then Append.
+func appendCanon(c *Chain, b *Block) error {
+	c.CanonicalCertificate(b)
+	return c.Append(*b)
 }

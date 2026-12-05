@@ -57,6 +57,7 @@ func mintNext(t *testing.T, c *Chain, keys []*hybridsig.PrivateKey, regs ...Bond
 // mustAppend appends b and fails the test on any validation error.
 func mustAppend(t *testing.T, c *Chain, b *Block) {
 	t.Helper()
+	c.CanonicalCertificate(b) // frozen signers by id, as a proposer commits them
 	if err := c.Append(*b); err != nil {
 		t.Fatalf("append height %d (v%d): %v", b.Height, b.Version, err)
 	}

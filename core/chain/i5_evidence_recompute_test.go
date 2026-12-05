@@ -411,8 +411,8 @@ func TestOneHashFunctionForEquivocationCandidatesAndVerification(t *testing.T) {
 	}
 	text := string(src)
 
-	verifyBody := funcBody(t, text, "func CheckEquivocation") // VerifyEquivocation is a one-line wrapper over it
-	findBody := funcBody(t, text, "func FindEquivocations")
+	verifyBody := funcBody(t, text, "func CheckEquivocation")       // VerifyEquivocation is a one-line wrapper over it
+	findBody := funcBody(t, text, "func FindEquivocationsWithKeys") // FindEquivocations is a one-line wrapper over it
 
 	// Any call of the shape `<ident>.<Method>` where Method contains "Hash" is treated
 	// as a hash-producing call.

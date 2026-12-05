@@ -181,6 +181,10 @@ var stateClass = map[string]struct {
 		"before and after the hand-off (`freezeEpochKeys`). Read by nothing yet; attestations will " +
 		"resolve a signer named by id against it. v5-only leaf (`tagEpochKey`) with a membership root " +
 		"(`tagEpochKeyRoot`)."},
+	"retiredEpochKey": {observable, "the frozen key set the last boundary replaced " +
+		"(`freezeEpochKeys`). Read only by `KnownKey`, which supplies key bytes to a proposer's " +
+		"carrier and certificate (`CanonicalCertificate`, `HeadCarrier`), never to a validity " +
+		"predicate: losing it can only make an honest carrier omit a precommit."},
 	"dueBucket": {committedSet, "era-4 4b (T-3) — due-height index; one bucket per occupied " +
 		"expiry height, committed as an MTH over the canonical id list. v5-only leaf (`tagDueBucket`)."},
 	"issuerKeyCommit": {committedSet, "the consensus-attested per-epoch demand-issuer " +
@@ -424,6 +428,7 @@ func populateCommitted(c *Chain) {
 	// the id; this enumeration only has to be non-zero.
 	c.validatorKey = map[ports.NodeID][]byte{id: []byte(strings.Repeat("K", 1344))}
 	c.epochKey = map[ports.NodeID][]byte{id: []byte(strings.Repeat("E", 1344))}
+	c.retiredEpochKey = map[ports.NodeID][]byte{id: []byte(strings.Repeat("R", 1344))}
 	c.dueBucket = map[uint64]map[ports.NodeID]struct{}{43: {id: struct{}{}}}
 	// per-epoch demand-issuer key binding: epoch -> issuer -> fingerprint.
 	c.issuerKeyCommit = map[uint64]map[ports.NodeID]ports.Hash{2: {id: ports.Hash{0xAB}}}

@@ -37,7 +37,7 @@ func scaleChain(t *testing.T, nblocks, perBlock int) (*Chain, float64) {
 			t.Fatalf("roots at %d: %v", h, err)
 		}
 		twoPhaseSign(&b, []*hybridsig.PrivateKey{prop}, c.ChainID())
-		if err := c.Append(b); err != nil {
+		if err := appendCanon(c, &b); err != nil {
 			t.Fatalf("append %d: %v", h, err)
 		}
 	}

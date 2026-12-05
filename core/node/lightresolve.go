@@ -289,6 +289,34 @@ func (n *Node) lightVerifyAt(peer, issuer ports.NodeID, epochs []uint64, retries
 // Launch mode is tried while this client may still accept it; a head the anchors did not commit,
 // or one past the hand-off, is verified by walking the epoch records instead.
 func (n *Node) lightVerifyHead(peer, issuer ports.NodeID, epochs []uint64, x chain.Block, head ports.Hash, again func(error), done func(lightAnswer, error)) {
+	// Attester keys by id: the certificate names its frozen signers by id. Their keys are
+	// self-certifying, so the peer is asked for each one, from the parent's state (the frozen set x
+	// was validated in), and a key is taken only if it hashes to its id (chain.LightResolveCert).
+	ids := chain.LightBySignerIDs(x.Atts)
+	if len(ids) > 0 {
+		keys := make(map[ports.NodeID][]byte, len(ids))
+		var fetch func(i int)
+		fetch = func(i int) {
+			if i == len(ids) {
+				x.Atts = chain.LightResolveCert(x.Atts, keys)
+				n.lightVerifyResolvedHead(peer, issuer, epochs, x, head, again, done)
+				return
+			}
+			n.lightLeaf(peer, x.Prev, chain.LightFrozenKeyKey(ids[i]), func(v, _ []byte, err error) {
+				if err == nil && len(v) > 0 {
+					keys[ids[i]] = v
+				}
+				fetch(i + 1)
+			})
+		}
+		fetch(0)
+		return
+	}
+	n.lightVerifyResolvedHead(peer, issuer, epochs, x, head, again, done)
+}
+
+// lightVerifyResolvedHead is lightVerifyHead once x's certificate is inline.
+func (n *Node) lightVerifyResolvedHead(peer, issuer ports.NodeID, epochs []uint64, x chain.Block, head ports.Hash, again func(error), done func(lightAnswer, error)) {
 	st := n.light
 	h := x.Height
 	mature := func() {

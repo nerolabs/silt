@@ -871,8 +871,17 @@ type Block struct {
 	hashMemoSet bool
 }
 
-// Attestation is a validator's consensus signature over a block. The public
-// key rides along because a NodeID (its hash) can't be inverted.
+// Attestation is a validator's consensus signature over a block, naming its signer one of two
+// ways (attester keys by id):
+//
+//   - INLINE: PubKey is the signer's whole key, self-certifying (its hash is the NodeID).
+//   - SIGNER: PubKey is empty and Signer is the NodeID, resolved against the frozen key set of the
+//     epoch the block is validated in (Chain.epochKey at the parent). v5 phases only.
+//
+// The form is not the signer's choice. A v5 attestation in a block names its signer by id IF AND
+// ONLY IF that id is in the frozen key set the block is validated against (attKeyCanonical), so
+// no attestation has two valid encodings: a Signer the set does not hold and an inline key the set
+// does hold are both refused. A vote on the wire, outside any block, is always inline.
 //
 // Era 1 (Round=0, Phase=PhaseLegacy): Sig is over the bare block hash.
 // Era 2: Sig is over the domain-separated payload
@@ -881,10 +890,11 @@ type Block struct {
 // another (the delayed-quorum schedule S1). Round/Phase are cbor-additive:
 // a legacy attestation decodes as (0, PhaseLegacy) and hashes identically.
 type Attestation struct {
-	PubKey []byte `cbor:"1,keyasint"`
-	Sig    []byte `cbor:"2,keyasint"`
-	Round  uint64 `cbor:"3,keyasint,omitempty"`
-	Phase  uint8  `cbor:"4,keyasint,omitempty"`
+	PubKey []byte        `cbor:"1,keyasint"`
+	Sig    []byte        `cbor:"2,keyasint"`
+	Round  uint64        `cbor:"3,keyasint,omitempty"`
+	Phase  uint8         `cbor:"4,keyasint,omitempty"`
+	Signer *ports.NodeID `cbor:"5,keyasint,omitempty"`
 }
 
 // BondReg registers (or renews) a validator's on-chain PoST bond for objective
@@ -1290,7 +1300,13 @@ func (b *Block) hasHeavyBondProof() bool {
 // ProposerID is the proposer's NodeID: the hash of its key (M10).
 func (b *Block) ProposerID() ports.NodeID { return sha256.Sum256(b.Proposer) }
 
-func (a Attestation) AttesterID() ports.NodeID { return sha256.Sum256(a.PubKey) }
+// AttesterID is the signer's NodeID: the Signer it names, or the hash of its inline key.
+func (a Attestation) AttesterID() ports.NodeID {
+	if a.Signer != nil && len(a.PubKey) == 0 {
+		return *a.Signer
+	}
+	return sha256.Sum256(a.PubKey)
+}
 
 // Sign fills in the proposer key and signature. Setting Proposer mutates
 // hashed content, so the memo is invalidated first — Sign must never sign a
@@ -1887,6 +1903,11 @@ type Chain struct {
 	// whose bond lapses mid-epoch keeps its frozen key until the next boundary. Committed as
 	// v5-only leaves (tagEpochKey) with a membership root (tagEpochKeyRoot).
 	epochKey map[ports.NodeID][]byte
+	// retiredEpochKey is the frozen key set the last boundary replaced. It is not committed and no
+	// validity predicate reads it: it only supplies key bytes, so a proposer whose head is a
+	// boundary block can carry a precommit by a signer the boundary dropped. That signer is named
+	// by id in the head's own certificate, and must ride inline in the next block's carrier.
+	retiredEpochKey map[ports.NodeID][]byte
 	// bondInit is each identity's stacked-plot initialization record (bondinit.go): the layer
 	// it has reached, its roots, and, once complete, the final root a v6 BondReg may register.
 	// Committed under the state root (tagBondInit). Empty until stacked initialization is
@@ -4298,7 +4319,19 @@ func (c *Chain) Reload(blocks []Block) (int, error) {
 // decision — proposer/attester qualification, publish-token and Publisher
 // policy — that the quorum already made when this node committed the block.
 func (c *Chain) appendStructural(b Block) error {
-	if err := c.validateStructural(&b); err != nil {
+	// Attester keys by id: a v5 block's attestations are checked against the canonical-form rule
+	// over this replica's frozen key set (the block's parent) and resolved to inline form for the
+	// signature checks below, exactly as the commit path's composition does. The block applied is
+	// the one stored.
+	sig := b
+	if b.Version >= BlockVersionWitnessable {
+		rb, out, err := resolveBlockAtts(&b, c.frozenLookup())
+		if out != Accept {
+			return err
+		}
+		sig = rb
+	}
+	if err := c.validateStructural(&sig); err != nil {
 		return err
 	}
 	// era-3 (v4) version-boundary rule on the OWN-DISK reload path (build step 2c
@@ -4335,7 +4368,7 @@ func (c *Chain) appendStructural(b Block) error {
 	// be refused here exactly as on the commit path; the root check below would catch a
 	// seating divergence, but it would name the root, not the cause. Pure block-local, so
 	// it runs BEFORE apply and a rejected block is never left applied.
-	if err := validateCarrier(&b, c.ChainID(), carrierCap(c.cfg)); err != nil {
+	if err := validateCarrier(&sig, c.ChainID(), carrierCap(c.cfg)); err != nil {
 		return err
 	}
 	// era-3 (v4) committed-root re-validation on the OWN-DISK reload path (A-bare).
@@ -4943,6 +4976,7 @@ func (c *Chain) recordValidatorKey(id ports.NodeID, pub []byte) {
 // a bonded epoch set governs yet: before the hand-off the anchors attest, and an anchor's bonded
 // key freezes here like any other.
 func (c *Chain) freezeEpochKeys() {
+	c.retiredEpochKey = c.epochKey
 	c.epochKey = cloneKeyMapID(c.validatorKey)
 }
 
@@ -5483,6 +5517,7 @@ func (c *Chain) adopt(t *Chain) {
 	// registration, lapse and boundary.
 	c.validatorKey = t.validatorKey
 	c.epochKey = t.epochKey
+	c.retiredEpochKey = t.retiredEpochKey
 	// The per-epoch issuer-key binding is derived state like everything above —
 	// the replayed fork re-ran every applyIssuerKeys, so t's binding IS the
 	// adopted truth. A forgotten swap here reddens

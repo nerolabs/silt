@@ -258,6 +258,19 @@ func ValidateProposalV5(v StateView, b *Block) (FloorBoxOutcome, error) {
 		return Reject, fmt.Errorf("%w: proposer", ErrBadSignature)
 	}
 
+	// ---- 2b. ATTESTER KEYS BY ID: the Signer-or-inline rule, over the frozen key set of the
+	// view's own head, which P1 bound as b's parent. It runs after the block-local checks (digests,
+	// placement, the proposer signature), so a block that fails those never costs a state read. Every list b carries is checked and
+	// resolved to inline form; the resolved copy hashes as b does (the carrier preimage commits
+	// signers by id) and is what every later step reads. A form the frozen set disproves is a
+	// Reject; a frozen-set read the view cannot make, or a key that does not hash to its id, is a
+	// stall (attkeys.go).
+	rb, out, err := resolveBlockAtts(b, v.FrozenKey)
+	if out != Accept {
+		return out, err
+	}
+	b = &rb
+
 	// ---- 3. P4 PROPOSER QUALIFICATION (+ P4a, the attribution branches, verbatim). ----
 	if out, err := v5RequireProposerQualified(v, b); out != Accept {
 		return out, err
@@ -337,6 +350,12 @@ func ValidateCommitV5(v StateView, b *Block) (FloorBoxOutcome, error) {
 	if out, err := ValidateProposalV5(v, b); out != Accept {
 		return out, err
 	}
+	// The quorum stacks read the same resolved form the proposal checks did (step 1a there).
+	rb, out, err := resolveBlockAtts(b, v.FrozenKey)
+	if out != Accept {
+		return out, err
+	}
+	b = &rb
 	// ---- 7. C1..C5 the two quorum stacks. ----
 	if out, err := v5RequireProposerPrepare(v, b); out != Accept {
 		return out, err

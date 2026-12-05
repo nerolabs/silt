@@ -174,6 +174,12 @@ func validateCarrier(b *Block, chainID ports.Hash, maxEntries int) error {
 			return fmt.Errorf("%w: entry %d has phase %d, want PhasePrecommit (%d) or PhasePrecommitV5 (%d)",
 				ErrCarrierBadSignature, i, a.Phase, PhasePrecommit, PhasePrecommitV5)
 		}
+		// Every caller resolves the carrier against its frozen key set first (resolveBlockAtts),
+		// so an entry still named by id here was never checked against one: refused, never
+		// verified against an empty key.
+		if a.Signer != nil {
+			return fmt.Errorf("%w: entry %d names its signer by id and was not resolved", ErrAttForm, i)
+		}
 		// verifyAtt is the SAME era-aware arithmetic the live commit path uses
 		// (collectQuorumSigs, validateStructural) — the fix's shared function, never a
 		// second bare-hash copy. It dispatches the preimage form on the ENTRY'S OWN Phase, which
@@ -284,6 +290,16 @@ func (c *Chain) HeadCarrier() []Attestation {
 	out := make([]Attestation, 0, len(head.Atts))
 	for i := range head.Atts {
 		a := head.Atts[i]
+		// The head's certificate names its frozen signers by id, against the set the HEAD was
+		// validated under. Read them back inline from any key this node holds (KnownKey covers
+		// the generation a boundary head just retired), then verify as always.
+		if a.Signer != nil && len(a.PubKey) == 0 {
+			k, ok := c.KnownKey(*a.Signer)
+			if !ok || !keyHashesTo(k, *a.Signer) {
+				continue
+			}
+			a.PubKey, a.Signer = k, nil
+		}
 		if !isCarrierPrecommit(a.Phase) || !verifyAtt(a, s, h) {
 			continue
 		}
@@ -297,7 +313,9 @@ func (c *Chain) HeadCarrier() []Attestation {
 	if len(out) == 0 {
 		return nil
 	}
-	return out
+	// The carrier is judged against THIS head's frozen set (the carrying block's parent state):
+	// a signer still frozen is named by id, a signer this head's boundary dropped rides inline.
+	return canonicalAtts(out, c.epochKey, c.KnownKey)
 }
 
 // headBlock returns this chain's head block by value.
@@ -328,7 +346,7 @@ func carrierSigsDigest(lc []Attestation) ports.Hash {
 }
 
 // carrierPreimage is how a v5 block's hash commits its LastCommit carrier: every entry with its
-// signature removed (signer key, round, phase), plus ONE digest over the signatures. That is the
+// signature removed (signer id, round, phase), plus ONE digest over the signatures. That is the
 // council's Must 1 (2026-12-05 consult): the block's hash commits its full content and still
 // recomputes once the signatures are shed, because a shed block keeps the entries and the digest.
 //
@@ -350,8 +368,12 @@ func carrierPreimage(lc []Attestation, stored *ports.Hash) ([]Attestation, *port
 		} else {
 			whole++
 		}
-		a.Sig = nil
-		out[i] = a
+		// The signer is committed by its id, whichever form names it: an inline key and the
+		// Signer it hashes to are the same signer, so the two forms hash alike and a block can be
+		// re-encoded either way (resolved for a reader that holds no key set) without moving its
+		// hash. Which form is VALID is a validity rule (attKeyCanonical), not a hash property.
+		id := a.AttesterID()
+		out[i] = Attestation{Signer: &id, Round: a.Round, Phase: a.Phase}
 	}
 	var d ports.Hash
 	switch {
@@ -394,7 +416,8 @@ func attKey(a Attestation) string {
 	var b [9]byte
 	binary.BigEndian.PutUint64(b[:8], a.Round)
 	b[8] = a.Phase
-	return string(a.PubKey) + string(b[:])
+	id := a.AttesterID()
+	return string(id[:]) + string(b[:])
 }
 
 // CarrierRestorableFrom reports whether every entry of b's carrier appears, signature and all, in
