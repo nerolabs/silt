@@ -1993,6 +1993,11 @@ type Chain struct {
 	// load-bearing edge: without it a peer could inflate the acceptance floor by
 	// presenting a fork with a high finalized head.
 	trustFloorOverride *uint64
+	// archiveAnchor, when non-nil, is the RECEIVER's trusted anchor during a Reconcile replay:
+	// the higher of its own finalized head and its weak-subjectivity checkpoint. A block in the
+	// archive's shed form (its PrepareQC cut to the author's prepare) is accepted at or below it,
+	// on the archive-replay path, and refused above it. Set only on the Reconcile scratch chain.
+	archiveAnchor *uint64
 	// rootCache keeps the v5 state tree between blocks so a block's root costs
 	// its own changes, not a rebuild from every leaf (statetree.go). A cache:
 	// nil only makes the next root a full rebuild.
@@ -4269,6 +4274,15 @@ func (c *Chain) requireDeMatureSuperQuorum(b *Block, seen map[ports.NodeID]bool)
 
 // Append validates and applies a committed block.
 func (c *Chain) Append(b Block) error {
+	// A block that may be in an archive's shed form (its PrepareQC is only the author's prepare)
+	// goes to the archive-replay path or is refused; ValidateCommit itself is never loosened.
+	if b.PrepareQCShed() {
+		if err := c.admitArchived(&b); err != nil {
+			return err
+		}
+		c.apply(b)
+		return nil
+	}
 	if err := c.ValidateCommit(&b); err != nil {
 		return err
 	}
@@ -5414,6 +5428,8 @@ func (c *Chain) Reconcile(fork []Block) (bool, error) {
 	// could inflate. Snapshot so the floor cannot move mid-replay.
 	floor := c.trustFloor()
 	tmp.trustFloorOverride = &floor
+	anchor := c.trustedAnchor()
+	tmp.archiveAnchor = &anchor
 	// OUR genesis, never the fork's. The check above compares hashes, and a served genesis marked
 	// pruned DECLARES its hash: it could carry the network's identity over rules (anchors, params)
 	// of the sender's choosing. Replaying from our own block makes the fork's genesis irrelevant

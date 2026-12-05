@@ -289,6 +289,9 @@ var stateClass = map[string]struct {
 		"kept, never what they are. Roots are the same in any store, so it cannot touch a " +
 		"verdict. `Reconcile` passes it to its scratch chain; dry-run clones keep their " +
 		"parent's tree and never build one."},
+	"archiveAnchor": {transient, "set only on the `Reconcile` scratch chain and read within " +
+		"that replay by `Append` to route a shed block to `validateCommitArchived`; the receiver's " +
+		"own anchor, never accumulated, and deliberately NOT copied by `adopt`"},
 	"trustFloorOverride": {transient, "set only on the `Reconcile` scratch chain and read " +
 		"within that replay by `trustFloor`; never accumulated across blocks, and " +
 		"deliberately NOT copied by `adopt`"},

@@ -182,6 +182,7 @@ func (c *Chain) cloneForDryRun() *Chain {
 		tokenQuorum:        c.tokenQuorum,
 		issuerKey:          c.issuerKey,
 		trustFloorOverride: c.trustFloorOverride,
+		archiveAnchor:      c.archiveAnchor,
 		// ---- scalars: copied by value ----
 		everMature:   c.everMature,
 		gateLockedIn: c.gateLockedIn,

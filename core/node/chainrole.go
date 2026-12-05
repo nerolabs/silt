@@ -2376,7 +2376,14 @@ func (n *Node) SyncChain(peers []ports.NodeID, done func(added int, err error)) 
 					// the window byte budget, and control returns to the loop
 					// between windows.
 					if finActive && len(served) == 0 {
-						if k, ext, aerr := n.appendExtension(window); ext {
+						k, ext, aerr := n.appendExtension(window)
+						if errors.Is(aerr, chain.ErrPrepareQCShedNeedsReplay) {
+							// The peer is an archive serving shed history at or below this node's
+							// checkpoint: fall through to the slow path, whose Reconcile takes the whole
+							// fork on the archive-replay path after linking it to the checkpoint.
+							ext = false
+						}
+						if ext {
 							added += k
 							diag.suffixAppends += k
 							if k > 0 {
@@ -2391,7 +2398,7 @@ func (n *Node) SyncChain(peers []ports.NodeID, done func(added int, err error)) 
 								// synced one sweep earlier) — keep them; drop the peer
 								// for this sweep. A pruned gap keeps the slice-5 deep-cold
 								// signal: refuse-to-trust + name the remedy (I4/S5).
-								if errors.Is(aerr, chain.ErrPrunedAboveHorizon) {
+								if errors.Is(aerr, chain.ErrPrunedAboveHorizon) || errors.Is(aerr, chain.ErrPrepareQCShedAboveAnchor) {
 									n.Stats.ChainSyncNeedCheckpoint++
 									n.logf(ports.LogWarn, "cannot catch up from peer: behind the weak-subjectivity window and the peer pruned the gap — obtain a recent -ws-checkpoint out-of-band or sync from an archive node", "peer", p, "err", ErrNeedCheckpoint)
 								} else {

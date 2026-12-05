@@ -198,6 +198,27 @@ type Writer struct {
 	// heavy lists, in height order, the frames the file holds that carry heavy
 	// bond proofs, with the bytes of proof each carries.
 	heavy []heavyFrame
+	// shedDepth is how far below the head a rewrite stores v5 blocks with their PrepareQC shed to
+	// the author's prepare (chain.Block.ShedPrepareQC); 0 means chain.PrepareQCShedDepth.
+	shedDepth uint64
+}
+
+// SetPrepareQCShedDepth sets how far below the head this file keeps blocks whole; older blocks are
+// stored with their PrepareQC shed at the next rewrite. A node's own retention choice: no verifier
+// reads it. 0 restores the default, chain.PrepareQCShedDepth.
+func (w *Writer) SetPrepareQCShedDepth(d uint64) { w.shedDepth = d }
+
+// prepareQCShedBelow is the height below which a rewrite of c stores blocks shed.
+func (w *Writer) prepareQCShedBelow(c *chain.Chain) uint64 {
+	d := w.shedDepth
+	if d == 0 {
+		d = chain.PrepareQCShedDepth
+	}
+	_, next := c.Head()
+	if next == 0 || next-1 <= d {
+		return 0
+	}
+	return next - 1 - d
 }
 
 // heavyFrame is a frame written with heavy bond proofs: its height and the bytes
@@ -384,8 +405,14 @@ func (w *Writer) rewrite(c *chain.Chain) error {
 	var frame []byte
 	var head ports.Hash
 	var prev *chain.Block
+	shedBelow := w.prepareQCShedBelow(c)
 	for h := 0; h < n; h++ {
 		b := c.BlockAt(uint64(h))
+		if uint64(h) < shedBelow {
+			// Past the shedding depth the block is stored with its PrepareQC cut to the author's
+			// prepare; its hash, and its carrier's restore from this parent, are unchanged.
+			b = b.ShedPrepareQC()
+		}
 		frame = appendFrames(frame[:0], prev, []chain.Block{b})
 		prevBlock := b
 		prev = &prevBlock
