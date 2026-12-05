@@ -291,6 +291,10 @@ func (fc *FrozenKeyCache) put(v provenView, id ports.NodeID, k []byte, av Availa
 // is self-certifying, and LightResolveCert takes it only if its SHA-256 is the id.
 func LightFrozenKeyKey(id ports.NodeID) []byte { return statehash.Key(tagEpochKey, id[:]) }
 
+// LightLiveKeyKey is the committed leaf key of id's live key (validatorKey): another place a light
+// client may read a by-id signer's key from, checked the same way.
+func LightLiveKeyKey(id ports.NodeID) []byte { return statehash.Key(tagValidatorKey, id[:]) }
+
 // LightBySignerIDs lists the ids a certificate names by id, once each, in order.
 func LightBySignerIDs(cert []Attestation) []ports.NodeID {
 	var out []ports.NodeID
@@ -314,3 +318,6 @@ func LightResolveCert(cert []Attestation, keys map[ports.NodeID][]byte) []Attest
 		return k, ok
 	})
 }
+
+// LightKeyIs reports whether k is a hybrid key whose SHA-256 is id.
+func LightKeyIs(k []byte, id ports.NodeID) bool { return keyHashesTo(k, id) }

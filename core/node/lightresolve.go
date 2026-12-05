@@ -290,26 +290,39 @@ func (n *Node) lightVerifyAt(peer, issuer ports.NodeID, epochs []uint64, retries
 // or one past the hand-off, is verified by walking the epoch records instead.
 func (n *Node) lightVerifyHead(peer, issuer ports.NodeID, epochs []uint64, x chain.Block, head ports.Hash, again func(error), done func(lightAnswer, error)) {
 	// Attester keys by id: the certificate names its frozen signers by id. Their keys are
-	// self-certifying, so the peer is asked for each one, from the parent's state (the frozen set x
-	// was validated in), and a key is taken only if it hashes to its id (chain.LightResolveCert).
+	// self-certifying, so the peer is asked for each one and a key is taken only if it hashes to its
+	// id (chain.LightResolveCert); no proof is relied on, so any state that holds the key will do.
+	// It is asked in order: the frozen key at the parent (the set x was validated in), the frozen
+	// key at x, then the live key at x.
 	ids := chain.LightBySignerIDs(x.Atts)
 	if len(ids) > 0 {
 		keys := make(map[ports.NodeID][]byte, len(ids))
-		var fetch func(i int)
-		fetch = func(i int) {
+		type source struct {
+			at  ports.Hash
+			key func(ports.NodeID) []byte
+		}
+		sources := []source{{x.Prev, chain.LightFrozenKeyKey}, {head, chain.LightFrozenKeyKey}, {head, chain.LightLiveKeyKey}}
+		var fetch func(i, s int)
+		fetch = func(i, s int) {
 			if i == len(ids) {
 				x.Atts = chain.LightResolveCert(x.Atts, keys)
 				n.lightVerifyResolvedHead(peer, issuer, epochs, x, head, again, done)
 				return
 			}
-			n.lightLeaf(peer, x.Prev, chain.LightFrozenKeyKey(ids[i]), func(v, _ []byte, err error) {
-				if err == nil && len(v) > 0 {
+			if s == len(sources) {
+				fetch(i+1, 0) // no source holds it: the entry counts for nothing
+				return
+			}
+			n.lightLeaf(peer, sources[s].at, sources[s].key(ids[i]), func(v, _ []byte, err error) {
+				if err == nil && chain.LightKeyIs(v, ids[i]) {
 					keys[ids[i]] = v
+					fetch(i+1, 0)
+					return
 				}
-				fetch(i + 1)
+				fetch(i, s+1)
 			})
 		}
-		fetch(0)
+		fetch(0, 0)
 		return
 	}
 	n.lightVerifyResolvedHead(peer, issuer, epochs, x, head, again, done)

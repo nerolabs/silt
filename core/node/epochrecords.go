@@ -111,6 +111,10 @@ func (n *Node) recordEpochBoundary() {
 	}
 	b := n.chain.BlockAt(h)
 	shed := b.Prune() // a v5 block keeps its hash without its heavy proofs; a record needs no plot
+	// A light client holds no frozen key set, so the record carries the boundary's certificate
+	// inline. The certificate is not hash-covered, and this node holds every key it names: the
+	// boundary has just retired the generation they were frozen in (chain.ResolvedAtts).
+	shed.Atts = n.chain.ResolvedAtts(shed.Atts)
 	rec.Block = chain.Encode(&shed)
 	if h > 0 {
 		if pp, ok := n.witnessProviders.For(n.chain, b.Prev); ok {
