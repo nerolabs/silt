@@ -332,7 +332,9 @@ func TestPinnedIssuerKeysDecideEveryTokenAlike(t *testing.T) {
 		t.Fatal(err)
 	}
 	good := ports.PublishToken{Serial: serial, Sigs: []ports.TokenSig{{Validator: a, Sig: sig}}}
-	forged := ports.PublishToken{Serial: serial, Sigs: []ports.TokenSig{{Validator: a, Sig: append([]byte{0x01}, sig[1:]...)}}}
+	// Flip a bit rather than set a byte: setting sig[0] to 0x01 left the signature unchanged
+	// whenever it already began with 0x01 (about 1 run in 256), and the "forged" token passed.
+	forged := ports.PublishToken{Serial: serial, Sigs: []ports.TokenSig{{Validator: a, Sig: append([]byte{sig[0] ^ 0x01}, sig[1:]...)}}}
 	yes := func(ports.NodeID) bool { return true }
 	for name, cache := range map[string]func(ports.NodeID) *rsa.PublicKey{
 		"a node holding the key": func(ports.NodeID) *rsa.PublicKey { return &keyA.PublicKey },
