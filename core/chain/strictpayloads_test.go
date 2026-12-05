@@ -2,6 +2,7 @@ package chain
 
 import (
 	"crypto/ed25519"
+	"crypto/rsa"
 	"errors"
 	"testing"
 
@@ -283,5 +284,18 @@ func TestStrictReapKeepsAnEarlierFinishedBond(t *testing.T) {
 	}
 	if len(c.initDue) != 0 {
 		t.Fatal("the swept bucket must be gone")
+	}
+}
+
+// On a closed-publishing network a token signature from outside the genesis issuer list is refused
+// on every node alike; elsewhere a signer this node cannot place is skipped, as before.
+func TestStrictTokenSignersAreTheGenesisIssuers(t *testing.T) {
+	issuer, stranger := ports.NodeID{0x71}, ports.NodeID{0x72}
+	cfg := Config{StrictPayloads: true, TokenIssuers: []ports.NodeID{issuer}}
+	tok := ports.PublishToken{Serial: make([]byte, 32), Sigs: []ports.TokenSig{{Validator: stranger, Sig: []byte("x")}}}
+	none := func(ports.NodeID) *rsa.PublicKey { return nil }
+	yes := func(ports.NodeID) bool { return true }
+	if err := cfg.verifyToken(tok, 1, none, yes); err == nil {
+		t.Fatal("a signer outside the genesis issuer list must be refused")
 	}
 }

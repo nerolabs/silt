@@ -58,9 +58,11 @@ func Verify(tok ports.PublishToken, k int, issuerKey func(ports.NodeID) *rsa.Pub
 }
 
 // VerifyStrict is Verify for a network that must not record bytes it did not check: the serial is
-// exactly blindtoken.SerialSize, there are at most maxSigs signatures, and every signature is a
-// distinct qualified validator's and valid. Verify skips an unknown, unqualified or repeated
-// signer; VerifyStrict refuses it.
+// exactly blindtoken.SerialSize, there are at most maxSigs signatures, and no signer appears twice.
+// A signer this verifier holds no key for, or that is not qualified at this head, is skipped as
+// Verify skips it: both depend on what one node has fetched or when it looks, so refusing them
+// would refuse honest tokens on some nodes and not others. The caller bounds who may sign at all
+// (a closed-publishing network's issuer list).
 func VerifyStrict(tok ports.PublishToken, k, maxSigs int, issuerKey func(ports.NodeID) *rsa.PublicKey, qualified func(ports.NodeID) bool) error {
 	if len(tok.Serial) != blindtoken.SerialSize {
 		return fmt.Errorf("%w: serial of %d bytes", ErrBadSig, len(tok.Serial))
@@ -70,9 +72,8 @@ func VerifyStrict(tok ports.PublishToken, k, maxSigs int, issuerKey func(ports.N
 	}
 	seen := make(map[ports.NodeID]bool)
 	for _, s := range tok.Sigs {
-		pub := issuerKey(s.Validator)
-		if seen[s.Validator] || pub == nil || !qualified(s.Validator) {
-			return fmt.Errorf("%w: validator %s is repeated, unknown or not an issuer", ErrBadSig, s.Validator)
+		if seen[s.Validator] {
+			return fmt.Errorf("%w: validator %s signs twice", ErrBadSig, s.Validator)
 		}
 		seen[s.Validator] = true
 	}
