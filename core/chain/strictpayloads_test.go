@@ -301,6 +301,12 @@ func TestStrictTokenSignersAreTheGenesisIssuers(t *testing.T) {
 	if err := cfg.verifyToken(tok, 1, none, yes); err == nil {
 		t.Fatal("a signer outside the genesis issuer list must be refused")
 	}
+	// No pinned keys: every token is refused, never checked against a fetched key.
+	held := func(ports.NodeID) *rsa.PublicKey { k, _ := rsa.GenerateKey(rand.Reader, 1024); return &k.PublicKey }
+	issued := ports.PublishToken{Serial: make([]byte, 32), Sigs: []ports.TokenSig{{Validator: issuer, Sig: []byte("x")}}}
+	if err := cfg.verifyToken(issued, 1, held, yes); err == nil {
+		t.Fatal("a closed-publishing network with no pinned keys must accept no token")
+	}
 }
 
 // With pinned keys, a token's verdict depends only on the genesis: a valid token passes and a bad

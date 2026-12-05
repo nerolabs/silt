@@ -319,21 +319,16 @@ func (cfg Config) verifyToken(tok ports.PublishToken, k int, issuerKey func(port
 	if !cfg.StrictPayloads {
 		return publishtoken.Verify(tok, k, issuerKey, signers)
 	}
-	if len(cfg.TokenIssuers) > 0 && len(cfg.TokenIssuerKeys) > 0 {
+	if len(cfg.TokenIssuers) > 0 {
+		// A strict closed-publishing network always checks tokens from its genesis. One that names
+		// issuers but pins no keys can check none, so it accepts none: it never falls back to
+		// keys a node fetched, whichever code built the chain.
+		if len(cfg.TokenIssuerKeys) == 0 {
+			return fmt.Errorf("%w: this network names token issuers but pins no publish keys", publishtoken.ErrBadSig)
+		}
 		return cfg.pinnedTokenRule(tok, k)
 	}
-	maxSigs := cfg.strictSignerCap()
-	if len(cfg.TokenIssuers) > 0 {
-		// The issuer list is fixed by the genesis, so whether a signer is on it is the same on
-		// every node: a signature from anyone else is refused, not skipped.
-		maxSigs = len(cfg.TokenIssuers)
-		for _, s := range tok.Sigs {
-			if !cfg.IsTokenIssuer(s.Validator) {
-				return fmt.Errorf("%w: %s is not one of this network's token issuers", publishtoken.ErrBadSig, s.Validator)
-			}
-		}
-	}
-	return publishtoken.VerifyStrict(tok, k, maxSigs, issuerKey, signers)
+	return publishtoken.VerifyStrict(tok, k, cfg.strictSignerCap(), issuerKey, signers)
 }
 
 // pinnedTokenRule checks a token entirely from the genesis: an exact serial, at least k and at
