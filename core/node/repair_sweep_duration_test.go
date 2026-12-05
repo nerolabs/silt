@@ -12,6 +12,7 @@ package node
 
 import (
 	"bytes"
+	"fmt"
 	"sort"
 	"testing"
 
@@ -107,6 +108,14 @@ type sweepRig struct {
 
 func newSweepRig(t *testing.T) *sweepRig {
 	t.Helper()
+	return newSweepRigAt(t, 2000)
+}
+
+// newSweepRigAt is newSweepRig with its identities drawn from seeds base, base+1, … Which nodes
+// end up holding which shards is a function of the IDs, so a bound measured on one base holds for
+// that placement only.
+func newSweepRigAt(t *testing.T, base int64) *sweepRig {
+	t.Helper()
 	const N = 24
 	sched := simclock.New()
 	net := simnet.New(sched, 42, simnet.DefaultConfig())
@@ -115,7 +124,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 
 	var nodes []*Node
 	for i := 0; i < N; i++ {
-		id := identity.FromSeed(int64(2000 + i)).NodeID()
+		id := identity.FromSeed(base + int64(i)).NodeID()
 		nodes = append(nodes, New(id, cfg, sched, net.Endpoint(id), memstore.New()))
 	}
 	for i, nd := range nodes {
@@ -202,6 +211,76 @@ func (r *sweepRig) shardHolders() []int {
 	return out
 }
 
+// stripeSurvivors counts, per stripe, the shards still held by a node outside killed (what a
+// repair could reconstruct from after the kill) and how many it needs. A short final stripe's
+// missing data positions are implicit zeros the decoder already knows, so it needs only as many
+// stored shards as it has real data shards.
+func (r *sweepRig) stripeSurvivors(killed []int) (have, need []int) {
+	p := erasure.DefaultParams
+	dataIDs, parityIDs := r.m.ChunkIDs(), r.m.ParityIDs()
+	dead := map[int]bool{}
+	for _, i := range killed {
+		dead[i] = true
+	}
+	held := func(id ports.ChunkID) bool {
+		for i, nd := range r.nodes {
+			if dead[i] {
+				continue
+			}
+			if ok, _ := nd.Store().Has(bg(), id); ok {
+				return true
+			}
+		}
+		return false
+	}
+	for j := 0; j < p.Stripes(len(dataIDs)); j++ {
+		lo, hi := j*p.K, min((j+1)*p.K, len(dataIDs))
+		c := 0
+		for _, id := range dataIDs[lo:hi] {
+			if held(id) {
+				c++
+			}
+		}
+		for _, id := range parityIDs[j*p.ParityShards() : (j+1)*p.ParityShards()] {
+			if held(id) {
+				c++
+			}
+		}
+		have, need = append(have, c), append(need, hi-lo)
+	}
+	return have, need
+}
+
+// pickKill chooses two shard holders to kill, the heaviest pair first. recoverable selects whether
+// every stripe must keep at least k survivors (the object heals) or some stripe must fall below k
+// (the stripe is lost). Which pair does which is a fact about placement, and placement is a
+// function of the node IDs: killing "the top two holders" healed the object on some seed bases
+// and destroyed a stripe on others, so the same assertion measured two different scenarios.
+func (r *sweepRig) pickKill(t *testing.T, recoverable bool) []int {
+	t.Helper()
+	holders := r.shardHolders()
+	if len(holders) < 3 {
+		t.Fatalf("distribution too concentrated to stage the kill: %d shard holders", len(holders))
+	}
+	for a := 0; a < len(holders); a++ {
+		for b := a + 1; b < len(holders); b++ {
+			pair := []int{holders[a], holders[b]}
+			lost := false
+			have, need := r.stripeSurvivors(pair)
+			for j := range have {
+				if have[j] < need[j] {
+					lost = true
+				}
+			}
+			if lost != recoverable {
+				return pair
+			}
+		}
+	}
+	t.Skipf("no pair of holders gives a %s kill on this placement", map[bool]string{true: "recoverable", false: "stripe-losing"}[recoverable])
+	return nil
+}
+
 // phaseReport pulls the phase attribution off the caretaker's narration.
 func (r *sweepRig) phaseReport(t *testing.T) (manifestMS, probeMS, repairMS, reachable any) {
 	t.Helper()
@@ -220,7 +299,30 @@ func (r *sweepRig) phaseReport(t *testing.T) (manifestMS, probeMS, repairMS, rea
 // prints durations, phase attribution, and request-layer counters. Measurement,
 // not yet a bound: the fix adds the assertion.
 func TestMeasure_SweepDurationUnderDeadHolders(t *testing.T) {
-	r := newSweepRig(t)
+	sweepDurationUnderDeadHolders(t, newSweepRig(t), true)
+}
+
+// TestSweepDurationUnderDeadHoldersAcrossPlacements runs the same bounds on twelve placements.
+// Placement is a function of the node IDs, so one seed base is one placement: on main, nine of
+// these twelve failed, seven on the bound's phase and two on a real defect the default base never
+// staged (a shard whose only holders were corpses).
+func TestSweepDurationUnderDeadHoldersAcrossPlacements(t *testing.T) {
+	for base := int64(2000); base <= 3100; base += 100 {
+		t.Run(fmt.Sprint(base), func(t *testing.T) { sweepDurationUnderDeadHolders(t, newSweepRigAt(t, base), true) })
+	}
+}
+
+// TestSweepsDecayWhenAStripeIsLost kills a pair of holders that takes a stripe below k. Every
+// sweep then meets shards whose ONLY holders are corpses. The caretaker's probe and repair fetch
+// used to dial a sole candidate whatever its cooldown said, so each sweep re-paid a retry ladder
+// per such shard, forever (77-121 s per sweep at a 35 s tick on base 2700), and the decaying
+// cooldown never engaged. The bounds are the same as for a recoverable kill.
+func TestSweepsDecayWhenAStripeIsLost(t *testing.T) {
+	sweepDurationUnderDeadHolders(t, newSweepRigAt(t, 2700), false)
+}
+
+func sweepDurationUnderDeadHolders(t *testing.T, r *sweepRig, recoverable bool) {
+	t.Helper()
 
 	// Census: is every shard physically SOMEWHERE? Separates a distribution
 	// shortfall (shards never placed) from a discovery shortfall (placed but
@@ -254,11 +356,10 @@ func TestMeasure_SweepDurationUnderDeadHolders(t *testing.T) {
 		prevReach = cur
 	}
 
-	holders := r.shardHolders()
-	if len(holders) < 3 {
-		t.Fatalf("distribution too concentrated to stage the kill: %d shard holders", len(holders))
-	}
-	killed := holders[:2] // the field run killed 2 holders (3 columns, 7 shards)
+	// The field run killed 2 holders (3 columns, 7 shards) and the object healed. Stage that (the
+	// heaviest pair whose loss every stripe survives), or, when recoverable is false, the heaviest
+	// pair that takes a stripe below k.
+	killed := r.pickKill(t, recoverable)
 	killedShards := 0
 	for _, i := range killed {
 		for _, id := range ids {
@@ -339,39 +440,66 @@ func TestMeasure_SweepDurationUnderDeadHolders(t *testing.T) {
 	//	pre-change tree, 18 rounds: loud at 2, 8 (quiet runs 2, 5, 9+)
 	//	this branch, 18 rounds: loud at 0, 1, 3, 4, 9, 10 (quiet runs 1, 3, 7+)
 	//
-	// Both decay — the quiet runs double — and neither is quiet at a FIXED index. So assert the
-	// two things the comment above actually claims: the tail goes quiet and STAYS quiet, over
-	// six consecutive rounds rather than two; and the tax is strictly smaller in the second half
-	// than the first, which is the decay itself and is independent of phase.
+	// Both decay — the quiet runs double — and neither is quiet at a FIXED index. The 2026-09-11
+	// fix asserted a quiet tail of six rounds and fewer loud sweeps in the second half; both were
+	// still phase samples, and the assertion below replaced them.
 	const rounds = 18
 	var ms [rounds]int64
-	var loud [rounds]bool
+	deadIDs := map[ports.NodeID]bool{}
+	for _, i := range killed {
+		deadIDs[r.nodes[i].ID()] = true
+	}
+	// paidBy[id] lists the sweeps in which the caretaker paid at least one timed-out request to the
+	// corpse id: that corpse's re-discoveries.
+	paidBy := map[ports.NodeID][]int{}
+	var startAt [rounds]ports.Time
 	for i := 0; i < rounds; i++ {
 		gap()
 		before := r.care.Stats.Timeouts
+		mark := len(r.log.events)
+		startAt[i] = r.sched.Now()
 		ms[i] = r.sweepOnce(t)
-		loud[i] = ms[i] > 10_000
-		t.Logf("decay-drive sweep %d (35s gap): %d ms, %d timeouts", i, ms[i], r.care.Stats.Timeouts-before)
-	}
-	for i := rounds - 6; i < rounds; i++ {
-		if loud[i] {
-			t.Fatalf("35s-gap sweep %d of %d still costs %d ms — the corpse cooldown is not decaying "+
-				"(pre-fix: every such sweep re-paid ~45s). The last six rounds must all be quiet.", i, rounds, ms[i])
+		hit := map[ports.NodeID]bool{}
+		for e := mark; e < len(r.log.events); e++ {
+			if r.log.events[e] != "request timeout" {
+				continue
+			}
+			kv := r.log.kvs[e]
+			for j := 0; j+1 < len(kv); j += 2 {
+				if to, ok := kv[j+1].(ports.NodeID); ok && kv[j] == "to" && deadIDs[to] {
+					hit[to] = true
+				}
+			}
 		}
-	}
-	first, second := 0, 0
-	for i := 0; i < rounds/2; i++ {
-		if loud[i] {
-			first++
+		for id := range hit {
+			paidBy[id] = append(paidBy[id], i)
 		}
-		if loud[i+rounds/2] {
-			second++
-		}
+		t.Logf("decay-drive sweep %d (35s gap): %d ms, %d timeouts, corpses re-dialled %d", i, ms[i], r.care.Stats.Timeouts-before, len(hit))
 	}
-	if second >= first {
-		t.Fatalf("%d loud sweeps in the first half of the drive and %d in the second — the re-discovery "+
-			"tax is not DECAYING, it is periodic. Each re-discovery is supposed to double the quiet period; a "+
-			"flat or rising loud count means the cooldown is resetting instead. This arm does not depend on "+
-			"where the cycle's phase lands, which is why it is here.", first, second)
+	// THE DECAY, STATED SO NO PHASE CAN PASS OR FAIL IT (2026-12-05). The last-six-quiet arm was
+	// still a sample of a cycle: across twelve seed bases the loud sweeps landed at, for example,
+	// 1, 5 and 12 — quiet runs of 3 then 6, the doubling working exactly as designed — and index 12
+	// fell inside the last six. Counting loud SWEEPS has a second blind spot: each corpse runs its
+	// own cooldown, so two corpses on different phases interleave (loud at 1, 3, 4, 9, 10 is one
+	// corpse at 1, 4, 10 and another at 3, 9) and the merged sequence looks periodic when both are
+	// decaying. So the claim is held per corpse, from who the timed-out requests went to. For each
+	// corpse: each quiet run between its re-discoveries is LONGER than the one before (the
+	// doubling) until the interval reaches the cooldown's cap, and from there no shorter than the
+	// cap. Measured in simulated time from each sweep's start, because a sweep that meets a lost
+	// stripe runs for tens of seconds and a count of sweeps would read its length as decay.
+	capped := daemonFaithfulConfig().HolderCooldown << (corpseStreakCap - 1)
+	for id, at := range paidBy {
+		var prev int64 = -1
+		for i := 1; i < len(at); i++ {
+			iv := msBetween(startAt[at[i-1]], startAt[at[i]])
+			if iv < int64(capped/ports.Millisecond) && iv <= prev {
+				t.Fatalf("corpse %x re-dialled at sweeps %v: the interval before sweep %d (%d ms) is no longer "+
+					"than the one before it (%d ms) and is under the %v cap — its re-discovery tax is "+
+					"periodic, not DECAYING (pre-fix: a shard whose only holders were corpses re-paid its "+
+					"ladders every sweep, 77-121 s each)", id[:4], at, at[i], iv, prev, capped)
+			}
+			prev = iv
+		}
+		t.Logf("corpse %x re-dialled at %v of %d", id[:4], at, rounds)
 	}
 }
