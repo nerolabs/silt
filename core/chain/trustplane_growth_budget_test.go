@@ -63,10 +63,11 @@ const beaconTypicalBlocksPerWindow = 16
 // number of signers, and rejects a growth rate that leaves full history affordable only to a few.
 //
 // Three terms, each the design's own:
-//   - LIGHT: every block's certificate, as stored: the precommits and the prepare QC with each
-//     frozen signer named by id (attester keys by id, step b2), and the LastCommit carrier with its
-//     signatures deduplicated at rest against the parent's certificate (step c). Measured on the
-//     shipped encoding at the signer count.
+//   - LIGHT: every block's certificate, as an archive stores it: the precommits and the prepare QC
+//     with each frozen signer named by id, the LastCommit carrier with its signatures deduplicated
+//     at rest against the parent's certificate, and, past PrepareQCShedDepth (30 days), the
+//     PrepareQC cut to the author's own prepare (archivereplay.go). Measured on the shipped
+//     encoding at the signer count.
 //   - HEAVY: the possession proof each bonded validator re-publishes to keep its standing,
 //     bounded by the archival heavy-proof window, so a standing volume rather than a rate.
 //   - BEACON: Track B's adversarial ceiling on work-free (beacon-only) blocks: B = max(64, 2n)
@@ -74,7 +75,8 @@ const beaconTypicalBlocksPerWindow = 16
 //     about 16 per window.
 //
 // THE CLAIM AND ITS ASSUMPTIONS. "Full history fits a 600 GiB volunteer archive for 5 years up to
-// N signers", assuming a block every 45.9 s, EpochBlocks > 0 (keys freeze only at boundaries; with
+// N signers", assuming a block every 45.9 s, archives that shed the PrepareQC past 30 days,
+// EpochBlocks > 0 (keys freeze only at boundaries; with
 // no epochs every attestation is inline), honest attesters' clocks within ±30 s of each other
 // (Track B's beacon), and a network that caps its signer count. It is priced at the capped count,
 // 37 on Aslan, and the margin there is stated. N is derived, not asserted: the largest signer count
@@ -90,18 +92,19 @@ func TestTrustPlaneGrowthFitsAVolunteerArchivalTier(t *testing.T) {
 	chainID := ports.HashBytes([]byte("archival-gate"))
 	prev := ports.HashBytes([]byte("parent"))
 
-	// lightBlockBytes is one block's stored size at n signers: the proposer, n precommits and n
-	// prepares by id, and the carrier of the parent's n precommits, shed at rest.
-	lightBlockBytes := func(n int) int {
+	// lightBlockBytes is one block's stored size at n signers, whole and as an archive keeps it past
+	// the shedding depth: the proposer (one of the n signers), n precommits and n prepares named by
+	// id, and the carrier of the parent's n precommits, shed at rest; shed, the PrepareQC is cut to
+	// the author's own prepare (Block.ShedPrepareQC).
+	lightBlockBytes := func(n int) (whole, shed int) {
 		parent := &Block{Version: BlockVersionWitnessable, Height: 1, Prev: prev, Entries: []ports.Entry{entry(2)}}
-		Sign(parent, keys[0])
-		b := &Block{Version: BlockVersionWitnessable, Height: 2, Entries: []ports.Entry{entry(1)}}
+		Sign(parent, keys[1])
 		for i := 1; i <= n; i++ {
 			parent.Atts = append(parent.Atts, AttestAt(parent, keys[i], 0, PhasePrecommit, chainID))
 		}
-		b.Prev = parent.Hash()
+		b := &Block{Version: BlockVersionWitnessable, Height: 2, Prev: parent.Hash(), Entries: []ports.Entry{entry(1)}}
 		b.LastCommit = append([]Attestation(nil), parent.Atts...)
-		Sign(b, keys[0])
+		Sign(b, keys[1])
 		for i := 1; i <= n; i++ {
 			b.PrepareQC = append(b.PrepareQC, byID(AttestAt(b, keys[i], 0, PhasePrepare, chainID)))
 			b.Atts = append(b.Atts, byID(AttestAt(b, keys[i], 0, PhasePrecommit, chainID)))
@@ -113,19 +116,32 @@ func TestTrustPlaneGrowthFitsAVolunteerArchivalTier(t *testing.T) {
 		for i := range stored.LastCommit {
 			stored.LastCommit[i] = byID(stored.LastCommit[i])
 		}
-		return len(EncodeBlocks([]Block{stored}))
+		cut := stored.ShedPrepareQC()
+		if n > 1 && !cut.PrepareQCShed() {
+			t.Fatal("GATE VACUOUS: the PrepareQC did not shed to the author's prepare")
+		}
+		return len(EncodeBlocks([]Block{stored})), len(EncodeBlocks([]Block{cut}))
 	}
-	if lightBlockBytes(100) <= lightBlockBytes(10) {
+	if w100, _ := lightBlockBytes(100); func() bool { w10, _ := lightBlockBytes(10); return w100 <= w10 }() {
 		t.Fatal("GATE VACUOUS: block size does not grow with signer count — the measurement is not observing the encoding")
 	}
 
 	gib := func(b float64) float64 { return b / (1 << 30) }
 	windows := float64(archivalHorizonYears) * 365 * 24 / beaconDrawWindowHours
-	type terms struct{ light, heavy, heavyUnbounded, beacon, beaconTypical, total float64 }
+	horizonBlocks := blocksPerYear * archivalHorizonYears
+	depth := float64(PrepareQCShedDepth)
+	// The archive keeps the last PrepareQCShedDepth blocks whole and the rest shed; the beacon's
+	// work-free blocks split the same way, by the share of the horizon they fall in.
+	stored := func(whole, shed int) float64 {
+		return (depth*float64(whole) + (horizonBlocks-depth)*float64(shed)) / horizonBlocks
+	}
+	type terms struct{ light, lightUnshed, heavy, heavyUnbounded, beacon, beaconTypical, total float64 }
 	price := func(n int) terms {
-		lb := float64(lightBlockBytes(n))
+		w, sh := lightBlockBytes(n)
+		lb := stored(w, sh)
 		var tm terms
-		tm.light = lb * blocksPerYear * archivalHorizonYears
+		tm.light = lb * horizonBlocks
+		tm.lightUnshed = float64(w) * horizonBlocks
 		heavyPerBlock := float64(n) / float64(bondRenewalBlocks) * float64(bondAnswerBytes)
 		tm.heavy = heavyPerBlock * float64(DefaultArchiveProofHeavyWindow)
 		tm.heavyUnbounded = heavyPerBlock * blocksPerYear * archivalHorizonYears
@@ -152,10 +168,10 @@ func TestTrustPlaneGrowthFitsAVolunteerArchivalTier(t *testing.T) {
 		t.Fatalf("GATE VACUOUS: every signer count up to %d fits, so the probe does not reach the ceiling", maxProbe)
 	}
 	margin := enthusiastArchivalBudgetBytes - at.total
-	t.Logf("at %d signers (the cap), a block every %.1f s: light %.1f GiB + heavy %.1f GiB resident over a %d-block "+
-		"window + beacon ceiling %.1f GiB (typical %.1f GiB) = %.1f GiB over %d years; margin %.1f GiB (%.1f%%) of %d GiB. "+
-		"Fits up to %d signers.",
-		cappedSigners, secondsPerBlock, gib(at.light), gib(at.heavy), DefaultArchiveProofHeavyWindow,
+	t.Logf("at %d signers (the cap), a block every %.1f s, the PrepareQC shed below %d blocks: light %.1f GiB "+
+		"(%.1f unshed) + heavy %.1f GiB resident over a %d-block window + beacon ceiling %.1f GiB (typical %.1f GiB) = "+
+		"%.1f GiB over %d years; margin %.1f GiB (%.1f%%) of %d GiB. Fits up to %d signers.",
+		cappedSigners, secondsPerBlock, PrepareQCShedDepth, gib(at.light), gib(at.lightUnshed), gib(at.heavy), DefaultArchiveProofHeavyWindow,
 		gib(at.beacon), gib(at.beaconTypical), gib(at.total), archivalHorizonYears,
 		gib(margin), 100*margin/enthusiastArchivalBudgetBytes, enthusiastArchivalBudgetBytes>>30, maxFit)
 	t.Logf("for scale, at 100 signers the total would be %.1f GiB", gib(price(100).total))
@@ -164,102 +180,17 @@ func TestTrustPlaneGrowthFitsAVolunteerArchivalTier(t *testing.T) {
 		t.Fatalf("FULL HISTORY OUTGROWS A VOLUNTEER ARCHIVAL TIER at the capped signer count — %d signers reach "+
 			"%.1f GiB over %d years against a %d GiB volunteer budget (light %.1f, heavy %.1f, beacon ceiling %.1f GiB). "+
 			"The claim assumes a block every %.1f s, EpochBlocks > 0 (keys freeze at boundaries, so certificates name "+
-			"signers by id), honest attesters' clocks within ±30 s, and a capped signer count. The beacon term is Track "+
-			"B's adversarial ceiling, max(64, 2n) work-free blocks per %d h draw window at the largest block, reached only "+
+			"signers by id), honest attesters' clocks within ±30 s, a capped signer count, and archives that shed the "+
+			"PrepareQC to its author's prepare below %d blocks (30 days). The beacon term is the sequential-work beacon's "+
+			"adversarial ceiling, max(64, 2n) work-free blocks per %d h draw window at the largest block, reached only "+
 			"under attack (typical use: about %d per window, %.1f GiB). Each bonded validator also re-publishes a %d KiB "+
 			"possession proof every %d blocks, so the stored volume grows with the number of independent operators, "+
 			"and the deep past ends up held by whoever can afford terabytes rather than by the many.",
 			cappedSigners, gib(at.total), archivalHorizonYears, enthusiastArchivalBudgetBytes>>30,
-			gib(at.light), gib(at.heavy), gib(at.beacon), secondsPerBlock, beaconDrawWindowHours,
+			gib(at.light), gib(at.heavy), gib(at.beacon), secondsPerBlock, PrepareQCShedDepth, beaconDrawWindowHours,
 			beaconTypicalBlocksPerWindow, gib(at.beaconTypical), bondAnswerBytes>>10, bondRenewalBlocks)
 	}
 	if maxFit < cappedSigners {
 		t.Fatalf("GATE INCONSISTENT: the cap (%d) fits but the derived ceiling N is %d", cappedSigners, maxFit)
 	}
-}
-
-// prepareQCShedDepthBlocks is the depth below which option (a) would shed the PrepareQC at rest:
-// the larger of the light client's weak-subjectivity window (cmd/silt lightSetStaleAfter, 30 days,
-// in blocks at secondsPerBlock) and the evidence window, which the code does not bound (a slash
-// proof carries its own blocks and has no age limit; see deploy/pq/ATTESTATION-SHED.md), so the
-// weak-subjectivity window governs.
-var prepareQCShedDepthBlocks = func() uint64 { d := float64(30*24*3600) / secondsPerBlock; return uint64(d) }()
-
-// TestPrepareQCShedArchivalMeasurement MEASURES option (a) for the council: archives keep every block
-// whole above prepareQCShedDepthBlocks and, below it, keep only the author's own round-scoped prepare
-// from the PrepareQC (requireProposerPrepare's accountability) and drop the rest. Nothing here
-// changes validation; it prices the stored history and derives N, the largest signer count that
-// fits, so the write-up's numbers are reproducible.
-func TestPrepareQCShedArchivalMeasurement(t *testing.T) {
-	blocksPerYear := (365.0 * 24 * 3600) / secondsPerBlock
-	horizonBlocks := blocksPerYear * archivalHorizonYears
-	const maxProbe = 160
-	keys := make([]*hybridsig.PrivateKey, maxProbe+1)
-	for i := range keys {
-		keys[i] = key(int64(20000 + i))
-	}
-	chainID := ports.HashBytes([]byte("archival-gate"))
-	prev := ports.HashBytes([]byte("parent"))
-	// stored returns a block's stored size at n signers, whole and with the PrepareQC shed to the
-	// author's prepare. The proposer is one of the n signers, as on a live network.
-	stored := func(n int) (whole, shed int) {
-		parent := &Block{Version: BlockVersionWitnessable, Height: 1, Prev: prev, Entries: []ports.Entry{entry(2)}}
-		Sign(parent, keys[1])
-		for i := 1; i <= n; i++ {
-			parent.Atts = append(parent.Atts, AttestAt(parent, keys[i], 0, PhasePrecommit, chainID))
-		}
-		b := &Block{Version: BlockVersionWitnessable, Height: 2, Prev: parent.Hash(), Entries: []ports.Entry{entry(1)}}
-		b.LastCommit = append([]Attestation(nil), parent.Atts...)
-		Sign(b, keys[1])
-		for i := 1; i <= n; i++ {
-			b.PrepareQC = append(b.PrepareQC, byID(AttestAt(b, keys[i], 0, PhasePrepare, chainID)))
-			b.Atts = append(b.Atts, byID(AttestAt(b, keys[i], 0, PhasePrecommit, chainID)))
-		}
-		s := b.ShedCarrierSignatures()
-		for i := range s.LastCommit {
-			s.LastCommit[i] = byID(s.LastCommit[i])
-		}
-		whole = len(EncodeBlocks([]Block{s}))
-		author := s
-		author.PrepareQC = nil
-		for _, a := range s.PrepareQC {
-			if a.AttesterID() == b.ProposerID() {
-				author.PrepareQC = []Attestation{a}
-			}
-		}
-		if len(author.PrepareQC) != 1 {
-			t.Fatal("rig: the author's prepare must be in the QC")
-		}
-		return whole, len(EncodeBlocks([]Block{author}))
-	}
-	depth := float64(prepareQCShedDepthBlocks)
-	windows := float64(archivalHorizonYears) * 365 * 24 / beaconDrawWindowHours
-	recentShare := depth / horizonBlocks // the beacon blocks that fall inside the unshed depth
-	total := func(n int) (float64, float64, float64, float64) {
-		w, s := stored(n)
-		light := depth*float64(w) + (horizonBlocks-depth)*float64(s)
-		heavy := float64(n) / float64(bondRenewalBlocks) * float64(bondAnswerBytes) * float64(DefaultArchiveProofHeavyWindow)
-		beaconBlocks := windows * float64(beaconWorkFreeBlocks(n))
-		beacon := beaconBlocks * (recentShare*float64(w) + (1-recentShare)*float64(s))
-		return light, heavy, beacon, light + heavy + beacon
-	}
-	gib := func(b float64) float64 { return b / (1 << 30) }
-	w, s := stored(cappedSigners)
-	if s >= w {
-		t.Fatal("GATE VACUOUS: shedding the PrepareQC saves nothing")
-	}
-	light, heavy, beacon, sum := total(cappedSigners)
-	maxFit := 0
-	for n := 1; n <= maxProbe; n++ {
-		if _, _, _, tt := total(n); tt > enthusiastArchivalBudgetBytes {
-			break
-		}
-		maxFit = n
-	}
-	t.Logf("option (a), the PrepareQC shed below %d blocks (30 days at %.1f s) keeping the author's prepare: "+
-		"a block at %d signers is %d B whole, %d B shed (saves %d B). Over %d years: light %.1f + heavy %.1f + beacon "+
-		"ceiling %.1f = %.1f GiB of %d GiB, margin %.1f GiB (%.1f%%). Fits up to %d signers.",
-		prepareQCShedDepthBlocks, secondsPerBlock, cappedSigners, w, s, w-s, archivalHorizonYears,
-		gib(light), gib(heavy), gib(beacon), gib(sum), enthusiastArchivalBudgetBytes>>30,
-		gib(enthusiastArchivalBudgetBytes-sum), 100*(enthusiastArchivalBudgetBytes-sum)/enthusiastArchivalBudgetBytes, maxFit)
 }
