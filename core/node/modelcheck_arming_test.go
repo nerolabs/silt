@@ -269,12 +269,28 @@ func TestModelCheck_HeterogeneousArmingMustCommitWithinFPlus1Rounds(t *testing.T
 	bound := ports.Duration(nGoverning+2)*interval + gatherG
 	deadline := sched.Now().Add(bound)
 
+	// THE CONTESTED HEIGHT'S ROUND STATE, per seat. A seat's round state is per height
+	// (roundsFor replaces it when the head advances), and the arming assertion is about the
+	// contested height: did each quiescent seat run its own pacemaker THERE. Reading the
+	// current state at the deadline instead measures whichever height the network has reached
+	// by then, so a network that commits the next heights quickly (back at round 0) failed the
+	// assertion for being more live, not less. sampleContested keeps each seat's
+	// contested-height state as it was last seen.
+	contestedRS := make([]*heightRounds, len(nodes))
+	sampleContested := func() {
+		for i, nd := range nodes {
+			if nd.rounds != nil && nd.rounds.Height == contested {
+				contestedRS[i] = nd.rounds
+			}
+		}
+	}
 	steps := 0
 	var commitTime ports.Time
 	for sched.Now() < deadline && !committed() {
 		if !sched.Step() {
 			break // scheduler drained before the bound — report state below, do not loop forever
 		}
+		sampleContested()
 		steps++
 		if steps%64 == 0 {
 			// Top up the 3 armed seats' pendingBondRegs (refill reseeds
@@ -297,6 +313,7 @@ func TestModelCheck_HeterogeneousArmingMustCommitWithinFPlus1Rounds(t *testing.T
 		if !sched.Step() {
 			break
 		}
+		sampleContested()
 	}
 
 	if honestSlashed {
@@ -331,7 +348,10 @@ func TestModelCheck_HeterogeneousArmingMustCommitWithinFPlus1Rounds(t *testing.T
 		if i == killedIdx || armedIdxSet[i] {
 			continue
 		}
-		rs := nd.roundsFor()
+		rs := contestedRS[i]
+		if rs == nil {
+			t.Fatalf("REPRODUCED (arming): quiescent seat %d never held round state for the contested height %d", i, contested)
+		}
 		if rs.Round < 1 {
 			t.Fatalf("REPRODUCED (arming): quiescent seat %d never left round 0 (M1: the round clock "+
 				"is armed on unreplicated local mempool state) — armed set %v is below the catch-up weight bar, "+
