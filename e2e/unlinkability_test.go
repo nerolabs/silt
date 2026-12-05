@@ -280,7 +280,7 @@ func TestPublishersAndFetchersCannotBeLinkedToTheirObjects(t *testing.T) {
 	// ── Seize every disk. Stop every daemon first so its logs are complete. ──────────
 	for _, n := range all {
 		n.d.cmd.Process.Kill()
-		n.d.cmd.Wait()
+		n.d.wait()
 	}
 	stores := make([]string, len(all))
 	for i, n := range all {

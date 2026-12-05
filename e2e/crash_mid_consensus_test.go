@@ -181,7 +181,7 @@ func TestValidatorKilledMidConsensusRestartsWithoutContradictingItself(t *testin
 		// frozen: a frozen process accepts connections and answers none, so every
 		// request to it waits out its deadline and the drill would measure that.
 		_ = daemons[staller].cmd.Process.Kill()
-		_ = daemons[staller].cmd.Wait()
+		_ = daemons[staller].wait()
 		// Aim: wait until the victim's durable mark names a height its chain has not
 		// committed, then kill it at once.
 		var hit *crash
@@ -201,7 +201,7 @@ func TestValidatorKilledMidConsensusRestartsWithoutContradictingItself(t *testin
 					if kerr := v.cmd.Process.Kill(); kerr != nil {
 						t.Fatal(kerr)
 					}
-					_ = v.cmd.Wait()
+					_ = v.wait()
 					// Read back what survived the kill: the mark on disk is the
 					// signature the restarted process must not contradict.
 					m2, ok2, err2 := markstore.New(markPath).Load()
@@ -296,7 +296,7 @@ func TestValidatorKilledMidConsensusRestartsWithoutContradictingItself(t *testin
 			t.Fatalf("val%d slashed an equivocator during a crash drill with no Byzantine node: %s", i, m[0])
 		}
 		_ = d.cmd.Process.Kill()
-		_ = d.cmd.Wait()
+		_ = d.wait()
 	}
 
 	// Read every replica off its own disk.

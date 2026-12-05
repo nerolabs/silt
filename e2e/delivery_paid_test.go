@@ -309,7 +309,7 @@ func TestDeliveryIdleWindowFloorIsEnforcedAtStartUp(t *testing.T) {
 				t.Fatalf("the refusal does not name -delivery-idle-window:\n\t%s", line)
 			}
 			done := make(chan error, 1)
-			go func() { done <- d.cmd.Wait() }()
+			go func() { done <- d.wait() }()
 			select {
 			case err := <-done:
 				if err == nil {
