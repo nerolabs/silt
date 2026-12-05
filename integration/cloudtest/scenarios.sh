@@ -4307,6 +4307,7 @@ cap_largest_block() {
   fi
 }
 
+# LOCAL_PROOF: go test ./core/chain -run '^(TestCap|TestBondRegSeatableMirrorsTheCapPass)' -count=1 (the cap and its floor-box mirror; the load rows are WAN-only)
 flow_capsheet() {
   [ "$(cap_meta "['capsheet']")" = 1 ] || return 0
   require_nodes "cap-fill" major val-a val-b val-c val-d fetch-1 cap-1 cap-2 cap-3 cap-4 cap-new || return
