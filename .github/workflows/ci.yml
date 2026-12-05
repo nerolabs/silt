@@ -181,7 +181,10 @@ jobs:
         # -short skips e2e: its subprocesses aren't race-instrumented, so
         # the coverage isn't worth the minutes; the dedicated e2e job runs
         # the full form.
-        run: go test -race -short ./...
+        # -timeout 20m: core/node alone took about 454 s under -race on main, and the
+        # model-check arrangement sweeps (every seeded proposer order, every placement)
+        # took it past go test's default 10 minutes (5 Dec 2026).
+        run: go test -race -short -timeout 20m ./...
 
   bbootstrap:
     name: Go — the `bbootstrap` build tag
