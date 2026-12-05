@@ -148,8 +148,7 @@ func TestSpliceRoundTrip(t *testing.T) {
 	}
 	startClient(t, cl)
 
-	certS, _ := identS.Certificate()
-	conn, err := DialThrough(certS, identR.NodeID(), srv.Addr(), identB.NodeID())
+	conn, err := DialThrough(identS, identR.NodeID(), srv.Addr(), identB.NodeID())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,10 +185,9 @@ func TestUnregisteredTargetRefused(t *testing.T) {
 	}
 	defer srv.Close()
 
-	certS, _ := identS.Certificate()
 	var nobody ports.NodeID
 	nobody[0] = 0xAA
-	if _, err := DialThrough(certS, identR.NodeID(), srv.Addr(), nobody); err == nil {
+	if _, err := DialThrough(identS, identR.NodeID(), srv.Addr(), nobody); err == nil {
 		t.Fatal("dial to an unregistered target should be refused")
 	}
 }
@@ -220,10 +218,9 @@ func TestAcceptIdentityEnforced(t *testing.T) {
 		t.Fatalf("register: %v %+v", err, fr)
 	}
 
-	certS, _ := identS.Certificate()
 	dialed := make(chan error, 1)
 	go func() {
-		conn, err := DialThrough(certS, identR.NodeID(), srv.Addr(), identB.NodeID())
+		conn, err := DialThrough(identS, identR.NodeID(), srv.Addr(), identB.NodeID())
 		if conn != nil {
 			conn.Close()
 		}
@@ -285,13 +282,12 @@ func TestSessionCap(t *testing.T) {
 	defer close(hold)
 	startClient(t, cl)
 
-	certS, _ := identS.Certificate()
-	first, err := DialThrough(certS, identR.NodeID(), srv.Addr(), identB.NodeID())
+	first, err := DialThrough(identS, identR.NodeID(), srv.Addr(), identB.NodeID())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer first.Close()
-	if _, err := DialThrough(certS, identR.NodeID(), srv.Addr(), identB.NodeID()); err == nil {
+	if _, err := DialThrough(identS, identR.NodeID(), srv.Addr(), identB.NodeID()); err == nil {
 		t.Fatal("second session should exceed MaxSessions=1")
 	}
 }
@@ -329,20 +325,19 @@ func TestPerPeerSessionCap(t *testing.T) {
 		startClient(t, cl)
 	}
 
-	certS, _ := identS.Certificate()
 	// One splice to B — fills B's single per-peer slot.
-	first, err := DialThrough(certS, identR.NodeID(), srv.Addr(), identB.NodeID())
+	first, err := DialThrough(identS, identR.NodeID(), srv.Addr(), identB.NodeID())
 	if err != nil {
 		t.Fatalf("first splice to B should succeed: %v", err)
 	}
 	defer first.Close()
 	// A second splice to B is refused — per-peer cap, not the global one
 	// (sessions=1 ≪ MaxSessions=64).
-	if _, err := DialThrough(certS, identR.NodeID(), srv.Addr(), identB.NodeID()); err == nil {
+	if _, err := DialThrough(identS, identR.NodeID(), srv.Addr(), identB.NodeID()); err == nil {
 		t.Fatal("second splice to the SAME target should exceed PerPeerSessions=1")
 	}
 	// But a different target has its own slot free — the cap is per-peer.
-	second, err := DialThrough(certS, identR.NodeID(), srv.Addr(), identC.NodeID())
+	second, err := DialThrough(identS, identR.NodeID(), srv.Addr(), identC.NodeID())
 	if err != nil {
 		t.Fatalf("a splice to a DIFFERENT target must still succeed (cap is per-peer): %v", err)
 	}

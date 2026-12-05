@@ -458,8 +458,7 @@ func TestPaidRelaySessionEndToEnd(t *testing.T) {
 	// ---- (d) FREE RELAY STILL WORKS with payments on (the Option-B witness). A
 	// Second connector reaches the origin through FREE relay (no paid marker),
 	// under the same caps, while --accept-relay-payments is on.
-	certFree, _ := identity.FromSeed(9199).Certificate()
-	freePipe, err := relay.DialThrough(certFree, identity.FromSeed(9102).NodeID(), relaySrv.Addr(), identity.FromSeed(9103).NodeID())
+	freePipe, err := relay.DialThrough(identity.FromSeed(9199), identity.FromSeed(9102).NodeID(), relaySrv.Addr(), identity.FromSeed(9103).NodeID())
 	if err != nil {
 		t.Fatalf("FREE relay refused while payments are on — Option B violated (free must be unchanged): %v", err)
 	}

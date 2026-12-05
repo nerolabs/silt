@@ -18,8 +18,8 @@ import (
 // target has accepted and the splice is live — the conn is returned as
 // a raw pipe to the target. The caller runs its own end-to-end TLS
 // handshake over it; the relay never holds bytes it can read.
-func DialThrough(cert tls.Certificate, relayID ports.NodeID, relayAddr string, target ports.NodeID) (net.Conn, error) {
-	return dialThrough(cert, relayID, relayAddr, target, 0)
+func DialThrough(ident *identity.Identity, relayID ports.NodeID, relayAddr string, target ports.NodeID) (net.Conn, error) {
+	return dialThrough(ident, relayID, relayAddr, target, 0)
 }
 
 // DialThroughPaid is DialThrough for a PAID relay session (PoD §7.3 Batch 3): it
@@ -28,12 +28,12 @@ func DialThrough(cert tls.Certificate, relayID ports.NodeID, relayAddr string, t
 // session over the swarm wire (MsgRelayOpen) and be revealing preimages
 // (MsgRelayPay) so the relay's authorizer ceiling rises as bytes forward. A handle
 // the relay cannot resolve to a live, owned session is REFUSED, not spliced free.
-func DialThroughPaid(cert tls.Certificate, relayID ports.NodeID, relayAddr string, target ports.NodeID, handle uint64) (net.Conn, error) {
-	return dialThrough(cert, relayID, relayAddr, target, handle)
+func DialThroughPaid(ident *identity.Identity, relayID ports.NodeID, relayAddr string, target ports.NodeID, handle uint64) (net.Conn, error) {
+	return dialThrough(ident, relayID, relayAddr, target, handle)
 }
 
-func dialThrough(cert tls.Certificate, relayID ports.NodeID, relayAddr string, target ports.NodeID, handle uint64) (net.Conn, error) {
-	conn, err := dialRelay(cert, relayID, relayAddr)
+func dialThrough(ident *identity.Identity, relayID ports.NodeID, relayAddr string, target ports.NodeID, handle uint64) (net.Conn, error) {
+	conn, err := dialRelay(ident, relayID, relayAddr)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +55,11 @@ func dialThrough(cert tls.Certificate, relayID ports.NodeID, relayAddr string, t
 	return conn, nil
 }
 
-func dialRelay(cert tls.Certificate, relayID ports.NodeID, relayAddr string) (*tls.Conn, error) {
+func dialRelay(ident *identity.Identity, relayID ports.NodeID, relayAddr string) (*tls.Conn, error) {
+	cert, err := ident.Certificate()
+	if err != nil {
+		return nil, fmt.Errorf("relay: %w", err)
+	}
 	cfg := identity.ClientConfig(cert, relayID)
 	// Dial with SO_REUSEPORT so the local port this registration binds can
 	// later be RE-bound by the hole-punch dial (which must fire from the same
@@ -79,7 +83,7 @@ func dialRelay(cert tls.Certificate, relayID ports.NodeID, relayAddr string) (*t
 type Client struct {
 	relayID   ports.NodeID
 	relayAddr string
-	cert      tls.Certificate
+	ident     *identity.Identity
 	onConn    func(net.Conn)
 	lg        ports.Logger
 
@@ -139,14 +143,13 @@ func (c *Client) RequestPunch(target ports.NodeID) {
 
 // NewClient prepares a registration with the relay; Run starts it.
 func NewClient(ident *identity.Identity, relayID ports.NodeID, relayAddr string, onConn func(net.Conn), lg ports.Logger) (*Client, error) {
-	cert, err := ident.Certificate()
-	if err != nil {
+	if _, err := ident.Certificate(); err != nil {
 		return nil, fmt.Errorf("relay: %w", err)
 	}
 	return &Client{
 		relayID:   relayID,
 		relayAddr: relayAddr,
-		cert:      cert,
+		ident:     ident,
 		onConn:    onConn,
 		lg:        lg,
 	}, nil
@@ -208,7 +211,7 @@ func (c *Client) session(registered func(error)) (err error) {
 	// the client (Gate 1 / anti-persona 14); Run's backoff loop then
 	// reconnects. The panic surfaces as the session's error.
 	defer safe.Recover("relay: client session", &err)
-	conn, err := dialRelay(c.cert, c.relayID, c.relayAddr)
+	conn, err := dialRelay(c.ident, c.relayID, c.relayAddr)
 	if err != nil {
 		return err
 	}
@@ -288,7 +291,7 @@ func (c *Client) session(registered func(error)) (err error) {
 // acceptStream dials the second conn back to the relay and claims the
 // stream; on "ok" the conn is a raw pipe to whoever asked for us.
 func (c *Client) acceptStream(id uint64) {
-	conn, err := dialRelay(c.cert, c.relayID, c.relayAddr)
+	conn, err := dialRelay(c.ident, c.relayID, c.relayAddr)
 	if err != nil {
 		c.logf(ports.LogWarn, "relay accept dial failed", "err", err)
 		return
