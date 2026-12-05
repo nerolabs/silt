@@ -43,6 +43,13 @@ var world12Plan = []int{5, 9, 11, 2, 4, 1, 8, 10, 0, 3, 6, 7}
 
 func matureWorld12(t *testing.T) (nodes []*Node, ids []*identity.Identity, net *simnet.Network, sched *simclock.Scheduler, refill func()) {
 	t.Helper()
+	return matureWorld12Planned(t, world12Plan)
+}
+
+// matureWorld12Planned is matureWorld12 under a stated proposer order: position k of
+// EligibleProposers() is node plan[k]. A scenario that needs a different arrangement names it here.
+func matureWorld12Planned(t *testing.T, plan []int) (nodes []*Node, ids []*identity.Identity, net *simnet.Network, sched *simclock.Scheduler, refill func()) {
+	t.Helper()
 	const nAnchors, nMaturers, nSybils = 4, 4, 4
 	total := nAnchors + nMaturers + nSybils
 	sched = simclock.New()
@@ -64,7 +71,7 @@ func matureWorld12(t *testing.T) (nodes []*Node, ids []*identity.Identity, net *
 		return bytes.Compare(x[:], y[:]) < 0
 	})
 	ids = make([]*identity.Identity, total)
-	for k, node := range world12Plan {
+	for k, node := range plan {
 		ids[node] = pool[k]
 	}
 	anchors := map[ports.NodeID]bool{}
@@ -310,7 +317,20 @@ func TestModelCheck_SilentAuthorLockedValueMustStillCommit(t *testing.T) {
 // eventually outlast the smear; f+1/weight catch-up collapses it at
 // message speed).
 func TestModelCheck_StaggeredSweepsMustStillConverge(t *testing.T) {
-	nodes, ids, net, sched, refill := matureWorld12(t)
+	staggeredSweepsMustConverge(t, world12Plan)
+}
+
+// TestModelCheck_StaggeredSweepsConvergeUnderADeadLaterDesignee is the same oracle under an
+// arrangement world12Plan happens to avoid: at GST most live members sit in a round whose designee
+// is live and a minority has climbed one round further, onto a SILENT member's designation. Catch-up
+// pulls the whole cohort up to that round, and the post-GST bound must still hold.
+func TestModelCheck_StaggeredSweepsConvergeUnderADeadLaterDesignee(t *testing.T) {
+	staggeredSweepsMustConverge(t, []int{10, 2, 6, 5, 11, 7, 4, 1, 0, 8, 9, 3})
+}
+
+func staggeredSweepsMustConverge(t *testing.T, plan []int) {
+	t.Helper()
+	nodes, ids, net, sched, refill := matureWorld12Planned(t, plan)
 	all := make([]ports.NodeID, len(ids))
 	for i := range ids {
 		all[i] = ids[i].NodeID()
