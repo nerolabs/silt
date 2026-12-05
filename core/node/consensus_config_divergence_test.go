@@ -1,6 +1,7 @@
 package node
 
 import (
+	"crypto/rand"
 	"fmt"
 	"reflect"
 	"sort"
@@ -270,7 +271,7 @@ func TestNodeConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 		baseDelay = 64      // small but non-zero: delay 0 takes the space-only path and cannot probe BondVDFDelay
 		nonce     = 7
 	)
-	pub, _, err := hybridsig.GenerateKey(nil)
+	pub, _, err := hybridsig.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

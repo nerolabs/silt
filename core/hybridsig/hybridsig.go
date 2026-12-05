@@ -29,7 +29,6 @@ import (
 	"crypto/ed25519"
 	"crypto/hkdf"
 	"crypto/mldsa"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
 	"errors"
@@ -113,12 +112,16 @@ func NewKeyFromSeed(seed []byte) *PrivateKey {
 	return k
 }
 
-// GenerateKey draws a fresh identity from r (crypto/rand.Reader in production), shaped like
-// ed25519.GenerateKey: it returns the encoded public key and the private key. A nil r reads
-// crypto/rand.
+// ErrNoRandomness is GenerateKey called with no reader. Core imports no effects, so the caller (an
+// adapter or cmd) supplies crypto/rand.Reader; there is no default to fall back on.
+var ErrNoRandomness = errors.New("hybridsig: GenerateKey needs a randomness source; pass crypto/rand.Reader")
+
+// GenerateKey draws a fresh identity from r, shaped like ed25519.GenerateKey: it returns the encoded
+// public key and the private key. r is the caller's randomness (crypto/rand.Reader in production,
+// injected so this package stays effect-free and sims stay deterministic); a nil r is refused.
 func GenerateKey(r io.Reader) ([]byte, *PrivateKey, error) {
 	if r == nil {
-		r = rand.Reader // as ed25519.GenerateKey: a nil reader means crypto/rand
+		return nil, nil, ErrNoRandomness
 	}
 	var seed [SeedSize]byte
 	if _, err := io.ReadFull(r, seed[:]); err != nil {

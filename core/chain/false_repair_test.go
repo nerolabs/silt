@@ -1,6 +1,7 @@
 package chain
 
 import (
+	"crypto/rand"
 	"errors"
 	"testing"
 
@@ -27,8 +28,8 @@ func TestFalseRepairProofConvictsOnlyASignedFalseClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	chainID := ports.HashBytes([]byte("network"))
-	_, priv, _ := hybridsig.GenerateKey(nil)
-	_, other, _ := hybridsig.GenerateKey(nil)
+	_, priv, _ := hybridsig.GenerateKey(rand.Reader)
+	_, other, _ := hybridsig.GenerateKey(rand.Reader)
 	floor := EraFloor(func(uint64) uint64 { return 0 })
 
 	claim := repairproof.RepairClaim{Root: root, Stripe: 1, ShardPos: 1, LeafIndex: leaf,

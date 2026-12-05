@@ -1,6 +1,7 @@
 package chain
 
 import (
+	"crypto/rand"
 	"errors"
 	"testing"
 
@@ -197,7 +198,7 @@ var era3PinnedV2Hash = ports.Hash{
 
 // era3FixtureV2Block is a minimal signed v2 block for the compat/tamper oracles.
 func era3FixtureV2Block() Block {
-	_, priv, _ := hybridsig.GenerateKey(nil)
+	_, priv, _ := hybridsig.GenerateKey(rand.Reader)
 	b := Block{
 		Version: BlockVersionRounds,
 		Height:  3,
@@ -212,7 +213,7 @@ func era3FixtureV2Block() Block {
 // the decode/tamper oracles. The roots need not match any chain here — 2a adds no
 // predicate; TestV4CarriesStepOneRoots covers the real wiring.
 func era3FixtureV4Block() Block {
-	_, priv, _ := hybridsig.GenerateKey(nil)
+	_, priv, _ := hybridsig.GenerateKey(rand.Reader)
 	sr := ports.Hash{0x11, 0x22, 0x33}
 	lr := ports.Hash{0x44, 0x55, 0x66}
 	b := Block{

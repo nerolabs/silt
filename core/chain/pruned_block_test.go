@@ -2,6 +2,7 @@ package chain
 
 import (
 	"bytes"
+	"crypto/rand"
 	"errors"
 	"testing"
 
@@ -70,7 +71,7 @@ func TestBlockPrunePreservesHashAndDropsAnswer(t *testing.T) {
 // pruned block, because Hash returns the same value. This is what lets a pruned
 // block remain valid slashing evidence and keep chaining.
 func TestPrunedBlockSignatureStillVerifies(t *testing.T) {
-	pub, priv, err := hybridsig.GenerateKey(nil)
+	pub, priv, err := hybridsig.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

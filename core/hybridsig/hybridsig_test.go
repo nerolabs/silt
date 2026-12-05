@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/mldsa"
 	"encoding/hex"
+	"errors"
 	"testing"
 )
 
@@ -170,4 +171,21 @@ func TestADomainOutOfRangePanicsAtTheSigner(t *testing.T) {
 		}
 	}()
 	k.Sign(string(make([]byte, 65)), []byte("m"))
+}
+
+// TestGenerateKeyNeedsARandomnessSource: core imports no effects, so key generation takes its
+// randomness from the caller and has no crypto/rand default. A nil reader is refused; a supplied
+// reader is read for exactly the seed, so a fixed reader gives a fixed identity.
+func TestGenerateKeyNeedsARandomnessSource(t *testing.T) {
+	if _, _, err := GenerateKey(nil); !errors.Is(err, ErrNoRandomness) {
+		t.Fatalf("GenerateKey(nil) must refuse, got %v", err)
+	}
+	seed := bytes.Repeat([]byte{0x2A}, SeedSize)
+	pub, k, err := GenerateKey(bytes.NewReader(seed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := NewKeyFromSeed(seed); !bytes.Equal(pub, want.Public()) || k.NodeID() != want.NodeID() {
+		t.Fatal("GenerateKey must derive the identity from exactly the seed it reads")
+	}
 }
