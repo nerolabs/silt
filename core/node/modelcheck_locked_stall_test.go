@@ -1,7 +1,9 @@
 package node
 
 import (
+	"bytes"
 	"crypto/ed25519"
+	"sort"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -35,16 +37,47 @@ import (
 // pattern.
 func matureWorld12(t *testing.T) (nodes []*Node, ids []*identity.Identity, net *simnet.Network, sched *simclock.Scheduler, refill func()) {
 	t.Helper()
+	ids = make([]*identity.Identity, 12)
+	for i := range ids {
+		ids[i] = identity.FromSeed(int64(8800 + i))
+	}
+	return matureWorld12With(t, ids)
+}
+
+// idsInRankOrder returns 12 identities whose NodeIDs, sorted by bytes, list the fixture's member
+// indices in exactly the given order: rank[k] is the member index holding the k-th smallest ID.
+// The proposer rotation is the ID-sorted member list, so this pins WHICH member designates each
+// (height, round) independently of how identities are derived. An oracle that holds only under
+// one arrangement is held by luck; this is how a test names the arrangement it needs.
+func idsInRankOrder(base int64, rank []int) []*identity.Identity {
+	cand := make([]*identity.Identity, len(rank))
+	for i := range cand {
+		cand[i] = identity.FromSeed(base + int64(i))
+	}
+	sort.Slice(cand, func(a, b int) bool {
+		x, y := cand[a].NodeID(), cand[b].NodeID()
+		return bytes.Compare(x[:], y[:]) < 0
+	})
+	out := make([]*identity.Identity, len(rank))
+	for k, member := range rank {
+		out[member] = cand[k]
+	}
+	return out
+}
+
+func matureWorld12With(t *testing.T, ids []*identity.Identity) (nodes []*Node, _ []*identity.Identity, net *simnet.Network, sched *simclock.Scheduler, refill func()) {
+	t.Helper()
 	const nAnchors, nMaturers, nSybils = 4, 4, 4
 	total := nAnchors + nMaturers + nSybils
+	if len(ids) != total {
+		t.Fatalf("matureWorld12With: %d identities, want %d", len(ids), total)
+	}
 	sched = simclock.New()
 	net = simnet.New(sched, 1, simnet.DefaultConfig())
 	net.EnableHeldDelivery()
 
-	ids = make([]*identity.Identity, total)
 	anchors := map[ports.NodeID]bool{}
 	for i := range ids {
-		ids[i] = identity.FromSeed(int64(8800 + i))
 		if i < nAnchors {
 			anchors[ids[i].NodeID()] = true
 		}
@@ -286,7 +319,24 @@ func TestModelCheck_SilentAuthorLockedValueMustStillCommit(t *testing.T) {
 // eventually outlast the smear; f+1/weight catch-up collapses it at
 // message speed).
 func TestModelCheck_StaggeredSweepsMustStillConverge(t *testing.T) {
-	nodes, ids, net, sched, refill := matureWorld12(t)
+	ids := make([]*identity.Identity, 12)
+	for i := range ids {
+		ids[i] = identity.FromSeed(int64(8800 + i))
+	}
+	staggeredSweepsMustConverge(t, ids)
+}
+
+// TestModelCheck_StaggeredSweepsConvergeUnderADeadLaterDesignee is the same oracle under a member
+// arrangement the default seeds happen to avoid: at GST most live members sit in a round whose
+// designee is live, and a minority has climbed one round further, onto a SILENT member's
+// designation. Catch-up pulls the whole cohort up to that dead round, and the bound must still hold.
+func TestModelCheck_StaggeredSweepsConvergeUnderADeadLaterDesignee(t *testing.T) {
+	staggeredSweepsMustConverge(t, idsInRankOrder(8800, []int{10, 2, 6, 5, 11, 7, 4, 1, 0, 8, 9, 3}))
+}
+
+func staggeredSweepsMustConverge(t *testing.T, ids []*identity.Identity) {
+	t.Helper()
+	nodes, _, net, sched, refill := matureWorld12With(t, ids)
 	all := make([]ports.NodeID, len(ids))
 	for i := range ids {
 		all[i] = ids[i].NodeID()
