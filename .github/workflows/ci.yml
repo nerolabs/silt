@@ -180,8 +180,10 @@ jobs:
       - name: go test -race
         # -short skips e2e: its subprocesses aren't race-instrumented, so
         # the coverage isn't worth the minutes; the dedicated e2e job runs
-        # the full form.
-        run: go test -race -short ./...
+        # the full form. -timeout 20m: core/node alone takes about 454 s of the default
+        # 10-minute per-package budget under -race on a hosted runner, so ordinary runner
+        # variance tipped it over.
+        run: go test -race -short -timeout 20m ./...
 
   bbootstrap:
     name: Go — the `bbootstrap` build tag
