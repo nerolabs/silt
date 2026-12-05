@@ -291,6 +291,20 @@ jobs:
       - name: Lint — a lane the release checklist claims must be reachable in ./cmd/silt
         run: python3 scripts/check_reachability.py
 
+  e2e-eras:
+    name: Go — era rehearsals (multi-process, real TCP)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+      - name: go test ./e2e (era rehearsals)
+        # A validator-activated era keeps every published file, after and before the
+        # hand-off. Split from the e2e job so neither job nears its timeout.
+        run: go test ./e2e/ -count=1 -v -timeout 30m -run '^(TestAValidatorActivatedEraKeepsTheCatalog|TestAnEraActivatesBeforeTheHandOffAndKeepsTheCatalog)$'
+
   e2e:
     name: Go — multi-process e2e (real TCP)
     runs-on: ubuntu-latest
@@ -311,7 +325,9 @@ jobs:
         # took 22 of 25 minutes on a loaded runner and the crash drill may retry a
         # crash the network finished without its victim.
         # 45m: the crash drill's aim window is 240 s per attempt (30 Nov 2026).
-        run: go test ./e2e/ -count=1 -v -timeout 45m
+        # The two era rehearsals run in their own job (e2e-eras below): together they
+        # take 7-8 minutes and pushed this package past 45 minutes on a loaded runner.
+        run: go test ./e2e/ -count=1 -v -timeout 45m -skip '^(TestAValidatorActivatedEraKeepsTheCatalog|TestAnEraActivatesBeforeTheHandOffAndKeepsTheCatalog)$'
       - name: go test -race ./e2e (in-process paid-relay seam)
         # The paid-relay e2e (TestPaidRelaySessionEndToEnd) is IN-PROCESS: it
         # runs real event loops + goroutines in this test binary, not spawned
