@@ -913,8 +913,8 @@ func (c *Chain) readSetBondInits(b Block, acc *readSetAcc) {
 }
 
 // readSetBeacon emits the init-challenge beacon's reads (beacon.go, beacon_v5.go): the beacon state,
-// the proposer's onion, the milestone at the prune floor and every Prove's challenge milestone, and
-// the governing set the designee and the milestone threshold are computed over (its whole-set
+// the proposer's onion, the draw at the prune floor and every Prove's challenge draw, and
+// the governing set the designee and the draw threshold are computed over (its whole-set
 // reads: the frozen epoch set, already emitted every block, or the qualified set; and each member's
 // slashed leaf). Only on a block the beacon governs.
 func (c *Chain) readSetBeacon(b Block, acc *readSetAcc) {
@@ -932,17 +932,17 @@ func (c *Chain) readSetBeacon(b Block, acc *readSetAcc) {
 	} else {
 		acc.addAbsent(tagOnion, pid[:])
 	}
-	milestone := func(ms uint64) {
-		if m, ok := c.milestone[ms]; ok {
-			acc.addPresent(tagMilestone, milestoneRawKey(ms), encodeCanon(m))
+	draw := func(ms uint64) {
+		if m, ok := c.beaconDraw[ms]; ok {
+			acc.addPresent(tagBeaconDraw, drawRawKey(ms), encodeCanon(m))
 		} else {
-			acc.addAbsent(tagMilestone, milestoneRawKey(ms))
+			acc.addAbsent(tagBeaconDraw, drawRawKey(ms))
 		}
 	}
-	milestone(c.beacon.MsFloor)
+	draw(c.beacon.DrawFloor)
 	for _, e := range b.BondInits {
 		if rec, ok := c.bondInit[e.ValidatorID()]; ok && e.IsProve() {
-			milestone(rec.ChalMs)
+			draw(rec.ChalDraw)
 		}
 	}
 	// The governing set: the regime selectors are scalars (readSetScalars); the frozen epoch set

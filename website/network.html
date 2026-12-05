@@ -75,11 +75,10 @@
   must be identical on every anchor, or that anchor creates a different network.</p>
   <p><b>4. Check that they agree.</b> Each anchor prints its network on start-up, and the tag must be
   the same on all of them. With the default rules, each validator's storage bond is a <b>stacked
-  bond</b>, which stops any identity claiming more storage than it holds by more than about 5%. On
-  first start each anchor seals its bond before blocks commit, then proves it on chain layer by layer:
-  in a test of three anchors on one desktop machine, the first block came after 30 seconds and all
-  three were bonded after two and a half minutes. On a small shared-core cloud machine expect about
-  40 minutes.</p>
+  bond</b>, which stops any identity claiming more storage than it holds by more than about 4%. On
+  first start each anchor seals its bond before blocks commit, then proves it on chain layer by layer,
+  each layer's challenge drawn from the validators' own proposals a few blocks later. On a small
+  shared-core cloud machine expect about as long as sealing takes, about 11 minutes.</p>
   <p><b>5. Publish the joining command and the tag.</b> Give people this, with your values in it:</p>
   <pre><code>silt daemon -join -bootstrap ID_A@HOST:4001 -expect-network 974c0f88ad62 \
   -store /var/lib/silt -capacity 50G</code></pre>

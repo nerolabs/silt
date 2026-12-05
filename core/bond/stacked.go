@@ -279,7 +279,7 @@ type LayerProof struct {
 // only: the seed, the layer, the layer's committed root and the chain challenge. Folding the root
 // in means the root must be fixed before the challenge is known, and folding the challenge in
 // means the prover cannot pick it. (Choosing WHICH chain value is the challenge is the chain's
-// job: the beacon milestone that closes after the root is committed, core/chain beacon.go.)
+// job: the beacon draw that closes after the root is committed, core/chain beacon.go.)
 //
 // ADVERSARY-SHAPE: capability=ChosenInitChallenge fixture=TestBondInitRefusesOutOfOrderAndEarlyAndForged
 func initTargets(seed []byte, layer int, root, chal ports.Hash, n, k int) []int {

@@ -244,9 +244,9 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 		}
 		return chain.BondInit{}, false
 	}
-	// The challenge: the closing value of the beacon milestone the Commit fixed (chain beacon.go).
-	// Until that milestone closes the step is not due; proposers move the beacon meanwhile.
-	ms, closed := n.chain.MilestoneOf(rec.ChalMs)
+	// The challenge: the closing value of the beacon draw the Commit fixed (chain beacon.go).
+	// Until that draw closes the step is not due; proposers move the beacon meanwhile.
+	ms, closed := n.chain.DrawOf(rec.ChalDraw)
 	if !closed {
 		return chain.BondInit{}, false
 	}

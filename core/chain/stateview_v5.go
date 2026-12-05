@@ -255,11 +255,11 @@ type StateView interface {
 	VerifyLayer(pk []byte, size int64, layers int, attempt uint64, layer int, root, below, chal ports.Hash, k int, proof []byte) bool
 	VerifyPossession(root ports.Hash, size int64, nonce uint64, answer []byte) bool
 	// Beacon is the committed init-challenge beacon state (tagBeacon, beacon.go); ProvenAbsent ⇒
-	// the zero state. OnionOf is a proposer's committed onion (tagOnion) and MilestoneOf a closed
-	// milestone (tagMilestone); for both, a ProvenAbsent read returns ok=false.
+	// the zero state. OnionOf is a proposer's committed onion (tagOnion) and DrawOf a closed
+	// draw (tagBeaconDraw); for both, a ProvenAbsent read returns ok=false.
 	Beacon() (BeaconState, Availability)
 	OnionOf(id ports.NodeID) (OnionState, bool, Availability)
-	MilestoneOf(ms uint64) (Milestone, bool, Availability)
+	DrawOf(ms uint64) (BeaconDraw, bool, Availability)
 
 	// ---- LEGACY: the local reputation view. Not a committed leaf. ----
 	// The node's liveView answers (c.rep(id), Present); the box's provenView answers (0,

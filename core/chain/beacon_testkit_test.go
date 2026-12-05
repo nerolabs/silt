@@ -75,3 +75,13 @@ func (bk *beaconKeys) designee(c *Chain, h uint64) (ed25519.PrivateKey, bool) {
 	k, ok := bk.keys[d]
 	return k, ok
 }
+
+// sharedBeaconKeys is one beaconKeys for the whole test binary, so a key's onion is built once.
+var sharedBK = newBeaconKeys()
+
+func sharedBeaconKeys(ks ...ed25519.PrivateKey) *beaconKeys {
+	for _, k := range ks {
+		sharedBK.keys[idOfKey(k)] = k
+	}
+	return sharedBK
+}

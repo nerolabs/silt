@@ -453,7 +453,7 @@ func (c *Chain) assembleStateRootRecomputeOps(
 	}
 	writeSet = append(writeSet, biWrites...)
 	// Class BC (the init-challenge beacon), after BI as apply orders it: the beacon, the proposer's
-	// onion and any milestone closed or pruned (floorbox_recompute_stateroot_beacon_v5.go).
+	// onion and any draw closed or pruned (floorbox_recompute_stateroot_beacon_v5.go).
 	bcWrites, bcErr := c.beaconWrites(prevStateRoot, b, w, witByKey, pre)
 	if bcErr != nil {
 		return nil, bcErr

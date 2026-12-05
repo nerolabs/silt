@@ -49,7 +49,7 @@ match the two by IP and timing. Publish from a different network location than y
 |---|---|---|
 | Privacy | Broken: a node that crashed mid-fetch kept the pieces it was reading, then served them and announced itself as their holder | Fixed: a fetch's working set never enters the hosted store (#967) |
 | Accountability | Broken narrowly: the "first proof binds" rule did not hold in the window after a slow restart | Fixed: the binding holds before the proof index reloads (#970) |
-| Sybil resistance | Broken: the bond proof accepted a plot about 27% smaller than declared, and its VDF output could be re-encoded to re-roll the audit | Fixed: stacked bonds bound the discount to about 5%, and each VDF output has one encoding (#971, #972) |
+| Sybil resistance | Broken: the bond proof accepted a plot about 27% smaller than declared, and its VDF output could be re-encoded to re-roll the audit | Fixed: stacked bonds bound the discount, and the audit's draw has one value (#971, #972). Since then the bond's RSA-2048 VDF was replaced by SHA-256 alone, for post-quantum security; the discount bound is now about 4% |
 
 Every red team so far has been an AI agent given only the repository: Codex in September, then
 two blind Claude passes, in November and on 1 December. The December pass re-tested the November

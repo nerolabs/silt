@@ -5,13 +5,13 @@ package chain
 // A v6 bond is a stacked plot (core/bond/stacked.go): L layers, only the last kept. Its labeling
 // is proved once, layer by layer, before the identity may register the final root:
 //
-//	Commit(0, r0) … milestone … Prove(0) … Commit(1, r1) … milestone … Prove(1) … … Prove(L−1)
+//	Commit(0, r0) … draw … Prove(0) … Commit(1, r1) … draw … Prove(1) … … Prove(L−1)
 //
 // Each layer's root is committed on chain BEFORE its challenge exists. Applying the Commit fixes
-// the milestone its challenge comes from: the first milestone of the init-challenge beacon
+// the draw its challenge comes from: the first draw of the init-challenge beacon
 // (beacon.go) that starts after it, which absorbs reveals from more than a third of the governing
 // weight, so at least one honest reveal made after the root was committed. The challenge is that
-// milestone's closing value bound to (identity, layer, committed root). So the prover cannot know
+// draw's closing value bound to (identity, layer, committed root). So the prover cannot know
 // or steer the challenge, and drawing another costs a new initialization: a cooldown and, because
 // the plot seed folds in the attempt (BondInitRec.Attempt), a full reseal (MFL Council, 5 Dec 2026;
 // this replaced an RSA-2048 VDF that one factoring would have skipped for every bond).
@@ -39,9 +39,13 @@ import (
 const (
 	// StackLayers is L, the number of layers of a v6 plot.
 	StackLayers = 4
-	// StackInitK is k, the targets opened per layer. ε-inconsistent layers pass a challenge with
-	// probability (1−ε)^k: at ε = 5%, 2.0e-6 per try.
-	StackInitK = 256
+	// StackInitK is k, the targets opened per layer. An ε-inconsistent layer passes one challenge
+	// with probability (1−ε)^k: at ε = 5%, 7.4e-8. The beacon lets an adversary choose among at
+	// most 2^a challenges per attempt (a = its round-0 designee heights in the draw), and
+	// every attempt costs a reseal and a cooldown, so k is sized as a cost: at a = 12, ε = 4% needs
+	// about 115 attempts (a month per identity) and ε = 5% about 3,282 (two years). That is the
+	// "about 4%" discount bound (deploy/pq/SEQUENTIAL-WORK.md §3.4, MFL Council, 5 Dec 2026).
+	StackInitK = 320
 )
 
 // The initialization windows. Variables only so a test can shorten them; nothing else assigns them.
@@ -137,7 +141,7 @@ func NewBondInitProveRevealing(signer ed25519.PrivateKey, chainID ports.Hash, si
 	return e
 }
 
-// NewBondInitProve builds a signed Prove for layer j: the layer proof for its milestone's challenge.
+// NewBondInitProve builds a signed Prove for layer j: the layer proof for its draw's challenge.
 func NewBondInitProve(signer ed25519.PrivateKey, chainID ports.Hash, size int64, layer uint32, proof []byte) BondInit {
 	e := BondInit{Validator: append([]byte(nil), signer.Public().(ed25519.PublicKey)...), Size: size, Layer: layer, Proof: proof}
 	e.Sig = ed25519.Sign(signer, e.signingBytes(chainID))
@@ -166,9 +170,9 @@ type BondInitRec struct {
 	// for the next: every retry of a failed initialization is a full reseal, which is what a fresh
 	// challenge draw costs. Every later step of an initialization carries it unchanged.
 	Attempt uint64 `cbor:"12,keyasint,omitempty"`
-	// ChalMs is fixed when the layer's Commit applies: the beacon milestone the layer's challenge
+	// ChalDraw is fixed when the layer's Commit applies: the beacon draw the layer's challenge
 	// comes from, the first that starts after the Commit (the open one at the parent, plus one).
-	ChalMs uint64 `cbor:"13,keyasint,omitempty"`
+	ChalDraw uint64 `cbor:"13,keyasint,omitempty"`
 }
 
 // NextAttempt is the attempt a new initialization by this identity is sealed for: 0 with no record,
@@ -215,10 +219,10 @@ type bondInitEnv struct {
 	// verifyLayer checks a layer proof for its challenge (core/bond, injected), for the plot sealed
 	// for the record's initialization attempt.
 	verifyLayer LayerVerifier
-	// beaconMs is the parent state's open beacon milestone: a Commit's challenge milestone is the
-	// next one. milestone reads a closed milestone of the parent state.
-	beaconMs  uint64
-	milestone func(ms uint64) (Milestone, bool)
+	// beaconDraw is the parent state's open beacon draw: a Commit's challenge draw is the
+	// next one. draw reads a closed draw of the parent state.
+	beaconDraw uint64
+	draw       func(ms uint64) (BeaconDraw, bool)
 	// strict: the network's genesis sets StrictPayloads, so a Commit carries a root commitment and
 	// a Prove reveals the root (RevealRoot), and a size is a whole number of stackSizeUnit.
 	strict bool
@@ -259,7 +263,7 @@ func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h u
 			if env.strict && (e.Size%stackSizeUnit != 0 || e.Size > stackSizeMax) {
 				return rec, fmt.Errorf("%w: validator %s size %d is not a whole number of MiB up to 1 TiB", ErrBondInit, id, e.Size)
 			}
-			return BondInitRec{Size: e.Size, Layer: 0, Root: e.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize, ChalMs: env.beaconMs + 1, Attempt: NextAttempt(rec, exists)}, nil
+			return BondInitRec{Size: e.Size, Layer: 0, Root: e.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize, ChalDraw: env.beaconDraw + 1, Attempt: NextAttempt(rec, exists)}, nil
 		}
 		if !exists || rec.Layer != e.Layer-1 || !rec.Proved || rec.Size != e.Size || rec.Done() {
 			return rec, fmt.Errorf("%w: validator %s commit of layer %d out of order", ErrBondInit, id, e.Layer)
@@ -267,7 +271,7 @@ func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h u
 		if expired, _ := rec.expiredAt(h); expired {
 			return rec, fmt.Errorf("%w: validator %s initialization expired", ErrBondInit, id)
 		}
-		return BondInitRec{Size: e.Size, Layer: e.Layer, Root: e.Root, Below: rec.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize, ChalMs: env.beaconMs + 1, Attempt: rec.Attempt}, nil
+		return BondInitRec{Size: e.Size, Layer: e.Layer, Root: e.Root, Below: rec.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize, ChalDraw: env.beaconDraw + 1, Attempt: rec.Attempt}, nil
 	}
 	// Prove
 	if !exists || rec.Layer != e.Layer || rec.Proved || rec.Size != e.Size {
@@ -290,15 +294,15 @@ func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h u
 	} else if e.RevealRoot != (ports.Hash{}) {
 		return rec, fmt.Errorf("%w: validator %s reveals a root on a network that commits roots in the clear", ErrBondInit, id)
 	}
-	// The challenge milestone must have closed in an earlier block. Its value binds what the Commit
+	// The challenge draw must have closed in an earlier block. Its value binds what the Commit
 	// fixed (the commitment on a strict network), so it was unknowable when the root was chosen.
-	var ms Milestone
+	var ms BeaconDraw
 	ok := false
-	if env.milestone != nil {
-		ms, ok = env.milestone(rec.ChalMs)
+	if env.draw != nil {
+		ms, ok = env.draw(rec.ChalDraw)
 	}
 	if !ok {
-		return rec, fmt.Errorf("%w: validator %s layer %d's challenge milestone %d has not closed", ErrBondInitTooSoon, id, e.Layer, rec.ChalMs)
+		return rec, fmt.Errorf("%w: validator %s layer %d's challenge draw %d has not closed", ErrBondInitTooSoon, id, e.Layer, rec.ChalDraw)
 	}
 	if !env.shed {
 		chal := InitChallenge(ms.R, id, e.Layer, rec.Root)
@@ -383,8 +387,8 @@ func (c *Chain) bondInitEnvAt(h uint64) bondInitEnv {
 		minBond:      c.cfg.MinBond,
 		minBondBytes: c.cfg.MinBondBytes,
 		verifyLayer:  c.verifyLayer,
-		beaconMs:     c.beacon.Ms,
-		milestone:    c.MilestoneOf,
+		beaconDraw:   c.beacon.Draw,
+		draw:         c.DrawOf,
 		strict:       c.cfg.StrictPayloads,
 	}
 }
@@ -436,7 +440,7 @@ func (c *Chain) applyBondInits(b Block) {
 	}
 	// Verified at validation; apply only transitions, so it needs only its own bond floors.
 	env := bondInitEnv{minBond: c.cfg.MinBond, minBondBytes: c.cfg.MinBondBytes, shed: true, strict: c.cfg.StrictPayloads,
-		beaconMs: c.beacon.Ms, milestone: c.MilestoneOf}
+		beaconDraw: c.beacon.Draw, draw: c.DrawOf}
 	es := append([]BondInit(nil), b.BondInits...)
 	slices.SortFunc(es, func(x, y BondInit) int {
 		a, b := x.ValidatorID(), y.ValidatorID()

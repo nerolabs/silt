@@ -284,7 +284,7 @@ func (p *WitnessProvider) bundleKeys(b Block, post map[string][]byte) [][]byte {
 	for _, k := range bondInitReadKeys(b) {
 		add(k)
 	}
-	// Class BC reads the beacon, the proposer's onion and the milestones it consults.
+	// Class BC reads the beacon, the proposer's onion and the draws it consults.
 	for _, k := range beaconReadKeys(p.snap, b) {
 		add(k)
 	}
@@ -622,4 +622,20 @@ func idsOfSizes(m map[ports.NodeID]int64) map[ports.NodeID]struct{} {
 		out[id] = struct{}{}
 	}
 	return out
+}
+
+// beaconReadKeys are the beacon leaves a block's recompute reads (class BC and BI), from the
+// provider's pre-state: the beacon, the proposer's onion, the draw at the floor, and every
+// Prove's challenge draw. Served whether or not they change.
+func beaconReadKeys(c *Chain, b Block) [][]byte {
+	if !c.beaconActive(b.Height) {
+		return nil
+	}
+	keys := [][]byte{beaconKey(), onionKey(b.ProposerID()), drawKey(c.beacon.DrawFloor)}
+	for _, e := range b.BondInits {
+		if rec, ok := c.bondInit[e.ValidatorID()]; ok && e.IsProve() {
+			keys = append(keys, drawKey(rec.ChalDraw))
+		}
+	}
+	return keys
 }

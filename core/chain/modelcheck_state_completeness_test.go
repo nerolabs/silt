@@ -170,6 +170,16 @@ var stateClass = map[string]struct {
 		"initialization records by the height their cooldown ends, when sweepInits removes them. " +
 		"Read by `sweepInits` and `reindexInit`. v5 leaf (`tagInitDue`), empty on a network " +
 		"without strict payloads."},
+	"beacon": {committedSet, "the init-challenge beacon's state (beacon.go): the running value R, " +
+		"the open draw and its distinct revealers, the prune floor and the highest draw a " +
+		"Commit awaits. Read by `validateBeacon`, `validateBondInits` (a Commit's ChalDraw) and the " +
+		"empty-block rule. v5 leaf (`tagBeacon`), absent while zero (before stacked initialization)."},
+	"onion": {committedSet, "each proposer's committed hash onion (beacon.go): generation, last " +
+		"reveal and reveals used. Read by `validateBeacon`. v5 leaf (`tagOnion`), empty until " +
+		"stacked initialization is active."},
+	"beaconDraw": {committedSet, "closed beacon draws still inside the prove window (beacon.go). " +
+		"Read by `validateBondInits` (a Prove's challenge) and `validateBeacon` (the prune floor). " +
+		"v5 leaf (`tagBeaconDraw`), empty until stacked initialization is active."},
 	"qualified": {committedSet, "era-4 4b (E-2) — live materialization of `liveQualifiedSet`; " +
 		"the boundary-computation accelerator `rotateEpoch` copies into the frozen `epochSet`. " +
 		"v5-only leaf (`tagQualified`)."},
@@ -416,6 +426,9 @@ func populateCommitted(c *Chain) {
 	c.issuerKeyCommit = map[uint64]map[ports.NodeID]ports.Hash{2: {id: ports.Hash{0xAB}}}
 	c.bondInit = map[ports.NodeID]BondInitRec{id: {Size: 1 << 21, Layer: 2, Root: ports.Hash{0xB1}, Below: ports.Hash{0xB0}, CommitHeight: 7, Proved: true, ProvedHeight: 12}}
 	c.initDue = map[uint64]map[ports.NodeID]struct{}{97: {id: struct{}{}}}
+	c.beacon = BeaconState{R: ports.Hash{0xBE}, Draw: 3, DrawStart: 40, Revealers: []ports.NodeID{id}, DrawFloor: 1, Wanted: 4}
+	c.onion = map[ports.NodeID]OnionState{id: {Gen: 1, Last: ports.Hash{0x0E}, Used: 9}}
+	c.beaconDraw = map[uint64]BeaconDraw{2: {R: ports.Hash{0xA2}, Close: 33}}
 	c.versionFloor = &versionFloorState{Advisory: advisory.Advisory{Seq: 1, Floor: 2, Tier: advisory.TierNotice}, CommittedAt: 3}
 
 	rl := translog.New()

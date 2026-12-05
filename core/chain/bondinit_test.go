@@ -18,8 +18,8 @@ func bondInitTestEnv() bondInitEnv {
 		verifyLayer: func(_ []byte, _ int64, layers int, _ uint64, _ int, _, _, _ ports.Hash, k int, proof []byte) bool {
 			return layers == StackLayers && k == StackInitK && bytes.Equal(proof, []byte("good"))
 		},
-		// Every challenge milestone has closed, so a step's only gate is its own ordering.
-		milestone: func(ms uint64) (Milestone, bool) { return Milestone{R: ports.Hash{byte(ms)}, Close: 1}, true },
+		// Every challenge draw has closed, so a step's only gate is its own ordering.
+		draw: func(ms uint64) (BeaconDraw, bool) { return BeaconDraw{R: ports.Hash{byte(ms)}, Close: 1}, true },
 	}
 }
 
@@ -35,7 +35,7 @@ func runInit(t *testing.T, env bondInitEnv, key ed25519.PrivateKey, rec BondInit
 			t.Fatalf("commit layer %d at %d: %v", j, h, err)
 		}
 		exists = true
-		h++ // the proof may ride the very next block once its milestone has closed
+		h++ // the proof may ride the very next block once its draw has closed
 		if rec, err = bondInitNext(env, rec, true, NewBondInitProve(key, env.chainID, size, j, []byte("good")), h, ports.Hash{0x9}); err != nil {
 			t.Fatalf("prove layer %d at %d: %v", j, h, err)
 		}

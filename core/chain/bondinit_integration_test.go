@@ -106,23 +106,23 @@ func (r *stackedRig) mustNext(mod func(b *Block)) {
 	}
 }
 
-// awaitChallenge appends blocks until the milestone id's open layer waits for has closed, and
+// awaitChallenge appends blocks until the draw id's open layer waits for has closed, and
 // returns the layer's challenge.
 func (r *stackedRig) awaitChallenge(id ports.NodeID, layer uint32) ports.Hash {
 	r.t.Helper()
 	for i := 0; i < 200; i++ {
 		rec := r.c.bondInit[id]
-		if ms, ok := r.c.MilestoneOf(rec.ChalMs); ok {
+		if ms, ok := r.c.DrawOf(rec.ChalDraw); ok {
 			return InitChallenge(ms.R, id, layer, rec.Root)
 		}
 		r.mustNext(nil)
 	}
-	r.t.Fatal("the challenge milestone never closed")
+	r.t.Fatal("the challenge draw never closed")
 	return ports.Hash{}
 }
 
 // TestStackedInitializationEndToEnd drives a real stacked plot through the chain: every layer
-// committed, challenged by the beacon milestone after it and proved with the real core/bond
+// committed, challenged by the beacon draw after it and proved with the real core/bond
 // verifier, then a v6 BondReg with a real possession proof seats the identity. It also checks the
 // refusals that matter once stacked bonds are active: a v5-format registration, a registration for
 // a root no initialization proved, and a proof submitted before its challenge exists.
@@ -141,7 +141,7 @@ func TestStackedInitializationEndToEnd(t *testing.T) {
 		r.mustNext(func(b *Block) {
 			b.BondInits = []BondInit{NewBondInitCommit(staker, chainID, size, uint32(j), sp.Roots[j])}
 		})
-		// Too soon: the challenge milestone has not closed.
+		// Too soon: the challenge draw has not closed.
 		early, err := sp.ProveLayer(j, ports.Hash{0xAA}, StackInitK)
 		if err != nil {
 			t.Fatal(err)
@@ -150,7 +150,7 @@ func TestStackedInitializationEndToEnd(t *testing.T) {
 		if err := r.next(func(b *Block) {
 			b.BondInits = []BondInit{NewBondInitProve(staker, chainID, size, uint32(j), rawEarly)}
 		}); err == nil {
-			t.Fatal("a proof was accepted before its challenge milestone closed")
+			t.Fatal("a proof was accepted before its challenge draw closed")
 		}
 		chal := r.awaitChallenge(id, uint32(j))
 		lp, err := sp.ProveLayer(j, chal, StackInitK)

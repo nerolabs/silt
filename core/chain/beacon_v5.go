@@ -77,9 +77,9 @@ func v5BeaconInputs(v StateView, b *Block) (beaconInputs, FloorBoxOutcome, error
 		return beaconInputs{}, IndeterminateTrustlessly, stall("onion[" + in.proposer.String() + "]")
 	}
 	var fav Availability
-	in.floor, in.hasFloor, fav = v.MilestoneOf(st.MsFloor)
+	in.floor, in.hasFloor, fav = v.DrawOf(st.DrawFloor)
 	if fav == NoWitness {
-		return beaconInputs{}, IndeterminateTrustlessly, stall(fmt.Sprintf("milestone[%d] (beacon floor)", st.MsFloor))
+		return beaconInputs{}, IndeterminateTrustlessly, stall(fmt.Sprintf("draw[%d] (beacon floor)", st.DrawFloor))
 	}
 	return in, Accept, nil
 }

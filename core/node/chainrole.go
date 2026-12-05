@@ -1422,6 +1422,9 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 	// The init-challenge beacon's fields, after every other fold: whether a block with nothing
 	// else is work depends on them (chain beacon.go).
 	n.foldBeacon(b)
+	// The committed roots read who proposes (the beacon writes the proposer's onion), so the
+	// proposer is set before they are populated; Sign sets the same key again.
+	b.Proposer = append([]byte(nil), n.signer.Public().(ed25519.PublicKey)...)
 	if n.chain.EmptyBlockRefused(b) {
 		done(fmt.Errorf("propose: nothing to carry (empty block — waiting for forwarded or submitted work)"))
 		return
@@ -2632,7 +2635,7 @@ func (n *Node) proposeDrain(early bool) {
 	// never carry it, and the initialization would expire.
 	_, nextH := n.chain.Head()
 	initDue := n.ownBondInitDue(nextH)
-	// A committed layer waiting for its challenge milestone is designee work too (chain beacon.go):
+	// A committed layer waiting for its challenge draw is designee work too (chain beacon.go):
 	// on an idle chain nothing else would move the beacon, and the initialization would expire.
 	beaconDue := n.chain.BeaconAwaiting(nextH)
 	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !ownDue && !issuerKeysDue && !n.advisoryPending() && !initDue && !n.peerBondInitsDue() && !beaconDue {

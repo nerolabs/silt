@@ -241,8 +241,8 @@ func (v liveView) OnionOf(id ports.NodeID) (OnionState, bool, Availability) {
 	return o, ok, Present
 }
 
-func (v liveView) MilestoneOf(ms uint64) (Milestone, bool, Availability) {
-	m, ok := v.c.milestone[ms]
+func (v liveView) DrawOf(ms uint64) (BeaconDraw, bool, Availability) {
+	m, ok := v.c.beaconDraw[ms]
 	return m, ok, Present
 }
 

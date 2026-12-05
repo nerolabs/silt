@@ -66,17 +66,17 @@ func (c *Chain) bondInitTransitions(prevStateRoot ports.Hash, b Block, witByKey 
 	// Own-cfg bond floors only: the step was verified at validation, so the recompute, like apply,
 	// only transitions. It reads no box-own state (no chain id, no history, no verifier).
 	env := bondInitEnv{minBond: c.cfg.MinBond, minBondBytes: c.cfg.MinBondBytes, shed: true, strict: c.cfg.StrictPayloads}
-	// The beacon's open milestone and the challenge milestones a Prove reads, from witnesses
+	// The beacon's open draw and the challenge draws a Prove reads, from witnesses
 	// (beaconReadKeys serves them); one that does not verify reads as not closed, which refuses
 	// the step, so the derived root mismatches and the box stalls.
-	if c.beaconActive(b.Height) {
+	if stackedActiveAt(c.cfg.StackedActivationHeight, b.Height) {
 		st, err := beaconPreState(prevStateRoot, witByKey)
 		if err != nil {
 			return nil, nil, err
 		}
-		env.beaconMs = st.Ms
-		env.milestone = func(ms uint64) (Milestone, bool) {
-			m, ok, err := witnessedMilestone(prevStateRoot, witByKey, ms)
+		env.beaconDraw = st.Draw
+		env.draw = func(ms uint64) (BeaconDraw, bool) {
+			m, ok, err := witnessedDraw(prevStateRoot, witByKey, ms)
 			return m, ok && err == nil
 		}
 	}

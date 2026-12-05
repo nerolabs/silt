@@ -171,7 +171,8 @@ func TestStrictStackedCommitHoldsOnlyACommitment(t *testing.T) {
 	k := key(91004)
 	pub := k.Public().(ed25519.PublicKey)
 	root := ports.Hash{0x42}
-	env := bondInitEnv{chainID: ports.Hash{0x61}, minBond: 1, minBondBytes: 1, shed: true, strict: true}
+	env := bondInitEnv{chainID: ports.Hash{0x61}, minBond: 1, minBondBytes: 1, shed: true, strict: true,
+		draw: func(uint64) (BeaconDraw, bool) { return BeaconDraw{}, true }}
 
 	odd := NewBondInitCommit(k, env.chainID, (1<<20)+1, 0, StackRootCommitment(root, pub))
 	if _, err := bondInitNext(env, BondInitRec{}, false, odd, 5, ports.Hash{}); err == nil {

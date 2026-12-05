@@ -2,6 +2,7 @@ package chain
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"github.com/nerolabs/silt/core/advisory"
@@ -224,6 +225,18 @@ func generateLeafDiffScenarios(t *testing.T) []leafDiffScenario {
 			t.Fatalf("bundle: %v", err)
 		}
 		out = append(out, leafDiffScenario{"strict-init-reap-index", f.c, f.prevRoot, b, w})
+	}
+
+	// (2f) Class BC — the init-challenge beacon on a stacked network: the proposer's first block
+	// starts its onion (tagOnion) and its Commit asks for a draw (tagBeacon); the next block,
+	// by the height's designee, reveals and closes the draw (tagBeaconDraw). Each witnessed by
+	// the production bundle.
+	{
+		f := buildStateRootFixtureWith(t, func(cfg Config) Config { cfg.StackedActivationHeight = 1; return cfg })
+		b := f.nextERBlock()
+		b.BondInits = []BondInit{NewBondInitCommit(key(55005), f.c.ChainID(), 4<<20, 0, ports.Hash{0x79})}
+		first := beaconLeafDiffScenario(t, f, "beacon-tip-and-commit", b)
+		out = append(out, first, beaconRevealScenario(t, first))
 	}
 
 	// (3) Steady-state E/R block (no maturity change; already-latched chain).
@@ -790,4 +803,57 @@ func runLeafDiffAssertion(diff, folded map[string]struct{}) (failed bool, msg st
 	}()
 	<-done
 	return captured.failed, captured.msg
+}
+
+// beaconLeafDiffScenario builds the init-challenge beacon scenarios from a stacked fixture: b is
+// proposed by the fixture's sole validator with its first onion tip (tagOnion, and tagBeacon for
+// the Commit b carries); a second scenario, after b applies, is that validator's reveal as the
+// height's designee, which closes a draw (tagBeaconDraw). Both witnessed by the production
+// bundle. It returns the first; the second is appended by the caller through the returned chain.
+func beaconLeafDiffScenario(t *testing.T, f stateRootFixture, name string, b Block) leafDiffScenario {
+	t.Helper()
+	prop := key(51001) // buildStateRootFixtureWith's validator
+	onion := sharedBeaconKeys(prop).onionChainOf(idOfKey(prop), 0)
+	tip := onion[OnionDepth]
+	b.Proposer = append([]byte(nil), prop.Public().(ed25519.PublicKey)...)
+	b.OnionTip = &tip
+	prov, ok := NewWitnessProvider(f.c)
+	if !ok {
+		t.Fatal("provider over the beacon fixture")
+	}
+	w, err := prov.Bundle(b)
+	if err != nil {
+		t.Fatalf("bundle: %v", err)
+	}
+	return leafDiffScenario{name, f.c, f.prevRoot, b, w}
+}
+
+// beaconRevealScenario applies first to a copy of its chain and builds the designee's reveal that
+// closes the draw first's Commit asked for.
+func beaconRevealScenario(t *testing.T, first leafDiffScenario) leafDiffScenario {
+	t.Helper()
+	c := first.pre.cloneForDryRun()
+	c.apply(first.b)
+	prop := key(51001)
+	prev, h := c.Head()
+	onion := sharedBeaconKeys(prop).onionChainOf(idOfKey(prop), 0)
+	reveal := onion[OnionDepth-1]
+	b := Block{Version: BlockVersionWitnessable, Height: h, Prev: prev, Entries: []ports.Entry{entry(30)}, Reveal: &reveal,
+		Proposer: append([]byte(nil), prop.Public().(ed25519.PublicKey)...)}
+	if d, ok := c.DesignatedProposer(h, 0); !ok || d != idOfKey(prop) {
+		t.Fatal("setup: the fixture's sole validator is not the designee")
+	}
+	prevRoot, err := c.StateRootForVersion(BlockVersionWitnessable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prov, ok := NewWitnessProvider(c)
+	if !ok {
+		t.Fatal("provider over the beacon fixture after the tip block")
+	}
+	w, err := prov.Bundle(b)
+	if err != nil {
+		t.Fatalf("bundle: %v", err)
+	}
+	return leafDiffScenario{"beacon-reveal-closes-a-draw", c, prevRoot, b, w}
 }

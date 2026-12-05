@@ -1022,9 +1022,13 @@ func TestConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 		"MinBondBytes": {regimeEpochs, regimeObjective, regimeTrustedOptOut},
 		// Genesis-committed like MinBond (ConsensusParams key 26): a node that differs computes a
 		// different genesis and cannot join.
-		"MaxBonded":            {regimeEpochs, regimeObjective, regimeTrustedOptOut},
-		"Era3ActivationHeight": {regimeEpochs, regimeLegacy, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
-		"Era4ActivationHeight": {regimeEpochs, regimeLegacy, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
+		"MaxBonded": {regimeEpochs, regimeObjective, regimeTrustedOptOut},
+		// Genesis-committed (ConsensusParams key 23). With stacked bonds active the init-challenge
+		// beacon governs every block (each proposer's first block carries its onion tip), so a node
+		// that differs refuses every honest block, in every objective regime.
+		"StackedActivationHeight": {regimeEpochs, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
+		"Era3ActivationHeight":    {regimeEpochs, regimeLegacy, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
+		"Era4ActivationHeight":    {regimeEpochs, regimeLegacy, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
 	}
 	if !reflect.DeepEqual(got, wantDivergence) {
 		t.Fatalf("the CONFIG DIVERGENCE MAP changed.\n  got:  %v\n  want: %v\n"+

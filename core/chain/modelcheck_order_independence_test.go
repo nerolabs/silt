@@ -660,8 +660,11 @@ var orderVacuous = map[string]string{
 	// worlds. Its apply is order-free by construction (applyBondInits sorts by identity, and a
 	// block may carry at most one step per identity), and that is the property an ordering would
 	// test. A two-ordering world with BondInits lands with activation (R3-7 3d).
-	"initDue":  "inactive in every ordering world (no strict payloads); reindexInit is per identity in applyBondInits' sorted order, and sweepInits reads one bucket keyed by height",
-	"bondInit": "inactive in every ordering world (no BondInits apply); applyBondInits is order-free by construction: it sorts by identity and validity allows one step per identity per block",
+	"initDue":    "inactive in every ordering world (no strict payloads); reindexInit is per identity in applyBondInits' sorted order, and sweepInits reads one bucket keyed by height",
+	"beacon":     "inactive in every ordering world (stacked initialization is not active there); beaconNext is a pure function of the parent state and one block, with no per-entry order",
+	"onion":      "inactive in every ordering world; a block writes at most the proposer's own onion",
+	"beaconDraw": "inactive in every ordering world; a block closes at most one draw and prunes at most one",
+	"bondInit":   "inactive in every ordering world (no BondInits apply); applyBondInits is order-free by construction: it sorts by identity and validity allows one step per identity per block",
 	// Bond-registration state (bonded, bondRootOwner, bondRootProven, bondRegHeight,
 	// regVersion, bondDomain) is COVERED by twoOrderings' height-5 bond block whose
 	// BondReg slice order flips (incl. a G3 displacement). The mature-epoch family

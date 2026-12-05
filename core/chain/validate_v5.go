@@ -264,7 +264,7 @@ func ValidateProposalV5(v StateView, b *Block) (FloorBoxOutcome, error) {
 
 	// ---- 4. P5 non-empty block — EIGHT clauses (IssuerKeys the sixth, Advisory the seventh,
 	// BondInits the eighth: a stacked-plot initialization step is work, as a registration is). ----
-	// A block carrying nothing else is admitted while the init-challenge beacon awaits a milestone
+	// A block carrying nothing else is admitted while the init-challenge beacon awaits a draw
 	// (beacon.go, emptyBlockRefused); the box reads that state through the view.
 	if refused, out, err := v5EmptyBlockRefused(v, b); out != Accept {
 		return out, err

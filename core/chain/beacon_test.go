@@ -1,0 +1,373 @@
+package chain
+
+import (
+	"bytes"
+	"errors"
+	"testing"
+
+	"github.com/nerolabs/silt/ports"
+)
+
+// beaconFixture is a governing set of n identities, each with a live onion: chains[i][k] = H^k(s_i).
+type beaconFixture struct {
+	ids    []ports.NodeID
+	gov    map[ports.NodeID]int64
+	chains map[ports.NodeID][]ports.Hash
+	onions map[ports.NodeID]OnionState
+}
+
+func newBeaconFixture(weights ...int64) *beaconFixture {
+	f := &beaconFixture{gov: map[ports.NodeID]int64{}, chains: map[ports.NodeID][]ports.Hash{}, onions: map[ports.NodeID]OnionState{}}
+	for i, w := range weights {
+		id := ports.HashBytes([]byte{0xB0, byte(i)})
+		f.ids = append(f.ids, id)
+		f.gov[id] = w
+		const depth = 4096 // more reveals than any test here makes
+		ch := make([]ports.Hash, depth+1)
+		x := ports.HashBytes(append([]byte("fixture-onion"), id[:]...))
+		for k := range ch {
+			ch[k] = x
+			x = OnionStep(x)
+		}
+		f.chains[id] = ch
+		f.onions[id] = OnionState{Last: ch[depth], Used: OnionDepth - depth} // live, depth reveals left
+	}
+	return f
+}
+
+// revealOf is id's next reveal under its fixture onion.
+func (f *beaconFixture) revealOf(id ports.NodeID) ports.Hash {
+	o := f.onions[id]
+	left := OnionDepth - int(o.Used) // the committed value is chains[id][left]
+	return f.chains[id][left-1]
+}
+
+func (f *beaconFixture) inputs(st BeaconState, h uint64, proposer ports.NodeID) beaconInputs {
+	in := beaconInputs{state: st, proposer: proposer, governing: f.gov}
+	if order := designeeOrder(st.R, h, f.gov); len(order) > 0 {
+		in.designee = order[0]
+	}
+	in.onion, in.hasOnion = f.onions[proposer]
+	return in
+}
+
+// apply commits a delta into the fixture (the onion) and returns the new state.
+func (f *beaconFixture) apply(in beaconInputs, d beaconDelta) BeaconState {
+	if d.writeOnion {
+		f.onions[in.proposer] = d.onion
+	}
+	return d.state
+}
+
+// TestWithholdingGivesAtMostTwoChoicesPerAdversarialSlot is the council's Test 3: at one height,
+// enumerate every block any governing member could make (the round-0 designee and every later
+// round's designee, i.e. every member as a competing proposer, each with every combination of
+// beacon fields) and collect the beacon values the accepted ones commit. There must be at most two:
+// the designee's fixed reveal, and no change. Block contents never enter R.
+func TestWithholdingGivesAtMostTwoChoicesPerAdversarialSlot(t *testing.T) {
+	f := newBeaconFixture(1, 1, 1, 1, 1, 1, 1)
+	st := BeaconState{R: ports.Hash{0x42}}
+	const h = 1000
+	outcomes := map[ports.Hash]bool{}
+	designee := designeeOrder(st.R, h, f.gov)[0]
+	junk := ports.Hash{0xEE}
+	for _, p := range f.ids {
+		for _, reveal := range []*ports.Hash{nil, &junk, ptrHash(f.revealOf(p))} {
+			for _, tip := range []*ports.Hash{nil, &junk} {
+				for _, entries := range [][]ports.Entry{nil, {entry(1)}, {entry(2)}} {
+					b := &Block{Height: h, Reveal: reveal, OnionTip: tip, Entries: entries}
+					d, err := beaconNext(f.inputs(st, h, p), b)
+					if err != nil {
+						continue
+					}
+					outcomes[d.state.R] = true
+					if d.state.R != st.R && p != designee {
+						t.Fatalf("a block by %s, not the round-0 designee, moved the beacon", p)
+					}
+				}
+			}
+		}
+	}
+	if len(outcomes) != 2 {
+		t.Fatalf("one height admits %d beacon values, want exactly 2 (the designee's reveal, and no change)", len(outcomes))
+	}
+	// CONTROL: if any proposer's reveal counted (the rule Must 2 replaced), the same enumeration
+	// would reach one value per member.
+	loose := map[ports.Hash]bool{st.R: true}
+	for _, p := range f.ids {
+		loose[beaconMix(st.R, f.revealOf(p))] = true
+	}
+	if len(loose) != len(f.ids)+1 {
+		t.Fatalf("CONTROL FAILED: %d distinct values when every member's reveal counts", len(loose))
+	}
+}
+
+func ptrHash(h ports.Hash) *ports.Hash { return &h }
+
+// TestTheDesigneeRotationIsRedrawnEveryHeight: identities adjacent in ID order (what grinding keys
+// buys) do not hold adjacent designee slots; the round-0 designee is a function of (R, h).
+func TestTheDesigneeRotationIsRedrawnEveryHeight(t *testing.T) {
+	f := newBeaconFixture(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
+	r := ports.Hash{0x07}
+	seen := map[ports.NodeID]int{}
+	sameAsIDOrder := 0
+	for h := uint64(1); h <= 600; h++ {
+		order := designeeOrder(r, h, f.gov)
+		seen[order[0]]++
+		idOrder := sortIDs(idsOf(idsOfSizes(f.gov)))
+		if order[0] == idOrder[int(h)%len(idOrder)] {
+			sameAsIDOrder++
+		}
+	}
+	if len(seen) != len(f.ids) {
+		t.Fatalf("only %d of %d members were ever round-0 designee in 600 heights", len(seen), len(f.ids))
+	}
+	if sameAsIDOrder > 150 {
+		t.Fatalf("the designee followed the ID-sorted rotation at %d of 600 heights: the ranking is not re-drawn", sameAsIDOrder)
+	}
+	if designeeOrder(r, 5, f.gov)[0] == designeeOrder(ports.Hash{0x08}, 5, f.gov)[0] &&
+		designeeOrder(r, 6, f.gov)[0] == designeeOrder(ports.Hash{0x08}, 6, f.gov)[0] &&
+		designeeOrder(r, 7, f.gov)[0] == designeeOrder(ports.Hash{0x08}, 7, f.gov)[0] {
+		t.Fatal("the designee does not depend on the beacon value")
+	}
+}
+
+// TestADrawClosesOnDistinctGoverningWeight: the threshold counts distinct revealers, by
+// governing weight, and closes only above a third.
+func TestADrawClosesOnDistinctGoverningWeight(t *testing.T) {
+	f := newBeaconFixture(10, 1, 1, 1) // total 13
+	big, small1, small2 := f.ids[0], f.ids[1], f.ids[2]
+	st := BeaconState{}
+	reveal := func(id ports.NodeID) beaconDelta {
+		t.Helper()
+		// Force id to be the designee for the step: search a height where it is.
+		for h := uint64(1); h < 10000; h++ {
+			in := f.inputs(st, h, id)
+			if in.designee != id {
+				continue
+			}
+			d, err := beaconNext(in, &Block{Height: h, Reveal: ptrHash(f.revealOf(id))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			st = f.apply(in, d)
+			return d
+		}
+		t.Fatal("no height made the identity designee")
+		return beaconDelta{}
+	}
+	// Two small members: 2/13, below a third. The same member twice still counts once.
+	if d := reveal(small1); d.closed != nil {
+		t.Fatal("one member of weight 1/13 closed a draw")
+	}
+	if d := reveal(small1); d.closed != nil || len(st.Revealers) != 1 {
+		t.Fatalf("a repeat revealer counted twice (revealers %d)", len(st.Revealers))
+	}
+	if d := reveal(small2); d.closed != nil {
+		t.Fatal("2/13 of the weight closed a draw")
+	}
+	// The heavy member crosses a third.
+	d := reveal(big)
+	if d.closed == nil || d.closedIdx != 0 || st.Draw != 1 || len(st.Revealers) != 0 {
+		t.Fatalf("10/13 + 2/13 of the weight did not close draw 0: %+v", st)
+	}
+	if d.closed.R != st.R {
+		t.Fatal("the closed draw does not carry the beacon value it closed on")
+	}
+}
+
+// TestTheThresholdCountsOnlyCountedReveals: a tip block and a non-designee block count for nothing;
+// a revealer outside the governing set (possible only across a set change) never counts.
+func TestTheThresholdCountsOnlyCountedReveals(t *testing.T) {
+	f := newBeaconFixture(1, 1, 1)
+	outsider := ports.HashBytes([]byte("outsider"))
+	st := BeaconState{}
+	const h = 77
+	in := f.inputs(st, h, outsider)
+	d, err := beaconNext(in, &Block{Height: h, OnionTip: &ports.Hash{0x01}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.state.Revealers) != 0 || d.state.R != st.R {
+		t.Fatal("a tip block moved the beacon or counted toward the threshold")
+	}
+	des := designeeOrder(st.R, h, f.gov)[0]
+	for _, id := range f.ids {
+		if id == des {
+			continue
+		}
+		d, err := beaconNext(f.inputs(st, h, id), &Block{Height: h})
+		if err != nil || len(d.state.Revealers) != 0 || d.state.R != st.R {
+			t.Fatalf("a non-designee block moved the beacon or counted (err %v)", err)
+		}
+	}
+	// A designee that is not in the governing set (forced here) moves R but never counts.
+	in = beaconInputs{state: st, proposer: outsider, designee: outsider, governing: f.gov, onion: OnionState{Last: OnionStep(ports.Hash{9})}, hasOnion: true}
+	d, err = beaconNext(in, &Block{Height: h, Reveal: &ports.Hash{9}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.state.Revealers) != 0 || d.closed != nil {
+		t.Fatal("a revealer outside the governing set counted toward the threshold")
+	}
+}
+
+// TestOnionRules: the reveal must be the onion's next preimage; a tip only without a live onion;
+// the round-0 designee must reveal; nobody else may.
+func TestOnionRules(t *testing.T) {
+	f := newBeaconFixture(1, 1, 1)
+	st := BeaconState{R: ports.Hash{0x31}}
+	const h = 12
+	des := designeeOrder(st.R, h, f.gov)[0]
+	var other ports.NodeID
+	for _, id := range f.ids {
+		if id != des {
+			other = id
+			break
+		}
+	}
+	good := f.revealOf(des)
+	wrong := ports.Hash{0x99}
+	cases := []struct {
+		name string
+		p    ports.NodeID
+		b    Block
+		ok   bool
+	}{
+		{"designee reveals its next preimage", des, Block{Height: h, Reveal: &good}, true},
+		{"designee reveals a wrong preimage", des, Block{Height: h, Reveal: &wrong}, false},
+		{"designee withholds its reveal but proposes", des, Block{Height: h}, false},
+		{"designee re-tips a live onion", des, Block{Height: h, Reveal: &good, OnionTip: &wrong}, false},
+		{"a non-designee reveals", other, Block{Height: h, Reveal: ptrHash(f.revealOf(other))}, false},
+		{"a non-designee proposes without beacon fields", other, Block{Height: h}, true},
+		{"a non-designee re-tips a live onion", other, Block{Height: h, OnionTip: &wrong}, false},
+	}
+	for _, c := range cases {
+		_, err := beaconNext(f.inputs(st, h, c.p), &c.b)
+		if (err == nil) != c.ok {
+			t.Errorf("%s: err=%v, want ok=%v", c.name, err, c.ok)
+		}
+		if err != nil && !errors.Is(err, ErrBeacon) {
+			t.Errorf("%s: refused with %v, not ErrBeacon", c.name, err)
+		}
+	}
+	// A proposer with no onion must carry a tip, and may not reveal.
+	fresh := ports.HashBytes([]byte("fresh"))
+	in := beaconInputs{state: st, proposer: fresh, governing: f.gov}
+	if _, err := beaconNext(in, &Block{Height: h}); err == nil {
+		t.Error("a proposer with no onion proposed without a tip")
+	}
+	if _, err := beaconNext(in, &Block{Height: h, Reveal: &good}); err == nil {
+		t.Error("a proposer with no onion revealed")
+	}
+	d, err := beaconNext(in, &Block{Height: h, OnionTip: &wrong})
+	if err != nil || !d.writeOnion || d.onion.Gen != 0 || d.onion.Last != wrong {
+		t.Fatalf("a first tip was not recorded as generation 0: %+v, %v", d.onion, err)
+	}
+	// An exhausted onion re-tips at the next generation.
+	in.onion, in.hasOnion = OnionState{Gen: 3, Last: wrong, Used: OnionDepth}, true
+	if _, err := beaconNext(in, &Block{Height: h, Reveal: &good}); err == nil {
+		t.Error("an exhausted onion revealed")
+	}
+	d, err = beaconNext(in, &Block{Height: h, OnionTip: &good})
+	if err != nil || d.onion.Gen != 4 || d.onion.Used != 0 {
+		t.Fatalf("an exhausted onion's re-tip is not generation 4: %+v, %v", d.onion, err)
+	}
+}
+
+// TestTheInitChallengeIsUnknowableAtCommit is the council's Test 2: an adversary that controls
+// every governing member but one honest identity, and holds less than a third of the weight, can
+// not close the challenge draw without that identity's reveal, so it cannot know the value at
+// commit time. CONTROL: with the honest identity removed from the set, the adversary closes the
+// draw on its own reveals and can compute the challenge in advance.
+func TestTheInitChallengeIsUnknowableAtCommit(t *testing.T) {
+	// Adversary: four members of weight 1 (4/14 < 1/3); honest: one member of weight 10.
+	f := newBeaconFixture(1, 1, 1, 1, 10)
+	honest := f.ids[4]
+	adversary := f.ids[:4]
+	closeWith := func(fx *beaconFixture, allowed map[ports.NodeID]bool) bool {
+		st := BeaconState{}
+		for h := uint64(1); h < 5000; h++ {
+			in := fx.inputs(st, h, ports.NodeID{})
+			if !allowed[in.designee] {
+				continue // that slot is withheld; nothing moves
+			}
+			in = fx.inputs(st, h, in.designee)
+			d, err := beaconNext(in, &Block{Height: h, Reveal: ptrHash(fx.revealOf(in.designee))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			st = fx.apply(in, d)
+			if d.closed != nil {
+				return true
+			}
+		}
+		return false
+	}
+	advOnly := map[ports.NodeID]bool{}
+	for _, id := range adversary {
+		advOnly[id] = true
+	}
+	if closeWith(f, advOnly) {
+		t.Fatal("an adversary below a third of the weight closed a draw without an honest reveal")
+	}
+	// CONTROL: the governing set without the honest member.
+	g := newBeaconFixture(1, 1, 1, 1, 10)
+	delete(g.gov, g.ids[4])
+	if !closeWith(g, advOnly) {
+		t.Fatal("CONTROL FAILED: with the honest member gone the adversary still cannot close a draw, so the threshold is not what refuses it")
+	}
+	_ = honest
+}
+
+// TestDrawsArePrunedAfterTheProveWindow: the oldest closed draw is dropped once every
+// Commit that could reference it has expired.
+func TestDrawsArePrunedAfterTheProveWindow(t *testing.T) {
+	f := newBeaconFixture(1)
+	st := BeaconState{Draw: 3, DrawFloor: 1}
+	in := f.inputs(st, 10, f.ids[0])
+	in.floor, in.hasFloor = BeaconDraw{R: ports.Hash{1}, Close: 100}, true
+	in.proposer = ports.HashBytes([]byte("someone"))
+	in.onion, in.hasOnion = OnionState{Last: ports.Hash{2}}, true
+	for _, c := range []struct {
+		h      uint64
+		pruned bool
+	}{{100 + stackProveWindow, false}, {100 + stackProveWindow + 1, true}} {
+		d, err := beaconNext(in, &Block{Height: c.h})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.pruned != c.pruned || (d.pruned && (d.prunedIdx != 1 || d.state.DrawFloor != 2)) {
+			t.Fatalf("at height %d: pruned=%v idx=%d floor=%d", c.h, d.pruned, d.prunedIdx, d.state.DrawFloor)
+		}
+	}
+}
+
+// TestACommitAsksForTheNextDraw: a Commit records ChalDraw = open draw + 1, and the
+// beacon's Wanted follows, so a block with nothing else is work until that draw closes.
+func TestACommitAsksForTheNextDraw(t *testing.T) {
+	f := newBeaconFixture(1)
+	st := BeaconState{Draw: 5}
+	in := f.inputs(st, 10, ports.HashBytes([]byte("p")))
+	in.onion, in.hasOnion = OnionState{Last: ports.Hash{2}}, true
+	d, err := beaconNext(in, &Block{Height: 10, BondInits: []BondInit{{Validator: make([]byte, 32), Root: ports.Hash{1}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.state.Wanted != 6 || !d.state.Awaiting() {
+		t.Fatalf("a Commit at open draw 5 left Wanted=%d awaiting=%v", d.state.Wanted, d.state.Awaiting())
+	}
+	empty := &Block{Height: 11}
+	if emptyBlockRefused(empty, true, d.state) {
+		t.Fatal("an empty block was refused while a layer awaits its draw")
+	}
+	if !emptyBlockRefused(empty, true, BeaconState{Draw: 7, Wanted: 6}) {
+		t.Fatal("an empty block was admitted after the awaited draw closed")
+	}
+	if !emptyBlockRefused(empty, false, d.state) {
+		t.Fatal("an empty block was admitted with the beacon inactive")
+	}
+	if !bytes.Equal(encodeBeaconLeaf(BeaconState{}), nil) {
+		t.Fatal("the zero beacon state has a leaf")
+	}
+}

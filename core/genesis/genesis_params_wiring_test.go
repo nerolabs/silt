@@ -168,6 +168,11 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	//	 samples come from one hash of the seed label. Key 17 was not omitempty, so the production
 	//	 genesis DID move: every network minted by this binary is a new network.
 	//
+	//	814ce3bd…ec13 -> b45c93ce…14b2, 2026-12-05: the init-challenge beacon: ConsensusParams key 24
+	//	 (StackInitVDFDelay, the RSA-2048 VDF a stacked layer's challenge came from) is RETIRED, not
+	//	 reused, and representativeParams no longer sets it. It was omitempty, so the production
+	//	 genesis did NOT move for this step.
+	//
 	// WHY IT IS PAID ONCE PER MOVE. Block.Hash covers Params and (*Chain).ChainID is
 	// blocks[0].Hash, so every field added here — and every byte of every Entry — re-mints
 	// every genesis and re-runs the graded set. Era 4 is open, no live network exists, and the
@@ -180,7 +185,7 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	// and a block-format change have different prices; all three of these are the first kind.
 	const (
 		wantParamless  = "c445f7e05700cd330c7b4936cb6d017c6f586049c80cc56790f0908e3b9037e5"
-		wantWithParams = "814ce3bdb5487bc1639b357ef5cf2eff7c0d952b6bf67cf2e62114928757ec13"
+		wantWithParams = "b45c93cec0dd2c74239d91ed424cac1b161842c47412df2f30325af9cb2214b2"
 	)
 	p := representativeParams()
 	withParams, _, _, err := genesis.Build(memstore.New(), &p)

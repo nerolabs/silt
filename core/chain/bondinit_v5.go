@@ -38,13 +38,13 @@ func v5ValidateBondInits(v StateView, b *Block) (FloorBoxOutcome, error) {
 	if bav == NoWitness {
 		return IndeterminateTrustlessly, stall("beacon (stacked init)")
 	}
-	// A Prove reads its challenge milestone; an unwitnessed one stalls, and the transition sees only
-	// milestones the view proved present or absent.
-	milestones := map[uint64]Milestone{}
+	// A Prove reads its challenge draw; an unwitnessed one stalls, and the transition sees only
+	// draws the view proved present or absent.
+	draws := map[uint64]BeaconDraw{}
 	env := bondInitEnv{
 		chainID: v.Head().ChainID, minBond: p.MinBond, minBondBytes: p.MinBondBytes,
-		verifyLayer: v.VerifyLayer, strict: p.StrictPayloads, beaconMs: beacon.Ms,
-		milestone: func(ms uint64) (Milestone, bool) { m, ok := milestones[ms]; return m, ok },
+		verifyLayer: v.VerifyLayer, strict: p.StrictPayloads, beaconDraw: beacon.Draw,
+		draw: func(ms uint64) (BeaconDraw, bool) { m, ok := draws[ms]; return m, ok },
 	}
 	// Shed layer proofs: the same pruned-tolerance rule as v5ValidateBondRegs (the node's
 	// trustFloor rule, read through the view; NoWitness stalls rather than inventing a floor).
@@ -77,12 +77,12 @@ func v5ValidateBondInits(v StateView, b *Block) (FloorBoxOutcome, error) {
 			return IndeterminateTrustlessly, stall("bondInit[" + id.String() + "]")
 		}
 		if e.IsProve() && av == Present {
-			m, ok, mav := v.MilestoneOf(rec.ChalMs)
+			m, ok, mav := v.DrawOf(rec.ChalDraw)
 			if mav == NoWitness {
-				return IndeterminateTrustlessly, stall("milestone[" + fmt.Sprint(rec.ChalMs) + "] (stacked init)")
+				return IndeterminateTrustlessly, stall("draw[" + fmt.Sprint(rec.ChalDraw) + "] (stacked init)")
 			}
 			if ok {
-				milestones[rec.ChalMs] = m
+				draws[rec.ChalDraw] = m
 			}
 		}
 		if _, err := bondInitNext(env, rec, av == Present, e, b.Height, b.Prev); err != nil {

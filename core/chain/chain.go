@@ -1870,13 +1870,13 @@ type Chain struct {
 	// record (strictpayloads.go sweepInits), so a key that commits and never proves leaves no
 	// state behind. Committed per occupied height (tagInitDue), like dueBucket.
 	initDue map[uint64]map[ports.NodeID]struct{}
-	// beacon, onion and milestone are the init-challenge beacon's committed state (beacon.go):
-	// the running value R and its open milestone, each proposer's hash onion, and every closed
-	// milestone still inside the prove window. Committed under the state root (tagBeacon,
-	// tagOnion, tagMilestone); all empty until stacked initialization is active.
-	beacon    BeaconState
-	onion     map[ports.NodeID]OnionState
-	milestone map[uint64]Milestone
+	// beacon, onion and draw are the init-challenge beacon's committed state (beacon.go):
+	// the running value R and its open draw, each proposer's hash onion, and every closed
+	// draw still inside the prove window. Committed under the state root (tagBeacon,
+	// tagOnion, tagBeaconDraw); all empty until stacked initialization is active.
+	beacon     BeaconState
+	onion      map[ports.NodeID]OnionState
+	beaconDraw map[uint64]BeaconDraw
 	// dueBucket is the era-4 (v5) T-3 due-height index: for each due-height h, the
 	// SET of bonded ids scheduled to expire at h (due height D(id) =
 	// bondRegHeight[id] + BondTTLBlocks + 1). One in-memory bucket per occupied
@@ -1992,12 +1992,12 @@ func New(cfg Config, rep func(ports.NodeID) int64) *Chain {
 		// v5-only leaves. Always initialised (never nil) so the maintenance
 		// hooks and the dry-run clone operate on a real map even on a v4-only
 		// chain.
-		qualified: make(map[ports.NodeID]int64),
-		bondInit:  make(map[ports.NodeID]BondInitRec),
-		initDue:   make(map[uint64]map[ports.NodeID]struct{}),
-		dueBucket: make(map[uint64]map[ports.NodeID]struct{}),
-		onion:     make(map[ports.NodeID]OnionState),
-		milestone: make(map[uint64]Milestone),
+		qualified:  make(map[ports.NodeID]int64),
+		bondInit:   make(map[ports.NodeID]BondInitRec),
+		initDue:    make(map[uint64]map[ports.NodeID]struct{}),
+		dueBucket:  make(map[uint64]map[ports.NodeID]struct{}),
+		onion:      make(map[ports.NodeID]OnionState),
+		beaconDraw: make(map[uint64]BeaconDraw),
 		// Per-epoch demand-issuer key binding. Always initialised so apply
 		// and the dry-run clone operate on a real map even on a chain that never
 		// sees one.
@@ -4610,7 +4610,7 @@ func (c *Chain) apply(b Block) {
 	// a BondReg in this block never sees this block's steps.
 	c.applyBondInits(b)
 	if beaconIn != nil {
-		c.applyBeacon(*beaconIn, &b) // after applyBondInits, which reads the parent's milestones
+		c.applyBeacon(*beaconIn, &b) // after applyBondInits, which reads the parent's draws
 	}
 	seat := func(r BondReg, id ports.NodeID) {
 		c.bondRootOwner[r.Root] = id
@@ -5402,7 +5402,7 @@ func (c *Chain) adopt(t *Chain) {
 	c.bondDomain = t.bondDomain
 	c.bondInit = t.bondInit
 	c.initDue = t.initDue
-	c.beacon, c.onion, c.milestone = t.beacon, t.onion, t.milestone
+	c.beacon, c.onion, c.beaconDraw = t.beacon, t.onion, t.beaconDraw
 	c.slashed = t.slashed
 	c.everMature = t.everMature // the maturity latch is a function of the adopted history
 	// The epoch machinery is derived state like everything above: the replayed

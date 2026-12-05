@@ -16,10 +16,10 @@ package chain
 //     reveal, and R becomes H(R ‖ reveal); every other block (a later round's, a competing one, a
 //     non-designee's) carries none and leaves R unchanged. So an adversarial designee chooses
 //     between exactly two outcomes, its fixed reveal or nothing, by proposing or withholding.
-//   - MILESTONES. A milestone closes once the distinct identities whose reveals it absorbed hold
+//   - DRAWS. A draw closes once the distinct identities whose reveals it absorbed hold
 //     more than a third of the governing weight (the frozen epoch weight after the hand-off, one
-//     per anchor before it). A Commit's challenge is the R of the first milestone that STARTS after
-//     it: against an adversary below a third, that milestone holds at least one honest reveal made
+//     per anchor before it). A Commit's challenge is the R of the first draw that STARTS after
+//     it: against an adversary below a third, that draw holds at least one honest reveal made
 //     after the root was committed, so the challenge was unknowable then.
 //
 // The council's arithmetic for k and the attempt price is in deploy/pq/SEQUENTIAL-WORK.md §3.4.
@@ -56,14 +56,14 @@ var ErrBeacon = errors.New("chain: beacon field refused")
 type BeaconState struct {
 	// R is the running beacon value.
 	R ports.Hash `cbor:"1,keyasint,omitempty"`
-	// Ms is the index of the open milestone; MsStart the height of its first block.
-	Ms      uint64 `cbor:"2,keyasint,omitempty"`
-	MsStart uint64 `cbor:"3,keyasint,omitempty"`
-	// Revealers are the distinct identities whose reveals the open milestone has absorbed, sorted.
+	// Draw is the index of the open draw; DrawStart the height of its first block.
+	Draw      uint64 `cbor:"2,keyasint,omitempty"`
+	DrawStart uint64 `cbor:"3,keyasint,omitempty"`
+	// Revealers are the distinct identities whose reveals the open draw has absorbed, sorted.
 	Revealers []ports.NodeID `cbor:"4,keyasint,omitempty"`
-	// MsFloor is the lowest closed milestone not yet pruned.
-	MsFloor uint64 `cbor:"5,keyasint,omitempty"`
-	// Wanted is the highest milestone any Commit has asked for. While Wanted ≥ Ms some layer is
+	// DrawFloor is the lowest closed draw not yet pruned.
+	DrawFloor uint64 `cbor:"5,keyasint,omitempty"`
+	// Wanted is the highest draw any Commit has asked for. While Wanted ≥ Draw some layer is
 	// waiting for its challenge, and a block with no other work is admitted (emptyBlockRefused).
 	Wanted uint64 `cbor:"6,keyasint,omitempty"`
 }
@@ -74,11 +74,11 @@ func (s BeaconState) clone() BeaconState {
 }
 
 func (s BeaconState) isZero() bool {
-	return s.R == (ports.Hash{}) && s.Ms == 0 && s.MsStart == 0 && len(s.Revealers) == 0 && s.MsFloor == 0 && s.Wanted == 0
+	return s.R == (ports.Hash{}) && s.Draw == 0 && s.DrawStart == 0 && len(s.Revealers) == 0 && s.DrawFloor == 0 && s.Wanted == 0
 }
 
-// Awaiting reports whether some committed layer is still waiting for its challenge milestone.
-func (s BeaconState) Awaiting() bool { return s.Wanted >= s.Ms && s.Wanted > 0 }
+// Awaiting reports whether some committed layer is still waiting for its challenge draw.
+func (s BeaconState) Awaiting() bool { return s.Wanted >= s.Draw && s.Wanted > 0 }
 
 // OnionState is one proposer's committed onion (tagOnion).
 type OnionState struct {
@@ -93,14 +93,14 @@ type OnionState struct {
 // Live reports whether the onion has reveals left.
 func (o OnionState) Live() bool { return o.Used < OnionDepth }
 
-// Milestone is a closed milestone (tagMilestone): the beacon value it closed on, and the height.
-type Milestone struct {
+// BeaconDraw is a closed draw (tagBeaconDraw): the beacon value it closed on, and the height.
+type BeaconDraw struct {
 	R     ports.Hash `cbor:"1,keyasint"`
 	Close uint64     `cbor:"2,keyasint"`
 }
 
-// milestoneRawKey is a milestone leaf's raw key: its index, uint64BE.
-func milestoneRawKey(ms uint64) []byte {
+// drawRawKey is a draw leaf's raw key: its index, uint64BE.
+func drawRawKey(ms uint64) []byte {
 	var k [8]byte
 	binary.BigEndian.PutUint64(k[:], ms)
 	return k[:]
@@ -130,10 +130,10 @@ func decodeOnionState(raw []byte) (OnionState, bool) {
 	return o, true
 }
 
-func decodeMilestone(raw []byte) (Milestone, bool) {
-	var m Milestone
+func decodeBeaconDraw(raw []byte) (BeaconDraw, bool) {
+	var m BeaconDraw
 	if err := cbor.Unmarshal(raw, &m); err != nil || !bytes.Equal(encodeCanon(m), raw) {
-		return Milestone{}, false
+		return BeaconDraw{}, false
 	}
 	return m, true
 }
@@ -173,7 +173,7 @@ func designeeOrder(r ports.Hash, h uint64, governing map[ports.NodeID]int64) []p
 	return ids
 }
 
-// InitChallenge is a committed layer's challenge: the closing value of its milestone, bound to the
+// InitChallenge is a committed layer's challenge: the closing value of its draw, bound to the
 // identity, the layer and what its Commit committed.
 func InitChallenge(msR ports.Hash, id ports.NodeID, layer uint32, committed ports.Hash) ports.Hash {
 	b := append([]byte("silt/chain/bondinit/chal/v3"), msR[:]...)
@@ -190,8 +190,8 @@ type beaconInputs struct {
 	hasOnion  bool
 	designee  ports.NodeID           // the height's round-0 designee
 	governing map[ports.NodeID]int64 // the governing set and its weights
-	// floor is the milestone at state.MsFloor, if one exists, for pruning.
-	floor    Milestone
+	// floor is the draw at state.DrawFloor, if one exists, for pruning.
+	floor    BeaconDraw
 	hasFloor bool
 }
 
@@ -200,9 +200,9 @@ type beaconDelta struct {
 	state      BeaconState
 	onion      OnionState
 	writeOnion bool
-	closed     *Milestone // the milestone closed by this block, at index (old state).Ms
+	closed     *BeaconDraw // the draw closed by this block, at index (old state).Draw
 	closedIdx  uint64
-	pruned     bool // the milestone at (old state).MsFloor is deleted
+	pruned     bool // the draw at (old state).DrawFloor is deleted
 	prunedIdx  uint64
 }
 
@@ -210,10 +210,10 @@ type beaconDelta struct {
 // It is the ONLY definition of the transition.
 func beaconNext(in beaconInputs, b *Block) (beaconDelta, error) {
 	d := beaconDelta{state: in.state.clone()}
-	// Every Commit in the block asks for the milestone after the open one (bondInitNext).
+	// Every Commit in the block asks for the draw after the open one (bondInitNext).
 	for _, e := range b.BondInits {
 		if !e.IsProve() {
-			d.state.Wanted = max(d.state.Wanted, in.state.Ms+1)
+			d.state.Wanted = max(d.state.Wanted, in.state.Draw+1)
 			break
 		}
 	}
@@ -256,9 +256,9 @@ func beaconNext(in beaconInputs, b *Block) (beaconDelta, error) {
 			got += in.governing[id]
 		}
 		if total > 0 && 3*got > total {
-			d.closed, d.closedIdx = &Milestone{R: d.state.R, Close: b.Height}, d.state.Ms
-			d.state.Ms++
-			d.state.MsStart = b.Height + 1
+			d.closed, d.closedIdx = &BeaconDraw{R: d.state.R, Close: b.Height}, d.state.Draw
+			d.state.Draw++
+			d.state.DrawStart = b.Height + 1
 			d.state.Revealers = nil
 		}
 	default:
@@ -266,11 +266,11 @@ func beaconNext(in beaconInputs, b *Block) (beaconDelta, error) {
 			return d, fmt.Errorf("%w: proposer %s is not the round-0 designee and may not reveal", ErrBeacon, in.proposer)
 		}
 	}
-	// Prune the oldest closed milestone once nothing can reference it: a Commit referencing it was
+	// Prune the oldest closed draw once nothing can reference it: a Commit referencing it was
 	// made before it closed, so its prove window ended by Close + stackProveWindow.
 	if in.hasFloor && in.floor.Close+stackProveWindow < b.Height {
-		d.pruned, d.prunedIdx = true, in.state.MsFloor
-		d.state.MsFloor++
+		d.pruned, d.prunedIdx = true, in.state.DrawFloor
+		d.state.DrawFloor++
 	}
 	return d, nil
 }
@@ -329,7 +329,7 @@ func (c *Chain) beaconInputsFor(b *Block) beaconInputs {
 		in.designee = order[0]
 	}
 	in.onion, in.hasOnion = c.onion[in.proposer]
-	in.floor, in.hasFloor = c.milestone[c.beacon.MsFloor]
+	in.floor, in.hasFloor = c.beaconDraw[c.beacon.DrawFloor]
 	return in
 }
 
@@ -340,10 +340,10 @@ func emptyOfWork(b *Block) bool {
 }
 
 // emptyBlockRefused is the non-empty rule: a block must carry work. While the beacon is active and
-// a committed layer is waiting for its challenge milestone, moving the beacon IS the work, so a
+// a committed layer is waiting for its challenge draw, moving the beacon IS the work, so a
 // block with nothing else is admitted: the round-0 designee's carries its reveal, and any later
 // round's carries nothing but lets the height pass a designee that never proposes. Free Layer-0
-// commits can keep a layer waiting, which amplifies each commit by at most one milestone of
+// commits can keep a layer waiting, which amplifies each commit by at most one draw of
 // blocks; the commits themselves are bounded per block and reaped (strictpayloads.go).
 func emptyBlockRefused(b *Block, beaconActive bool, st BeaconState) bool {
 	if !emptyOfWork(b) {
@@ -381,10 +381,10 @@ func (c *Chain) applyBeacon(in beaconInputs, b *Block) {
 		c.onion[in.proposer] = d.onion
 	}
 	if d.closed != nil {
-		c.milestone[d.closedIdx] = *d.closed
+		c.beaconDraw[d.closedIdx] = *d.closed
 	}
 	if d.pruned {
-		delete(c.milestone, d.prunedIdx)
+		delete(c.beaconDraw, d.prunedIdx)
 	}
 }
 
@@ -393,7 +393,7 @@ func (c *Chain) applyBeacon(in beaconInputs, b *Block) {
 func (c *Chain) EmptyBlockRefused(b *Block) bool { return c.emptyBlock(b) }
 
 // BeaconAwaiting reports whether the beacon is active at h and a committed layer is waiting for
-// its challenge milestone: then moving the beacon is proposer work.
+// its challenge draw: then moving the beacon is proposer work.
 func (c *Chain) BeaconAwaiting(h uint64) bool { return c.beaconActive(h) && c.beacon.Awaiting() }
 
 // BeaconState returns the committed beacon state, and OnionOf a proposer's onion.
@@ -405,8 +405,8 @@ func (c *Chain) OnionOf(id ports.NodeID) (OnionState, bool) {
 	return o, ok
 }
 
-// MilestoneOf returns a closed milestone.
-func (c *Chain) MilestoneOf(ms uint64) (Milestone, bool) {
-	m, ok := c.milestone[ms]
+// DrawOf returns a closed draw.
+func (c *Chain) DrawOf(ms uint64) (BeaconDraw, bool) {
+	m, ok := c.beaconDraw[ms]
 	return m, ok
 }

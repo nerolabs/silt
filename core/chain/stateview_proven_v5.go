@@ -594,19 +594,19 @@ func (v provenView) OnionOf(id ports.NodeID) (OnionState, bool, Availability) {
 	return OnionState{}, false, NoWitness
 }
 
-func (v provenView) MilestoneOf(ms uint64) (Milestone, bool, Availability) {
-	raw, av := v.resolveLeaf(tagMilestone, milestoneRawKey(ms))
+func (v provenView) DrawOf(ms uint64) (BeaconDraw, bool, Availability) {
+	raw, av := v.resolveLeaf(tagBeaconDraw, drawRawKey(ms))
 	switch av {
 	case Present:
-		m, ok := decodeMilestone(raw)
+		m, ok := decodeBeaconDraw(raw)
 		if !ok {
-			return Milestone{}, false, NoWitness
+			return BeaconDraw{}, false, NoWitness
 		}
 		return m, true, Present
 	case ProvenAbsent:
-		return Milestone{}, false, ProvenAbsent
+		return BeaconDraw{}, false, ProvenAbsent
 	}
-	return Milestone{}, false, NoWitness
+	return BeaconDraw{}, false, NoWitness
 }
 
 func (v provenView) VerifyPossession(root ports.Hash, size int64, nonce uint64, answer []byte) bool {
