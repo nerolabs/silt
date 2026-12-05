@@ -28,6 +28,14 @@ ARGV_EXTRA="$(curl -sf -H "Metadata-Flavor: Google" "http://metadata.google.inte
 TOKEN="$(meta service-accounts/default/token | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')"
 BUCKET="$${BIN_URL#gs://}"; OBJECT="$${BUCKET#*/}"; BUCKET="$${BUCKET%%/*}"
 mkdir -p /var/lib/silt
+# A pinned token issuer's publish key, minted by the harness before genesis (-token-issuer-keys):
+# written where the daemon's issuer store reads it, before silt first starts.
+ISSUER_KEY="$(curl -sf -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/attributes/silt-issuer-key" || true)"
+if [ -n "$${ISSUER_KEY}" ]; then
+  mkdir -p /var/lib/silt/issuer
+  printf '%s' "$${ISSUER_KEY}" | base64 -d > /var/lib/silt/issuer/issuer.key
+  chmod 600 /var/lib/silt/issuer/issuer.key
+fi
 curl -sf -H "Authorization: Bearer $${TOKEN}" \
   "https://storage.googleapis.com/storage/v1/b/$${BUCKET}/o/$${OBJECT}?alt=media" \
   -o /usr/local/bin/silt

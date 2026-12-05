@@ -330,6 +330,22 @@ def node_id(seed):
     return out.stdout.strip().splitlines()[0]
 
 
+def publish_key(seed, name):
+    """An anchor's publish (token-issuing) key, minted locally under a scratch store so the
+    genesis can pin it (-token-issuer-keys) before the VM exists. Returns the ID:HEX pair and the
+    issuer.key file's bytes, base64, which the VM writes into its store before silt starts."""
+    import base64, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        out = subprocess.run(shlex.split(SILT_BIN) + ["id", "-id-seed", str(seed), "-store", d, "-publish-key"],
+                             cwd=REPO_ROOT, capture_output=True, text=True)
+        if out.returncode != 0:
+            sys.exit(f"topology: `silt id -publish-key` for {name} failed:\n{out.stderr}")
+        pair = next(l.split(": ", 1)[1] for l in out.stdout.splitlines() if l.startswith("publish-key: "))
+        with open(os.path.join(d, "issuer", "issuer.key"), "rb") as f:
+            key = base64.b64encode(f.read()).decode()
+    return pair, key
+
+
 def main():
     nodes = {name: {"role": role, "seed": seed, "ip": ip, "zone": zone}
              for (name, role, seed, ip, zone) in NODES}
@@ -493,6 +509,15 @@ def main():
         capgen = f" -max-bonded {CAP_SEATS} -token-issuers {anchors}"
         if silt_supports("strict-payloads"):
             capgen += " -strict-payloads=true"
+        # A strict closed-publishing genesis pins every issuer's publish key: mint each anchor's
+        # here, pin it, and ship the key file to that anchor's VM.
+        if silt_supports("token-issuer-keys"):
+            pairs = []
+            for v in validators:
+                pair, key = publish_key(nodes[v]["seed"], v)
+                pairs.append(pair)
+                nodes[v]["issuer_key"] = key
+            capgen += " -token-issuer-keys " + ",".join(pairs)
         # The anchors' writers: every main-swarm node AE runs (and loopback). The fleet and
         # cap-new are strangers, so on this closed-publishing network they may bond and take
         # part in consensus, and nothing else.
@@ -802,7 +827,8 @@ def main():
                              "region": n["region"], "argv": n["argv"],
                              "internal_only": name in _INTERNAL_ONLY,
                              "machine_type": _MACHINE.get(name, ""),
-                             **({"argv_extra": n["argv_extra"]} if n.get("argv_extra") else {})}
+                             **({"argv_extra": n["argv_extra"]} if n.get("argv_extra") else {}),
+                             **({"issuer_key": n["issuer_key"]} if n.get("issuer_key") else {})}
                       for name, n in nodes.items()},
             "region_cidrs": region_cidrs,
             "public_cidr": PUBLIC_CIDR, "nat_cidr": NAT_CIDR,

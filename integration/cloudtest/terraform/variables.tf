@@ -78,6 +78,7 @@ variable "nodes" {
     # Extra silt instances on this VM, one argv per line (the cap sheet's
     # multi-validator fleet); empty for every other node.
     argv_extra = optional(string, "")
+    issuer_key = optional(string, "")
   }))
 }
 

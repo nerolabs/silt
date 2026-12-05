@@ -243,6 +243,7 @@ resource "google_compute_instance" "public" {
   metadata = merge(local.ssh_keys_meta, {
     "silt-argv"       = each.value.argv
     "silt-argv-extra" = each.value.argv_extra
+    "silt-issuer-key" = each.value.issuer_key
     "silt-binary-url" = "gs://${google_storage_bucket.artifacts.name}/${google_storage_bucket_object.silt_binary.name}"
     "node-name"       = each.key
     "startup-script" = templatefile("${path.module}/../provision/silt-startup.sh", {
@@ -298,6 +299,7 @@ resource "google_compute_instance" "natted" {
   metadata = merge(local.ssh_keys_meta, {
     "silt-argv"       = each.value.argv
     "silt-argv-extra" = each.value.argv_extra
+    "silt-issuer-key" = each.value.issuer_key
     "silt-binary-url" = "gs://${google_storage_bucket.artifacts.name}/${google_storage_bucket_object.silt_binary.name}"
     "node-name"       = each.key
     "startup-script" = templatefile("${path.module}/../provision/silt-startup.sh", {
@@ -349,6 +351,7 @@ resource "google_compute_instance" "noip" {
   metadata = merge(local.ssh_keys_meta, {
     "silt-argv"       = each.value.argv
     "silt-argv-extra" = each.value.argv_extra
+    "silt-issuer-key" = each.value.issuer_key
     "silt-binary-url" = "gs://${google_storage_bucket.artifacts.name}/${google_storage_bucket_object.silt_binary.name}"
     "node-name"       = each.key
     "startup-script" = templatefile("${path.module}/../provision/silt-startup.sh", {
@@ -401,6 +404,7 @@ resource "google_compute_instance" "island" {
   metadata = merge(local.ssh_keys_meta, {
     "silt-argv"       = each.value.argv
     "silt-argv-extra" = each.value.argv_extra
+    "silt-issuer-key" = each.value.issuer_key
     "silt-binary-url" = "gs://${google_storage_bucket.artifacts.name}/${google_storage_bucket_object.silt_binary.name}"
     "node-name"       = each.key
     "startup-script" = templatefile("${path.module}/../provision/silt-startup.sh", {
