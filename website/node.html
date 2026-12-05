@@ -57,8 +57,11 @@
   <p>No silt network accepts files from the public yet. AE Laboratories runs one small test network for the
   flixz.com demo. Anyone may join it to fetch and serve its films; only AE Laboratories publishes
   to it, so it holds no one else's files. Its nodes keep logs that include peers' IP addresses for
-  30 days. To join it:</p>
-  <pre class="code"><span class="o">silt</span> daemon \
+  30 days. Its genesis predates stacked bonds, so join it with silt built at commit
+  <code>2ae72212</code> (<code>2ae72212169570070fb1c93dad64a9e50f965303</code>), the last commit that can
+  join it. Releases after it use stacked bonds from height 1 and join stacked networks only. To join it:</p>
+  <pre class="code">git checkout 2ae72212169570070fb1c93dad64a9e50f965303 &amp;&amp; <span class="o">go</span> build -o silt ./cmd/silt
+<span class="o">silt</span> daemon \
   -network-name silt-experiment \
   -stacked-activation-height=0 -strict-payloads=false \
   -capacity 2G \

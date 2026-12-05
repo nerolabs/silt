@@ -106,10 +106,11 @@ type daemon struct {
 func startDaemon(t *testing.T, name string, args ...string) *daemon {
 	t.Helper()
 	out := &lineBuffer{}
-	// The daemon's defaults are a new network's safe rules (stacked bonds, a 30M-squaring init
-	// VDF). The e2e networks predate them and bond in seconds, so they opt out unless a test sets
-	// the flag itself (a later flag wins).
-	pre := []string{"daemon", "-stacked-activation-height=0"}
+	// Every network bonds through stacked initialization, whose challenge draws open once per draw
+	// window (12 hours by default). The e2e networks use a 5-second window so a validator bonds in
+	// minutes; a test that needs another sets the flag itself (a later flag wins). It is genesis
+	// config, so every daemon of one network must carry the same value.
+	pre := []string{"daemon", "-draw-window=5"}
 	cmd := exec.Command(siltBin, append(pre, args...)...)
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {

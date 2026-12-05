@@ -4050,7 +4050,7 @@ PY
 # publishing to the anchors; cap-new hosts the newcomers and the fresh-identity flood.
 # Rows: cap-fill, cap-outbid, cap-publish-latency, cap-throttle, cap-flood,
 # cap-largest-block. Every threshold below is an env knob with its reason beside it.
-: "${CAP_FILL_S:=2400}"            # bonding 32 single-layer bonds through 4 anchors; generous, polled
+: "${CAP_FILL_S:=2400}"            # bonding 32 stacked bonds through 4 anchors; generous, polled
 : "${CAP_OUTBID_S:=900}"           # a newcomer's bond to seat (or be refused) on a busy chain
 : "${CAP_THROTTLE_S:=300}"         # the impaired window
 : "${CAP_THROTTLE_NETEM:=delay 200ms loss 1%}"

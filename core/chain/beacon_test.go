@@ -654,3 +654,33 @@ func TestEveryInitGetsItsOwnChallengeFromASharedDraw(t *testing.T) {
 		t.Fatal("CONTROL FAILED: the challenge is not a function of its inputs")
 	}
 }
+
+// TestANetworkFoundedOnSingleLayerBondsIsRefused (MFL Council Q6, 5 Dec 2026: single-layer v5 bonds
+// are removed from the launch era): a committed genesis for an objective network must have stacked
+// bonds from height 1. Stacked off (0) and deferred (> 1, a single-layer window) are both refused.
+// CONTROLS: stacked from height 1 is accepted, and so is a trusted network (MinBond 0), which has
+// no objective chain for bonds to govern.
+func TestANetworkFoundedOnSingleLayerBondsIsRefused(t *testing.T) {
+	k := key(93101)
+	try := func(p ConsensusParams) error {
+		g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}, Params: &p}
+		Sign(g, k)
+		c := New(Config{Quorum: 1, MinBond: p.MinBond, ByzantineQuorum: true, StackedActivationHeight: p.StackedActivationHeight},
+			func(ports.NodeID) int64 { return 0 })
+		if p.MinBond > 0 {
+			c.SetBondVerifier(objectiveVerify)
+		}
+		return c.AppendGenesis(*g)
+	}
+	for _, act := range []uint64{0, 2, 100} {
+		if err := try(ConsensusParams{Quorum: 1, ByzantineQuorum: true, MinBond: 1 << 20, StackedActivationHeight: act}); !errors.Is(err, ErrSingleLayerBonds) {
+			t.Fatalf("an objective genesis with stacked activation %d was accepted: %v", act, err)
+		}
+	}
+	if err := try(ConsensusParams{Quorum: 1, ByzantineQuorum: true, MinBond: 1 << 20, StackedActivationHeight: 1}); err != nil {
+		t.Fatalf("CONTROL FAILED: an objective genesis stacked from height 1 was refused: %v", err)
+	}
+	if err := try(ConsensusParams{Quorum: 1, StackedActivationHeight: 0}); err != nil {
+		t.Fatalf("CONTROL FAILED: a trusted (MinBond 0) genesis was refused: %v", err)
+	}
+}

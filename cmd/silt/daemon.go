@@ -169,7 +169,6 @@ func cmdDaemon(args []string) error {
 	maxBonded := fs.Int("max-bonded", 0, "GENESIS CONFIG: the most non-anchor validators that may hold a bond at once. Once the set is full, a newcomer seats only with a bond strictly larger than the smallest sitting one, which loses its seat; anchors never count and are never evicted. It bounds how large a stranger can grow the validator set. 0 = no cap")
 	tokenIssuers := fs.String("token-issuers", "", "GENESIS CONFIG: comma-separated node IDs that alone may sign publish tokens, which closes publishing to their operator while bonding and consensus stay open to anyone. Without it, any qualified validator signs tokens, so anyone who bonds can publish. Empty = the validator rule")
 	drawWindow := fs.Uint64("draw-window", 0, "GENESIS CONFIG: T, the init-challenge draw window in seconds (committed at chain.ConsensusParams cbor key 29). A stacked layer's challenge draw opens at most once per window, which bounds the blocks the beacon can add to the archive. 0 = the default, 12 hours: a new validator's four-layer initialization then takes up to about 2 days. Test networks set it short (e2e uses 5)")
-	stackedActivation := fs.Uint64("stacked-activation-height", 1, "GENESIS CONFIG: the height from which bonds are stacked plots (format v6: layered, proved once at initialization; third red team R3-7). Committed at chain.ConsensusParams cbor key 23. Default 1: a new network starts with the current safe rules. 0 = never (legacy single-layer bonds, for test harnesses and networks founded before stacked bonds).")
 	joinFlag := fs.Bool("join", false, "ONE-STEP JOIN: read the network's genesis from a -bootstrap peer and adopt every GENESIS CONFIG rule it commits (its name included), instead of repeating the founder's flags. The genesis is saved in -store, so restarts need no peer. Refuses typed genesis flags that disagree, and refuses to start unless the genesis this node builds is the network's")
 	expectNetwork := fs.String("expect-network", "", "with -join: the network's tag (12 hex characters, as every surface shows it beside the name) or full genesis hash; refuse to join any other")
 	networkName := fs.String("network-name", "", "GENESIS CONFIG: this network's canonical text NAME, committed into the genesis block (chain.ConsensusParams cbor key 18) and reported at start-up beside the genesis hash. It reaches NO validity verdict — nothing in the block-validation path reads it. It exists so a node reports the network it is actually serving by a name read FROM THE CHAIN, instead of reading this flag back to you. THE HASH IS THE IDENTITY AND THE NAME IS A LABEL: name collisions are not preventable and are not meant to be, two networks may both choose \"silt mainnet\", and neither can choose the other's genesis hash — so the name is never displayed without the hash. Empty (default) = an unnamed network, reported as such. Changing it on a chain this node has already joined is REFUSED at start-up")
@@ -598,7 +597,7 @@ func cmdDaemon(args []string) error {
 	// so it would stall on every block and never say why in terms an operator could
 	// act on.
 	objectivePath := (*validator || *floorBox || follow) && *objective && *minRep > 0
-	effFloor, defaulted := effectiveBondFloor(floorSet, explicitFloor, objectivePath, *stackedActivation == 1)
+	effFloor, defaulted := effectiveBondFloor(floorSet, explicitFloor, objectivePath, true)
 	var matureBondedBytes int64
 	if matureBondedSet && strings.TrimSpace(*matureBonded) == "0" {
 		// The documented "no floor": parseSize refuses a zero size (a zero pledge or bond is a
@@ -1286,7 +1285,7 @@ func cmdDaemon(args []string) error {
 		if *era4Activation > 0 && *era3Activation > 0 && *era4Activation < *era3Activation {
 			return fmt.Errorf("-era4-activation-height %d is below -era3-activation-height %d: era 4 layers ON TOP of era 3 (a v5 block commits a SUPERSET of the v4 leaves), so era-4 can never activate first. Raise -era4-activation-height to at least %d, or lower -era3-activation-height", *era4Activation, *era3Activation, *era3Activation)
 		}
-		if err := beaconFinalityConfigError(useObjective, *stackedActivation, effByz); err != nil {
+		if err := beaconFinalityConfigError(useObjective, stackedActivationHeight, effByz); err != nil {
 			return err
 		}
 		ch = chain.New(chain.Config{
@@ -1315,7 +1314,7 @@ func cmdDaemon(args []string) error {
 			MaintainerThreshold:  *maintainerThreshold,
 
 			// Stacked bonds (third red team R3-7): genesis config, committed at ConsensusParams keys 23-24.
-			StackedActivationHeight: *stackedActivation,
+			StackedActivationHeight: stackedActivationHeight,
 			DrawWindowSeconds:       *drawWindow,
 
 			// Closed publishing (open bonding, one publisher): genesis config, ConsensusParams key 25.
@@ -1579,10 +1578,10 @@ func cmdDaemon(args []string) error {
 			nd.SetHonorCurators(curators)
 			fmt.Printf("takedowns: honouring the on-chain takedowns of %d curator(s): %s\n", len(curators), strings.TrimSpace(*honorCuratorsFlag))
 		}
-		if sz, perr := parseSize(*bondSize); perr == nil && sz > 0 && *stackedActivation > 0 && *strictPayloads && (sz%(1<<20) != 0 || sz > 1<<40) {
+		if sz, perr := parseSize(*bondSize); perr == nil && sz > 0 && *strictPayloads && (sz%(1<<20) != 0 || sz > 1<<40) {
 			return fmt.Errorf("-bond %s: on a strict-payloads network a stacked bond is a whole number of MiB, at most 1 TiB", *bondSize)
 		}
-		if sz, perr := parseSize(*bondSize); perr == nil && sz > 0 && *stackedActivation > 0 {
+		if sz, perr := parseSize(*bondSize); perr == nil && sz > 0 {
 			// A stacked (v6) plot: every layer on disk under <store>/plot/stack-<id>/, memory-mapped
 			// while the next is sealed; the chain walks its initialization through this node's
 			// proposals (core/node/stackedbond.go).
@@ -1598,15 +1597,6 @@ func cmdDaemon(args []string) error {
 				fmt.Printf("bond: reloaded the %s stacked bond's final layer, bound on chain (no re-seal)\n", *bondSize)
 			} else {
 				fmt.Printf("bond: sealed a %s stacked bond (%d layers); it initializes on chain through this node's proposals\n", *bondSize, chain.StackLayers)
-			}
-		} else if sz, perr := parseSize(*bondSize); perr == nil && sz > 0 {
-			if nd.EnableBond(ident.Signer(), sz) {
-				// Reloaded the existing plot — a restart reuses it, no re-plot
-				// Say so; logging "sealed" would falsely suggest the
-				// expensive one-time plotting ran again (acceptance F7).
-				fmt.Printf("bond: reloaded the %s storage bond for consensus standing (no re-plot)\n", *bondSize)
-			} else {
-				fmt.Printf("bond: sealed a %s storage bond for consensus standing\n", *bondSize)
 			}
 		}
 		// Objective fork-choice (F6): wire the on-chain-bond verifier so
@@ -3564,9 +3554,16 @@ func orNone(s string) string {
 // configuration at its genesis (chain.ErrBeaconNeedsFinality); this says so before any state is built.
 func beaconFinalityConfigError(objective bool, stackedActivation uint64, byzantine bool) error {
 	if objective && stackedActivation > 0 && !byzantine {
-		return fmt.Errorf("-byzantine-quorum=false with stacked bonds (-stacked-activation-height %d) on an objective network: "+
+		return fmt.Errorf("-byzantine-quorum=false with stacked bonds (active from height %d) on an objective network: "+
 			"each stacked layer's challenge comes from the init-challenge beacon, which needs every committed block to be final, "+
 			"and only the Byzantine quorum makes it so. Drop -byzantine-quorum=false, or run a trusted swarm (-min-rep 0)", stackedActivation)
 	}
 	return nil
 }
+
+// stackedActivationHeight is the stacked-bond activation every network this binary mints commits
+// (ConsensusParams key 23): stacked plots from height 1. Single-layer (v5) bonds were removed from
+// the launch era (MFL Council, 5 Dec 2026), so there is no flag: an objective genesis with any
+// other value is refused (chain.ErrSingleLayerBonds), and a trusted swarm (-min-rep 0) has no
+// objective chain for it to govern.
+const stackedActivationHeight = 1

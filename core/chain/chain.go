@@ -4439,6 +4439,9 @@ func (c *Chain) AppendGenesis(b Block) error {
 	if beaconFinalityRefused(c.cfg) {
 		return fmt.Errorf("%w (stacked activation %d, MinBond %d)", ErrBeaconNeedsFinality, c.cfg.StackedActivationHeight, c.cfg.MinBond)
 	}
+	if singleLayerGenesis(b.Params) {
+		return fmt.Errorf("%w (stacked activation %d, MinBond %d)", ErrSingleLayerBonds, b.Params.StackedActivationHeight, b.Params.MinBond)
+	}
 	if len(b.Proposer) != ed25519.PublicKeySize {
 		return ErrBadSignature
 	}
