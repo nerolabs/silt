@@ -287,7 +287,7 @@ func (w *rtGateWorld) witnessFor(t *testing.T, b Block) StateRootWitness {
 		// decide the crossing, so the honest prover serves the post-state SeenSet (the arm).
 		wit.Maturity.SeenSet = w.seenWitnessPost(t, w.applied(b))
 	}
-	return wit
+	return withKeyLeaves(t, w.c, w.prover, b, wit)
 }
 
 func (w *rtGateWorld) digest(t *testing.T, tag string, preIDs []ports.NodeID) StateRootDigestWitness {

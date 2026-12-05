@@ -496,6 +496,11 @@ func (c *Chain) readSetBondRegs(b Block, acc *readSetAcc) {
 		c.addQualifiedRead(acc, id)
 		c.addRegVersionRead(acc, id)
 		c.addBondDomainRead(acc, id)
+
+		// validatorKey[id]: the live key the seat writes, and the registry's membership root,
+		// which moves when the id is new.
+		c.addValidatorKeyRead(acc, id)
+		acc.addScalar(tagValidatorKeyRoot, nodeSetMTHFromKeys(c.validatorKey))
 	}
 }
 
@@ -689,7 +694,9 @@ func (c *Chain) readSetTTLCompleteness(b Block, acc *readSetAcc) {
 			acc.addAbsent(tagRegVersion, id[:])
 		}
 		c.addQualifiedRead(acc, id)
+		c.addValidatorKeyRead(acc, id) // the lapse removes the live key
 	}
+	acc.addScalar(tagValidatorKeyRoot, nodeSetMTHFromKeys(c.validatorKey))
 }
 
 // readSetIssuerKeys emits class I's reads (floorbox_recompute_stateroot_issuerkey_v5.go): on a
@@ -772,6 +779,38 @@ func (c *Chain) readSetBoundaryDelta(b Block, acc *readSetAcc) {
 	}
 	for id, w := range c.epochSet {
 		acc.addPresent(tagEpochSet, id[:], statehash.EncodeInt64(w))
+	}
+	// The key freeze (every boundary, before and after maturity): both membership roots, and for
+	// every live or frozen member its live key (the value a newly frozen member takes) and its
+	// frozen key (the write-target the freeze adds or removes). O(RegCap), like the set freeze.
+	acc.addScalar(tagValidatorKeyRoot, nodeSetMTHFromKeys(c.validatorKey))
+	acc.addScalar(tagEpochKeyRoot, nodeSetMTHFromKeys(c.epochKey))
+	ids := map[ports.NodeID]struct{}{}
+	for _, m := range []map[ports.NodeID][]byte{c.validatorKey, c.epochKey} {
+		for id := range m {
+			ids[id] = struct{}{}
+		}
+	}
+	for _, r := range canonicalBondRegs(b.BondRegs) { // a key this block registers freezes too
+		ids[r.ValidatorID()] = struct{}{}
+	}
+	for id := range ids {
+		c.addValidatorKeyRead(acc, id)
+		if k, ok := c.epochKey[id]; ok {
+			acc.addPresent(tagEpochKey, id[:], k)
+		} else {
+			acc.addAbsent(tagEpochKey, id[:])
+		}
+	}
+}
+
+// addValidatorKeyRead emits the validatorKey[id] read as the pre-apply presence/absence: the live
+// key a registration writes, a lapse or eviction removes, and a boundary freezes.
+func (c *Chain) addValidatorKeyRead(acc *readSetAcc, id ports.NodeID) {
+	if k, ok := c.validatorKey[id]; ok {
+		acc.addPresent(tagValidatorKey, id[:], k)
+	} else {
+		acc.addAbsent(tagValidatorKey, id[:])
 	}
 }
 

@@ -190,7 +190,7 @@ func (f attFixture) witnessForAtt(t *testing.T, b Block) StateRootWitness {
 	}
 	// Class M: mature-from-genesis fixture ⇒ everMature already latched (pre=true), no crossing.
 	w.Maturity = latchedMaturityWitness(t, f.prover, f.preValue)
-	return w
+	return withKeyLeaves(t, f.c, f.prover, b, w)
 }
 
 func (f attFixture) applyAndCommittedRoot(t *testing.T, b Block) ports.Hash {

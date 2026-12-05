@@ -259,7 +259,7 @@ func (f offBoundaryMaturityFixture) witnessForCrossing(t *testing.T, b Block) St
 	var hk [8]byte
 	putUint64BE(hk[:], b.Height)
 	w.DueBucketProof = f.prove(t, statehash.Key(tagDueBucket, hk[:]))
-	return w
+	return withKeyLeaves(t, f.c, f.prover, b, w)
 }
 
 // --- OFF-boundary crossing POSITIVE: the box AGREES with real apply over an OFF-boundary maturity

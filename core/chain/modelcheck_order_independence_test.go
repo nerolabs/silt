@@ -399,7 +399,9 @@ func matureOrderings(t *testing.T) (*Chain, *Chain) {
 // order-independence is proven on this mature world instead. Kept beside the fixture
 // so the guard in TestCommittedSetFieldsAreOrderIndependent knows which fields to
 // verify on the mature world rather than declare vacuous.
-var matureFields = []string{"everMature", "matureEpoch", "epochSet"}
+//
+// epochKey belongs here too: it freezes at every boundary, and the launch world runs no epochs.
+var matureFields = []string{"everMature", "matureEpoch", "epochSet", "epochKey"}
 
 // gateSwingOrderings drives the lock-in tally (rotateEpoch:2922) where a
 // SAME-ID TWO-VERSION validator is the exact >⅔ swing, and returns both chains, so

@@ -132,7 +132,7 @@ func (f stateRootFixture) witnessForBlock(t *testing.T, b Block) StateRootWitnes
 	// is already latched pre-state (pre=true): class M emits nothing and reads no SeenSet. The entry
 	// still requires the witness so the latch is never silently skipped.
 	w.Maturity = f.maturityWitness(t)
-	return w
+	return withKeyLeaves(t, f.c, f.prover, b, w)
 }
 
 // maturityWitness builds the class-M witness: the pre-state everMature scalar proof. On a

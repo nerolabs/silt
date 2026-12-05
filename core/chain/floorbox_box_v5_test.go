@@ -203,7 +203,7 @@ func structWitnessFor(t *testing.T, f structFixture, src *proverSource, b Block)
 		w.ChangedLeaves = append(w.ChangedLeaves, StateRootChangedLeafWitness{Key: k, OldValue: preValue(k), Proof: wit})
 	}
 	w.Maturity = latchedMaturityWitness(t, src.prover, preValue)
-	return w
+	return withKeyLeaves(t, f.c, src.prover, b, w)
 }
 
 // boxOver builds the box the door gates run: the struct fixture's committed h1 block as parent, a

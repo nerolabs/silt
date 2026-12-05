@@ -208,7 +208,7 @@ func (f ttlFixture) ttlSweepWitness(t *testing.T, b Block, expired []ports.NodeI
 	}
 	// Class M: mature-from-genesis fixture ⇒ everMature already latched (pre=true), no crossing.
 	w.Maturity = latchedMaturityWitness(t, f.prover, f.preValue)
-	return w
+	return withKeyLeaves(t, f.c, f.prover, b, w)
 }
 
 // --- Ablation 1: the T recompute AGREES with real apply over a firing sweep. ---

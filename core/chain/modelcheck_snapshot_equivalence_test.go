@@ -1794,6 +1794,8 @@ func TestSnapshotBootMatchesReplayBoot(t *testing.T) {
 	check(issuerKeyC, []probe{issuerKeyRootProbe(t, issuerKeyC)})
 	bondInitC := v5RootWorld(t)
 	check(bondInitC, []probe{bondInitRootProbe(t, bondInitC)})
+	keyC := v5RootWorld(t)
+	check(keyC, []probe{keyRootProbe(t, keyC, "validatorKey"), keyRootProbe(t, keyC, "epochKey")})
 	check(versionFloorC, []probe{versionFloorProbe(versionFloorReplay)})
 	check(matureSinceC, []probe{matureSinceProbe(matureSinceC)})
 }
@@ -1871,6 +1873,13 @@ func v5RootWorld(t *testing.T) *Chain {
 	c.bondInit = map[ports.NodeID]BondInitRec{
 		ports.HashBytes([]byte("v5RootWorld-stacker")): {Size: 1 << 21, Layer: 1, Root: ports.Hash{0x6B}, CommitHeight: 1},
 	}
+	// The genesis registrations fill the live key registry. This world runs epochless, so no
+	// boundary freezes it: the frozen key set is copied DIRECTLY, for the same reason as above —
+	// the probe asks whether the root depends on the field; the freeze is driven in epochkey_test.go.
+	if len(c.validatorKey) != 4 {
+		t.Fatalf("v5RootWorld: want validatorKey populated (4 bonds), got %d — the field the probe ablates", len(c.validatorKey))
+	}
+	c.epochKey = cloneKeyMapID(c.validatorKey)
 	return c
 }
 
@@ -1915,6 +1924,22 @@ func forgedV5Block(t *testing.T, c *Chain, omit string) *Block {
 	probe.StateRoot = &forgedState
 	probe.LogRoot = &forgedLog
 	return &probe
+}
+
+// keyRootProbe is the sibling for the two key keyspaces, validatorKey and epochKey: a v5 block
+// whose committed StateRoot omits the field's leaves must be REJECTED; a snapshot that lost the
+// field recomputes the same key-less root and wrongly ACCEPTS it. That accept is the hazard the
+// commitment exists to close: a replica that lost the frozen keys could not resolve a signer
+// named by id, and one that lost the live keys would freeze an empty set at the next boundary.
+func keyRootProbe(t *testing.T, c *Chain, field string) probe {
+	forged := forgedV5Block(t, c, field)
+	return probe{
+		name: "a v5 block whose committed StateRoot omits the " + field + " leaves must be REJECTED " +
+			"(ErrEra3StateRootMismatch); a snapshot that lost " + field + " recomputes the same " +
+			"field-less root and wrongly ACCEPTS it",
+		detect: []string{field},
+		ask:    func(c *Chain) string { return verdict(c.validateEra3Roots(forged)) },
+	}
 }
 
 // qualifiedRootProbe drives the v5 committed-root predicate against a block whose
@@ -2198,6 +2223,7 @@ func buildLeaveOneOutWorlds(t *testing.T) []worldGroup {
 	dueBucketC := v5RootWorld(t)
 	issuerKeyC := v5RootWorld(t)
 	bondInitC := v5RootWorld(t)
+	keyC := v5RootWorld(t)
 	versionFloorC, versionFloorReplay := versionFloorWorld(t)
 	matureSinceC := matureSinceWorld(t)
 
@@ -2222,6 +2248,7 @@ func buildLeaveOneOutWorlds(t *testing.T) []worldGroup {
 		{"v5-duebucket-root", func(*testing.T) *Chain { return dueBucketC }, []probe{dueBucketRootProbe(t, dueBucketC)}},
 		{"v5-issuerkey-root", func(*testing.T) *Chain { return issuerKeyC }, []probe{issuerKeyRootProbe(t, issuerKeyC)}},
 		{"v5-bondinit-root", func(*testing.T) *Chain { return bondInitC }, []probe{bondInitRootProbe(t, bondInitC)}},
+		{"v5-key-roots", func(*testing.T) *Chain { return keyC }, []probe{keyRootProbe(t, keyC, "validatorKey"), keyRootProbe(t, keyC, "epochKey")}},
 		{"v5-version-floor", func(*testing.T) *Chain { return versionFloorC }, []probe{versionFloorProbe(versionFloorReplay)}},
 		{"maturity-window", func(*testing.T) *Chain { return matureSinceC }, []probe{matureSinceProbe(matureSinceC)}},
 	}

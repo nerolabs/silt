@@ -153,6 +153,12 @@ type stateRootWitnessWire struct {
 	Rotate         *rotateWire         `cbor:"9,keyasint"`
 	BondedSizes    []bondedSizeWire    `cbor:"10,keyasint,omitempty"`
 	InitBuckets    []bucketWire        `cbor:"11,keyasint,omitempty"`
+	FrozenKeys     []frozenKeyWire     `cbor:"12,keyasint,omitempty"`
+}
+
+type frozenKeyWire struct {
+	ID  ports.NodeID `cbor:"1,keyasint"`
+	Key []byte       `cbor:"2,keyasint"`
 }
 
 type bondedSizeWire struct {
@@ -241,6 +247,9 @@ func EncodeStateRootWitness(w StateRootWitness) ([]byte, error) {
 			DueHeight: bk.DueHeight, PreMembers: bk.PreMembers,
 			Proof: pf(bk.Proof), DeleteSiblings: bk.DeleteSiblings,
 		})
+	}
+	for _, fk := range w.FrozenKeys {
+		out.FrozenKeys = append(out.FrozenKeys, frozenKeyWire{ID: fk.ID, Key: fk.Key})
 	}
 	if w.Rotate != nil {
 		rm := func(ms []StateRootRotateMember) []rotateMemberWire {
@@ -410,6 +419,9 @@ func DecodeStateRootWitness(raw []byte, maxBytes, maxProofBytes int) (StateRootW
 			return StateRootWitness{}, sErr
 		}
 		w.BondedSizes = append(w.BondedSizes, StateRootBondedSize{ID: bs.ID, Size: bs.Size, Proof: sp})
+	}
+	for _, fk := range in.FrozenKeys {
+		w.FrozenKeys = append(w.FrozenKeys, StateRootFrozenKey{ID: fk.ID, Key: fk.Key})
 	}
 	if in.Rotate != nil {
 		var memErr error

@@ -207,7 +207,7 @@ func composeCompoundWitness(t *testing.T, f slashFixture, b Block, affectedBucke
 		w.DueBucketProof = dp
 	}
 	w.Maturity = latchedMaturityWitness(t, f.prover, f.preValue)
-	return w
+	return withKeyLeaves(t, f.c, f.prover, b, w)
 }
 
 // composeSlashPlusBondRegBlock returns the S+B compound block — one slash of the fixture culprit, one
@@ -752,6 +752,7 @@ func (f coExpiryFixture) renewalOnSweepBlock(t *testing.T) (Block, StateRootWitn
 		key: statehash.Key(tagBondRegHeight, rid[:]), newValue: statehash.EncodeUint64(b.Height),
 	}))
 
+	w = withKeyLeaves(t, f.c, f.prover, b, w) // the live key registry the registration writes
 	idSets, err := f.c.composeIDSetTransition(f.prevRoot, b, w, false)
 	if err != nil {
 		t.Fatalf("composeIDSetTransition (witness build): %v", err)

@@ -227,6 +227,7 @@ func boundaryWitnessFor(t *testing.T, c *Chain, prover *statehash.Prover, b Bloc
 			BondRegScreens: w.BondRegScreens,
 			BondRegBuckets: w.BondRegBuckets,
 		}
+		tmp = withKeyLeaves(t, c, prover, b, tmp) // the live key registry the registration writes
 		idSets, err := c.composeIDSetTransition(prover.Root(), b, tmp, false)
 		if err != nil {
 			t.Fatalf("composeIDSetTransition (witness build): %v", err)
@@ -290,7 +291,7 @@ func boundaryWitnessFor(t *testing.T, c *Chain, prover *statehash.Prover, b Bloc
 		}
 		w.DueBucketProof = dp
 	}
-	return w
+	return withKeyLeaves(t, c, prover, b, w)
 }
 
 // suppressedLockInRoot returns the committed root of a block that OMITTED the gate + era3

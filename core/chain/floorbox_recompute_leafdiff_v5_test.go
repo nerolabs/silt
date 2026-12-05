@@ -285,6 +285,28 @@ func generateLeafDiffScenarios(t *testing.T) []leafDiffScenario {
 		out = append(out, leafDiffScenario{"class-B-bondreg-displacement", f.c, f.prevRoot, b, f.bondWitness(t, b, []uint64{newDue})})
 	}
 
+	// (9) Class K — the boundary key freeze where the frozen set changes: a key that lapsed
+	// mid-epoch leaves it and a key registered mid-epoch joins it (epochKey, epochKeyRoot).
+	// Witnessed by the production bundle.
+	{
+		f := buildKeyFixture(t, 0)
+		runKeySchedule(t, f, 7, nil)
+		b := f.keyScheduleBlock(t)
+		prov, ok := NewWitnessProvider(f.c)
+		if !ok {
+			t.Fatal("provider over the key fixture")
+		}
+		w, err := prov.Bundle(b)
+		if err != nil {
+			t.Fatalf("bundle: %v", err)
+		}
+		prevRoot, err := f.c.StateRootForVersion(BlockVersionWitnessable)
+		if err != nil {
+			t.Fatalf("prev root: %v", err)
+		}
+		out = append(out, leafDiffScenario{"class-K-key-freeze", f.c, prevRoot, b, w})
+	}
+
 	return out
 }
 

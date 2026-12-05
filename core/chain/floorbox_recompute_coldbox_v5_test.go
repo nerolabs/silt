@@ -373,7 +373,7 @@ func (f attScenario) witness(t *testing.T, seatZ bool) StateRootWitness {
 		w.DueBucketProof = mustProve(f.prover, statehash.Key(tagDueBucket, hk[:]))
 	}
 	w.Maturity = latchedMaturityWitness(t, f.prover, f.preValue)
-	return w
+	return withKeyLeaves(t, f.c, f.prover, f.b, w)
 }
 
 // appliedSeats reports whether the ORACLE (real apply) seats Z in validatorsSeen for this block.

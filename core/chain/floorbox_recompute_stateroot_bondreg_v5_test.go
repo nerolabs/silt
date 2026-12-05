@@ -236,7 +236,7 @@ func (f bondFixture) bondWitness(t *testing.T, b Block, affectedBuckets []uint64
 	}
 	// Class M: mature-from-genesis fixture ⇒ everMature already latched (pre=true), no crossing.
 	w.Maturity = latchedMaturityWitness(t, f.prover, f.preValue)
-	return w
+	return withKeyLeaves(t, f.c, f.prover, b, w)
 }
 
 // --- Ablation 1: FRESH bond reg AGREES with real apply. ---

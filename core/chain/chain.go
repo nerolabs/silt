@@ -1873,6 +1873,20 @@ type Chain struct {
 	// filter(bonded, slashed, MinBond) by construction — the drift guard
 	// (TestQualifiedMaintenanceDriftGuard) is a HARD gate, not a comment.
 	qualified map[ports.NodeID]int64
+	// validatorKey is the LIVE key registry: each identity holding a bond, mapped to the hybrid
+	// public key its registration carried. A BondReg that seats or renews writes it; the TTL lapse
+	// and the cap eviction (evictBonded) delete it. Its lifetime is exactly bondRegHeight's, for a
+	// hybrid-width key: a slash or a displacement strips bonded but leaves the reg height, so the
+	// key stays until the bond lapses. NodeID = SHA-256(key), so a renewal rewrites the same value
+	// and a new key is a new identity. Committed as v5-only leaves (tagValidatorKey) with a
+	// membership root (tagValidatorKeyRoot). Nothing reads it but the boundary freeze below.
+	validatorKey map[ports.NodeID][]byte
+	// epochKey is the FROZEN key set: a copy of validatorKey taken at EVERY epoch boundary, before
+	// and after maturity (rotateEpoch runs it ahead of its pre-maturity early return). An
+	// attestation in the epoch can name its signer by NodeID and resolve the key here, so a member
+	// whose bond lapses mid-epoch keeps its frozen key until the next boundary. Committed as
+	// v5-only leaves (tagEpochKey) with a membership root (tagEpochKeyRoot).
+	epochKey map[ports.NodeID][]byte
 	// bondInit is each identity's stacked-plot initialization record (bondinit.go): the layer
 	// it has reached, its roots, and, once complete, the final root a v6 BondReg may register.
 	// Committed under the state root (tagBondInit). Empty until stacked initialization is
@@ -1998,10 +2012,12 @@ func New(cfg Config, rep func(ports.NodeID) int64) *Chain {
 		// v5-only leaves. Always initialised (never nil) so the maintenance
 		// hooks and the dry-run clone operate on a real map even on a v4-only
 		// chain.
-		qualified: make(map[ports.NodeID]int64),
-		bondInit:  make(map[ports.NodeID]BondInitRec),
-		initDue:   make(map[uint64]map[ports.NodeID]struct{}),
-		dueBucket: make(map[uint64]map[ports.NodeID]struct{}),
+		qualified:    make(map[ports.NodeID]int64),
+		validatorKey: make(map[ports.NodeID][]byte),
+		epochKey:     make(map[ports.NodeID][]byte),
+		bondInit:     make(map[ports.NodeID]BondInitRec),
+		initDue:      make(map[uint64]map[ports.NodeID]struct{}),
+		dueBucket:    make(map[uint64]map[ports.NodeID]struct{}),
 		// Per-epoch demand-issuer key binding. Always initialised so apply
 		// and the dry-run clone operate on a real map even on a chain that never
 		// sees one.
@@ -4637,6 +4653,7 @@ func (c *Chain) apply(b Block) {
 		c.regVersion[id] = r.Version   // readiness signal; latest committed reg governs
 		c.bondDomain[id] = r.Domain    // committed A-axis label (0 = unset); latest wins
 		c.qualifiedMaintain(id)        // era-4 site 2: fresh/renew/resize may join or leave qualified
+		c.recordValidatorKey(id, r.Validator)
 	}
 	// THE BONDED-SET CAP (MaxBonded). With a cap, a NEW non-anchor identity does not seat
 	// in the loop: it is deferred, its root reserved so a later registration in this block
@@ -4692,6 +4709,8 @@ func (c *Chain) apply(b Block) {
 				delete(c.bondRegHeight, id)
 				delete(c.regVersion, id) // a lapsed bond's readiness signal lapses with it
 				c.qualifiedMaintain(id)  // era-4 site 3: an expired bond leaves qualified
+				// The live key lapses with the bond; a frozen copy holds to the next boundary.
+				delete(c.validatorKey, id)
 			}
 		}
 	}
@@ -4903,8 +4922,38 @@ func (c *Chain) evictBonded(id ports.NodeID) {
 	}
 	delete(c.bonded, id)
 	delete(c.bondRegHeight, id)
+	delete(c.validatorKey, id)
 	delete(c.regVersion, id)
 	c.qualifiedMaintain(id)
+}
+
+// recordValidatorKey writes a seated registration's key into the live key registry. Only a
+// hybrid-width key is recorded: a v5 attestation is hybrid, so a frozen Ed25519 key (a pre-v5
+// genesis declaration) could never verify one, and the registry stays one fixed value width.
+// The bytes are copied so the registry never aliases a block's payload.
+func (c *Chain) recordValidatorKey(id ports.NodeID, pub []byte) {
+	if len(pub) != hybridsig.PublicKeySize {
+		return
+	}
+	c.validatorKey[id] = bytes.Clone(pub)
+}
+
+// freezeEpochKeys copies the live key registry into the frozen epoch key set. rotateEpoch runs it
+// at every boundary, ahead of the pre-maturity early return, so the key set freezes whether or not
+// a bonded epoch set governs yet: before the hand-off the anchors attest, and an anchor's bonded
+// key freezes here like any other.
+func (c *Chain) freezeEpochKeys() {
+	c.epochKey = cloneKeyMapID(c.validatorKey)
+}
+
+// cloneKeyMapID deep-copies an id-keyed key map, so a frozen or cloned copy never shares a value
+// slice with the map it came from.
+func cloneKeyMapID(m map[ports.NodeID][]byte) map[ports.NodeID][]byte {
+	out := make(map[ports.NodeID][]byte, len(m))
+	for id, k := range m {
+		out[id] = bytes.Clone(k)
+	}
+	return out
 }
 
 // bondRegLess reports whether a ranks BELOW b under the canonical same-id winner
@@ -4934,6 +4983,10 @@ func bondRegLess(a, b BondReg) bool {
 // membership and size — as the epoch's consensus set.
 func (c *Chain) rotateEpoch(h uint64) {
 	c.epochStart = h
+	// The key freeze runs at EVERY boundary, before the pre-maturity return: the frozen key set
+	// must exist while the anchors govern, not only after the hand-off. It runs rotate-LAST like
+	// the set freeze, so it captures this block's post-apply registry.
+	c.freezeEpochKeys()
 	if !c.everMature {
 		return
 	}
@@ -5426,6 +5479,10 @@ func (c *Chain) adopt(t *Chain) {
 	// TestAdoptCopiesEveryCommittedField.
 	c.qualified = t.qualified
 	c.dueBucket = t.dueBucket
+	// The live and frozen key sets are derived the same way: the replayed fork re-ran every
+	// registration, lapse and boundary.
+	c.validatorKey = t.validatorKey
+	c.epochKey = t.epochKey
 	// The per-epoch issuer-key binding is derived state like everything above —
 	// the replayed fork re-ran every applyIssuerKeys, so t's binding IS the
 	// adopted truth. A forgotten swap here reddens
