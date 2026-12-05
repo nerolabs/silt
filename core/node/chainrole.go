@@ -2708,6 +2708,28 @@ func (n *Node) proposeDrain(early bool) {
 	if dist > 0 && early {
 		return // only the designee proposes between sweeps
 	}
+	// A LOCKED VALUE IS THE ONLY THING THIS ROUND CAN COMMIT. When the round's certificate carries
+	// a lock, every attester refuses a fresh block (the forced-value rule), and so does our own
+	// proposeBlock, so a fresh drain here can never succeed. Re-propose the forced value instead,
+	// as the round's designee does from fireDesignee.
+	//
+	// Who may: the designee at once; any other member after one sweep in the round without a
+	// commit. The rank walk below exists to keep two members from proposing DIFFERENT fresh blocks
+	// at one (h, r); a forced re-proposal is the same block under the same certificate whoever
+	// carries it, so there is no second value to race and no reason to make the round wait out its
+	// whole duration for a designee that is silent, or whose single attempt was lost. Without this,
+	// a cohort that catch-up landed on a dead designee's round could leave it only by its timeout,
+	// and the timeout grows with the round (sweepsForRound).
+	if rs := n.roundsFor(); rs.Round > 0 && rs.Height == height {
+		if c := rs.Certs[rs.Round]; c != nil && c.Forced != nil {
+			if dist == 0 || rs.Sweeps >= 1 {
+				n.drainWaitSweeps = 0
+				n.Stats.DrainProposalsArmed++
+				n.proposeAtNewView(rs, rs.Round, c.Raws, c.Forced)
+			}
+			return
+		}
+	}
 	if dist > 0 {
 		// A queued equivocation proof is takeover-worthy for the same reason pending
 		// entries are: the designation is height-keyed, a silent designee stalls the

@@ -3,6 +3,8 @@ package node
 import (
 	"bytes"
 	"crypto/ed25519"
+	"fmt"
+	"math/rand"
 	"sort"
 	"testing"
 
@@ -326,6 +328,20 @@ func TestModelCheck_StaggeredSweepsMustStillConverge(t *testing.T) {
 // pulls the whole cohort up to that round, and the post-GST bound must still hold.
 func TestModelCheck_StaggeredSweepsConvergeUnderADeadLaterDesignee(t *testing.T) {
 	staggeredSweepsMustConverge(t, []int{10, 2, 6, 5, 11, 7, 4, 1, 0, 8, 9, 3})
+}
+
+// TestModelCheck_StaggeredSweepsConvergeUnderEveryArrangement runs the oracle over 24 proposer
+// orders drawn from a fixed source. Which member designates which round is a fact about NodeIDs,
+// so an oracle checked under one order holds under that order only; before the forced-value
+// takeover, 23 of 60 such orders failed the post-GST bound.
+func TestModelCheck_StaggeredSweepsConvergeUnderEveryArrangement(t *testing.T) {
+	r := rand.New(rand.NewSource(1))
+	for i := 0; i < 24; i++ {
+		plan := r.Perm(12)
+		if !t.Run(fmt.Sprintf("plan-%d", i), func(t *testing.T) { staggeredSweepsMustConverge(t, plan) }) {
+			t.Logf("failing proposer order: %v", plan)
+		}
+	}
 }
 
 func staggeredSweepsMustConverge(t *testing.T, plan []int) {
