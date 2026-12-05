@@ -458,18 +458,23 @@ func (c *Chain) EmptyBlockRefused(b *Block) bool { return c.emptyBlock(b) }
 func (c *Chain) BeaconAwaiting(h uint64) bool { return c.beaconActive(h) && c.beacon.Awaiting() }
 
 // AwaitingInit is one committed layer waiting for its challenge draw: its identity and bond size.
+// Anchor is true when the identity is a launch anchor while the anchors govern the beacon (before
+// the hand-off, and before a mature epoch set takes over): genesis vouches for it, as the bond
+// audit vouches for anyone else.
 type AwaitingInit struct {
-	ID   ports.NodeID
-	Size int64
+	ID     ports.NodeID
+	Size   int64
+	Anchor bool
 }
 
 // AwaitingInits lists the committed layers still waiting for their challenge draw, in ID order:
 // the node's proposer policy reads it to decide whether moving the beacon is work it should do.
 func (c *Chain) AwaitingInits() []AwaitingInit {
+	anchorsGovern := !(c.epochsEnabled() && c.matureEpoch) && len(c.cfg.Anchors) > 0 && !c.handedOff()
 	var out []AwaitingInit
 	for id, rec := range c.bondInit {
 		if !rec.Proved && !rec.Done() && rec.ChalDraw >= c.beacon.Draw {
-			out = append(out, AwaitingInit{ID: id, Size: rec.Size})
+			out = append(out, AwaitingInit{ID: id, Size: rec.Size, Anchor: anchorsGovern && c.cfg.Anchors[id]})
 		}
 	}
 	slices.SortFunc(out, func(a, b AwaitingInit) int { return bytes.Compare(a.ID[:], b.ID[:]) })

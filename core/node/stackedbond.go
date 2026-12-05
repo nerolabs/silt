@@ -342,12 +342,12 @@ func (n *Node) offerStackedStep() {
 }
 
 // beaconPace is how long after a commit the round-0 designee offers a beacon-only proposal. It is
-// the ceiling on the rate of blocks the empty-block exception produces: at most one per 10 s,
-// 8,640 a day, and then only while a layer this node counts as work (beaconWorkDue) is waiting.
+// the ceiling on the rate of blocks the empty-block exception produces: at most one per 5 s,
+// 17,280 a day, and then only while a layer this node counts as work (beaconWorkDue) is waiting.
 // An honest initialization waits about two draws per layer, so at 37 equal validators (a draw
-// closes after about 15 heights) its four layers take at most about 20 minutes of beacon-only
+// closes after about 15 heights) its four layers take at most about 10 minutes of beacon-only
 // blocks.
-const beaconPace = 10 * ports.Second
+const beaconPace = 5 * ports.Second
 
 // offerBeaconWork runs after every commit: while a committed layer waits for its challenge draw
 // and beaconWorkDue counts it, the next height's round-0 designee offers a proposal beaconPace
@@ -368,9 +368,13 @@ func (n *Node) offerBeaconWork() {
 	n.beaconArmed = true
 	n.clock.AfterFunc(beaconPace, func() {
 		n.beaconArmed = false
-		if _, now := n.chain.Head(); now == h {
-			n.proposeDrain(true)
+		if _, now := n.chain.Head(); now != h {
+			// A block landed while the offer was armed, and that commit's own offer was absorbed
+			// by the armed flag: offer again for the new height rather than wait for a sweep.
+			n.offerBeaconWork()
+			return
 		}
+		n.proposeDrain(true)
 	})
 }
 
@@ -391,11 +395,13 @@ func (n *Node) beaconWorkDue(h uint64) bool {
 	return beaconWorkFor(n.id, n.chain.AwaitingInits(), pb)
 }
 
-// beaconWorkFor is beaconWorkDue's rule over its inputs: some awaiting layer is self's, or belongs
-// to an identity whose audited plot covers the committed size. A nil auditor audits nothing.
+// beaconWorkFor is beaconWorkDue's rule over its inputs: some awaiting layer is self's, a
+// governing launch anchor's (genesis vouches for it; no one has audited a launch anchor's first
+// plot), or an identity's whose audited plot covers the committed size. A nil auditor audits
+// nothing.
 func beaconWorkFor(self ports.NodeID, awaiting []chain.AwaitingInit, audit provenBonds) bool {
 	for _, w := range awaiting {
-		if w.ID == self || (audit != nil && audit.ProvenBondBytes(w.ID) >= w.Size) {
+		if w.ID == self || w.Anchor || (audit != nil && audit.ProvenBondBytes(w.ID) >= w.Size) {
 			return true
 		}
 	}

@@ -69,7 +69,8 @@ func TestANonProposingValidatorInitializesItsStackedBond(t *testing.T) {
 	boot := pa[1] + "@" + pa[2]
 	b := startDaemon(t, "B(anchor)", anchor(t.TempDir(), "8312", "-bootstrap", boot)...)
 	b.waitFor(t, reBootstrap, 120*time.Second)
-	a.waitFor(t, regexp.MustCompile(`chain: saved .* bonded=2 `), 180*time.Second)
+	// The same two-anchor initialization as TestStackedBondsInitializeOverTCP, so the same budget.
+	a.waitFor(t, regexp.MustCompile(`chain: saved .* bonded=2 `), 300*time.Second)
 
 	c := startDaemon(t, "C(joiner)",
 		"-listen", "127.0.0.1:0", "-store", t.TempDir(), "-validator",

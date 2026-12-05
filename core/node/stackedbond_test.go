@@ -236,4 +236,7 @@ func TestAnUnauditedCommitKeepsNoProposerMakingEmptyBlocks(t *testing.T) {
 	if !beaconWorkFor(self, []chain.AwaitingInit{{ID: self, Size: size}}, nil) {
 		t.Fatal("this node's own waiting layer is not proposer work")
 	}
+	if !beaconWorkFor(self, []chain.AwaitingInit{{ID: stranger, Size: size, Anchor: true}}, nil) {
+		t.Fatal("a governing launch anchor's waiting layer is not proposer work")
+	}
 }

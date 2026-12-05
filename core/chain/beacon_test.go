@@ -447,3 +447,36 @@ func TestTheRound0DesigneeIsChosenByWeightNotSeats(t *testing.T) {
 	}
 	t.Logf("adversary round-0 designee share: %.1f%% by weight, %.1f%% under the seat-uniform control", 100*wShare, 100*sShare)
 }
+
+// TestAnAnchorsWaitingLayerIsVouchedForOnlyWhileAnchorsGovern: AwaitingInits marks a waiting layer
+// as a launch anchor's (proposer work without a bond audit, node beaconWorkFor) only while the
+// anchors govern the beacon. After the hand-off the same identity is an ordinary validator and
+// must be audited like anyone else. CONTROL: a non-anchor's layer is never marked.
+func TestAnAnchorsWaitingLayerIsVouchedForOnlyWhileAnchorsGovern(t *testing.T) {
+	anchor := ports.HashBytes([]byte("anchor"))
+	other := ports.HashBytes([]byte("other"))
+	c := New(Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, StackedActivationHeight: 1,
+		Anchors: map[ports.NodeID]bool{anchor: true}, AnchorQuorum: 1}, func(ports.NodeID) int64 { return 0 })
+	c.bondInit = map[ports.NodeID]BondInitRec{
+		anchor: {Size: 1 << 20, ChalDraw: 1},
+		other:  {Size: 1 << 20, ChalDraw: 1},
+	}
+	marked := func() map[ports.NodeID]bool {
+		out := map[ports.NodeID]bool{}
+		for _, w := range c.AwaitingInits() {
+			out[w.ID] = w.Anchor
+		}
+		return out
+	}
+	m := marked()
+	if !m[anchor] {
+		t.Fatal("a launch anchor's waiting layer is not marked while the anchors govern")
+	}
+	if m[other] {
+		t.Fatal("CONTROL FAILED: a non-anchor's waiting layer is marked as an anchor's")
+	}
+	c.everMature = true // the hand-off
+	if marked()[anchor] {
+		t.Fatal("an anchor's waiting layer is still vouched for after the hand-off")
+	}
+}
