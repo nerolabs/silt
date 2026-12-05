@@ -41,9 +41,9 @@ const (
 	// list a block carries is bounded by it.
 	cappedSigners = 32 + 5
 
-	// The beacon draw window T, a genesis parameter (Track B, accepted for launch at 12 h).
-	// Read from the consensus params once Track B's timestamp and T land (#1011); until then
-	// this names the accepted default.
+	// The beacon draw window T, a genesis parameter of the sequential-work beacon, accepted for
+	// launch at 12 h. It is read from the consensus params once the beacon's block timestamp
+	// and T are there; until then this names the accepted default.
 	beaconDrawWindowHours = 12
 )
 
@@ -176,4 +176,90 @@ func TestTrustPlaneGrowthFitsAVolunteerArchivalTier(t *testing.T) {
 	if maxFit < cappedSigners {
 		t.Fatalf("GATE INCONSISTENT: the cap (%d) fits but the derived ceiling N is %d", cappedSigners, maxFit)
 	}
+}
+
+// prepareQCShedDepthBlocks is the depth below which option (a) would shed the PrepareQC at rest:
+// the larger of the light client's weak-subjectivity window (cmd/silt lightSetStaleAfter, 30 days,
+// in blocks at secondsPerBlock) and the evidence window, which the code does not bound (a slash
+// proof carries its own blocks and has no age limit; see deploy/pq/ATTESTATION-SHED.md), so the
+// weak-subjectivity window governs.
+var prepareQCShedDepthBlocks = func() uint64 { d := float64(30*24*3600) / secondsPerBlock; return uint64(d) }()
+
+// TestPrepareQCShedArchivalMeasurement MEASURES option (a) for the council: archives keep every block
+// whole above prepareQCShedDepthBlocks and, below it, keep only the author's own round-scoped prepare
+// from the PrepareQC (requireProposerPrepare's accountability) and drop the rest. Nothing here
+// changes validation; it prices the stored history and derives N, the largest signer count that
+// fits, so the write-up's numbers are reproducible.
+func TestPrepareQCShedArchivalMeasurement(t *testing.T) {
+	blocksPerYear := (365.0 * 24 * 3600) / secondsPerBlock
+	horizonBlocks := blocksPerYear * archivalHorizonYears
+	const maxProbe = 160
+	keys := make([]*hybridsig.PrivateKey, maxProbe+1)
+	for i := range keys {
+		keys[i] = key(int64(20000 + i))
+	}
+	chainID := ports.HashBytes([]byte("archival-gate"))
+	prev := ports.HashBytes([]byte("parent"))
+	// stored returns a block's stored size at n signers, whole and with the PrepareQC shed to the
+	// author's prepare. The proposer is one of the n signers, as on a live network.
+	stored := func(n int) (whole, shed int) {
+		parent := &Block{Version: BlockVersionWitnessable, Height: 1, Prev: prev, Entries: []ports.Entry{entry(2)}}
+		Sign(parent, keys[1])
+		for i := 1; i <= n; i++ {
+			parent.Atts = append(parent.Atts, AttestAt(parent, keys[i], 0, PhasePrecommit, chainID))
+		}
+		b := &Block{Version: BlockVersionWitnessable, Height: 2, Prev: parent.Hash(), Entries: []ports.Entry{entry(1)}}
+		b.LastCommit = append([]Attestation(nil), parent.Atts...)
+		Sign(b, keys[1])
+		for i := 1; i <= n; i++ {
+			b.PrepareQC = append(b.PrepareQC, byID(AttestAt(b, keys[i], 0, PhasePrepare, chainID)))
+			b.Atts = append(b.Atts, byID(AttestAt(b, keys[i], 0, PhasePrecommit, chainID)))
+		}
+		s := b.ShedCarrierSignatures()
+		for i := range s.LastCommit {
+			s.LastCommit[i] = byID(s.LastCommit[i])
+		}
+		whole = len(EncodeBlocks([]Block{s}))
+		author := s
+		author.PrepareQC = nil
+		for _, a := range s.PrepareQC {
+			if a.AttesterID() == b.ProposerID() {
+				author.PrepareQC = []Attestation{a}
+			}
+		}
+		if len(author.PrepareQC) != 1 {
+			t.Fatal("rig: the author's prepare must be in the QC")
+		}
+		return whole, len(EncodeBlocks([]Block{author}))
+	}
+	depth := float64(prepareQCShedDepthBlocks)
+	windows := float64(archivalHorizonYears) * 365 * 24 / beaconDrawWindowHours
+	recentShare := depth / horizonBlocks // the beacon blocks that fall inside the unshed depth
+	total := func(n int) (float64, float64, float64, float64) {
+		w, s := stored(n)
+		light := depth*float64(w) + (horizonBlocks-depth)*float64(s)
+		heavy := float64(n) / float64(bondRenewalBlocks) * float64(bondAnswerBytes) * float64(DefaultArchiveProofHeavyWindow)
+		beaconBlocks := windows * float64(beaconWorkFreeBlocks(n))
+		beacon := beaconBlocks * (recentShare*float64(w) + (1-recentShare)*float64(s))
+		return light, heavy, beacon, light + heavy + beacon
+	}
+	gib := func(b float64) float64 { return b / (1 << 30) }
+	w, s := stored(cappedSigners)
+	if s >= w {
+		t.Fatal("GATE VACUOUS: shedding the PrepareQC saves nothing")
+	}
+	light, heavy, beacon, sum := total(cappedSigners)
+	maxFit := 0
+	for n := 1; n <= maxProbe; n++ {
+		if _, _, _, tt := total(n); tt > enthusiastArchivalBudgetBytes {
+			break
+		}
+		maxFit = n
+	}
+	t.Logf("option (a), the PrepareQC shed below %d blocks (30 days at %.1f s) keeping the author's prepare: "+
+		"a block at %d signers is %d B whole, %d B shed (saves %d B). Over %d years: light %.1f + heavy %.1f + beacon "+
+		"ceiling %.1f = %.1f GiB of %d GiB, margin %.1f GiB (%.1f%%). Fits up to %d signers.",
+		prepareQCShedDepthBlocks, secondsPerBlock, cappedSigners, w, s, w-s, archivalHorizonYears,
+		gib(light), gib(heavy), gib(beacon), gib(sum), enthusiastArchivalBudgetBytes>>30,
+		gib(enthusiastArchivalBudgetBytes-sum), 100*(enthusiastArchivalBudgetBytes-sum)/enthusiastArchivalBudgetBytes, maxFit)
 }
