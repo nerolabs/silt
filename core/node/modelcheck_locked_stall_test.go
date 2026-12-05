@@ -1,7 +1,9 @@
 package node
 
 import (
+	"bytes"
 	"crypto/ed25519"
+	"sort"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -33,6 +35,12 @@ import (
 // high rounds, round-change quorum composition with a third of the epoch
 // silent) — NO unilateral fix; parked on its branch per the wedge-oracle
 // pattern.
+// world12Plan is matureWorld12's proposer order: position k of EligibleProposers() is node
+// world12Plan[k]. It is the order these oracles were written and verified against (nodes 0–3 the
+// anchors, 4–7 the maturers, 8–11 the sybils). A scenario that needs another arrangement should
+// state its own plan rather than reach for different seeds.
+var world12Plan = []int{5, 9, 11, 2, 4, 1, 8, 10, 0, 3, 6, 7}
+
 func matureWorld12(t *testing.T) (nodes []*Node, ids []*identity.Identity, net *simnet.Network, sched *simclock.Scheduler, refill func()) {
 	t.Helper()
 	const nAnchors, nMaturers, nSybils = 4, 4, 4
@@ -41,10 +49,26 @@ func matureWorld12(t *testing.T) (nodes []*Node, ids []*identity.Identity, net *
 	net = simnet.New(sched, 1, simnet.DefaultConfig())
 	net.EnableHeldDelivery()
 
+	// THE ARRANGEMENT IS PINNED, NOT DRAWN. Every oracle on this world is about who proposes when:
+	// the designee of (height, round) is EligibleProposers()[(height+round) % 12], and that list is
+	// the members sorted by NodeID. Which node sits at which position is therefore a fact about the
+	// IDs, and drawing IDs from seeds made it seed luck — a change to how a NodeID is derived would
+	// silently rearrange every scenario below. So the twelve identities are drawn, sorted, and
+	// handed out by an explicit plan: position k of the proposer order is node world12Plan[k].
+	pool := make([]*identity.Identity, total)
+	for i := range pool {
+		pool[i] = identity.FromSeed(int64(8800 + i))
+	}
+	sort.Slice(pool, func(a, b int) bool {
+		x, y := pool[a].NodeID(), pool[b].NodeID()
+		return bytes.Compare(x[:], y[:]) < 0
+	})
 	ids = make([]*identity.Identity, total)
+	for k, node := range world12Plan {
+		ids[node] = pool[k]
+	}
 	anchors := map[ports.NodeID]bool{}
 	for i := range ids {
-		ids[i] = identity.FromSeed(int64(8800 + i))
 		if i < nAnchors {
 			anchors[ids[i].NodeID()] = true
 		}
@@ -564,4 +588,24 @@ func TestModelCheck_DeadPeersMustNotTaxTheGather(t *testing.T) {
 		t.Fatalf("REPRODUCED (coarsely-timed): the live designee's commit took %v of simulated time with 4 dead members — the SEQUENTIAL gather put every dead peer's timeout on the critical path (bound: %v = 3× the per-ask timeout; the concurrent gather pays ~one)", elapsed, bound)
 	}
 	t.Logf("gather completed in %v simulated (bound %v)", elapsed, bound)
+}
+
+// TestWorld12ArrangementIsThePlan holds matureWorld12 to its stated proposer order: the
+// committed EligibleProposers list, read back from the world, is world12Plan position by
+// position. A NodeID derivation that changes must not quietly rearrange the oracles' scenarios.
+func TestWorld12ArrangementIsThePlan(t *testing.T) {
+	nodes, _, _, _, _ := matureWorld12(t)
+	idx := map[ports.NodeID]int{}
+	for i, nd := range nodes {
+		idx[nd.id] = i
+	}
+	props := nodes[0].chain.EligibleProposers()
+	if len(props) != len(world12Plan) {
+		t.Fatalf("matureWorld12 has %d eligible proposers, the plan names %d", len(props), len(world12Plan))
+	}
+	for k, p := range props {
+		if idx[p] != world12Plan[k] {
+			t.Fatalf("proposer position %d is node %d, the plan says node %d", k, idx[p], world12Plan[k])
+		}
+	}
 }
