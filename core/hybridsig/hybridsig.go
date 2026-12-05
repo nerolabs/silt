@@ -21,7 +21,8 @@
 // signature is a function of (key, domain, message): simulations replay, golden vectors stay fixed,
 // and anything hashed over a signature is a function of what was signed.
 //
-// This package is pure: no store, no network, no clock.
+// This package is pure: no store, no network, no clock, and no silt imports, so every layer can
+// use it (ports included). A NodeID is returned as [32]byte, which converts to ports.NodeID.
 package hybridsig
 
 import (
@@ -33,7 +34,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/nerolabs/silt/ports"
 )
 
 // Sizes of the fixed encodings. Every length check in silt that used to read ed25519.PublicKeySize
@@ -109,7 +109,7 @@ func (k *PrivateKey) Seed() [SeedSize]byte { return k.seed }
 func (k *PrivateKey) Public() []byte { return append([]byte(nil), k.pub...) }
 
 // NodeID is the hash of the public key: the identity's network name.
-func (k *PrivateKey) NodeID() ports.NodeID { return sha256.Sum256(k.pub) }
+func (k *PrivateKey) NodeID() [32]byte { return sha256.Sum256(k.pub) }
 
 // Ed25519 returns the Ed25519 component. It exists for the one place a bare Ed25519 key is
 // required, the TLS certificate, where the session's identity proof then carries both halves.
@@ -163,7 +163,7 @@ func EdPublic(pub []byte) ed25519.PublicKey {
 }
 
 // NodeID is the hash of an encoded hybrid public key.
-func NodeID(pub []byte) ports.NodeID { return sha256.Sum256(pub) }
+func NodeID(pub []byte) [32]byte { return sha256.Sum256(pub) }
 
 func parseMLDSA(b []byte) (*mldsa.PublicKey, error) {
 	return mldsa.NewPublicKey(mldsa.MLDSA44(), b)
