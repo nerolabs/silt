@@ -1,6 +1,8 @@
 package chain
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 
@@ -139,6 +141,12 @@ var (
 // which is the honest reading when the chain runs no re-challenge cadence and therefore has no
 // bounded qualified set to derive a ceiling from — see carrierCap.
 func validateCarrier(b *Block, chainID ports.Hash, maxEntries int) error {
+	// The shed (storage) form is never live: a block arriving to be validated carries every
+	// signature and no stored digest. This also refuses a stray digest on an empty carrier and on
+	// any pre-v5 block, so the field has exactly one meaning.
+	if b.LastCommitSigsDigest != nil {
+		return ErrCarrierShedForm
+	}
 	if len(b.LastCommit) == 0 {
 		return nil // the empty carrier is always valid — including at height 1 and on every prior era
 	}
@@ -297,4 +305,84 @@ func (c *Chain) headBlock() (Block, bool) {
 		return Block{}, false
 	}
 	return *c.blocks.Last(), true
+}
+
+// carrierSigsDomain separates the carrier-signature digest from every other digest the chain takes.
+const carrierSigsDomain = "silt/carrier-sigs/v1"
+
+// carrierSigsDigest commits a carrier's signatures, in entry order, each length-prefixed so no two
+// different lists share a preimage.
+func carrierSigsDigest(lc []Attestation) ports.Hash {
+	h := sha256.New()
+	h.Write([]byte(carrierSigsDomain))
+	var n [4]byte
+	for i := range lc {
+		binary.BigEndian.PutUint32(n[:], uint32(len(lc[i].Sig)))
+		h.Write(n[:])
+		h.Write(lc[i].Sig)
+	}
+	var out ports.Hash
+	copy(out[:], h.Sum(nil))
+	return out
+}
+
+// carrierPreimage is how a v5 block's hash commits its LastCommit carrier: every entry with its
+// signature removed (signer key, round, phase), plus ONE digest over the signatures. That is the
+// council's Must 1 (2026-12-05 consult): the block's hash commits its full content and still
+// recomputes once the signatures are shed, because a shed block keeps the entries and the digest.
+//
+// A whole carrier derives the digest from its signatures; a shed one (every Sig removed) supplies
+// the stored digest. The two produce the same preimage for the same content, so a block hashes the
+// same whole or shed, and any change to a shed block's entries or digest moves its hash. A carrier
+// that is neither (some signatures present, some removed, or signatures present alongside a stored
+// digest) has no canonical preimage; validateCarrier refuses it, and the zero digest here makes its
+// hash differ from any whole block's.
+func carrierPreimage(lc []Attestation, stored *ports.Hash) ([]Attestation, *ports.Hash) {
+	if len(lc) == 0 {
+		return nil, stored
+	}
+	out := make([]Attestation, len(lc))
+	shed, whole := 0, 0
+	for i, a := range lc {
+		if len(a.Sig) == 0 {
+			shed++
+		} else {
+			whole++
+		}
+		a.Sig = nil
+		out[i] = a
+	}
+	var d ports.Hash
+	switch {
+	case whole == len(lc) && stored == nil:
+		d = carrierSigsDigest(lc)
+	case shed == len(lc) && stored != nil:
+		d = *stored
+	}
+	return out, &d
+}
+
+// ErrCarrierShedForm is a live block whose carrier is in the shed form (signatures removed, digest
+// stored) or a mix. The shed form exists for storage; a block arriving to be validated must carry
+// every signature, because validateCarrier verifies each one.
+var ErrCarrierShedForm = errors.New("chain: LastCommit carrier is in its shed (storage) form; a live block carries every signature")
+
+// ShedCarrierSignatures returns b with its carrier's signatures removed and their digest stored: the
+// storage form a retention policy could keep. It hashes exactly as b does. It is the format's
+// capability, not a policy: no node path sheds a carrier today (2026-12-05 council consult: shedding
+// is accepted in principle, not built).
+func (b Block) ShedCarrierSignatures() Block {
+	if b.Version < BlockVersionWitnessable || len(b.LastCommit) == 0 || b.LastCommitSigsDigest != nil {
+		return b
+	}
+	d := carrierSigsDigest(b.LastCommit)
+	out := b
+	out.LastCommit = make([]Attestation, len(b.LastCommit))
+	for i, a := range b.LastCommit {
+		a.Sig = nil
+		out.LastCommit[i] = a
+	}
+	out.LastCommitSigsDigest = &d
+	out.hashMemoSet = false
+	return out
 }

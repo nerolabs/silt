@@ -547,7 +547,7 @@ var nodeBodyDigests = map[string]string{
 	"validateBondReg":            "71d9f5c78563f9c8f1d40d72e0ffa8ff85eb316967cfade3548d7fce9637c509", // 2026-12-05 hybrid: legacy arm below v5; v5 is hybrid only, as v5ValidateBondReg
 	"validateBondRegWindow":      "324bfb60afe18c94c035887c697dc1e0cf07563d7bd6cd028508266527418ce8",
 	"validateBondRegs":           "0dbf575cb4fcda21ed6ed45aa7271ee6e8fd5e60608d8b7e02e812951276d6a7",
-	"validateCarrier":            "572daceb9f66a61706b2b1d2696ec94a43d3ba166c32b054cdb37a05c63db09a",
+	"validateCarrier":            "cc9eb40bd3793d64e1fda69ea168bc9219e946d15704a6b6d093c5d52491e316", // 2026-12-05 Must 1: refuses the shed carrier form first; P12 IS validateCarrier (one function, four callers), so the mirror moves with it
 	"validateEra3Roots":          "a7ec421d2ea91224cec48dc7cfe34f935908fdf0bc46d8e3dcbd8addf6823b92",
 	"validateEra3Version":        "1ff98cdc43e91fb10dc080c41a0c788beb6b8ddc06a87461a7fceea55fe4dc0b",
 	"validateEra4Version":        "9a1a52aa6d4d5182afddeae6b3b3da3fb6b1b93e1a517b6b026c687afd33edac",

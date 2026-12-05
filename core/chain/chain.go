@@ -846,6 +846,14 @@ type Block struct {
 	// BondInits carries stacked-plot initialization steps (bondinit.go). Nil on every block
 	// without one, so omitempty keeps their encoding and hash unchanged.
 	BondInits []BondInit `cbor:"23,keyasint,omitempty"`
+	// LastCommitSigsDigest is the carrier's signatures committed by digest, and it is SET ONLY ON
+	// THE SHED FORM: a v5 block whose LastCommit entries have had their signatures removed for
+	// storage keeps their signer IDs, rounds and phases and this digest, and so still hashes
+	// exactly as it did whole (carrierPreimage). On a whole block it is nil, and the preimage
+	// derives the same digest from the signatures themselves, so a producer never sets it and a
+	// live block that carries it is refused (validateCarrier). Key 26: 24 and 25 are allocated
+	// to the stacked-bond reveal fields.
+	LastCommitSigsDigest *ports.Hash `cbor:"26,keyasint,omitempty"`
 
 	// hashMemo caches Hash. A block's hashed content is immutable once minted
 	// (Sign computes the hash it signs) or decoded, but Hash re-marshaled the
@@ -1073,8 +1081,8 @@ func (b *Block) Hash() ports.Hash {
 	// forged seat live in the replayed state (validatorsSeen, the maturity input).
 	// TestPrunedCarrierRewriteIsCaughtOnlyByTheDescendant (pruned_block_test.go)
 	// drives both sides; the underlying property is OPEN — bounded, not eliminated.
-	if b.IsPruned() {
-		return b.Pruned
+	if b.IsPruned() && b.Version < BlockVersionWitnessable {
+		return b.Pruned // pre-v5 only: a v5 body always proves its own hash, token or not
 	}
 	if b.hashMemoSet {
 		return b.hashMemo
@@ -1125,6 +1133,7 @@ func (b *Block) bodyHash() ports.Hash {
 	// in both. Every non-excluded Block field must appear in BOTH literals.
 	var unsigned Block
 	if b.Version >= BlockVersionWitnessable {
+		lc, lcDigest := carrierPreimage(b.LastCommit, b.LastCommitSigsDigest)
 		// v5: the heavy payloads are committed by DIGEST, not by value. That is what lets a
 		// PRUNED v5 block recompute its own hash from what it retains — the whole purchase.
 		// Answer is replaced by AnswerDigest per registration; Slashes by the single
@@ -1132,13 +1141,13 @@ func (b *Block) bodyHash() ports.Hash {
 		// sha256 of its content — so coverage of Answer/Slashes on v5 is TRANSITIVE through that
 		// rule, not direct. Mutating either makes the block INVALID rather than differently
 		// hashed, which is the property the era-aware runtime pin encodes.
-		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: v5PreimageBondRegs(b.BondRegs), Slashes: nil, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: v5PreimageBondInits(b.BondInits)}
+		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: v5PreimageBondRegs(b.BondRegs), Slashes: nil, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: lc, LastCommitSigsDigest: lcDigest, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: v5PreimageBondInits(b.BondInits)}
 	} else {
 		// pre-v5: BYTE-IDENTICAL to before the digests landed. AnswerDigest and SlashesDigest are POINTERS and
 		// are nil on every pre-v5 block (validity refuses a pre-v5 block that carries either), so
 		// omitempty omits them and no committed v2/v4 hash moves. That is the frozen-format
 		// immutable, and TestCarrierHashDriftGuard's WITH-a-bond-reg cases are what hold it.
-		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: b.BondRegs, Slashes: b.Slashes, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: b.BondInits}
+		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: b.BondRegs, Slashes: b.Slashes, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, LastCommitSigsDigest: b.LastCommitSigsDigest, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: b.BondInits}
 	}
 	buf := hashBufPool.Get().(*bytes.Buffer)
 	buf.Reset()
