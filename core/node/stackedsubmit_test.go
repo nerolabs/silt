@@ -27,7 +27,7 @@ func TestSubmittedInitStepsCostAPlotAndShareBlockSpace(t *testing.T) {
 	g := &chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{mkEntry("genesis-stacked-submit")}}
 	chain.Sign(g, rid.Signer())
 	cfg := chain.Config{Quorum: 1, MinBond: 128 << 10, Anchors: anchors, AnchorQuorum: 1, MatureValidators: 99,
-		StackedActivationHeight: 1}
+		StackedActivationHeight: 1, ByzantineQuorum: true}
 
 	mk := func(id *identity.Identity, stacked bool) (*Node, *credit.Ledger) {
 		nd := New(id.NodeID(), DefaultConfig(), sched, net.Endpoint(id.NodeID()), memstore.New())

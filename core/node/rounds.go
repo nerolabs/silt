@@ -665,7 +665,7 @@ func (n *Node) mempoolSig() uint64 {
 	if n.bond != nil && n.chain.BondRenewalDue(n.id) {
 		sig |= 2
 	}
-	if _, h := n.chain.Head(); n.ownBondInitDue(h) || n.peerBondInitsDue() || n.chain.BeaconAwaiting(h) {
+	if _, h := n.chain.Head(); n.ownBondInitDue(h) || n.peerBondInitsDue() || n.beaconWorkDue(h) {
 		sig |= 2 // bond work: a stacked-plot initialization step, this node's or a peer's, or its beacon
 	}
 	return sig

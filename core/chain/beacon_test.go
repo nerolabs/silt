@@ -371,3 +371,79 @@ func TestACommitAsksForTheNextDraw(t *testing.T) {
 		t.Fatal("the zero beacon state has a leaf")
 	}
 }
+
+// TestAnObjectiveStackedChainWithoutFinalityRefusesItsGenesis: the beacon rests on BFT finality, so
+// a chain whose configuration is objective (MinBond > 0) with stacked bonds active and no Byzantine
+// quorum refuses its genesis (the daemon refuses the same flags first; e2e
+// TestAnObjectiveStackedNetworkWithoutFinalityRefusesToStart). CONTROLS: the same configuration
+// with the Byzantine quorum, and a legacy (trusted, MinBond 0) one, both accept the same genesis.
+func TestAnObjectiveStackedChainWithoutFinalityRefusesItsGenesis(t *testing.T) {
+	k := key(93001)
+	g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
+	Sign(g, k)
+	try := func(cfg Config) error {
+		c := New(cfg, func(ports.NodeID) int64 { return 0 })
+		c.SetBondVerifier(objectiveVerify)
+		return c.AppendGenesis(*g)
+	}
+	bad := Config{Quorum: 1, MinBond: 1 << 20, StackedActivationHeight: 1}
+	if err := try(bad); !errors.Is(err, ErrBeaconNeedsFinality) {
+		t.Fatalf("an objective stacked chain without the Byzantine quorum accepted its genesis: %v", err)
+	}
+	good := bad
+	good.ByzantineQuorum = true
+	if err := try(good); err != nil {
+		t.Fatalf("CONTROL FAILED: the same chain with the Byzantine quorum refused its genesis: %v", err)
+	}
+	trusted := Config{Quorum: 1, StackedActivationHeight: 1} // legacy: no MinBond, no objective chain, no beacon
+	if err := try(trusted); err != nil {
+		t.Fatalf("CONTROL FAILED: a trusted (legacy) chain refused its genesis: %v", err)
+	}
+}
+
+// TestTheRound0DesigneeIsChosenByWeightNotSeats (MFL Council confirmation read, 5 Dec 2026): an
+// adversary holding most governing seats at a minimum bond but under a third of the weight is the
+// round-0 designee in proportion to its WEIGHT. CONTROL: a seat-uniform choice (the per-height
+// ranking alone, the rule the council's Must replaced) hands it the designee slot in proportion to
+// its SEATS, far more often.
+func TestTheRound0DesigneeIsChosenByWeightNotSeats(t *testing.T) {
+	gov := map[ports.NodeID]int64{}
+	adv := map[ports.NodeID]bool{}
+	for i := 0; i < 30; i++ { // 30 minimum-bond seats: weight 30
+		id := ports.HashBytes([]byte{0xAD, byte(i)})
+		gov[id], adv[id] = 1, true
+	}
+	for i := 0; i < 7; i++ { // 7 honest seats: weight 70
+		gov[ports.HashBytes([]byte{0x40, byte(i)})] = 10
+	}
+	const heights = 20000
+	weighted, seats := 0, 0
+	r := ports.Hash{0x11}
+	for h := uint64(1); h <= heights; h++ {
+		if adv[designeeOrder(r, h, gov)[0]] {
+			weighted++
+		}
+		// The control: the old seat-uniform round-0 choice, the lowest per-height rank.
+		var best ports.NodeID
+		var bestRank ports.Hash
+		first := true
+		for id := range gov {
+			rk := beaconRank(r, h, id)
+			if first || bytes.Compare(rk[:], bestRank[:]) < 0 {
+				best, bestRank, first = id, rk, false
+			}
+		}
+		if adv[best] {
+			seats++
+		}
+	}
+	wShare := float64(weighted) / heights
+	sShare := float64(seats) / heights
+	if wShare < 0.27 || wShare > 0.33 {
+		t.Fatalf("the adversary (30%% of the weight, 81%% of the seats) was round-0 designee at %.1f%% of heights, want about 30%%", 100*wShare)
+	}
+	if sShare < 0.75 {
+		t.Fatalf("CONTROL FAILED: the seat-uniform choice gave the adversary only %.1f%% of heights, so this test does not distinguish weight from seats", 100*sShare)
+	}
+	t.Logf("adversary round-0 designee share: %.1f%% by weight, %.1f%% under the seat-uniform control", 100*wShare, 100*sShare)
+}

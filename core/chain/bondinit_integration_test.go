@@ -61,7 +61,7 @@ type stackedRig struct {
 func newStackedRig(t *testing.T) *stackedRig {
 	t.Helper()
 	vals := []ed25519.PrivateKey{key(1), key(2), key(3), key(4)}
-	c := New(Config{Quorum: 3, MinBond: 128 << 10, StackedActivationHeight: 1}, func(ports.NodeID) int64 { return 0 })
+	c := New(Config{Quorum: 3, MinBond: 128 << 10, ByzantineQuorum: true, StackedActivationHeight: 1}, func(ports.NodeID) int64 { return 0 })
 	c.SetBondVerifier(objectiveVerify)
 	wireStackedVerifiers(c)
 	g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}

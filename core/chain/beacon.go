@@ -50,7 +50,21 @@ import (
 const OnionDepth = 1 << 16
 
 // Errors a block's beacon fields are refused with.
-var ErrBeacon = errors.New("chain: beacon field refused")
+var (
+	ErrBeacon              = errors.New("chain: beacon field refused")
+	ErrBeaconNeedsFinality = errors.New("chain: an objective network with stacked bonds must size its quorum at the Byzantine threshold (BFT finality), which the init-challenge beacon rests on")
+)
+
+// beaconFinalityRefused is the one gate on the beacon's finality assumption: an objective network
+// (MinBond > 0) with stacked bonds active must commit with the Byzantine quorum, under which every
+// committed block is final, so no committed block, and no beacon draw, is ever reorged. A trusted
+// configuration that opts out of the Byzantine quorum runs the legacy path (no MinBond, so no
+// objective chain and no beacon) or no stacked bonds. The daemon refuses the same configuration
+// before it builds a chain (cmd/silt), and AppendGenesis refuses it here, so neither a flag nor a
+// hand-built Config can reach an objective, stacked, non-final chain.
+func beaconFinalityRefused(cfg Config) bool {
+	return cfg.StackedActivationHeight > 0 && cfg.MinBond > 0 && !cfg.ByzantineQuorum
+}
 
 // BeaconState is the beacon's committed scalar state (tagBeacon).
 type BeaconState struct {
@@ -157,20 +171,61 @@ func beaconRank(r ports.Hash, h uint64, id ports.NodeID) ports.Hash {
 	return sha256.Sum256(append(b, id[:]...))
 }
 
-// designeeOrder is the designee rotation of height h: the governing set ranked by beaconRank.
+// designeeOrder is the designee rotation of height h. The round-0 designee, the one whose reveal
+// counts, is chosen BY WEIGHT: H(R ‖ h) modulo the governing set's total weight, over cumulative
+// weight intervals in ID order (MFL Council confirmation read, 5 Dec 2026). So the chance that a
+// height's designee is adversarial is the adversary's share of the governing WEIGHT, below a third,
+// which is what the draw threshold assumes; under a seat-uniform choice it would be the adversary's
+// share of SEATS, which minimum bonds make cheap. Later rounds' designees follow in the
+// per-height ranking H(R ‖ h ‖ id), so grinding identities into adjacent IDs buys nothing either.
 func designeeOrder(r ports.Hash, h uint64, governing map[ports.NodeID]int64) []ports.NodeID {
 	ids := make([]ports.NodeID, 0, len(governing))
-	for id := range governing {
+	var total uint64
+	for id, w := range governing {
 		ids = append(ids, id)
+		if w > 0 {
+			total += uint64(w)
+		}
 	}
-	slices.SortFunc(ids, func(a, b ports.NodeID) int {
+	if len(ids) == 0 {
+		return nil
+	}
+	slices.SortFunc(ids, func(a, b ports.NodeID) int { return bytes.Compare(a[:], b[:]) })
+	first := ids[0]
+	if total > 0 {
+		pick := beaconWeightPick(r, h) % total
+		var acc uint64
+		for _, id := range ids {
+			if w := governing[id]; w > 0 {
+				acc += uint64(w)
+				if pick < acc {
+					first = id
+					break
+				}
+			}
+		}
+	}
+	rest := make([]ports.NodeID, 0, len(ids)-1)
+	for _, id := range ids {
+		if id != first {
+			rest = append(rest, id)
+		}
+	}
+	slices.SortFunc(rest, func(a, b ports.NodeID) int {
 		ra, rb := beaconRank(r, h, a), beaconRank(r, h, b)
 		if c := bytes.Compare(ra[:], rb[:]); c != 0 {
 			return c
 		}
 		return bytes.Compare(a[:], b[:])
 	})
-	return ids
+	return append([]ports.NodeID{first}, rest...)
+}
+
+// beaconWeightPick is the uniform 64-bit draw that picks the round-0 designee by weight.
+func beaconWeightPick(r ports.Hash, h uint64) uint64 {
+	b := append([]byte("silt/beacon/designee/v1"), r[:]...)
+	sum := sha256.Sum256(binary.BigEndian.AppendUint64(b, h))
+	return binary.BigEndian.Uint64(sum[:8])
 }
 
 // InitChallenge is a committed layer's challenge: the closing value of its draw, bound to the
@@ -401,6 +456,25 @@ func (c *Chain) EmptyBlockRefused(b *Block) bool { return c.emptyBlock(b) }
 // BeaconAwaiting reports whether the beacon is active at h and a committed layer is waiting for
 // its challenge draw: then moving the beacon is proposer work.
 func (c *Chain) BeaconAwaiting(h uint64) bool { return c.beaconActive(h) && c.beacon.Awaiting() }
+
+// AwaitingInit is one committed layer waiting for its challenge draw: its identity and bond size.
+type AwaitingInit struct {
+	ID   ports.NodeID
+	Size int64
+}
+
+// AwaitingInits lists the committed layers still waiting for their challenge draw, in ID order:
+// the node's proposer policy reads it to decide whether moving the beacon is work it should do.
+func (c *Chain) AwaitingInits() []AwaitingInit {
+	var out []AwaitingInit
+	for id, rec := range c.bondInit {
+		if !rec.Proved && !rec.Done() && rec.ChalDraw >= c.beacon.Draw {
+			out = append(out, AwaitingInit{ID: id, Size: rec.Size})
+		}
+	}
+	slices.SortFunc(out, func(a, b AwaitingInit) int { return bytes.Compare(a.ID[:], b.ID[:]) })
+	return out
+}
 
 // BeaconState returns the committed beacon state, and OnionOf a proposer's onion.
 func (c *Chain) BeaconState() BeaconState { return c.beacon.clone() }

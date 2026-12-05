@@ -351,11 +351,39 @@ func (n *Node) offerBeaconWork() {
 		return
 	}
 	_, h := n.chain.Head()
-	if !n.chain.BeaconAwaiting(h) {
+	if !n.beaconWorkDue(h) {
 		return
 	}
 	if d, ok := n.chain.DesignatedProposer(h, 0); !ok || d != n.id {
 		return
 	}
 	n.offerPeerWork()
+}
+
+// beaconWorkDue reports whether moving the beacon at h is work this node should propose for: the
+// chain admits a work-free block while any committed layer awaits its draw (validity), but this
+// node spends proposals on it only for a layer of its own, or of an identity whose plot its bond
+// audit has proved at the committed size (the same gate admitPeerBondInit applies to a starting
+// commit). A stranger's throwaway Layer-0 commit, backed by no audited plot, keeps no honest
+// proposer making empty blocks (MFL Council confirmation read, 5 Dec 2026). Policy, not validity.
+func (n *Node) beaconWorkDue(h uint64) bool {
+	if n.chain == nil || !n.chain.BeaconAwaiting(h) {
+		return false
+	}
+	pb, audited := n.ledger.(provenBonds)
+	if !audited {
+		pb = nil
+	}
+	return beaconWorkFor(n.id, n.chain.AwaitingInits(), pb)
+}
+
+// beaconWorkFor is beaconWorkDue's rule over its inputs: some awaiting layer is self's, or belongs
+// to an identity whose audited plot covers the committed size. A nil auditor audits nothing.
+func beaconWorkFor(self ports.NodeID, awaiting []chain.AwaitingInit, audit provenBonds) bool {
+	for _, w := range awaiting {
+		if w.ID == self || (audit != nil && audit.ProvenBondBytes(w.ID) >= w.Size) {
+			return true
+		}
+	}
+	return false
 }

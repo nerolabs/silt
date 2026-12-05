@@ -2637,7 +2637,7 @@ func (n *Node) proposeDrain(early bool) {
 	initDue := n.ownBondInitDue(nextH)
 	// A committed layer waiting for its challenge draw is designee work too (chain beacon.go):
 	// on an idle chain nothing else would move the beacon, and the initialization would expire.
-	beaconDue := n.chain.BeaconAwaiting(nextH)
+	beaconDue := n.beaconWorkDue(nextH)
 	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !ownDue && !issuerKeysDue && !n.advisoryPending() && !initDue && !n.peerBondInitsDue() && !beaconDue {
 		n.drainWaitSweeps = 0
 		return // nothing pending — stay quiet (B6)

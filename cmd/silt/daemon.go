@@ -1285,6 +1285,9 @@ func cmdDaemon(args []string) error {
 		if *era4Activation > 0 && *era3Activation > 0 && *era4Activation < *era3Activation {
 			return fmt.Errorf("-era4-activation-height %d is below -era3-activation-height %d: era 4 layers ON TOP of era 3 (a v5 block commits a SUPERSET of the v4 leaves), so era-4 can never activate first. Raise -era4-activation-height to at least %d, or lower -era3-activation-height", *era4Activation, *era3Activation, *era3Activation)
 		}
+		if err := beaconFinalityConfigError(useObjective, *stackedActivation, effByz); err != nil {
+			return err
+		}
 		ch = chain.New(chain.Config{
 			MinProposerRep: *minRep, MinAttesterRep: *minRep, Quorum: *quorum,
 			ByzantineQuorum: effByz,
@@ -3549,4 +3552,19 @@ func orNone(s string) string {
 		return "no limit"
 	}
 	return s
+}
+
+// beaconFinalityConfigError refuses an objective network with stacked bonds that opts out of the
+// Byzantine quorum (-byzantine-quorum=false). Stacked layers draw their challenges from the
+// init-challenge beacon, which rests on BFT finality: under the Byzantine quorum every committed
+// block is final, so no beacon draw is ever reorged. A trusted swarm (-min-rep 0) runs the legacy
+// path, which has no objective chain and no beacon, and is unaffected. The chain refuses the same
+// configuration at its genesis (chain.ErrBeaconNeedsFinality); this says so before any state is built.
+func beaconFinalityConfigError(objective bool, stackedActivation uint64, byzantine bool) error {
+	if objective && stackedActivation > 0 && !byzantine {
+		return fmt.Errorf("-byzantine-quorum=false with stacked bonds (-stacked-activation-height %d) on an objective network: "+
+			"each stacked layer's challenge comes from the init-challenge beacon, which needs every committed block to be final, "+
+			"and only the Byzantine quorum makes it so. Drop -byzantine-quorum=false, or run a trusted swarm (-min-rep 0)", stackedActivation)
+	}
+	return nil
 }

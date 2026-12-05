@@ -4420,6 +4420,9 @@ func (c *Chain) AppendGenesis(b Block) error {
 	if b.Height != 0 || b.Prev != (ports.Hash{}) {
 		return fmt.Errorf("chain: malformed genesis (height %d, non-zero prev?)", b.Height)
 	}
+	if beaconFinalityRefused(c.cfg) {
+		return fmt.Errorf("%w (stacked activation %d, MinBond %d)", ErrBeaconNeedsFinality, c.cfg.StackedActivationHeight, c.cfg.MinBond)
+	}
 	if len(b.Proposer) != ed25519.PublicKeySize {
 		return ErrBadSignature
 	}
