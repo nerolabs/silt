@@ -17,14 +17,14 @@ import (
 // trigger, finality and everything else must not read it, because it is a proposer's clock that
 // honest attesters bound only to within a skew.
 var timestampReaders = map[string]string{
-	"chain/beacon.go:beaconClock":           "the rule itself: never decreasing, and opening or refilling a draw at a window boundary",
-	"chain/beacon.go:isZero":                "the beacon leaf's zero test (encoding)",
-	"chain/beacon.go:validateBeacon":        "no timestamp before the beacon is active (one encoding)",
-	"chain/beacon_v5.go:v5ValidateBeacon":   "the floor-box mirror of validateBeacon",
-	"chain/beacon.go:BeaconTimestamp":       "the proposer's stamp: its clock, or the parent's when it lags",
-	"chain/chain.go:bodyHash":               "the block hash covers the field",
-	"node/onion.go:foldBeacon":              "the proposer stamps its block",
-	"node/beaconclock.go:timestampAhead":    "the attester's skew check against its own clock",
+	"chain/beacon.go:beaconClock":         "the rule itself: never decreasing, and opening or refilling a draw at a window boundary",
+	"chain/beacon.go:isZero":              "the beacon leaf's zero test (encoding)",
+	"chain/beacon.go:validateBeacon":      "no timestamp before the beacon is active (one encoding)",
+	"chain/beacon_v5.go:v5ValidateBeacon": "the floor-box mirror of validateBeacon",
+	"chain/beacon.go:BeaconTimestamp":     "the proposer's stamp: its clock, or the parent's when it lags",
+	"chain/chain.go:bodyHash":             "the block hash covers the field",
+	"node/onion.go:foldBeacon":            "the proposer stamps its block",
+	"node/beaconclock.go:timestampAhead":  "the attester's skew check against its own clock",
 }
 
 // TestOnlyDrawOpeningReadsTheTimestamp is a SOURCE GATE: it walks every non-test Go file under
