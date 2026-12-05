@@ -169,7 +169,7 @@ func coldAuditorClasses() []coldAuditorClass {
 // table does not drive it. The coverage meta-test requires the union to be EXACTLY Block's
 // exported fields, so a new payload field reddens rather than silently escaping the suite.
 var coldAuditorUndriven = map[string]string{
-	"LastCommitSigsDigest": "the carrier's storage (shed) form only: validateCarrier refuses any block carrying it on every live path — the two node disk-write paths, the accept composition and the box's recompute entry — before any state read, so no class can drive it into acceptance; TestShedCarrier* drive its hash behaviour",
+	"LastCommitSigsDigest": "the carrier's storage (shed) form only: validateCarrier refuses any block carrying it on every live path — the two node disk-write paths, the accept composition and the box's recompute entry — before any state read, so no class can drive it into acceptance (TestTheShedCarrierIsNeverLive); TestAShedBlockHashesExactlyAsItDidWhole and TestAShedBlocksAlteredBodyFailsItsHash drive its hash behaviour",
 	"TakedownAuths":        "rides the revocations and unrevocations classes, which populate it (one authority per takedown); it is never populated alone, and a block carrying it with no takedown is refused structurally (checkTakedownAuthority) before any state read",
 	// The Height row is written the way it is because its FIRST version was the coverage hole this
 	// list exists to prevent. It said "P1 binds it to the box's OWN head before any other read",

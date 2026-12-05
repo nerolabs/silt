@@ -617,6 +617,8 @@ func (n *Node) allowIssuerKeySubmit(from ports.NodeID) bool {
 // signature; once a quantum computer recovers an Ed25519 private key from its public key, that
 // nonce becomes predictable, and an HMAC key that is never published has no such path. A node with no
 // signer (a sim) keeps the counter.
+//
+// ADVERSARY-SHAPE: capability=KnowsChallengeRIDs fixture=TestAChallengedProverCannotPredictItsNonce
 func (n *Node) auditNonce(rid uint64) uint64 {
 	if n.signer == nil {
 		return rid
