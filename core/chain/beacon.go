@@ -321,6 +321,12 @@ func (c *Chain) DesignatedProposer(h, round uint64) (ports.NodeID, bool) {
 	return order[round%uint64(len(order))], true
 }
 
+// DesigneeOrder is the whole designee rotation of height h on a beacon network: the governing set
+// ranked by H(R ‖ h ‖ id), round r's designee at index r mod len.
+func (c *Chain) DesigneeOrder(h uint64) []ports.NodeID {
+	return designeeOrder(c.beacon.R, h, c.beaconGoverning(h))
+}
+
 // beaconInputsFor gathers beaconNext's inputs for b from this chain's parent state.
 func (c *Chain) beaconInputsFor(b *Block) beaconInputs {
 	gov := c.beaconGoverning(b.Height)

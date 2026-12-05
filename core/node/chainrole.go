@@ -2691,7 +2691,13 @@ func (n *Node) proposeDrain(early bool) {
 	// proposer is itself silent for a full sweep, and the never-sign-twice
 	// watermark still bounds that residue.
 	dist := 0
-	if props := n.chain.EligibleProposers(); len(props) > 0 {
+	props := n.chain.EligibleProposers()
+	if n.chain.BeaconActiveAt(height) {
+		// On a beacon network the rotation is the per-height beacon ranking, the same one
+		// designatedProposer and the chain's reveal rule use (chain beacon.go).
+		props = n.chain.DesigneeOrder(height)
+	}
+	if len(props) > 0 {
 		self := -1
 		for i, p := range props {
 			if p == n.id {
@@ -2723,7 +2729,7 @@ func (n *Node) proposeDrain(early bool) {
 		// head, and the eviction has nowhere else to ride. Omitting it here would arm
 		// the sweep above and then hand the proof back to a designee that is not
 		// proposing.
-		if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !issuerKeysDue && !n.advisoryPending() {
+		if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !issuerKeysDue && !n.advisoryPending() && !beaconDue {
 			// Own renewal only, and we are not the designated proposer:
 			// submit, never propose (Q2b-2). The reg reaches the chain via
 			// the designated proposer's queue; nothing to take over for.

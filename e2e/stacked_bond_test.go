@@ -38,8 +38,10 @@ func TestStackedBondsInitializeOverTCP(t *testing.T) {
 	// Both validators' v6 registrations committed: the chain reports two bonded validators. A v6
 	// registration is valid only for a root the initialization bound, so this is the end state.
 	bonded := regexp.MustCompile(`chain: saved .* bonded=2 `)
-	a.waitFor(t, bonded, 180*time.Second)
-	b.waitFor(t, bonded, 180*time.Second)
+	// About 150 s on an idle desktop: each of the four layers waits a few blocks for its beacon
+	// draw. The margin is for a shared CI runner.
+	a.waitFor(t, bonded, 300*time.Second)
+	b.waitFor(t, bonded, 300*time.Second)
 }
 
 // TestANonProposingValidatorInitializesItsStackedBond: on a stacked network, a validator that joins

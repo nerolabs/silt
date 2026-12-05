@@ -313,6 +313,7 @@ const stackedStepDelay = 100 * ports.Millisecond
 // height's designee proposes between sweeps (proposeDrain's early rule), so this adds no race.
 func (n *Node) offerStackedStep() {
 	n.prunePeerBondInits()
+	n.offerBeaconWork()
 	if n.stacked == nil || n.chain == nil {
 		return
 	}
@@ -338,4 +339,23 @@ func (n *Node) offerStackedStep() {
 		n.stackedStepArmed = false
 		n.proposeDrain(true)
 	})
+}
+
+// offerBeaconWork runs after every commit: while a committed layer (anyone's) waits for its
+// challenge draw, the next height's round-0 designee offers a proposal promptly instead of at the
+// next sync sweep, so the draw closes in a few blocks rather than a few sweeps. A proposer-loop rule
+// of the same kind as offerPeerWork: policy, not validity (chain beacon.go). Later rounds' designees
+// are reached by the round machinery as for any other work.
+func (n *Node) offerBeaconWork() {
+	if n.chain == nil || n.signer == nil {
+		return
+	}
+	_, h := n.chain.Head()
+	if !n.chain.BeaconAwaiting(h) {
+		return
+	}
+	if d, ok := n.chain.DesignatedProposer(h, 0); !ok || d != n.id {
+		return
+	}
+	n.offerPeerWork()
 }
