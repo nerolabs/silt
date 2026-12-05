@@ -489,11 +489,19 @@ func TestModelCheck_DeadPeersMustNotTaxTheGather(t *testing.T) {
 			break
 		}
 		blk := &chain.Block{Version: chain.BlockVersion, Height: h, Prev: prev, Entries: []ports.Entry{mkEntry("hop-" + string(rune('a'+hops)))}}
-		var hopDone bool
-		nodes[0].proposeBlock(blk, liveAtt, all, 0, func(err error) { hopDone = err == nil })
+		// The hop waits for its gather like any proposal, so it must be driven like one: drain the
+		// held messages AND step the clock. Draining alone completed it only when no reply was
+		// outstanding, which is why this branch passed while it was never taken (the first designee
+		// happened to be live under the old IDs) and failed the first time it was.
+		var hopDone, hopCB bool
+		var hopErr error
+		nodes[0].proposeBlock(blk, liveAtt, all, 0, func(err error) { hopDone, hopErr, hopCB = err == nil, err, true })
 		drainHeld(t, net, fifo)
+		for i := 0; i < 2000 && !hopCB && sched.Step(); i++ {
+			drainHeld(t, net, fifo)
+		}
 		if !hopDone {
-			t.Fatalf("setup hop h%d: live direct proposal failed", h)
+			t.Fatalf("setup hop h%d: live direct proposal failed: %v", h, hopErr)
 		}
 	}
 	if designee == nil {
