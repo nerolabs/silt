@@ -514,7 +514,7 @@ func (n *Node) fetchSurvivors(root ports.Hash, k int, refs []shardRef, done func
 		borrowed = append(borrowed, r.id)
 	}
 	enough := func(fetched int) bool { return k > 0 && fetched >= k }
-	n.fetchStripeByColumn(root, refs, enough, func(_ []ports.ChunkID, _ map[uint64]int) {
+	n.fetchStripeByColumn(root, refs, enough, dialSoleCandidate, func(_ []ports.ChunkID, _ map[uint64]int) {
 		survivors := make(map[int][]byte, len(refs))
 		for _, r := range refs {
 			c, err := n.store.Get(bg(), r.id)
