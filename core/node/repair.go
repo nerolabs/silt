@@ -525,21 +525,11 @@ func (n *Node) probeShard(id ports.ChunkID, key ports.Hash, includeLocal bool, d
 		// sweep — the same dial-storm the fetch path fixed. Unfixed on
 		// the probe path it stalls a repair sweep so badly it never completes,
 		// so the caretaker never registers the loss and never repairs (the churn
-		// field-test stall). Guarded by anyLive so we never skip the only
-		// candidate: a lone holder that restarted and is re-announcing must
-		// still be probed, not written off as gone.
+		// field-test stall). Only the caretaker's sweep probes here, so a SOLE
+		// cooled holder is skipped too (gateSoleCandidate, file.go): the cooldown
+		// is capped and cleared by any inbound message, so a lone holder that
+		// restarted is re-probed once its cooldown lapses.
 		now := n.clock.Now()
-		anyLive := false
-		for _, p := range provs {
-			if p == n.id {
-				continue
-			}
-			if n.corpseGated(p, now) {
-				continue
-			}
-			anyLive = true
-			break
-		}
 		var try func(i int)
 		try = func(i int) {
 			if i >= len(provs) {
@@ -552,12 +542,10 @@ func (n *Node) probeShard(id ports.ChunkID, key ports.Hash, includeLocal bool, d
 			}
 			// A cooldown skip reports this holder as absent for this sweep; a
 			// later sweep past its cooldown re-probes in case it recovered.
-			if anyLive {
-				if n.corpseGated(provs[i], now) {
-					n.Stats.HolderDialsSkipped++
-					try(i + 1)
-					return
-				}
+			if n.corpseGated(provs[i], now) {
+				n.Stats.HolderDialsSkipped++
+				try(i + 1)
+				return
 			}
 			pr := provs[i]
 			n.request(pr, ports.Message{Kind: ports.MsgHasChunk, ChunkID: id},
@@ -764,7 +752,7 @@ func (n *Node) repairStripeFetch(m *manifest.Layout, p erasure.Params, stripeRef
 	// nil budget: repair wants EVERY surviving column, because usedDomains is a
 	// census the re-seed reads and a partial one would place a rebuilt shard into a
 	// domain the walk simply never looked at.
-	n.fetchStripeByColumn(root, stripeRefs, nil, func(unfetched []ports.ChunkID, usedDomains map[uint64]int) {
+	n.fetchStripeByColumn(root, stripeRefs, nil, gateSoleCandidate, func(unfetched []ports.ChunkID, usedDomains map[uint64]int) {
 		// Build the stripe from whatever actually arrived.
 		shards := make([][]byte, p.N)
 		for _, r := range stripeRefs {
