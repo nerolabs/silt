@@ -29,6 +29,15 @@
   <p class="lead">What changed, newest first. There is no binary release; every entry is on the
   <code>main</code> branch, and you build it from source.</p>
 
+  <h2>5 December 2026</h2>
+  <ul>
+    <li><b>Every node judges a publish token the same way.</b> On a network that names its token
+      issuers, a new genesis setting, <code>-token-issuer-keys</code>, pins each issuer's publish
+      key. Every token signature is checked against the pinned key, so a block is valid on every node
+      or on none, whichever keys a node has fetched. <code>silt id -publish-key</code> prints a node's
+      key for the genesis, and an issuer whose key does not match refuses to start.</li>
+  </ul>
+
   <h2>4 December 2026</h2>
   <ul>
     <li><b>A stranger who proposes blocks cannot fill them with bytes of their choosing.</b> A new

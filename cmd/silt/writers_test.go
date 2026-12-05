@@ -91,3 +91,15 @@ func TestClosedPublishingOpensBondingOnly(t *testing.T) {
 		t.Fatal("open publishing must keep today's gate exactly")
 	}
 }
+
+func TestParseIssuerKeys(t *testing.T) {
+	if m, err := parseIssuerKeys(""); err != nil || m != nil {
+		t.Fatalf("empty: %v %v", m, err)
+	}
+	if _, err := parseIssuerKeys("nothex:00"); err == nil {
+		t.Fatal("a bad id must be refused")
+	}
+	if _, err := parseIssuerKeys("0101010101010101010101010101010101010101010101010101010101010101:00ff"); err == nil {
+		t.Fatal("bytes that are not a publish key must be refused")
+	}
+}

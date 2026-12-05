@@ -1,12 +1,15 @@
 package main
 
 import (
+	"crypto/rand"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 
+	"github.com/nerolabs/silt/adapters/diskissuer"
 	"github.com/nerolabs/silt/adapters/identity"
+	"github.com/nerolabs/silt/core/blindtoken"
 )
 
 // cmdID prints the NodeID a daemon would use, WITHOUT launching one — so you can
@@ -27,6 +30,7 @@ func cmdID(args []string) error {
 	idSeed := fs.Int64("id-seed", 0, "derive the identity from a seed (default: the -store keyfile) — matches `silt daemon -id-seed`")
 	storeDir := fs.String("store", ".silt-daemon", "store directory holding identity.pem (matches `silt daemon -store`)")
 	listen := fs.String("listen", "", "if set, also print the peer: ID@ADDR bootstrap line for this address")
+	publishKey := fs.Bool("publish-key", false, "also print this node's publish (token-issuing) key as ID:HEX, the form -token-issuer-keys takes; minted under -store on first use, as the daemon would")
 	fs.Parse(args)
 
 	var ident *identity.Identity
@@ -48,6 +52,17 @@ func cmdID(args []string) error {
 	fmt.Println(ident.NodeID())
 	if *listen != "" {
 		fmt.Printf("peer: %s@%s\n", ident.NodeID(), *listen)
+	}
+	if *publishKey {
+		is, err := diskissuer.Open(filepath.Join(*storeDir, "issuer"))
+		if err != nil {
+			return fmt.Errorf("id: %w", err)
+		}
+		key, err := is.LoadOrCreate(rand.Reader)
+		if err != nil {
+			return fmt.Errorf("id: %w", err)
+		}
+		fmt.Printf("publish-key: %s:%x\n", ident.NodeID(), blindtoken.MarshalPub(&key.PublicKey))
 	}
 	return nil
 }

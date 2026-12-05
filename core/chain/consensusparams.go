@@ -143,6 +143,30 @@ type ConsensusParams struct {
 	MaxBonded int `cbor:"26,keyasint,omitempty"`
 	// StrictPayloads turns on the strict-payload rules (Config). omitempty, as key 23.
 	StrictPayloads bool `cbor:"27,keyasint,omitempty"`
+	// TokenIssuerKeys pins the issuers' publish keys, sorted by ID (Config). omitempty, as key 23.
+	TokenIssuerKeys []TokenIssuerKey `cbor:"28,keyasint,omitempty"`
+}
+
+// TokenIssuerKey is one pinned publish key: the issuer and its blindtoken.MarshalPub bytes.
+type TokenIssuerKey struct {
+	ID  ports.NodeID `cbor:"1,keyasint"`
+	Pub []byte       `cbor:"2,keyasint"`
+}
+
+// SortedIssuerKeys renders pinned keys in ID order, the form TokenIssuerKeys commits; nil when empty.
+func SortedIssuerKeys(m map[ports.NodeID][]byte) []TokenIssuerKey {
+	if len(m) == 0 {
+		return nil
+	}
+	ids := make(map[ports.NodeID]bool, len(m))
+	for id := range m {
+		ids[id] = true
+	}
+	var out []TokenIssuerKey
+	for _, id := range SortedAnchors(ids) {
+		out = append(out, TokenIssuerKey{ID: id, Pub: append([]byte(nil), m[id]...)})
+	}
+	return out
 }
 
 // SortedIDs returns ids sorted and deduplicated, the form TokenIssuers commits; nil when empty.
@@ -209,6 +233,7 @@ func ParamsFromConfig(cfg Config, bondLabelSamples int, bondVDFDelay uint64) Con
 		TokenIssuers:            SortedIDs(cfg.TokenIssuers),
 		MaxBonded:               cfg.MaxBonded,
 		StrictPayloads:          cfg.StrictPayloads,
+		TokenIssuerKeys:         SortedIssuerKeys(cfg.TokenIssuerKeys),
 	}
 }
 
@@ -240,6 +265,7 @@ func (p ConsensusParams) Diff(q ConsensusParams) []string {
 	add("-token-issuers", p.TokenIssuers, q.TokenIssuers)
 	add("-max-bonded", p.MaxBonded, q.MaxBonded)
 	add("-strict-payloads", p.StrictPayloads, q.StrictPayloads)
+	add("-token-issuer-keys", fmt.Sprintf("%x", p.TokenIssuerKeys), fmt.Sprintf("%x", q.TokenIssuerKeys))
 	add("-allow-publisher", p.AllowPublisher, q.AllowPublisher)
 	add("-bond-label-k", p.BondLabelSamples, q.BondLabelSamples)
 	// NOT a flag: node.Config.BondVDFDelay is a compiled default (core/node/node.go), so a
