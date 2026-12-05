@@ -614,24 +614,32 @@ immutable; changing it requires a NEW ERA, never an edit.** Once a consensus
 format is built, certified, and ratified, its bytes are law: an in-place change
 would silently re-interpret committed history or split the network. A format is
 amended only by minting a new block version (a new era) behind a height-gated
-hard fork — the same deliberate, reviewed bar as the corners above. An
+hard fork — the same deliberate, reviewed bar as the corners above — activated on a
+network by its validators' bonded-weight readiness signal, never by a party outside it. An
 un-upgraded node **stalls** at the era boundary rather than accept a format it
 cannot validate; that stall is the correct safety-first behavior. The specific
 frozen formats, their exact specs, and their activation heights are build state —
 they are build state, not canon, because
 the *principle* is the immutable, and the individual formats accrete under it.
 
-**A value bound into a frozen consensus format leaves the Evolving tier for that
-network's lifetime.** Committing a configuration value into hash-covered state is what
-makes it a function of the chain rather than of local config — that is the point, and it
-is what the rule asks for. The cost travels with it: a quantity documented as tunable
-becomes fixed for every network that has already committed it, and changing it — including
-changing the default a build supplies when the operator sets nothing — is a **new network**,
-not a tuning change. The failure is loud and it is the safe direction: an upgraded node
-refuses to start on the existing chain rather than applying different rules to a history it
-already holds. State the promotion when the binding is made; a tier change that is
-discovered after launch was never decided. *Which* values are bound, and when each promotion
-was accepted, are build state — they do not live here, because the *principle* is the immutable.
+**A value bound into a frozen consensus format changes only through a new era.**
+Committing a configuration value into hash-covered state is what makes it a function of the
+chain rather than of local config — that is the point, and it is what the rule asks for. The
+cost travels with it: a quantity documented as tunable is fixed for every network that has
+committed it, until a new era changes it. Changing it — including changing the default a build
+supplies when the operator sets nothing — is held to the same bar as changing a frozen format:
+a new era, shipped in a release and activated on each network only when that network's own
+validators signal readiness with more than two-thirds of the frozen epoch's bonded weight, after
+one finalized epoch of notice. It is never a tuning change and never an edit. Outside an era
+boundary the failure stays loud and in the safe direction: a node whose rules differ from the
+chain's committed values refuses to start rather than apply different rules to a history it
+already holds. A new era continues the same chain — committed state, published content and
+their links carry across the boundary — so changing a committed value never costs a network
+its catalog. State the promotion when the binding is made; a tier change that is discovered
+after launch was never decided. *Which* values are bound, and when each promotion was
+accepted, are build state — they do not live here, because the *principle* is the immutable.
+*(Amended 5 December 2026, by the owner: a committed value used to leave the Evolving tier for
+the network's lifetime, so changing one meant a new network and a lost catalog.)*
 
 **Build-immutables — held at the same amendment bar, but about *how we build*,
 not *what silt is*.** The corners above are **product-immutables**: change one and
