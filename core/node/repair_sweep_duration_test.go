@@ -307,9 +307,6 @@ func TestMeasure_SweepDurationUnderDeadHolders(t *testing.T) {
 // these twelve failed, seven on the bound's phase and two on a real defect the default base never
 // staged (a shard whose only holders were corpses).
 func TestSweepDurationUnderDeadHoldersAcrossPlacements(t *testing.T) {
-	if testing.Short() {
-		t.Skip("twelve placements: the unshortened job runs them")
-	}
 	for base := int64(2000); base <= 3100; base += 100 {
 		t.Run(fmt.Sprint(base), func(t *testing.T) { sweepDurationUnderDeadHolders(t, newSweepRigAt(t, base), true) })
 	}
