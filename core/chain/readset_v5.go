@@ -113,6 +113,7 @@ func (c *Chain) WitnessReadSetV5(b Block) []statehash.ReadEntry {
 	c.readSetIssuerKeys(b, acc)   // issuer-key reg: the epoch index + every named and every pruned bucket
 	c.readSetVersionFloor(b, acc) // advisory: the advisory in force, present or absent
 	c.readSetBondInits(b, acc)    // stacked init: each stepping identity's record; a v6 reg's record
+	c.readSetBeacon(b, acc)       // the init-challenge beacon: its state, the proposer's onion, the governing set
 
 	// ---- (2) the attestation loop (apply:3293-3298) ----
 	// Per attester in b.Atts that is a qualified non-proposer, the recompute reads the
@@ -907,6 +908,57 @@ func (c *Chain) readSetBondInits(b Block, acc *readSetAcc) {
 			if h, due := next.reapHeight(); due {
 				bucket(h)
 			}
+		}
+	}
+}
+
+// readSetBeacon emits the init-challenge beacon's reads (beacon.go, beacon_v5.go): the beacon state,
+// the proposer's onion, the draw at the prune floor and every Prove's challenge draw, and
+// the governing set the designee and the draw threshold are computed over (its whole-set
+// reads: the frozen epoch set, already emitted every block, or the qualified set; and each member's
+// slashed leaf). Only on a block the beacon governs.
+func (c *Chain) readSetBeacon(b Block, acc *readSetAcc) {
+	if !c.beaconActive(b.Height) {
+		return
+	}
+	if c.beacon.isZero() {
+		acc.addAbsent(tagBeacon, nil)
+	} else {
+		acc.addPresent(tagBeacon, nil, encodeCanon(c.beacon))
+	}
+	pid := b.ProposerID()
+	if o, ok := c.onion[pid]; ok {
+		acc.addPresent(tagOnion, pid[:], encodeCanon(o))
+	} else {
+		acc.addAbsent(tagOnion, pid[:])
+	}
+	draw := func(ms uint64) {
+		if m, ok := c.beaconDraw[ms]; ok {
+			acc.addPresent(tagBeaconDraw, drawRawKey(ms), encodeCanon(m))
+		} else {
+			acc.addAbsent(tagBeaconDraw, drawRawKey(ms))
+		}
+	}
+	draw(c.beacon.DrawFloor)
+	for _, e := range b.BondInits {
+		if rec, ok := c.bondInit[e.ValidatorID()]; ok && e.IsProve() {
+			draw(rec.ChalDraw)
+		}
+	}
+	// The governing set: the regime selectors are scalars (readSetScalars); the frozen epoch set
+	// is read whole every block (readSetEpochSetRoot); the qualified set is read here when it
+	// governs.
+	if !(c.epochsEnabled() && c.matureEpoch) && !(len(c.cfg.Anchors) > 0 && !c.handedOff()) {
+		acc.addScalar(tagQualifiedRoot, nodeSetMTHFromInt64(c.qualified))
+		for id, w := range c.qualified {
+			acc.addPresent(tagQualified, id[:], statehash.EncodeInt64(w))
+		}
+	}
+	for id := range c.beaconGoverningBase(b.Height) {
+		if c.slashed[id] {
+			acc.addPresent(tagSlashed, id[:], statehash.Present)
+		} else {
+			acc.addAbsent(tagSlashed, id[:])
 		}
 	}
 }

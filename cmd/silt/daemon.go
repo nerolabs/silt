@@ -168,8 +168,8 @@ func cmdDaemon(args []string) error {
 	strictPayloads := fs.Bool("strict-payloads", true, "GENESIS CONFIG: every block field a stranger can fill must be verified structure with a cap (compact slash evidence against a qualified culprit, canonical attestation lists, strict proof encodings, a block-size ceiling). On for every new network; a network whose genesis predates it passes -strict-payloads=false. Open bonding (-token-issuers or -max-bonded) requires it")
 	maxBonded := fs.Int("max-bonded", 0, "GENESIS CONFIG: the most non-anchor validators that may hold a bond at once. Once the set is full, a newcomer seats only with a bond strictly larger than the smallest sitting one, which loses its seat; anchors never count and are never evicted. It bounds how large a stranger can grow the validator set. 0 = no cap")
 	tokenIssuers := fs.String("token-issuers", "", "GENESIS CONFIG: comma-separated node IDs that alone may sign publish tokens, which closes publishing to their operator while bonding and consensus stay open to anyone. Without it, any qualified validator signs tokens, so anyone who bonds can publish. Empty = the validator rule")
+	drawWindow := fs.Uint64("draw-window", 0, "GENESIS CONFIG: T, the init-challenge draw window in seconds (committed at chain.ConsensusParams cbor key 29). A stacked layer's challenge draw opens at most once per window, which bounds the blocks the beacon can add to the archive. 0 = the default, 12 hours: a new validator's four-layer initialization then takes up to about 2 days. Test networks set it short (e2e uses 5)")
 	stackedActivation := fs.Uint64("stacked-activation-height", 1, "GENESIS CONFIG: the height from which bonds are stacked plots (format v6: layered, proved once at initialization; third red team R3-7). Committed at chain.ConsensusParams cbor key 23. Default 1: a new network starts with the current safe rules. 0 = never (legacy single-layer bonds, for test harnesses and networks founded before stacked bonds).")
-	stackInitDelay := fs.Uint64("stack-init-vdf-delay", 10000000, "GENESIS CONFIG: squarings of a stacked-plot layer's initialization challenge VDF (chain.ConsensusParams key 24), separate from the renewal delay. Default 10000000 (about 20 s per layer on a desktop core, about 7 min on a 2 GB shared-core cloud VM; decided 2 Dec 2026). Test harnesses set a small value.")
 	joinFlag := fs.Bool("join", false, "ONE-STEP JOIN: read the network's genesis from a -bootstrap peer and adopt every GENESIS CONFIG rule it commits (its name included), instead of repeating the founder's flags. The genesis is saved in -store, so restarts need no peer. Refuses typed genesis flags that disagree, and refuses to start unless the genesis this node builds is the network's")
 	expectNetwork := fs.String("expect-network", "", "with -join: the network's tag (12 hex characters, as every surface shows it beside the name) or full genesis hash; refuse to join any other")
 	networkName := fs.String("network-name", "", "GENESIS CONFIG: this network's canonical text NAME, committed into the genesis block (chain.ConsensusParams cbor key 18) and reported at start-up beside the genesis hash. It reaches NO validity verdict — nothing in the block-validation path reads it. It exists so a node reports the network it is actually serving by a name read FROM THE CHAIN, instead of reading this flag back to you. THE HASH IS THE IDENTITY AND THE NAME IS A LABEL: name collisions are not preventable and are not meant to be, two networks may both choose \"silt mainnet\", and neither can choose the other's genesis hash — so the name is never displayed without the hash. Empty (default) = an unnamed network, reported as such. Changing it on a chain this node has already joined is REFUSED at start-up")
@@ -1286,6 +1286,9 @@ func cmdDaemon(args []string) error {
 		if *era4Activation > 0 && *era3Activation > 0 && *era4Activation < *era3Activation {
 			return fmt.Errorf("-era4-activation-height %d is below -era3-activation-height %d: era 4 layers ON TOP of era 3 (a v5 block commits a SUPERSET of the v4 leaves), so era-4 can never activate first. Raise -era4-activation-height to at least %d, or lower -era3-activation-height", *era4Activation, *era3Activation, *era3Activation)
 		}
+		if err := beaconFinalityConfigError(useObjective, *stackedActivation, effByz); err != nil {
+			return err
+		}
 		ch = chain.New(chain.Config{
 			MinProposerRep: *minRep, MinAttesterRep: *minRep, Quorum: *quorum,
 			ByzantineQuorum: effByz,
@@ -1313,7 +1316,7 @@ func cmdDaemon(args []string) error {
 
 			// Stacked bonds (third red team R3-7): genesis config, committed at ConsensusParams keys 23-24.
 			StackedActivationHeight: *stackedActivation,
-			StackInitVDFDelay:       *stackInitDelay,
+			DrawWindowSeconds:       *drawWindow,
 
 			// Closed publishing (open bonding, one publisher): genesis config, ConsensusParams key 25.
 			TokenIssuers: tokenIssuerIDs,
@@ -3551,4 +3554,19 @@ func orNone(s string) string {
 		return "no limit"
 	}
 	return s
+}
+
+// beaconFinalityConfigError refuses an objective network with stacked bonds that opts out of the
+// Byzantine quorum (-byzantine-quorum=false). Stacked layers draw their challenges from the
+// init-challenge beacon, which rests on BFT finality: under the Byzantine quorum every committed
+// block is final, so no beacon draw is ever reorged. A trusted swarm (-min-rep 0) runs the legacy
+// path, which has no objective chain and no beacon, and is unaffected. The chain refuses the same
+// configuration at its genesis (chain.ErrBeaconNeedsFinality); this says so before any state is built.
+func beaconFinalityConfigError(objective bool, stackedActivation uint64, byzantine bool) error {
+	if objective && stackedActivation > 0 && !byzantine {
+		return fmt.Errorf("-byzantine-quorum=false with stacked bonds (-stacked-activation-height %d) on an objective network: "+
+			"each stacked layer's challenge comes from the init-challenge beacon, which needs every committed block to be final, "+
+			"and only the Byzantine quorum makes it so. Drop -byzantine-quorum=false, or run a trusted swarm (-min-rep 0)", stackedActivation)
+	}
+	return nil
 }

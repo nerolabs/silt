@@ -230,8 +230,20 @@ func (v liveView) BondInitOf(id ports.NodeID) (BondInitRec, Availability) {
 
 func (v liveView) StackedActive(h uint64) bool { return v.c.stackedActive(h) }
 
-func (v liveView) VerifyLayer(pk []byte, size int64, layers int, attempt uint64, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool {
-	return v.c.verifyLayer != nil && v.c.verifyLayer(pk, size, layers, attempt, layer, root, below, chalInput, vdfY, vdfPi, delay, k, proof)
+func (v liveView) VerifyLayer(pk []byte, size int64, layers int, attempt uint64, layer int, root, below, chal ports.Hash, k int, proof []byte) bool {
+	return v.c.verifyLayer != nil && v.c.verifyLayer(pk, size, layers, attempt, layer, root, below, chal, k, proof)
+}
+
+func (v liveView) Beacon() (BeaconState, Availability) { return v.c.beacon.clone(), Present }
+
+func (v liveView) OnionOf(id ports.NodeID) (OnionState, bool, Availability) {
+	o, ok := v.c.onion[id]
+	return o, ok, Present
+}
+
+func (v liveView) DrawOf(ms uint64) (BeaconDraw, bool, Availability) {
+	m, ok := v.c.beaconDraw[ms]
+	return m, ok, Present
 }
 
 func (v liveView) VerifyPossession(root ports.Hash, size int64, nonce uint64, answer []byte) bool {

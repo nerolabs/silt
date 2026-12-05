@@ -126,7 +126,7 @@ def main():
     # for single-layer bonds that bond in seconds, so they opt out (STACKED=0) until they are
     # re-derived for a stacked initialization; the release run sets STACKED=1.
     stacked = os.environ.get("STACKED", "0")
-    common = f"-listen 0.0.0.0:{SWARM_PORT} -store {STORE} -mdns=false -log info -request-timeout 8s -stacked-activation-height {'1' if stacked == '1' else '0'} -stack-init-vdf-delay {'10000000' if stacked == '1' else '1000'}"
+    common = f"-listen 0.0.0.0:{SWARM_PORT} -store {STORE} -mdns=false -log info -request-timeout 8s -stacked-activation-height {'1' if stacked == '1' else '0'}"
 
     # ── argv: IDENTICAL to the GCP topology.py (the silt command line is the same on
     #  any substrate). Kept in lock-step deliberately — if it diverges, the two clouds

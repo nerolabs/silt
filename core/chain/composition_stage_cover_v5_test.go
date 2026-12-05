@@ -417,7 +417,9 @@ func callsViewMethod(body *ast.BlockStmt, method string) bool {
 // error-message tweak inside validateBondRegs and be turned off within a month; that
 // calibration is the, and its cost (an inline change INSIDE a called stage is unseen) is the
 // stated bound.
-const nodeAcceptPathDigest = "2efb7e4c73d4d7add50c5990b84704f59c99f036b74f7f698df0ba0023ca9a32"
+// Moved 2026-12-05 (2efb7e4c… -> 65bfee4a…): the post-quantum beacon's P5 exception and the
+// validateBeacon stage, mirrored in ValidateProposalV5 in the same change.
+const nodeAcceptPathDigest = "65bfee4a8b7e2d5b7c7833eff43c08219a9cfd4fff1980dc9a1099456d30ab33"
 
 // TestStageCover_ArmB_NodeBodyDigest is a CHANGE DETECTOR, not a cover proof.
 // Ablation: add `&& true` to the P5 clause chain in ValidateProposal ⇒ RED.
@@ -519,11 +521,15 @@ func TestStageCover_ArmC_ReverseCover(t *testing.T) {
 // production table carries no test pins, and the attribution the research asked for is
 // preserved because the gate names the rows.
 var nodeBodyDigests = map[string]string{
-	"admitAdvisory":              "fcf57befb907d0e6d87c85df06bfddfedd20d2bc325d1db2abb71c00141c8952",
-	"validateVersionFloor":       "6676aa0ede6c5f5ec26537cb5344e970f952ba4905a8fa5bce7d8d1438f19219",
-	"ValidateEntry":              "b1abfd9b73e02a95f0f93489adba911f6dd3dcaa1ea8160a868957a5f0909ff6",
-	"RequiredQuorum":             "c3a413ba707abae6cfdd40806fe5c195a79a2c4a7e4fa2939d8ee1cb92257454",
-	"ValidateProposal":           "1c5630071c95150cf686517b5b3d5fcf9e1762ce7f5d8ea58e24f8bbab8cdc67",
+	"admitAdvisory":        "fcf57befb907d0e6d87c85df06bfddfedd20d2bc325d1db2abb71c00141c8952",
+	"validateVersionFloor": "6676aa0ede6c5f5ec26537cb5344e970f952ba4905a8fa5bce7d8d1438f19219",
+	"ValidateEntry":        "b1abfd9b73e02a95f0f93489adba911f6dd3dcaa1ea8160a868957a5f0909ff6",
+	"RequiredQuorum":       "c3a413ba707abae6cfdd40806fe5c195a79a2c4a7e4fa2939d8ee1cb92257454",
+	// Re-derived 2026-12-05 (post-quantum beacon): ValidateProposal's P5 now calls emptyBlock (a
+	// block with nothing else is work while the init-challenge beacon awaits a draw) and
+	// validateBeacon runs after validateBondInits; ValidateProposalV5 mirrors both
+	// (v5EmptyBlockRefused, v5ValidateBeacon).
+	"ValidateProposal":           "26c18e95d5799899c68c60ca735b6af9da4b7c543f546d8b8af10a4c1516b811",
 	"attesterQualifiedAt":        "fd5de208dcecba70d1fcaf32172ef185c20b12020413ba7fff0ddd04fef3723f",
 	"collectQuorumSigs":          "c0b0a3aa3f475f6bcd0e7621b07d0005d575a21fadcc7e3f6aa457b0d634e603",
 	"effectiveEpochSet":          "8da6023fc1b8b0e5482b8f8c275ad9d93a7db8edf304750fdd15e6bfca4d292a",

@@ -13,7 +13,6 @@ import (
 	"github.com/nerolabs/silt/core/bond"
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
-	"github.com/nerolabs/silt/core/vdf"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -87,7 +86,7 @@ func stackedFixtureWith(t *testing.T, bondSize int64, strict bool) (*chain.Chain
 	g := &chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{mkEntry("genesis-stacked")}}
 	chain.Sign(g, aid.Signer())
 	cfg := chain.Config{Quorum: 1, MinBond: 128 << 10, Anchors: anchors, AnchorQuorum: 1, MatureValidators: 99,
-		StackedActivationHeight: 1, Era3ActivationHeight: 1, Era4ActivationHeight: 1, StrictPayloads: strict}
+		StackedActivationHeight: 1, Era3ActivationHeight: 1, Era4ActivationHeight: 1, StrictPayloads: strict, ByzantineQuorum: true, DrawWindowSeconds: 5}
 
 	nd := New(aid.NodeID(), DefaultConfig(), sched, net.Endpoint(aid.NodeID()), memstore.New())
 	nd.SetLedger(credit.New(50_000, 0))
@@ -149,48 +148,6 @@ func stackedFixtureWith(t *testing.T, bondSize int64, strict bool) (*chain.Chain
 	return ch, cfg, nd
 }
 
-// wakeClock records AfterFunc calls (the worker's wake-up, from its own goroutine) on a channel.
-type wakeClock struct{ wakes chan struct{} }
-
-func (c *wakeClock) Now() ports.Time { return 0 }
-func (c *wakeClock) AfterFunc(_ ports.Duration, _ func()) func() {
-	c.wakes <- struct{}{}
-	return func() {}
-}
-
-// TestALongInitVDFRunsOffTheEventLoop: a challenge VDF above the inline limit (a real network's
-// is about a minute) is computed by a background worker. The first check starts it and reports
-// not-ready instead of blocking the loop; the worker wakes the loop when done; the next check
-// returns a proof that verifies.
-func TestALongInitVDFRunsOffTheEventLoop(t *testing.T) {
-	sched := simclock.New()
-	net := simnet.New(sched, 1, simnet.DefaultConfig())
-	id := identity.FromSeed(9401)
-	clk := &wakeClock{wakes: make(chan struct{}, 4)}
-	nd := New(id.NodeID(), DefaultConfig(), clk, net.Endpoint(id.NodeID()), memstore.New())
-	input := []byte("a committed layer's challenge input")
-	const delay = stackVDFInlineMax + 1
-	if _, ready := nd.stackVDFResult(input, delay); ready {
-		t.Fatal("a long VDF reported ready at once: it ran on the caller's goroutine")
-	}
-	select {
-	case <-clk.wakes:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the background worker never woke the loop")
-	}
-	out, ready := nd.stackVDFResult(input, delay)
-	if !ready {
-		t.Fatal("the worker finished but the result is not ready")
-	}
-	if !vdf.Verify(vdf.Default(), input, out) || out.T != delay {
-		t.Fatal("the background VDF does not verify")
-	}
-	if _, ready := nd.stackVDFResult([]byte("another layer's input"), delay); ready {
-		t.Fatal("a new input reused the previous layer's VDF")
-	}
-	<-clk.wakes // let the second worker finish before the test exits
-}
-
 // fnClock hands every AfterFunc callback (the reseal worker's wake-up, from its own goroutine) to
 // the test, which runs it on its own goroutine as the event loop would.
 type fnClock struct{ fns chan func() }
@@ -250,5 +207,36 @@ func TestARetryResealsThePlotOffTheEventLoop(t *testing.T) {
 	select {
 	case <-clk.fns: // offerStackedStep may arm nothing without a chain; drain anything it scheduled
 	default:
+	}
+}
+
+type fixedProven map[ports.NodeID]int64
+
+func (f fixedProven) ProvenBondBytes(id ports.NodeID) int64 { return f[id] }
+
+// TestAnUnauditedCommitKeepsNoProposerMakingEmptyBlocks (MFL Council confirmation read, 5 Dec
+// 2026): a layer waiting for its draw is proposer work only if it is this node's own, or this node's
+// bond audit has proved the committing identity's plot at the committed size. A stranger's
+// throwaway commit, with no audited plot behind it, is not. CONTROL: the same stranger, audited at
+// the committed size, is work; audited below it, is not.
+func TestAnUnauditedCommitKeepsNoProposerMakingEmptyBlocks(t *testing.T) {
+	self := identity.FromSeed(9501).NodeID()
+	stranger := identity.FromSeed(9502).NodeID()
+	const size = 256 << 20
+	waiting := []chain.AwaitingInit{{ID: stranger, Size: size}}
+	if beaconWorkFor(self, waiting, nil) || beaconWorkFor(self, waiting, fixedProven{}) {
+		t.Fatal("a stranger's unaudited commit counted as proposer work")
+	}
+	if beaconWorkFor(self, waiting, fixedProven{stranger: size - 1}) {
+		t.Fatal("a stranger audited below its committed size counted as proposer work")
+	}
+	if !beaconWorkFor(self, waiting, fixedProven{stranger: size}) {
+		t.Fatal("CONTROL FAILED: a stranger audited at its committed size is not proposer work")
+	}
+	if !beaconWorkFor(self, []chain.AwaitingInit{{ID: self, Size: size}}, nil) {
+		t.Fatal("this node's own waiting layer is not proposer work")
+	}
+	if !beaconWorkFor(self, []chain.AwaitingInit{{ID: stranger, Size: size, Anchor: true}}, nil) {
+		t.Fatal("a governing launch anchor's waiting layer is not proposer work")
 	}
 }

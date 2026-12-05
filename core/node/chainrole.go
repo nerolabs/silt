@@ -409,6 +409,11 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 			n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
 			return true
 		}
+		if ts, now, ahead := n.timestampAhead(b); ahead {
+			n.logf(ports.LogInfo, "gather/prepare: REFUSED (timestamp ahead of this node's clock)", "from", from, "height", b.Height, "timestamp", ts, "now", now)
+			n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
+			return true
+		}
 		rs := n.roundsFor()
 		if b.Height == rs.Height {
 			rs.Armed = true // a verified proposal for the working height arms the round clock
@@ -1419,7 +1424,13 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 	// SMT path) and the signature — makes a workless attempt cost nothing; the as-built
 	// first cut paid PopulateEra4Roots + Sign ~40 times in one round on a designee whose
 	// forward had not landed. Same predicate as chain.go "chain: empty block".
-	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
+	// The init-challenge beacon's fields, after every other fold: whether a block with nothing
+	// else is work depends on them (chain beacon.go).
+	n.foldBeacon(b)
+	// The committed roots read who proposes (the beacon writes the proposer's onion), so the
+	// proposer is set before they are populated; Sign sets the same key again.
+	b.Proposer = append([]byte(nil), n.signer.Public().(ed25519.PublicKey)...)
+	if n.chain.EmptyBlockRefused(b) {
 		done(fmt.Errorf("propose: nothing to carry (empty block — waiting for forwarded or submitted work)"))
 		return
 	}
@@ -2629,7 +2640,10 @@ func (n *Node) proposeDrain(early bool) {
 	// never carry it, and the initialization would expire.
 	_, nextH := n.chain.Head()
 	initDue := n.ownBondInitDue(nextH)
-	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !ownDue && !issuerKeysDue && !n.advisoryPending() && !initDue && !n.peerBondInitsDue() {
+	// A committed layer waiting for its challenge draw is designee work too (chain beacon.go):
+	// on an idle chain nothing else would move the beacon, and the initialization would expire.
+	beaconDue := n.beaconWorkDue(nextH)
+	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !ownDue && !issuerKeysDue && !n.advisoryPending() && !initDue && !n.peerBondInitsDue() && !beaconDue {
 		n.drainWaitSweeps = 0
 		return // nothing pending — stay quiet (B6)
 	}
@@ -2682,7 +2696,13 @@ func (n *Node) proposeDrain(early bool) {
 	// proposer is itself silent for a full sweep, and the never-sign-twice
 	// watermark still bounds that residue.
 	dist := 0
-	if props := n.chain.EligibleProposers(); len(props) > 0 {
+	props := n.chain.EligibleProposers()
+	if n.chain.BeaconActiveAt(height) {
+		// On a beacon network the rotation is the per-height beacon ranking, the same one
+		// designatedProposer and the chain's reveal rule use (chain beacon.go).
+		props = n.chain.DesigneeOrder(height)
+	}
+	if len(props) > 0 {
 		self := -1
 		for i, p := range props {
 			if p == n.id {
@@ -2714,7 +2734,7 @@ func (n *Node) proposeDrain(early bool) {
 		// head, and the eviction has nowhere else to ride. Omitting it here would arm
 		// the sweep above and then hand the proof back to a designee that is not
 		// proposing.
-		if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !issuerKeysDue && !n.advisoryPending() {
+		if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !issuerKeysDue && !n.advisoryPending() && !beaconDue {
 			// Own renewal only, and we are not the designated proposer:
 			// submit, never propose (Q2b-2). The reg reaches the chain via
 			// the designated proposer's queue; nothing to take over for.

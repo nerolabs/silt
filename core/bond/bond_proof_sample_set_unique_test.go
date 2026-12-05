@@ -190,3 +190,34 @@ func TestInconsistentPlotCannotGrindPastTheLabelingOpens(t *testing.T) {
 		t.Fatalf("CONTROL FAILED: no chosen seed label within %d tries passed the verifier that trusts it", maxTries)
 	}
 }
+
+// TestAnAnswerHasOneEncoding: DecodeAnswer accepts exactly EncodeAnswer's bytes. A retired key, an
+// unknown key, or a non-minimal re-encoding of the same answer is refused.
+func TestAnAnswerHasOneEncoding(t *testing.T) {
+	c := Seal(pk(45), 1<<20)
+	a, ok := c.AnswerSpaceTime(3, testK)
+	if !ok {
+		t.Fatal("setup: answer")
+	}
+	enc, err := EncodeAnswer(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeAnswer(enc); err != nil {
+		t.Fatalf("the canonical encoding was refused: %v", err)
+	}
+	// Key 4 (a retired VDF output) appended to the map.
+	withKey4 := append([]byte{enc[0] + 1}, enc[1:]...)
+	withKey4 = append(withKey4, 0x04, 0x41, 0x00)
+	if _, err := DecodeAnswer(withKey4); err == nil {
+		t.Fatal("an answer carrying retired key 4 was accepted")
+	}
+	// A non-minimal length: re-encode the first byte-string header with a one-byte length prefix
+	// where the canonical form uses the short form or vice versa is hard to place generically, so
+	// use an indefinite-length map instead (major type 5, additional info 31).
+	indef := append([]byte{0xbf}, enc[1:]...)
+	indef = append(indef, 0xff)
+	if _, err := DecodeAnswer(indef); err == nil {
+		t.Fatal("an indefinite-length re-encoding of the same answer was accepted")
+	}
+}
