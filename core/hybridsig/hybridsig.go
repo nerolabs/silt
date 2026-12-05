@@ -33,7 +33,6 @@ import (
 	"crypto/sha512"
 	"errors"
 	"fmt"
-
 )
 
 // Sizes of the fixed encodings. Every length check in silt that used to read ed25519.PublicKeySize
