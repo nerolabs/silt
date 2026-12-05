@@ -52,9 +52,11 @@
   <h2>What you need</h2>
   <ul>
     <li>Silt built from source: <code>go build ./cmd/silt</code> (see <a href='/docs'>Docs</a>).</li>
-    <li>Two or three machines for the anchors, each with a public address, 2 GB of RAM and 2 GB of free disk
+    <li>Two or more machines for the anchors, each with a public address, 2 GB of RAM and 2 GB of free disk
       for its storage bond. An untrusted network refuses to start with fewer than two anchors, so no
-      single machine can commit blocks alone. Three keep the network running while one is down.</li>
+      single machine can commit blocks alone. Until the hand-off, a block needs every anchor but a third
+      of them (rounded down): 2 of 2, 3 of 3, 3 of 4, 4 of 5. So a network keeps running with one anchor
+      down only from four anchors up.</li>
   </ul>
 
   <h2>Create the network</h2>
