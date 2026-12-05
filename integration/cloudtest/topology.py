@@ -309,7 +309,9 @@ if CAPSHEET:
     _INTERNAL_ONLY = _INTERNAL_ONLY | {f"cap-{_v+1}" for _v in range(CAP_VMS)} | {"cap-new"}
     # Eight instances need more than an e2-small's 2 GB; the anchors keep the fleet default.
     _CAP_MACHINE = os.environ.get("CAP_MACHINE", "e2-standard-2")
-    _MACHINE = dict(_MACHINE, **{f"cap-{_v+1}": _CAP_MACHINE for _v in range(CAP_VMS)})
+    # cap-new runs the newcomers and up to eight flood validators at once; on a 2 GB VM the
+    # kernel killed them for memory (cap sheet CAP2), so it gets the fleet's machine type.
+    _MACHINE = dict(_MACHINE, **{f"cap-{_v+1}": _CAP_MACHINE for _v in range(CAP_VMS)}, **{"cap-new": _CAP_MACHINE})
 
 
 def silt_supports(flag):
