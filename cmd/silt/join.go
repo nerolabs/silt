@@ -114,6 +114,13 @@ var genesisFlags = []genesisFlag{
 		return strings.Join(ids, ","), true
 	}, sameSet},
 	{"max-bonded", func(p *chain.ConsensusParams) (string, bool) { return gitoa(p.MaxBonded), true }, sameString},
+	{"token-issuer-keys", func(p *chain.ConsensusParams) (string, bool) {
+		pairs := make([]string, len(p.TokenIssuerKeys))
+		for i, k := range p.TokenIssuerKeys {
+			pairs[i] = fmt.Sprintf("%s:%x", k.ID, k.Pub)
+		}
+		return strings.Join(pairs, ","), true
+	}, sameSet},
 	{"strict-payloads", func(p *chain.ConsensusParams) (string, bool) { return strconv.FormatBool(p.StrictPayloads), true }, sameString},
 }
 

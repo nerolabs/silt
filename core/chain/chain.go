@@ -328,6 +328,11 @@ type Config struct {
 	// proposes. Membership needs no live bond, so publishing survives the hand-off and the launch
 	// anchors shedding. Genesis-committed (ConsensusParams key 25, omitempty).
 	TokenIssuers []ports.NodeID
+	// TokenIssuerKeys pins each token issuer's publish (blind-signing) public key, as
+	// blindtoken.MarshalPub bytes, so a strict closed-publishing network checks every token
+	// signature from its genesis, never from a key a node fetched from a peer: the same block is
+	// then valid on every node or on none. Genesis-committed (ConsensusParams key 28, omitempty).
+	TokenIssuerKeys map[ports.NodeID][]byte
 	// MaxBonded, when set, is the most non-anchor identities that may hold a bond at once. Once the
 	// set is full, a newcomer seats only with a bond strictly larger than the smallest sitting one,
 	// which it evicts (seatCapped). Anchors never count and are never evicted. It bounds the

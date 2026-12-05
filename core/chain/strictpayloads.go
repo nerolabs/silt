@@ -5,8 +5,10 @@ import (
 	"crypto/rsa"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/nerolabs/silt/core/advisory"
+	"github.com/nerolabs/silt/core/blindtoken"
 	"github.com/nerolabs/silt/core/bond"
 	"github.com/nerolabs/silt/core/publishtoken"
 	"github.com/nerolabs/silt/ports"
@@ -310,23 +312,71 @@ func strictPayload(cfg Config, chainID ports.Hash, b *Block) error {
 }
 
 // verifyToken is the token rule: Verify, or on a strict network VerifyStrict, which refuses the
-// signatures Verify would skip. A strict token carries at most one signature per token issuer.
+// signatures Verify would skip. On a strict closed-publishing network with pinned keys, every
+// signature is checked against its genesis-pinned key and none is skipped (pinnedTokenRule): the
+// verdict then depends only on the chain, never on which keys a node has fetched.
 func (cfg Config) verifyToken(tok ports.PublishToken, k int, issuerKey func(ports.NodeID) *rsa.PublicKey, signers func(ports.NodeID) bool) error {
 	if !cfg.StrictPayloads {
 		return publishtoken.Verify(tok, k, issuerKey, signers)
 	}
-	maxSigs := cfg.strictSignerCap()
 	if len(cfg.TokenIssuers) > 0 {
-		// The issuer list is fixed by the genesis, so whether a signer is on it is the same on
-		// every node: a signature from anyone else is refused, not skipped.
-		maxSigs = len(cfg.TokenIssuers)
-		for _, s := range tok.Sigs {
-			if !cfg.IsTokenIssuer(s.Validator) {
-				return fmt.Errorf("%w: %s is not one of this network's token issuers", publishtoken.ErrBadSig, s.Validator)
-			}
+		// A strict closed-publishing network always checks tokens from its genesis. One that names
+		// issuers but pins no keys can check none, so it accepts none: it never falls back to
+		// keys a node fetched, whichever code built the chain.
+		if len(cfg.TokenIssuerKeys) == 0 {
+			return fmt.Errorf("%w: this network names token issuers but pins no publish keys", publishtoken.ErrBadSig)
+		}
+		return cfg.pinnedTokenRule(tok, k)
+	}
+	return publishtoken.VerifyStrict(tok, k, cfg.strictSignerCap(), issuerKey, signers)
+}
+
+// pinnedTokenRule checks a token entirely from the genesis: an exact serial, at least k and at
+// most one signature per issuer, every signer a named issuer with a pinned key, and every
+// signature valid under that key. Nothing is skipped and nothing is fetched.
+func (cfg Config) pinnedTokenRule(tok ports.PublishToken, k int) error {
+	if len(tok.Serial) != blindtoken.SerialSize {
+		return fmt.Errorf("%w: serial of %d bytes", publishtoken.ErrBadSig, len(tok.Serial))
+	}
+	if len(tok.Sigs) > len(cfg.TokenIssuers) {
+		return fmt.Errorf("%w: %d signatures, at most %d", publishtoken.ErrBadSig, len(tok.Sigs), len(cfg.TokenIssuers))
+	}
+	seen := map[ports.NodeID]bool{}
+	for _, s := range tok.Sigs {
+		if seen[s.Validator] {
+			return fmt.Errorf("%w: validator %s signs twice", publishtoken.ErrBadSig, s.Validator)
+		}
+		seen[s.Validator] = true
+		pub := pinnedIssuerKey(cfg.TokenIssuerKeys[s.Validator])
+		if pub == nil || !cfg.IsTokenIssuer(s.Validator) {
+			return fmt.Errorf("%w: %s has no publish key pinned in this network's genesis", publishtoken.ErrBadSig, s.Validator)
+		}
+		if !blindtoken.Verify(pub, tok.Serial, s.Sig) {
+			return fmt.Errorf("%w: validator %s", publishtoken.ErrBadSig, s.Validator)
 		}
 	}
-	return publishtoken.VerifyStrict(tok, k, maxSigs, issuerKey, signers)
+	if len(seen) < k {
+		return fmt.Errorf("%w: %d of %d", publishtoken.ErrInsufficientSigs, len(seen), k)
+	}
+	return nil
+}
+
+// pinnedKeys caches parsed pinned keys by their bytes: a genesis names a handful.
+var pinnedKeys sync.Map
+
+func pinnedIssuerKey(raw []byte) *rsa.PublicKey {
+	if len(raw) == 0 {
+		return nil
+	}
+	if v, ok := pinnedKeys.Load(string(raw)); ok {
+		return v.(*rsa.PublicKey)
+	}
+	pub, err := blindtoken.ParsePub(raw)
+	if err != nil {
+		return nil
+	}
+	pinnedKeys.Store(string(raw), pub)
+	return pub
 }
 
 // DedupAttestations keeps the first attestation from each signer, in order. A proposer applies it

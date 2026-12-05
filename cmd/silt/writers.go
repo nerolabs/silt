@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/hex"
 	"fmt"
 	"net"
 	"strings"
 
+	"github.com/nerolabs/silt/core/blindtoken"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -133,6 +135,36 @@ func parseWriters(s string) ([]*net.IPNet, error) {
 			return nil, fmt.Errorf("-writers: %q: %w", f, err)
 		}
 		out = append(out, n)
+	}
+	return out, nil
+}
+
+// parseIssuerKeys reads -token-issuer-keys: ID:HEX pairs separated by commas; empty is nil.
+func parseIssuerKeys(s string) (map[ports.NodeID][]byte, error) {
+	out := map[ports.NodeID][]byte{}
+	for _, f := range strings.Split(s, ",") {
+		if f = strings.TrimSpace(f); f == "" {
+			continue
+		}
+		ids, hexKey, ok := strings.Cut(f, ":")
+		if !ok {
+			return nil, fmt.Errorf("-token-issuer-keys: %q: want ID:HEX", f)
+		}
+		id, err := ports.ParseHash(ids)
+		if err != nil {
+			return nil, fmt.Errorf("-token-issuer-keys: %q: %w", ids, err)
+		}
+		raw, err := hex.DecodeString(hexKey)
+		if err != nil {
+			return nil, fmt.Errorf("-token-issuer-keys: key for %s: %w", ids, err)
+		}
+		if _, err := blindtoken.ParsePub(raw); err != nil {
+			return nil, fmt.Errorf("-token-issuer-keys: key for %s is not a publish key: %w", ids, err)
+		}
+		out[id] = raw
+	}
+	if len(out) == 0 {
+		return nil, nil
 	}
 	return out, nil
 }

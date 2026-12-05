@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
@@ -163,6 +164,7 @@ func cmdDaemon(args []string) error {
 	epochBlocks := fs.Uint64("epoch-blocks", 0, "mature-phase validator-set epoch: after the young→mature handoff, the finality quorum, validator qualification, and the weight quorum are read from a SNAPSHOT of the committed bonded set frozen at the last epoch boundary (a finalized block), rotated every this-many blocks — never recomputed live from the churning bond ledger, which would let two conflicting commits finalize against two different sets. The handoff itself waits for the first boundary after the maturity latch, so the anchor→bond handoff is rooted at a finalized base. CONSENSUS-CRITICAL: set it identically across the swarm (like -min-bond). LEFT UNSET it defaults ON for an untrusted objective validator (derived cadence, well under the bond TTL); an explicit 0 disables epochs (live recompute; safe only for a trusted/demo swarm)")
 	era3Activation := fs.Uint64("era3-activation-height", 1, "GENESIS CONFIG: the height at or above which era-3 (v4, the committed state root) is the required block format. Committed into the genesis block (chain.ConsensusParams cbor key 13), so a node that sets it differently computes a DIFFERENT genesis hash and cannot join — divergence is impossible to join with rather than fatal at some later block. 1 (default) starts a NEW network at the highest era from its first block, which is the settled launch posture: there is then no readiness tally and no latch, so the boundary is a genesis constant rather than a value the network votes itself into. 0 = no pre-latch override: era-3 activates only when era-3-aware bonded WEIGHT crosses the >2/3 super-quorum over a frozen epoch, which never fires without -epoch-blocks. TO JOIN AN EXISTING CHAIN, set what its genesis commits — the refusal at start-up names the field and the two values")
 	era4Activation := fs.Uint64("era4-activation-height", 1, "GENESIS CONFIG: the height at or above which era-4 (v5, witnessable transitions) is the required block format. Committed at chain.ConsensusParams cbor key 14, same joining rule as -era3-activation-height, and it MUST be >= it (a v5 block commits a superset of the v4 leaves, so era-4 cannot activate below the era-3 boundary; a misconfigured pair is refused at start-up). 1 (default) = the settled launch posture: every block above the genesis is era-4, so the sub-era-4 interval where a consensus attestation carries NO chain id is EMPTY. That is not only convenience — the era-4 attestation form binds the chain id, and emptying the interval below the boundary is what leaves no height at which a signature harvested from another silt network could be replayed as evidence here. 0 = no pre-latch override (the >2/3 readiness tally, needs -epoch-blocks)")
+	tokenIssuerKeys := fs.String("token-issuer-keys", "", "GENESIS CONFIG: each -token-issuers node's publish key, as ID:HEX pairs separated by commas (print a node's with `silt id -store DIR -publish-key`). A strict network with -token-issuers requires one per issuer: every token signature is then checked against these keys from the genesis, never against a key fetched from a peer")
 	strictPayloads := fs.Bool("strict-payloads", true, "GENESIS CONFIG: every block field a stranger can fill must be verified structure with a cap (compact slash evidence against a qualified culprit, canonical attestation lists, strict proof encodings, a block-size ceiling). On for every new network; a network whose genesis predates it passes -strict-payloads=false. Open bonding (-token-issuers or -max-bonded) requires it")
 	maxBonded := fs.Int("max-bonded", 0, "GENESIS CONFIG: the most non-anchor validators that may hold a bond at once. Once the set is full, a newcomer seats only with a bond strictly larger than the smallest sitting one, which loses its seat; anchors never count and are never evicted. It bounds how large a stranger can grow the validator set. 0 = no cap")
 	tokenIssuers := fs.String("token-issuers", "", "GENESIS CONFIG: comma-separated node IDs that alone may sign publish tokens, which closes publishing to their operator while bonding and consensus stay open to anyone. Without it, any qualified validator signs tokens, so anyone who bonds can publish. Empty = the validator rule")
@@ -229,6 +231,24 @@ func cmdDaemon(args []string) error {
 	}
 	if *maxBonded < 0 {
 		return fmt.Errorf("-max-bonded %d: the cap is a count of validators, 0 for none", *maxBonded)
+	}
+	pinnedKeys, err := parseIssuerKeys(*tokenIssuerKeys)
+	if err != nil {
+		return err
+	}
+	if *strictPayloads && len(tokenIssuerIDs) > 0 {
+		named := map[ports.NodeID]bool{}
+		for _, id := range tokenIssuerIDs {
+			named[id] = true
+			if len(pinnedKeys[id]) == 0 {
+				return fmt.Errorf("-token-issuer-keys: token issuer %s has no pinned publish key; a strict network checks every token signature against the genesis (print it with `silt id -store DIR -publish-key` on that node)", id)
+			}
+		}
+		for id := range pinnedKeys {
+			if !named[id] {
+				return fmt.Errorf("-token-issuer-keys: %s is not one of -token-issuers", id)
+			}
+		}
 	}
 	if (len(tokenIssuerIDs) > 0 || *maxBonded > 0) && !*strictPayloads {
 		return fmt.Errorf("this genesis opens bonding to strangers (-token-issuers or -max-bonded) without -strict-payloads: strangers who propose blocks could then put unchecked bytes into this network's chain. Create the network with -strict-payloads")
@@ -1300,6 +1320,8 @@ func cmdDaemon(args []string) error {
 			MaxBonded:    *maxBonded,
 			// Strict payloads: genesis config, ConsensusParams key 27.
 			StrictPayloads: *strictPayloads,
+			// Pinned publish keys: genesis config, ConsensusParams key 28.
+			TokenIssuerKeys: pinnedKeys,
 		}, ledger.Reputation)
 		if *allowPublisher {
 			fmt.Println("publisher: durable Publisher entries PERMITTED — publishes may record permanent linkage (trusted deployment)")
@@ -1616,6 +1638,9 @@ func cmdDaemon(args []string) error {
 		if is, ierr := diskissuer.Open(filepath.Join(*storeDir, "issuer")); ierr != nil {
 			return fmt.Errorf("token issuer store: %w", ierr)
 		} else if issuerKey, kerr := is.LoadOrCreate(rand.Reader); kerr == nil {
+			if pinned, isIssuer := pinnedKeys[ident.NodeID()]; isIssuer && !bytes.Equal(pinned, blindtoken.MarshalPub(&issuerKey.PublicKey)) {
+				return fmt.Errorf("this node is a token issuer, but its publish key in %s is not the one this network's genesis pins: every token it signs would be refused", filepath.Join(*storeDir, "issuer"))
+			}
 			nd.EnableTokenIssuer(rand.Reader, issuerKey)
 			// The credit-spent guard is DURABLE, in a SECOND
 			// guardstore file beside paidserials.log. The publish key above
