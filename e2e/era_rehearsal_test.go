@@ -31,6 +31,9 @@ package e2e
 //     leaves them derived, so a floor box stalls on a v6 block (a stall, never a wrong accept).
 //     A real era must commit them.
 //   - It changes no committed genesis value. Changing one through an era is not built.
+//
+// Before the hand-off the launch anchors govern, so the rehearsal era counts them there (enough
+// anchors to commit on their own); TestAnEraActivatesBeforeTheHandOffAndKeepsTheCatalog drives that path.
 
 import (
 	"bytes"
@@ -84,7 +87,12 @@ var rehearsalPatches = []rehearsalPatch{
 	{"core/chain/chain.go",
 		"\tc.era4Height = t.era4Height     // the replayed fork re-ran every rotation (4d)\n",
 		"\tc.era4Height = t.era4Height     // the replayed fork re-ran every rotation (4d)\n\tc.era5LockedIn = t.era5LockedIn\n\tc.era5Height = t.era5Height\n"},
-	// The era-5 tally runs at every boundary, after the era-4 tally.
+	// Before the hand-off the anchors govern, so the era-5 tally counts them: enough anchors
+	// signalling 6 to commit a block on their own.
+	{"core/chain/chain.go",
+		"func (c *Chain) rotateEpoch(h uint64) {\n\tc.epochStart = h\n\tif !c.everMature {\n\t\treturn\n\t}\n",
+		"func (c *Chain) rotateEpoch(h uint64) {\n\tc.epochStart = h\n\tif !c.everMature {\n\t\tc.tallyEra5Anchors(h)\n\t\treturn\n\t}\n"},
+	// After the hand-off the era-5 tally runs at every boundary, after the era-4 tally.
 	{"core/chain/chain.go",
 		"\t\t\tc.era4Height = h + c.cfg.EpochBlocks\n\t\t}\n\t}\n}\n",
 		"\t\t\tc.era4Height = h + c.cfg.EpochBlocks\n\t\t}\n\t}\n\tc.tallyEra5(set, h)\n}\n"},
@@ -135,6 +143,33 @@ func (c *Chain) tallyEra5(set map[ports.NodeID]int64, h uint64) {
 		}
 	}
 	if total > 0 && 3*ready > 2*total {
+		c.era5LockedIn = true
+		c.era5Height = h + c.cfg.EpochBlocks
+	}
+}
+
+// tallyEra5Anchors is the tally before the hand-off, when the launch anchors govern. It locks in
+// only when the anchors signalling 6 could commit a block by themselves: the proposer plus
+// bftThreshold(anchors) attestations, and never fewer than the strict anchor majority the commit
+// also needs. A bare strict majority is not enough: with three anchors a commit needs all three
+// (bftThreshold(3) = 2 attestations beside the proposer), so an era locked in by two of them
+// would leave the chain unable to commit once the third stalls at the boundary. Like every tally
+// it reads committed registrations only, so a replay locks in at the same boundary or not at all.
+func (c *Chain) tallyEra5Anchors(h uint64) {
+	if c.era5LockedIn || c.cfg.EpochBlocks == 0 || !c.era4Active(h) || len(c.cfg.Anchors) == 0 {
+		return
+	}
+	need := bftThreshold(len(c.cfg.Anchors)) + 1
+	if m := c.requiredLaunchAnchors(); m > need {
+		need = m
+	}
+	ready := 0
+	for id := range c.cfg.Anchors {
+		if c.regVersion[id] >= BlockVersionRehearsal {
+			ready++
+		}
+	}
+	if ready >= need {
 		c.era5LockedIn = true
 		c.era5Height = h + c.cfg.EpochBlocks
 	}
