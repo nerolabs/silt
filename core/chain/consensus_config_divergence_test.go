@@ -760,7 +760,7 @@ func TestConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 	// at baseline: a regime whose baseline is REJECT cannot detect divergence, because every
 	// perturbation rejects too (this gate's young-anchors regime failed exactly that way first).
 	rep := func(ports.NodeID) int64 { return 1_000_000 }
-	mk := func(cfg Config) *Chain {
+	mkErr := func(cfg Config) (*Chain, error) {
 		c := New(cfg, rep)
 		if cfg.MinBond > 0 {
 			c.SetBondVerifier(objectiveVerify)
@@ -771,7 +771,11 @@ func TestConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 			g.BondRegs = append(g.BondRegs, bondReg(v, twoMiB, ports.Hash{}))
 		}
 		Sign(g, prop)
-		if err := c.AppendGenesis(*g); err != nil {
+		return c, c.AppendGenesis(*g)
+	}
+	mk := func(cfg Config) *Chain {
+		c, err := mkErr(cfg)
+		if err != nil {
 			t.Fatalf("genesis: %v", err)
 		}
 		return c
@@ -804,7 +808,14 @@ func TestConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 	blk := attestedFork(prop, vals, head, entry(1), 3)
 
 	verdict := func(cfg Config) string {
-		if err := mk(cfg).ValidateCommit(blk); err != nil {
+		// A perturbed Config the chain refuses at its genesis (an objective, stacked chain without
+		// the Byzantine quorum: ErrBeaconNeedsFinality) never reaches a block, which is a verdict:
+		// the replica rejects everything.
+		c, err := mkErr(cfg)
+		if err != nil {
+			return "REJECT at genesis: " + err.Error()
+		}
+		if err := c.ValidateCommit(blk); err != nil {
 			return "REJECT: " + err.Error()
 		}
 		return "ACCEPT"
