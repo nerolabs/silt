@@ -88,30 +88,30 @@ func TestLightMatureHeadNeedsMoreThanTwoThirdsOfTheWeight(t *testing.T) {
 	Sign(&x, f.v2) // the 4 MiB member proposes
 	pre := func(k *hybridsig.PrivateKey) Attestation { return AttestAt(&x, k, 0, PhasePrecommit, chainID) }
 
-	if _, err := VerifyMatureCommittedHead(chainID, set, x, nil); !errors.Is(err, ErrLightWeight) {
+	if _, err := VerifyMatureCommittedHead(chainID, set, nil, x, nil); !errors.Is(err, ErrLightWeight) {
 		t.Fatalf("a third of the weight (the proposer alone) must not commit: %v", err)
 	}
-	got, err := VerifyMatureCommittedHead(chainID, set, x, []Attestation{pre(f.prop)})
+	got, err := VerifyMatureCommittedHead(chainID, set, nil, x, []Attestation{pre(f.prop)})
 	if err != nil || got != root {
 		t.Fatalf("all of the weight must commit and yield the state root: %x %v", got, err)
 	}
 	// The 8 MiB member proposing alone holds exactly two thirds: not more, so not committed.
 	y := Block{Version: BlockVersionWitnessable, Height: 9, Prev: ports.Hash{0x09}, StateRoot: &root}
 	Sign(&y, f.prop)
-	if _, err := VerifyMatureCommittedHead(chainID, set, y, nil); !errors.Is(err, ErrLightWeight) {
+	if _, err := VerifyMatureCommittedHead(chainID, set, nil, y, nil); !errors.Is(err, ErrLightWeight) {
 		t.Fatalf("exactly two thirds must not commit: %v", err)
 	}
 	// Outsiders and another network's precommits count for nothing.
 	out := AttestAt(&x, key(56000), 0, PhasePrecommit, chainID)
 	other := AttestAt(&x, f.prop, 0, PhasePrecommit, ports.Hash{0xd2})
-	if _, err := VerifyMatureCommittedHead(chainID, set, x, []Attestation{out, other}); !errors.Is(err, ErrLightWeight) {
+	if _, err := VerifyMatureCommittedHead(chainID, set, nil, x, []Attestation{out, other}); !errors.Is(err, ErrLightWeight) {
 		t.Fatalf("outsiders and another network's precommits must not commit: %v", err)
 	}
 	// A declared hash never certifies anything.
 	z := x
 	z.hashMemoSet = false
 	z.Pruned = x.Hash()
-	if _, err := VerifyMatureCommittedHead(chainID, set, z, []Attestation{pre(f.prop)}); !errors.Is(err, ErrLightHead) {
+	if _, err := VerifyMatureCommittedHead(chainID, set, nil, z, []Attestation{pre(f.prop)}); !errors.Is(err, ErrLightHead) {
 		t.Fatalf("a pruned head must be refused: %v", err)
 	}
 }
@@ -126,12 +126,12 @@ func TestLightMatureProposerCountsOnce(t *testing.T) {
 	x := Block{Version: BlockVersionWitnessable, Height: 9, Prev: ports.Hash{0x09}, StateRoot: &root}
 	Sign(&x, f.prop) // 8 of 12: exactly two thirds
 	self := AttestAt(&x, f.prop, 0, PhasePrecommit, chainID)
-	if _, err := VerifyMatureCommittedHead(chainID, set, x, []Attestation{self, self}); !errors.Is(err, ErrLightWeight) {
+	if _, err := VerifyMatureCommittedHead(chainID, set, nil, x, []Attestation{self, self}); !errors.Is(err, ErrLightWeight) {
 		t.Fatalf("the proposer's own precommits must not count twice: %v", err)
 	}
 	y := Block{Version: BlockVersionWitnessable, Height: 9, Prev: ports.Hash{0x09}, StateRoot: &root}
 	Sign(&y, key(56100)) // an outsider proposes
-	if _, err := VerifyMatureCommittedHead(chainID, set, y, []Attestation{AttestAt(&y, f.prop, 0, PhasePrecommit, chainID)}); !errors.Is(err, ErrLightWeight) {
+	if _, err := VerifyMatureCommittedHead(chainID, set, nil, y, []Attestation{AttestAt(&y, f.prop, 0, PhasePrecommit, chainID)}); !errors.Is(err, ErrLightWeight) {
 		t.Fatalf("an outsider's authorship must add nothing: %v", err)
 	}
 }

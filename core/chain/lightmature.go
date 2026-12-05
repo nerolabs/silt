@@ -82,11 +82,63 @@ func LightEpochSet(root ports.Hash, members []ports.NodeID, digest ProvenLeaf, w
 	return out, nil
 }
 
+// ErrLightKeys: the frozen keys an epoch record carries do not resolve against the state root, or
+// one does not hash to its member's id.
+var ErrLightKeys = errors.New("chain: light client: the epoch's frozen keys do not resolve against the state root")
+
+// LightFrozenKeys proves a frozen key for each of ids against root: the epochKey leaf must be present
+// and its value a hybrid key whose SHA-256 is the id. An epoch record carries one per member of the
+// set it freezes, proven against the boundary's own root, which is the set and the keys the next
+// epoch's certificates are judged by. The same check proves the keys a boundary's own certificate
+// names by id, against its parent's root.
+func LightFrozenKeys(root ports.Hash, ids []ports.NodeID, leaves []ProvenLeaf) (map[ports.NodeID][]byte, error) {
+	if len(ids) > lightSetMax || len(leaves) != len(ids) {
+		return nil, fmt.Errorf("%w: %d ids, %d keys", ErrLightKeys, len(ids), len(leaves))
+	}
+	out := make(map[ports.NodeID][]byte, len(ids))
+	for i, id := range ids {
+		present, v, err := LightLeaf(root, LightFrozenKeyKey(id), leaves[i].Value, leaves[i].W)
+		if err != nil || !present {
+			return nil, fmt.Errorf("%w: member %s has no proven frozen key", ErrLightKeys, id)
+		}
+		if !keyHashesTo(v, id) {
+			return nil, fmt.Errorf("%w: member %s's frozen key does not hash to it", ErrLightKeys, id)
+		}
+		out[id] = append([]byte(nil), v...)
+	}
+	return out, nil
+}
+
+// lightResolveFrozen applies the Signer-or-inline rule as far as a light client can: keys is the
+// epoch's frozen key set as its record proved it. A by-id entry resolves from keys or counts for
+// nothing, so a signer outside the record, or one whose key only an earlier record held (stale),
+// is never counted. An inline entry whose signer keys holds is the non-canonical encoding and
+// counts for nothing either. Every other inline entry is left as it is.
+func lightResolveFrozen(cert []Attestation, keys map[ports.NodeID][]byte) []Attestation {
+	out := make([]Attestation, 0, len(cert))
+	for _, a := range cert {
+		id := a.AttesterID()
+		if a.Signer != nil {
+			k, ok := keys[id]
+			if !ok || len(a.PubKey) != 0 || !keyHashesTo(k, id) {
+				continue
+			}
+			a.PubKey, a.Signer = k, nil
+		} else if _, frozen := keys[id]; frozen && isV5Phase(a.Phase) {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
 // VerifyMatureCommittedHead checks that x is committed by more than two thirds of set's weight (the
 // set frozen at the last boundary below x), and returns x's state root. As in the launch rule, only
 // v5 precommits over x's computed hash at one round count, and x's proposer counts when its
-// signature over x verifies.
-func VerifyMatureCommittedHead(chainID ports.Hash, set map[ports.NodeID]int64, x Block, cert []Attestation) (ports.Hash, error) {
+// signature over x verifies. keys is the frozen key set the same boundary proved (LightFrozenKeys):
+// the certificate's signers are resolved against it (lightResolveFrozen) and against nothing else.
+func VerifyMatureCommittedHead(chainID ports.Hash, set map[ports.NodeID]int64, keys map[ports.NodeID][]byte, x Block, cert []Attestation) (ports.Hash, error) {
+	cert = lightResolveFrozen(cert, keys)
 	if chainID == (ports.Hash{}) {
 		return ports.Hash{}, ErrLightGenesis
 	}

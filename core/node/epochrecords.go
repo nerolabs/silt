@@ -32,6 +32,15 @@ type epochRecordWire struct {
 	// hand-off boundary, the one block past the shed that the anchors may commit.
 	Parent        []byte   `cbor:"6,keyasint,omitempty"`
 	ParentHandOff leafWire `cbor:"7,keyasint,omitempty"`
+	// Keys are the members' frozen keys (epochKey), aligned with Members and proven against the
+	// boundary's own state root: the keys the next epoch's certificates name by id.
+	Keys []leafWire `cbor:"8,keyasint,omitempty"`
+	// CertSigners are the signers the boundary block's own certificate names by id, and CertKeys
+	// their frozen keys proven against the PARENT's state root (the set the boundary was validated
+	// in). A client that verifies the boundary under the launch rule has no earlier record to take
+	// them from.
+	CertSigners []ports.NodeID `cbor:"9,keyasint,omitempty"`
+	CertKeys    []leafWire     `cbor:"10,keyasint,omitempty"`
 }
 
 type leafWire struct {
@@ -105,16 +114,17 @@ func (n *Node) recordEpochBoundary() {
 			return
 		}
 		rec.Weights = append(rec.Weights, lw)
+		kw, ok := leaf(chain.LightFrozenKeyKey(id))
+		if !ok {
+			return
+		}
+		rec.Keys = append(rec.Keys, kw)
 	}
 	if rec.HandOff, ok = leaf(chain.LightHandOffKeyFor(eb, n.chain.Objective())); !ok {
 		return
 	}
 	b := n.chain.BlockAt(h)
 	shed := b.Prune() // a v5 block keeps its hash without its heavy proofs; a record needs no plot
-	// A light client holds no frozen key set, so the record carries the boundary's certificate
-	// inline. The certificate is not hash-covered, and this node holds every key it names: the
-	// boundary has just retired the generation they were frozen in (chain.ResolvedAtts).
-	shed.Atts = n.chain.ResolvedAtts(shed.Atts)
 	rec.Block = chain.Encode(&shed)
 	if h > 0 {
 		if pp, ok := n.witnessProviders.For(n.chain, b.Prev); ok {
@@ -124,6 +134,16 @@ func (n *Node) recordEpochBoundary() {
 					rec.Parent = chain.Encode(&parent)
 					rec.ParentHandOff = leafWire{Value: v, Proof: pf}
 				}
+			}
+			for _, id := range chain.LightBySignerIDs(shed.Atts) {
+				v, w, ok := pp.Leaf(chain.LightFrozenKeyKey(id))
+				pf, err := w.MarshalBinary()
+				if !ok || err != nil {
+					rec.CertSigners, rec.CertKeys = nil, nil
+					break
+				}
+				rec.CertSigners = append(rec.CertSigners, id)
+				rec.CertKeys = append(rec.CertKeys, leafWire{Value: v, Proof: pf})
 			}
 		}
 	}

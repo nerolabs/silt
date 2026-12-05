@@ -111,6 +111,9 @@ type LightSeen struct {
 	SetBlock ports.Hash `cbor:"5,keyasint,omitempty"`
 	// SetAt is when the walk last advanced, in Unix nanoseconds by this client's clock.
 	SetAt ports.Time `cbor:"6,keyasint,omitempty"`
+	// Keys are the frozen keys proven with Set, one per member: a head's certificate names its
+	// frozen signers by id, and they resolve against these and nothing else.
+	Keys map[ports.NodeID][]byte `cbor:"9,keyasint,omitempty"`
 	// Clock is the latest time this client has read, in Unix nanoseconds. Its clock is never taken to
 	// be earlier, so setting the clock back does not reopen trust that has expired.
 	Clock ports.Time `cbor:"7,keyasint,omitempty"`
@@ -289,47 +292,51 @@ func (n *Node) lightVerifyAt(peer, issuer ports.NodeID, epochs []uint64, retries
 // Launch mode is tried while this client may still accept it; a head the anchors did not commit,
 // or one past the hand-off, is verified by walking the epoch records instead.
 func (n *Node) lightVerifyHead(peer, issuer ports.NodeID, epochs []uint64, x chain.Block, head ports.Hash, again func(error), done func(lightAnswer, error)) {
-	// Attester keys by id: the certificate names its frozen signers by id. Their keys are
-	// self-certifying, so the peer is asked for each one and a key is taken only if it hashes to its
-	// id (chain.LightResolveCert); no proof is relied on, so any state that holds the key will do.
-	// It is asked in order: the frozen key at the parent (the set x was validated in), the frozen
-	// key at x, then the live key at x.
+	// Attester keys by id. A head past the hand-off is judged by the epoch record's set and the
+	// frozen keys the same record proved (VerifyMatureCommittedHead resolves against those and
+	// nothing else). A launch-mode head has no record: its anchors' keys are self-certifying, so
+	// the peer is asked for each by-id signer's key and a key is taken only if it hashes to its id
+	// (chain.LightResolveCert). That copy is used for the launch rule alone.
+	launch := x
 	ids := chain.LightBySignerIDs(x.Atts)
-	if len(ids) > 0 {
-		keys := make(map[ports.NodeID][]byte, len(ids))
-		type source struct {
-			at  ports.Hash
-			key func(ports.NodeID) []byte
-		}
-		sources := []source{{x.Prev, chain.LightFrozenKeyKey}, {head, chain.LightFrozenKeyKey}, {head, chain.LightLiveKeyKey}}
-		var fetch func(i, s int)
-		fetch = func(i, s int) {
-			if i == len(ids) {
-				x.Atts = chain.LightResolveCert(x.Atts, keys)
-				n.lightVerifyResolvedHead(peer, issuer, epochs, x, head, again, done)
-				return
-			}
-			if s == len(sources) {
-				fetch(i+1, 0) // no source holds it: the entry counts for nothing
-				return
-			}
-			n.lightLeaf(peer, sources[s].at, sources[s].key(ids[i]), func(v, _ []byte, err error) {
-				if err == nil && chain.LightKeyIs(v, ids[i]) {
-					keys[ids[i]] = v
-					fetch(i+1, 0)
-					return
-				}
-				fetch(i, s+1)
-			})
-		}
-		fetch(0, 0)
+	if len(ids) == 0 || n.light.admitHeight(x.Height) != nil {
+		n.lightVerifyResolvedHead(peer, issuer, epochs, x, launch, head, again, done)
 		return
 	}
-	n.lightVerifyResolvedHead(peer, issuer, epochs, x, head, again, done)
+	keys := make(map[ports.NodeID][]byte, len(ids))
+	type source struct {
+		at  ports.Hash
+		key func(ports.NodeID) []byte
+	}
+	// In order: the frozen key at the parent (the set x was validated in), the frozen key at x,
+	// then the live key at x.
+	sources := []source{{x.Prev, chain.LightFrozenKeyKey}, {head, chain.LightFrozenKeyKey}, {head, chain.LightLiveKeyKey}}
+	var fetch func(i, s int)
+	fetch = func(i, s int) {
+		if i == len(ids) {
+			launch.Atts = chain.LightResolveCert(x.Atts, keys)
+			n.lightVerifyResolvedHead(peer, issuer, epochs, x, launch, head, again, done)
+			return
+		}
+		if s == len(sources) {
+			fetch(i+1, 0) // no source holds it: the entry counts for nothing
+			return
+		}
+		n.lightLeaf(peer, sources[s].at, sources[s].key(ids[i]), func(v, _ []byte, err error) {
+			if err == nil && chain.LightKeyIs(v, ids[i]) {
+				keys[ids[i]] = v
+				fetch(i+1, 0)
+				return
+			}
+			fetch(i, s+1)
+		})
+	}
+	fetch(0, 0)
 }
 
-// lightVerifyResolvedHead is lightVerifyHead once x's certificate is inline.
-func (n *Node) lightVerifyResolvedHead(peer, issuer ports.NodeID, epochs []uint64, x chain.Block, head ports.Hash, again func(error), done func(lightAnswer, error)) {
+// lightVerifyResolvedHead is lightVerifyHead once the launch-rule copy of x's certificate is
+// inline. x is the head as served, its certificate as the block carried it.
+func (n *Node) lightVerifyResolvedHead(peer, issuer ports.NodeID, epochs []uint64, x, launch chain.Block, head ports.Hash, again func(error), done func(lightAnswer, error)) {
 	st := n.light
 	h := x.Height
 	mature := func() {
@@ -338,7 +345,7 @@ func (n *Node) lightVerifyResolvedHead(peer, issuer ports.NodeID, epochs []uint6
 				done(lightAnswer{}, werr)
 				return
 			}
-			root, verr := chain.VerifyMatureCommittedHead(st.anchor.ChainID, set, x, x.Atts)
+			root, verr := chain.VerifyMatureCommittedHead(st.anchor.ChainID, set, st.seen.Keys, x, x.Atts)
 			if verr != nil {
 				done(lightAnswer{}, verr)
 				return
@@ -352,7 +359,7 @@ func (n *Node) lightVerifyResolvedHead(peer, issuer ports.NodeID, epochs []uint6
 		mature()
 		return
 	}
-	root, verr := chain.VerifyLaunchCommittedHead(st.anchor.ChainID, st.anchor.Params, x, x.Atts)
+	root, verr := chain.VerifyLaunchCommittedHead(st.anchor.ChainID, st.anchor.Params, launch, launch.Atts)
 	if errors.Is(verr, chain.ErrLightQuorum) {
 		mature() // the anchors did not commit it: after the hand-off, the frozen set does
 		return
@@ -539,17 +546,25 @@ func (n *Node) lightApplyRecord(raw []byte) error {
 		if err := st.admitHeight(bh); err != nil {
 			return err
 		}
-		if root, err = chain.VerifyLaunchCommittedHead(st.anchor.ChainID, st.anchor.Params, *b, b.Atts); err != nil {
+		if err := lightIsHandOffBoundary(st.anchor.Params, *b, rec); err != nil {
 			return err
 		}
-		if err := lightIsHandOffBoundary(st.anchor.Params, *b, rec); err != nil {
+		// Its certificate names its frozen signers by id against the PARENT's set; the record
+		// proves their keys against the parent's root, which lightIsHandOffBoundary has just
+		// authenticated through b.Prev.
+		ck, cerr := lightCertKeys(rec)
+		if cerr != nil {
+			return cerr
+		}
+		cert := chain.LightResolveCert(b.Atts, ck)
+		if root, err = chain.VerifyLaunchCommittedHead(st.anchor.ChainID, st.anchor.Params, *b, cert); err != nil {
 			return err
 		}
 	default:
 		if bh != st.seen.SetHeight+eb {
 			return fmt.Errorf("%w: record at %d does not follow the verified boundary %d", chain.ErrLightSet, bh, st.seen.SetHeight)
 		}
-		if root, err = chain.VerifyMatureCommittedHead(st.anchor.ChainID, st.seen.Set, *b, b.Atts); err != nil {
+		if root, err = chain.VerifyMatureCommittedHead(st.anchor.ChainID, st.seen.Set, st.seen.Keys, *b, b.Atts); err != nil {
 			return err
 		}
 		if cp != nil && bh == cp.Height {
@@ -585,12 +600,54 @@ func (n *Node) lightApplyRecord(raw []byte) error {
 	if err != nil {
 		return err
 	}
+	// The members' frozen keys, proven against the same root: the next epoch's certificates name
+	// these signers by id, and resolve against these keys and nothing else.
+	keyLeaves, err := provenLeaves(rec.Keys)
+	if err != nil {
+		return err
+	}
+	keys, err := chain.LightFrozenKeys(root, rec.Members, keyLeaves)
+	if err != nil {
+		return err
+	}
 	if st.seen.HandedOffBy == 0 || bh < st.seen.HandedOffBy {
 		st.seen.HandedOffBy = bh
 	}
 	bxh, _ := b.VerifiedHash()
 	st.seen.SetHeight, st.seen.Set, st.seen.SetBlock, st.seen.SetAt = bh, set, bxh, at
+	st.seen.Keys = keys
 	return nil
+}
+
+// provenLeaves decodes a record's leaves for the chain's light checks.
+func provenLeaves(ls []leafWire) ([]chain.ProvenLeaf, error) {
+	out := make([]chain.ProvenLeaf, len(ls))
+	for i, lw := range ls {
+		w, err := witnessFromProof(lw.Proof)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = chain.ProvenLeaf{Value: lw.Value, W: w}
+	}
+	return out, nil
+}
+
+// lightCertKeys proves the keys a boundary's own certificate names by id against its parent's state
+// root (rec.Parent, authenticated by lightIsHandOffBoundary). A signer the record does not prove a
+// key for counts for nothing.
+func lightCertKeys(rec epochRecordWire) (map[ports.NodeID][]byte, error) {
+	if len(rec.CertSigners) == 0 {
+		return nil, nil
+	}
+	parent, err := chain.DecodeIngress(rec.Parent)
+	if err != nil || parent.StateRoot == nil {
+		return nil, fmt.Errorf("%w: the record's certificate keys have no parent root to prove against", chain.ErrLightKeys)
+	}
+	leaves, err := provenLeaves(rec.CertKeys)
+	if err != nil {
+		return nil, err
+	}
+	return chain.LightFrozenKeys(*parent.StateRoot, rec.CertSigners, leaves)
 }
 
 // admitHeight applies the bounds kept outside any head: a launch-mode head is never accepted above a
