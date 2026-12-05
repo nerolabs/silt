@@ -43,7 +43,7 @@ func v5ValidateBondInits(v StateView, b *Block) (FloorBoxOutcome, error) {
 	draws := map[uint64]BeaconDraw{}
 	env := bondInitEnv{
 		chainID: v.Head().ChainID, minBond: p.MinBond, minBondBytes: p.MinBondBytes,
-		verifyLayer: v.VerifyLayer, strict: p.StrictPayloads, beaconDraw: beacon.Draw,
+		verifyLayer: v.VerifyLayer, strict: p.StrictPayloads, beaconDraw: beacon.NextDrawable(),
 		draw: func(ms uint64) (BeaconDraw, bool) { m, ok := draws[ms]; return m, ok },
 	}
 	// Shed layer proofs: the same pruned-tolerance rule as v5ValidateBondRegs (the node's

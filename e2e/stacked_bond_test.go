@@ -24,7 +24,7 @@ func TestStackedBondsInitializeOverTCP(t *testing.T) {
 			"-listen", "127.0.0.1:0", "-store", store, "-validator",
 			"-min-bond", "256K", "-min-bond-floor", "0", "-mature-validators", "2",
 			"-anchors", idA + "," + idB, "-quorum", "1",
-			"-stacked-activation-height", "1",
+			"-stacked-activation-height", "1", "-draw-window", "5",
 			"-bond", "1M", "-bond-audit", "1s",
 			"-capacity", "1G", "-mdns=false", "-id-seed", seed,
 		}, extra...)
@@ -59,7 +59,7 @@ func TestANonProposingValidatorInitializesItsStackedBond(t *testing.T) {
 			"-listen", "127.0.0.1:0", "-store", store, "-validator",
 			"-min-bond", "256K", "-min-bond-floor", "0", "-mature-validators", "2",
 			"-anchors", idA + "," + idB, "-quorum", "1",
-			"-stacked-activation-height", "1",
+			"-stacked-activation-height", "1", "-draw-window", "5",
 			"-bond", "1M", "-bond-audit", "1s",
 			"-capacity", "1G", "-mdns=false", "-id-seed", seed,
 		}, extra...)

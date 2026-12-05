@@ -316,6 +316,12 @@ type Config struct {
 	// stacked root with a possession proof. 0 = never. Genesis-committed (ConsensusParams key 23,
 	// omitempty so every genesis that does not set it keeps its encoding and chain id).
 	StackedActivationHeight uint64
+	// DrawWindowSeconds is T, the init-challenge draw window: a draw opens at most once per window,
+	// in the first block whose Timestamp crosses a window boundary, and a window admits at most
+	// B = max(64, 2n) work-free blocks (beacon.go). It bounds the blocks the beacon can add to the
+	// archive whatever the number of initializing identities. 0 = DefaultDrawWindowSeconds.
+	// Genesis-committed (ConsensusParams key 29, omitempty).
+	DrawWindowSeconds uint64
 	// TokenIssuers, when set, closes publishing: only these identities' signatures count toward a
 	// publish token, or toward a curated takedown's fee token, whatever the bonded set. Unset, any
 	// qualified validator may sign (the rule every network had before). It lets a network open
@@ -850,6 +856,12 @@ type Block struct {
 	// instead; every other block carries neither. Both are signed with the block.
 	Reveal   *ports.Hash `cbor:"24,keyasint,omitempty"`
 	OnionTip *ports.Hash `cbor:"25,keyasint,omitempty"`
+	// Timestamp is the proposer's clock, in Unix seconds, on a beacon network; zero before the
+	// beacon is active. Validity reads it for ONE purpose: opening init-challenge draws at window
+	// boundaries (beacon.go beaconClock), and checks only that it never decreases. Honest attesters
+	// refuse a timestamp more than a skew ahead of their own clock (node policy), and a proposer
+	// whose clock lags copies its parent's. Key 26 is reserved for the keys-by-ID track.
+	Timestamp uint64 `cbor:"27,keyasint,omitempty"`
 
 	// hashMemo caches Hash. A block's hashed content is immutable once minted
 	// (Sign computes the hash it signs) or decoded, but Hash re-marshaled the
@@ -1140,13 +1152,13 @@ func (b *Block) bodyHash() ports.Hash {
 		// sha256 of its content — so coverage of Answer/Slashes on v5 is TRANSITIVE through that
 		// rule, not direct. Mutating either makes the block INVALID rather than differently
 		// hashed, which is the property the era-aware runtime pin encodes.
-		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: v5PreimageBondRegs(b.BondRegs), Slashes: nil, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: v5PreimageBondInits(b.BondInits), Reveal: b.Reveal, OnionTip: b.OnionTip}
+		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: v5PreimageBondRegs(b.BondRegs), Slashes: nil, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: v5PreimageBondInits(b.BondInits), Reveal: b.Reveal, OnionTip: b.OnionTip, Timestamp: b.Timestamp}
 	} else {
 		// pre-v5: BYTE-IDENTICAL to before the digests landed. AnswerDigest and SlashesDigest are POINTERS and
 		// are nil on every pre-v5 block (validity refuses a pre-v5 block that carries either), so
 		// omitempty omits them and no committed v2/v4 hash moves. That is the frozen-format
 		// immutable, and TestCarrierHashDriftGuard's WITH-a-bond-reg cases are what hold it.
-		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: b.BondRegs, Slashes: b.Slashes, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: b.BondInits, Reveal: b.Reveal, OnionTip: b.OnionTip}
+		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: b.BondRegs, Slashes: b.Slashes, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: b.BondInits, Reveal: b.Reveal, OnionTip: b.OnionTip, Timestamp: b.Timestamp}
 	}
 	buf := hashBufPool.Get().(*bytes.Buffer)
 	buf.Reset()

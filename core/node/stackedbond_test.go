@@ -86,7 +86,7 @@ func stackedFixtureWith(t *testing.T, bondSize int64, strict bool) (*chain.Chain
 	g := &chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{mkEntry("genesis-stacked")}}
 	chain.Sign(g, aid.Signer())
 	cfg := chain.Config{Quorum: 1, MinBond: 128 << 10, Anchors: anchors, AnchorQuorum: 1, MatureValidators: 99,
-		StackedActivationHeight: 1, Era3ActivationHeight: 1, Era4ActivationHeight: 1, StrictPayloads: strict, ByzantineQuorum: true}
+		StackedActivationHeight: 1, Era3ActivationHeight: 1, Era4ActivationHeight: 1, StrictPayloads: strict, ByzantineQuorum: true, DrawWindowSeconds: 5}
 
 	nd := New(aid.NodeID(), DefaultConfig(), sched, net.Endpoint(aid.NodeID()), memstore.New())
 	nd.SetLedger(credit.New(50_000, 0))

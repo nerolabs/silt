@@ -168,6 +168,7 @@ func cmdDaemon(args []string) error {
 	strictPayloads := fs.Bool("strict-payloads", true, "GENESIS CONFIG: every block field a stranger can fill must be verified structure with a cap (compact slash evidence against a qualified culprit, canonical attestation lists, strict proof encodings, a block-size ceiling). On for every new network; a network whose genesis predates it passes -strict-payloads=false. Open bonding (-token-issuers or -max-bonded) requires it")
 	maxBonded := fs.Int("max-bonded", 0, "GENESIS CONFIG: the most non-anchor validators that may hold a bond at once. Once the set is full, a newcomer seats only with a bond strictly larger than the smallest sitting one, which loses its seat; anchors never count and are never evicted. It bounds how large a stranger can grow the validator set. 0 = no cap")
 	tokenIssuers := fs.String("token-issuers", "", "GENESIS CONFIG: comma-separated node IDs that alone may sign publish tokens, which closes publishing to their operator while bonding and consensus stay open to anyone. Without it, any qualified validator signs tokens, so anyone who bonds can publish. Empty = the validator rule")
+	drawWindow := fs.Uint64("draw-window", 0, "GENESIS CONFIG: T, the init-challenge draw window in seconds (committed at chain.ConsensusParams cbor key 29). A stacked layer's challenge draw opens at most once per window, which bounds the blocks the beacon can add to the archive. 0 = the default, 12 hours: a new validator's four-layer initialization then takes up to about 2 days. Test networks set it short (e2e uses 5)")
 	stackedActivation := fs.Uint64("stacked-activation-height", 1, "GENESIS CONFIG: the height from which bonds are stacked plots (format v6: layered, proved once at initialization; third red team R3-7). Committed at chain.ConsensusParams cbor key 23. Default 1: a new network starts with the current safe rules. 0 = never (legacy single-layer bonds, for test harnesses and networks founded before stacked bonds).")
 	joinFlag := fs.Bool("join", false, "ONE-STEP JOIN: read the network's genesis from a -bootstrap peer and adopt every GENESIS CONFIG rule it commits (its name included), instead of repeating the founder's flags. The genesis is saved in -store, so restarts need no peer. Refuses typed genesis flags that disagree, and refuses to start unless the genesis this node builds is the network's")
 	expectNetwork := fs.String("expect-network", "", "with -join: the network's tag (12 hex characters, as every surface shows it beside the name) or full genesis hash; refuse to join any other")
@@ -1315,6 +1316,7 @@ func cmdDaemon(args []string) error {
 
 			// Stacked bonds (third red team R3-7): genesis config, committed at ConsensusParams keys 23-24.
 			StackedActivationHeight: *stackedActivation,
+			DrawWindowSeconds:       *drawWindow,
 
 			// Closed publishing (open bonding, one publisher): genesis config, ConsensusParams key 25.
 			TokenIssuers: tokenIssuerIDs,

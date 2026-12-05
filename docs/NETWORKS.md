@@ -77,10 +77,13 @@ The genesis cannot be edited. Changing a network's rules means creating a new ne
 
    With the default rules, each validator's storage bond is a **stacked bond**. It is what stops any
    identity claiming more storage than it holds by more than about 4%. On first start, each anchor
-   seals its bond before blocks commit, then proves it on chain layer by layer: each layer's
-   challenge comes from the validators' own proposals a few blocks after the layer is committed,
-   so initialization takes about as long as sealing (about 11 minutes on a small shared-core cloud
-   machine with 2 GB and half a core). A retry after a failed initialization reseals the plot.
+   seals its bond before blocks commit (about 11 minutes on a small shared-core cloud machine with
+   2 GB and half a core), then proves it on chain in four layers. Each layer's challenge comes from
+   the validators' own proposals in a draw that opens at most once per draw window, so **a new
+   validator's bond takes up to about 2 days to initialize** with the default 12-hour window
+   (`-draw-window`, a genesis setting). The window is what keeps the chain's archive inside a
+   volunteer's budget, however many identities initialize at once. A retry after a failed
+   initialization reseals the plot.
 
 5. **Publish the joining command and the tag.** Give people this, with your values filled in:
 

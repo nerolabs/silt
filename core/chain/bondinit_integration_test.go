@@ -113,7 +113,7 @@ func (r *stackedRig) awaitChallenge(id ports.NodeID, layer uint32) ports.Hash {
 	for i := 0; i < 200; i++ {
 		rec := r.c.bondInit[id]
 		if ms, ok := r.c.DrawOf(rec.ChalDraw); ok {
-			return InitChallenge(ms.R, id, layer, rec.Root)
+			return InitChallenge(ms.R, id, rec.Attempt, layer, rec.Root)
 		}
 		r.mustNext(nil)
 	}

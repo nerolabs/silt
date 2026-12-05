@@ -78,10 +78,11 @@ func (n *Node) onionFor(gen uint32) *onionChain {
 // when it holds no live onion, its next reveal when it is the height's round-0 designee, nothing
 // otherwise. A block that breaks the rule would be refused, so this is the one place it is built.
 func (n *Node) foldBeacon(b *chain.Block) {
-	b.Reveal, b.OnionTip = nil, nil
+	b.Reveal, b.OnionTip, b.Timestamp = nil, nil, 0
 	if n.signer == nil || !n.chain.BeaconActiveAt(b.Height) {
 		return
 	}
+	b.Timestamp = n.chain.BeaconTimestamp(b.Height, n.nowSeconds())
 	o, ok := n.chain.OnionOf(n.id)
 	if !ok || !o.Live() {
 		var gen uint32

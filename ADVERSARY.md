@@ -122,7 +122,10 @@ adversary's beacon bias in bits, withholding included. Sized at a = 12, more tha
 one-in-a-thousand tail for any governing set up to about twenty thousand equal validators, the
 bound is about 4% for an adversary willing to wait a month per identity. The beacon needs every
 committed block to be final, so an objective network with stacked bonds refuses to start without
-the Byzantine quorum. Nothing in a bond rests on factoring or discrete logarithms: it is SHA-256
+the Byzantine quorum. A challenge draw opens at most once per draw window (12 hours by default),
+and a window admits at most max(64, 2n) blocks with no other work, so a new bond takes up to
+about 2 days to initialize. That bound on the blocks the beacon adds to the archive assumes the
+honest attesters' clocks agree within 30 seconds: they refuse a block timestamped further ahead. Nothing in a bond rests on factoring or discrete logarithms: it is SHA-256
 throughout.
 
 **The claim, half two — no quiet capture.** A young network leans on explicit, time-boxed anchor

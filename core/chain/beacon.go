@@ -77,9 +77,38 @@ type BeaconState struct {
 	Revealers []ports.NodeID `cbor:"4,keyasint,omitempty"`
 	// DrawFloor is the lowest closed draw not yet pruned.
 	DrawFloor uint64 `cbor:"5,keyasint,omitempty"`
-	// Wanted is the highest draw any Commit has asked for. While Wanted ≥ Draw some layer is
-	// waiting for its challenge, and a block with no other work is admitted (emptyBlockRefused).
+	// Wanted is one more than the highest draw any Commit has asked for (0 = none). While
+	// Wanted > Draw some layer is waiting for its challenge.
 	Wanted uint64 `cbor:"6,keyasint,omitempty"`
+	// Open is true while draw Draw is counting reveals. A draw opens at most once per window,
+	// only when wanted, and closes when its reveals pass the threshold.
+	Open bool `cbor:"7,keyasint,omitempty"`
+	// Window is one more than the index of the window the open (or last) draw was opened or
+	// refilled in; 0 = no draw has opened yet.
+	Window uint64 `cbor:"8,keyasint,omitempty"`
+	// WorkFree is the number of work-free blocks admitted in Window, at most beaconWorkFreeCap.
+	WorkFree uint64 `cbor:"9,keyasint,omitempty"`
+	// LastTimestamp is the last beacon block's Timestamp: the next one may not be earlier.
+	LastTimestamp uint64 `cbor:"10,keyasint,omitempty"`
+}
+
+// DefaultDrawWindowSeconds is T when the genesis does not set it: 12 hours. It is sized so the
+// beacon's worst-case work-free blocks fit the archival headroom at n = 37 (SEQUENTIAL-WORK.md,
+// "Quantized draws"): 3,650 windows in five years × 74 blocks × 161 KiB ≈ 41.5 GiB.
+const DefaultDrawWindowSeconds = 12 * 60 * 60
+
+// beaconWorkFreeCap is B, the work-free blocks one window admits: max(64, 2n) over the governing
+// set. It covers honest-only closure, an adversary under a third withholding every reveal,
+// with margin: the measured maximum over 200,000 draws at n = 37 is 63 blocks.
+func beaconWorkFreeCap(governing int) uint64 { return uint64(max(64, 2*governing)) }
+
+// NextDrawable is the draw a Commit made now is challenged by: the next one to open. A draw
+// already open was opened before the Commit and cannot serve it.
+func (s BeaconState) NextDrawable() uint64 {
+	if s.Open {
+		return s.Draw + 1
+	}
+	return s.Draw
 }
 
 func (s BeaconState) clone() BeaconState {
@@ -88,11 +117,15 @@ func (s BeaconState) clone() BeaconState {
 }
 
 func (s BeaconState) isZero() bool {
-	return s.R == (ports.Hash{}) && s.Draw == 0 && s.DrawStart == 0 && len(s.Revealers) == 0 && s.DrawFloor == 0 && s.Wanted == 0
+	return s.R == (ports.Hash{}) && s.Draw == 0 && s.DrawStart == 0 && len(s.Revealers) == 0 && s.DrawFloor == 0 &&
+		s.Wanted == 0 && !s.Open && s.Window == 0 && s.WorkFree == 0 && s.LastTimestamp == 0
 }
 
 // Awaiting reports whether some committed layer is still waiting for its challenge draw.
-func (s BeaconState) Awaiting() bool { return s.Wanted >= s.Draw && s.Wanted > 0 }
+func (s BeaconState) Awaiting() bool { return s.wanted() }
+
+// wanted reports whether a Commit is waiting for draw Draw (open or not yet opened).
+func (s BeaconState) wanted() bool { return s.Wanted > s.Draw }
 
 // OnionState is one proposer's committed onion (tagOnion).
 type OnionState struct {
@@ -229,10 +262,12 @@ func beaconWeightPick(r ports.Hash, h uint64) uint64 {
 }
 
 // InitChallenge is a committed layer's challenge: the closing value of its draw, bound to the
-// identity, the layer and what its Commit committed.
-func InitChallenge(msR ports.Hash, id ports.NodeID, layer uint32, committed ports.Hash) ports.Hash {
-	b := append([]byte("silt/chain/bondinit/chal/v3"), msR[:]...)
+// identity, the initialization attempt, the layer and what its Commit committed. Every init that
+// shares a draw gets its own challenge, domain-separated by identity and attempt.
+func InitChallenge(drawR ports.Hash, id ports.NodeID, attempt uint64, layer uint32, committed ports.Hash) ports.Hash {
+	b := append([]byte("silt/chain/bondinit/chal/v4"), drawR[:]...)
 	b = append(b, id[:]...)
+	b = binary.BigEndian.AppendUint64(b, attempt)
 	b = binary.BigEndian.AppendUint32(b, layer)
 	return sha256.Sum256(append(b, committed[:]...))
 }
@@ -248,6 +283,8 @@ type beaconInputs struct {
 	// floor is the draw at state.DrawFloor, if one exists, for pruning.
 	floor    BeaconDraw
 	hasFloor bool
+	// window is T in seconds (own config); always > 0.
+	window uint64
 }
 
 // beaconDelta is what a block changes.
@@ -259,18 +296,52 @@ type beaconDelta struct {
 	closedIdx  uint64
 	pruned     bool // the draw at (old state).DrawFloor is deleted
 	prunedIdx  uint64
+	// workFreeOK is true when b carries no other work and the beacon admits it: a draw is open
+	// (or opens in b) and the window's work-free budget is not spent.
+	workFreeOK bool
+}
+
+// beaconClock is the ONLY reader of Block.Timestamp in core (TestOnlyDrawOpeningReadsTheTimestamp):
+// it refuses a timestamp earlier than the parent's, and opens or refills a draw when b's
+// timestamp crosses a window boundary. Nothing else in validity, TTLs, the latency trigger or
+// finality may read the timestamp: its only job is to pace how often the work-free budget B
+// can be spent.
+func beaconClock(st *BeaconState, b *Block, window uint64) error {
+	if b.Timestamp < st.LastTimestamp {
+		return fmt.Errorf("%w: timestamp %d is before the parent's %d", ErrBeacon, b.Timestamp, st.LastTimestamp)
+	}
+	st.LastTimestamp = b.Timestamp
+	if window == 0 {
+		window = DefaultDrawWindowSeconds
+	}
+	w := b.Timestamp/window + 1
+	switch {
+	case !st.Open && st.wanted() && w > st.Window:
+		st.Open, st.Window, st.WorkFree = true, w, 0
+		st.DrawStart, st.Revealers = b.Height, nil
+	case st.Open && w > st.Window:
+		st.Window, st.WorkFree = w, 0 // a draw still open in a new window gets a new budget
+	}
+	return nil
 }
 
 // beaconNext validates b's beacon fields against the parent-state inputs and returns the change.
 // It is the ONLY definition of the transition.
 func beaconNext(in beaconInputs, b *Block) (beaconDelta, error) {
 	d := beaconDelta{state: in.state.clone()}
-	// Every Commit in the block asks for the draw after the open one (bondInitNext).
+	// Every Commit in the block asks for the next draw to open (bondInitNext).
 	for _, e := range b.BondInits {
 		if !e.IsProve() {
-			d.state.Wanted = max(d.state.Wanted, in.state.Draw+1)
+			d.state.Wanted = max(d.state.Wanted, in.state.NextDrawable()+1)
 			break
 		}
+	}
+	if err := beaconClock(&d.state, b, in.window); err != nil {
+		return d, err
+	}
+	if emptyOfWork(b) && d.state.Open && d.state.WorkFree < beaconWorkFreeCap(len(in.governing)) {
+		d.state.WorkFree++
+		d.workFreeOK = true
 	}
 	live := in.hasOnion && in.onion.Live()
 	switch {
@@ -298,7 +369,7 @@ func beaconNext(in beaconInputs, b *Block) (beaconDelta, error) {
 		}
 		d.onion, d.writeOnion = OnionState{Gen: in.onion.Gen, Last: *b.Reveal, Used: in.onion.Used + 1}, true
 		d.state.R = beaconMix(d.state.R, *b.Reveal)
-		if _, gov := in.governing[in.proposer]; gov {
+		if _, gov := in.governing[in.proposer]; gov && d.state.Open {
 			if i, found := slices.BinarySearchFunc(d.state.Revealers, in.proposer, func(a, t ports.NodeID) int { return bytes.Compare(a[:], t[:]) }); !found {
 				d.state.Revealers = slices.Insert(d.state.Revealers, i, in.proposer)
 			}
@@ -310,11 +381,12 @@ func beaconNext(in beaconInputs, b *Block) (beaconDelta, error) {
 		for _, id := range d.state.Revealers {
 			got += in.governing[id]
 		}
-		if total > 0 && 3*got > total {
+		if d.state.Open && total > 0 && 3*got > total {
 			d.closed, d.closedIdx = &BeaconDraw{R: d.state.R, Close: b.Height}, d.state.Draw
 			d.state.Draw++
 			d.state.DrawStart = b.Height + 1
 			d.state.Revealers = nil
+			d.state.Open = false // the next draw opens in a later window, if wanted
 		}
 	default:
 		if b.Reveal != nil {
@@ -391,7 +463,16 @@ func (c *Chain) beaconInputsFor(b *Block) beaconInputs {
 	}
 	in.onion, in.hasOnion = c.onion[in.proposer]
 	in.floor, in.hasFloor = c.beaconDraw[c.beacon.DrawFloor]
+	in.window = drawWindow(c.cfg)
 	return in
+}
+
+// drawWindow is T for a configuration: its DrawWindowSeconds, or the default.
+func drawWindow(cfg Config) uint64 {
+	if cfg.DrawWindowSeconds == 0 {
+		return DefaultDrawWindowSeconds
+	}
+	return cfg.DrawWindowSeconds
 }
 
 // emptyOfWork reports whether b carries no work at all, beacon fields aside.
@@ -401,27 +482,35 @@ func emptyOfWork(b *Block) bool {
 }
 
 // emptyBlockRefused is the non-empty rule: a block must carry work. While the beacon is active and
-// a committed layer is waiting for its challenge draw, moving the beacon IS the work, so a
-// block with nothing else is admitted: the round-0 designee's carries its reveal, and any later
-// round's carries nothing but lets the height pass a designee that never proposes. Free Layer-0
-// commits can keep a layer waiting, which amplifies each commit by at most one draw of
-// blocks; the commits themselves are bounded per block and reaped (strictpayloads.go).
-func emptyBlockRefused(b *Block, beaconActive bool, st BeaconState) bool {
+// a draw is open (or opens in b), moving the beacon IS the work, so a block with nothing else is
+// admitted, at most B per window: the round-0 designee's carries its reveal, and any later
+// round's carries nothing but lets the height pass a designee that never proposes. A draw opens
+// at most once per window, so however many identities commit, the work-free blocks a window adds
+// are at most B (SEQUENTIAL-WORK.md, "Archive DoS").
+func emptyBlockRefused(b *Block, beaconActive bool, in beaconInputs) bool {
 	if !emptyOfWork(b) {
 		return false
 	}
-	return !(beaconActive && st.Awaiting())
+	if !beaconActive {
+		return true
+	}
+	d, err := beaconNext(in, b)
+	return err != nil || !d.workFreeOK
 }
 
 // emptyBlock is emptyBlockRefused against this chain's parent state.
 func (c *Chain) emptyBlock(b *Block) bool {
-	return emptyBlockRefused(b, c.beaconActive(b.Height), c.beacon)
+	active := c.beaconActive(b.Height)
+	if !active || !emptyOfWork(b) {
+		return emptyOfWork(b)
+	}
+	return emptyBlockRefused(b, true, c.beaconInputsFor(b))
 }
 
 // validateBeacon checks b's beacon fields: none before the beacon is active, else beaconNext.
 func (c *Chain) validateBeacon(b *Block) error {
 	if !c.beaconActive(b.Height) {
-		if b.Reveal != nil || b.OnionTip != nil {
+		if b.Reveal != nil || b.OnionTip != nil || b.Timestamp != 0 {
 			return fmt.Errorf("%w: beacon fields at height %d, before the beacon is active", ErrBeacon, b.Height)
 		}
 		return nil
@@ -454,8 +543,40 @@ func (c *Chain) applyBeacon(in beaconInputs, b *Block) {
 func (c *Chain) EmptyBlockRefused(b *Block) bool { return c.emptyBlock(b) }
 
 // BeaconAwaiting reports whether the beacon is active at h and a committed layer is waiting for
-// its challenge draw: then moving the beacon is proposer work.
+// its challenge draw.
 func (c *Chain) BeaconAwaiting(h uint64) bool { return c.beaconActive(h) && c.beacon.Awaiting() }
+
+// BeaconTimestamp is the Timestamp a proposer stamps on the block at the head: its clock, or the
+// parent's time when its clock lags (a timestamp may never decrease). Zero before the beacon.
+func (c *Chain) BeaconTimestamp(h, now uint64) uint64 {
+	if !c.beaconActive(h) {
+		return 0
+	}
+	return max(now, c.beacon.LastTimestamp)
+}
+
+// BeaconWorkFreeAt reports whether a work-free block at h stamped BeaconTimestamp(h, now) would be
+// admitted: a draw is open with budget left, or a wanted draw opens at that time. The node's
+// proposer reads it to decide whether moving the beacon is work.
+func (c *Chain) BeaconWorkFreeAt(h, now uint64) bool {
+	if !c.beaconActive(h) || !c.beacon.wanted() {
+		return false
+	}
+	st := c.beacon.clone()
+	if beaconClock(&st, &Block{Height: h, Timestamp: c.BeaconTimestamp(h, now)}, drawWindow(c.cfg)) != nil {
+		return false
+	}
+	return st.Open && st.WorkFree < beaconWorkFreeCap(len(c.beaconGoverning(h)))
+}
+
+// NextDrawOpensAt is the earliest Timestamp at which a wanted, unopened draw can open: the next
+// window boundary. ok is false when no draw is waiting to open.
+func (c *Chain) NextDrawOpensAt() (uint64, bool) {
+	if c.beacon.Open || !c.beacon.wanted() {
+		return 0, false
+	}
+	return c.beacon.Window * drawWindow(c.cfg), true
+}
 
 // AwaitingInit is one committed layer waiting for its challenge draw: its identity and bond size.
 // Anchor is true when the identity is a launch anchor while the anchors govern the beacon (before

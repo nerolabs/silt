@@ -43,7 +43,7 @@ func (f *beaconFixture) revealOf(id ports.NodeID) ports.Hash {
 }
 
 func (f *beaconFixture) inputs(st BeaconState, h uint64, proposer ports.NodeID) beaconInputs {
-	in := beaconInputs{state: st, proposer: proposer, governing: f.gov}
+	in := beaconInputs{state: st, proposer: proposer, governing: f.gov, window: 1}
 	if order := designeeOrder(st.R, h, f.gov); len(order) > 0 {
 		in.designee = order[0]
 	}
@@ -137,7 +137,7 @@ func TestTheDesigneeRotationIsRedrawnEveryHeight(t *testing.T) {
 func TestADrawClosesOnDistinctGoverningWeight(t *testing.T) {
 	f := newBeaconFixture(10, 1, 1, 1) // total 13
 	big, small1, small2 := f.ids[0], f.ids[1], f.ids[2]
-	st := BeaconState{}
+	st := BeaconState{Open: true, Window: 1, Wanted: 1} // draw 0 open and wanted
 	reveal := func(id ports.NodeID) beaconDelta {
 		t.Helper()
 		// Force id to be the designee for the step: search a height where it is.
@@ -168,7 +168,7 @@ func TestADrawClosesOnDistinctGoverningWeight(t *testing.T) {
 	}
 	// The heavy member crosses a third.
 	d := reveal(big)
-	if d.closed == nil || d.closedIdx != 0 || st.Draw != 1 || len(st.Revealers) != 0 {
+	if d.closed == nil || d.closedIdx != 0 || st.Draw != 1 || len(st.Revealers) != 0 || st.Open {
 		t.Fatalf("10/13 + 2/13 of the weight did not close draw 0: %+v", st)
 	}
 	if d.closed.R != st.R {
@@ -181,7 +181,7 @@ func TestADrawClosesOnDistinctGoverningWeight(t *testing.T) {
 func TestTheThresholdCountsOnlyCountedReveals(t *testing.T) {
 	f := newBeaconFixture(1, 1, 1)
 	outsider := ports.HashBytes([]byte("outsider"))
-	st := BeaconState{}
+	st := BeaconState{Open: true, Window: 1, Wanted: 1}
 	const h = 77
 	in := f.inputs(st, h, outsider)
 	d, err := beaconNext(in, &Block{Height: h, OnionTip: &ports.Hash{0x01}})
@@ -202,7 +202,7 @@ func TestTheThresholdCountsOnlyCountedReveals(t *testing.T) {
 		}
 	}
 	// A designee that is not in the governing set (forced here) moves R but never counts.
-	in = beaconInputs{state: st, proposer: outsider, designee: outsider, governing: f.gov, onion: OnionState{Last: OnionStep(ports.Hash{9})}, hasOnion: true}
+	in = beaconInputs{state: st, proposer: outsider, designee: outsider, governing: f.gov, onion: OnionState{Last: OnionStep(ports.Hash{9})}, hasOnion: true, window: 1}
 	d, err = beaconNext(in, &Block{Height: h, Reveal: &ports.Hash{9}})
 	if err != nil {
 		t.Fatal(err)
@@ -286,7 +286,7 @@ func TestTheInitChallengeIsUnknowableAtCommit(t *testing.T) {
 	honest := f.ids[4]
 	adversary := f.ids[:4]
 	closeWith := func(fx *beaconFixture, allowed map[ports.NodeID]bool) bool {
-		st := BeaconState{}
+		st := BeaconState{Open: true, Window: 1, Wanted: 1} // draw 0 open and wanted
 		for h := uint64(1); h < 5000; h++ {
 			in := fx.inputs(st, h, ports.NodeID{})
 			if !allowed[in.designee] {
@@ -343,29 +343,42 @@ func TestDrawsArePrunedAfterTheProveWindow(t *testing.T) {
 	}
 }
 
-// TestACommitAsksForTheNextDraw: a Commit records ChalDraw = open draw + 1, and the
-// beacon's Wanted follows, so a block with nothing else is work until that draw closes.
+// TestACommitAsksForTheNextDraw: a Commit asks for the next draw to open (draw 5 when none is
+// open, draw 6 while 5 is open), and the beacon's Wanted follows. A work-free block is admitted
+// once that draw can open at a window boundary, and refused when nothing is waiting.
 func TestACommitAsksForTheNextDraw(t *testing.T) {
 	f := newBeaconFixture(1)
-	st := BeaconState{Draw: 5}
-	in := f.inputs(st, 10, ports.HashBytes([]byte("p")))
+	p := ports.HashBytes([]byte("p"))
+	commit := func(st BeaconState) BeaconState {
+		in := f.inputs(st, 10, p)
+		in.onion, in.hasOnion = OnionState{Last: ports.Hash{2}}, true
+		d, err := beaconNext(in, &Block{Height: 10, Timestamp: st.LastTimestamp, BondInits: []BondInit{{Validator: make([]byte, 32), Root: ports.Hash{1}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.state
+	}
+	if st := commit(BeaconState{Draw: 5, Window: 9, LastTimestamp: 8}); st.Wanted != 5+1 || !st.Awaiting() || st.Open {
+		t.Fatalf("a Commit with draw 5 unopened: Wanted=%d awaiting=%v open=%v, want draw 5 asked for and not yet open", st.Wanted, st.Awaiting(), st.Open)
+	}
+	if st := commit(BeaconState{Draw: 5, Open: true, Window: 9, LastTimestamp: 8}); st.Wanted != 6+1 {
+		t.Fatalf("a Commit while draw 5 is open asked for draw %d, want 6", st.Wanted-1)
+	}
+	st := commit(BeaconState{Draw: 5, Window: 9, LastTimestamp: 8})
+	in := f.inputs(st, 11, p)
 	in.onion, in.hasOnion = OnionState{Last: ports.Hash{2}}, true
-	d, err := beaconNext(in, &Block{Height: 10, BondInits: []BondInit{{Validator: make([]byte, 32), Root: ports.Hash{1}}}})
-	if err != nil {
-		t.Fatal(err)
+	if !emptyBlockRefused(&Block{Height: 11, Timestamp: 8}, true, in) {
+		t.Fatal("a work-free block was admitted before the next window boundary")
 	}
-	if d.state.Wanted != 6 || !d.state.Awaiting() {
-		t.Fatalf("a Commit at open draw 5 left Wanted=%d awaiting=%v", d.state.Wanted, d.state.Awaiting())
+	if emptyBlockRefused(&Block{Height: 11, Timestamp: 9}, true, in) {
+		t.Fatal("the work-free block that opens the waiting draw at the window boundary was refused")
 	}
-	empty := &Block{Height: 11}
-	if emptyBlockRefused(empty, true, d.state) {
-		t.Fatal("an empty block was refused while a layer awaits its draw")
+	in.state = BeaconState{Draw: 7, Wanted: 6 + 1, Window: 9, LastTimestamp: 8}
+	if !emptyBlockRefused(&Block{Height: 11, Timestamp: 100}, true, in) {
+		t.Fatal("a work-free block was admitted after the awaited draw closed")
 	}
-	if !emptyBlockRefused(empty, true, BeaconState{Draw: 7, Wanted: 6}) {
-		t.Fatal("an empty block was admitted after the awaited draw closed")
-	}
-	if !emptyBlockRefused(empty, false, d.state) {
-		t.Fatal("an empty block was admitted with the beacon inactive")
+	if !emptyBlockRefused(&Block{Height: 11}, false, in) {
+		t.Fatal("a work-free block was admitted with the beacon inactive")
 	}
 	if !bytes.Equal(encodeBeaconLeaf(BeaconState{}), nil) {
 		t.Fatal("the zero beacon state has a leaf")
@@ -478,5 +491,166 @@ func TestAnAnchorsWaitingLayerIsVouchedForOnlyWhileAnchorsGovern(t *testing.T) {
 	c.everMature = true // the hand-off
 	if marked()[anchor] {
 		t.Fatal("an anchor's waiting layer is still vouched for after the hand-off")
+	}
+}
+
+// TestTheTimestampNeverDecreases (MFL Council Q1 condition (ii)): a block's timestamp may equal its
+// parent's but never be earlier; a proposer whose clock lags stamps the parent's time.
+func TestTheTimestampNeverDecreases(t *testing.T) {
+	f := newBeaconFixture(1, 1, 1)
+	st := BeaconState{LastTimestamp: 1000}
+	h := uint64(5)
+	des := designeeOrder(st.R, h, f.gov)[0]
+	other := f.ids[0]
+	if other == des {
+		other = f.ids[1]
+	}
+	try := func(ts uint64) error {
+		_, err := beaconNext(f.inputs(st, h, other), &Block{Height: h, Timestamp: ts, Entries: []ports.Entry{entry(1)}})
+		return err
+	}
+	if err := try(999); !errors.Is(err, ErrBeacon) {
+		t.Fatalf("a timestamp before the parent's was accepted: %v", err)
+	}
+	if err := try(1000); err != nil {
+		t.Fatalf("a timestamp equal to the parent's (a lagging proposer's copy) was refused: %v", err)
+	}
+	if err := try(1001); err != nil {
+		t.Fatalf("a later timestamp was refused: %v", err)
+	}
+	c := New(Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, StackedActivationHeight: 1}, func(ports.NodeID) int64 { return 0 })
+	c.SetBondVerifier(objectiveVerify)
+	c.beacon.LastTimestamp = 1000
+	if got := c.BeaconTimestamp(1, 900); got != 1000 {
+		t.Fatalf("a proposer whose clock lags (900) stamped %d, want the parent's 1000", got)
+	}
+	if got := c.BeaconTimestamp(1, 1200); got != 1200 {
+		t.Fatalf("a proposer whose clock leads stamped %d, want its clock 1200", got)
+	}
+}
+
+// TestADrawOpensAtMostOncePerWindow (quantized draws, MFL Council 5 Dec 2026): every Commit made
+// before a window boundary shares the draw that opens at it; once that draw closes, the next one
+// cannot open, and no work-free block is admitted, until the following boundary. CONTROL: at the
+// following boundary it opens.
+func TestADrawOpensAtMostOncePerWindow(t *testing.T) {
+	f := newBeaconFixture(1, 1, 1)
+	const T = 100
+	st := BeaconState{Window: 1, LastTimestamp: 50} // window 0 already used
+	step := func(b *Block, proposer ports.NodeID) (beaconDelta, error) {
+		in := f.inputs(st, b.Height, proposer)
+		in.window = T
+		if in.designee == proposer && b.Reveal == nil && b.OnionTip == nil {
+			b.Reveal = ptrHash(f.revealOf(proposer))
+		}
+		d, err := beaconNext(in, b)
+		if err == nil {
+			st = f.apply(in, d)
+		}
+		return d, err
+	}
+	designee := func(h uint64) ports.NodeID { return designeeOrder(st.R, h, f.gov)[0] }
+	h := uint64(1)
+	// Five identities commit within window 0: all ask for draw 0, none opens it.
+	for i := 0; i < 5; i++ {
+		p := designee(h)
+		if _, err := step(&Block{Height: h, Timestamp: 60, BondInits: []BondInit{{Validator: []byte{byte(i)}, Root: ports.Hash{1}}}}, p); err != nil {
+			t.Fatal(err)
+		}
+		h++
+	}
+	if st.Open || st.Wanted != 1 {
+		t.Fatalf("commits inside window 0 opened a draw or asked for more than one: open=%v wanted=%d", st.Open, st.Wanted)
+	}
+	// The boundary block opens draw 0; reveals close it.
+	closedAt := uint64(0)
+	for ts := uint64(100); closedAt == 0 && h < 500; h++ {
+		d, err := step(&Block{Height: h, Timestamp: ts}, designee(h))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !d.workFreeOK {
+			t.Fatalf("a work-free block in the open draw at height %d was not admitted", h)
+		}
+		if d.closed != nil {
+			closedAt = h
+		}
+	}
+	if closedAt == 0 || st.Draw != 1 || st.Open {
+		t.Fatalf("draw 0 did not close in its window: %+v", st)
+	}
+	// A Commit now asks for draw 1, which may not open in window 1.
+	if _, err := step(&Block{Height: h, Timestamp: 150, BondInits: []BondInit{{Validator: []byte{9}, Root: ports.Hash{2}}}}, designee(h)); err != nil {
+		t.Fatal(err)
+	}
+	h++
+	d, err := step(&Block{Height: h, Timestamp: 199}, designee(h))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.workFreeOK || st.Open {
+		t.Fatal("a second draw opened, or a work-free block was admitted, in the window that already had its draw")
+	}
+	h++
+	if d, err := step(&Block{Height: h, Timestamp: 200}, designee(h)); err != nil || !d.workFreeOK || !st.Open || st.Draw != 1 {
+		t.Fatalf("CONTROL FAILED: draw 1 did not open at the next boundary: ok=%v open=%v draw=%d err=%v", d.workFreeOK, st.Open, st.Draw, err)
+	}
+}
+
+// TestAWindowAdmitsAtMostBWorkFreeBlocks: an open draw spends at most B = max(64, 2n) work-free
+// blocks per window, however long it stays open (an adversary withholding every reveal); a
+// block with work is still admitted and still counts reveals; the next window refills B.
+func TestAWindowAdmitsAtMostBWorkFreeBlocks(t *testing.T) {
+	if beaconWorkFreeCap(37) != 74 || beaconWorkFreeCap(3) != 64 {
+		t.Fatalf("B = max(64, 2n): got %d at n=37 and %d at n=3", beaconWorkFreeCap(37), beaconWorkFreeCap(3))
+	}
+	f := newBeaconFixture(1, 1, 1)
+	outsider := ports.HashBytes([]byte("no reveal"))
+	f.onions[outsider] = OnionState{Last: ports.Hash{7}}
+	st := BeaconState{Open: true, Wanted: 1, Window: 2, LastTimestamp: 100}
+	admitted := 0
+	for h := uint64(1); h <= 70; h++ {
+		in := f.inputs(st, h, outsider) // a non-designee: no reveal, so the draw never closes
+		in.window = 100
+		d, err := beaconNext(in, &Block{Height: h, Timestamp: 150})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.workFreeOK {
+			admitted++
+		}
+		st = d.state
+	}
+	if admitted != 64 {
+		t.Fatalf("one window admitted %d work-free blocks, want B = 64", admitted)
+	}
+	in := f.inputs(st, 71, outsider)
+	in.window = 100
+	if d, err := beaconNext(in, &Block{Height: 71, Timestamp: 150, Entries: []ports.Entry{entry(1)}}); err != nil || d.workFreeOK {
+		t.Fatalf("a block with work was refused, or counted against B: %v", err)
+	}
+	if d, _ := beaconNext(in, &Block{Height: 71, Timestamp: 200}); !d.workFreeOK || d.state.WorkFree != 1 {
+		t.Fatal("CONTROL FAILED: the next window did not refill the budget of a draw still open")
+	}
+}
+
+// TestEveryInitGetsItsOwnChallengeFromASharedDraw: inits sharing a draw get challenges separated by
+// identity, attempt, layer and committed root.
+func TestEveryInitGetsItsOwnChallengeFromASharedDraw(t *testing.T) {
+	r := ports.Hash{0x42}
+	a, b := ports.HashBytes([]byte("a")), ports.HashBytes([]byte("b"))
+	base := InitChallenge(r, a, 0, 0, ports.Hash{1})
+	for name, other := range map[string]ports.Hash{
+		"identity": InitChallenge(r, b, 0, 0, ports.Hash{1}),
+		"attempt":  InitChallenge(r, a, 1, 0, ports.Hash{1}),
+		"layer":    InitChallenge(r, a, 0, 1, ports.Hash{1}),
+		"root":     InitChallenge(r, a, 0, 0, ports.Hash{2}),
+	} {
+		if other == base {
+			t.Errorf("two inits differing only by %s share a challenge", name)
+		}
+	}
+	if InitChallenge(r, a, 0, 0, ports.Hash{1}) != base {
+		t.Fatal("CONTROL FAILED: the challenge is not a function of its inputs")
 	}
 }

@@ -121,6 +121,9 @@ var genesisFlags = []genesisFlag{
 		return strings.Join(pairs, ","), true
 	}, sameSet},
 	{"strict-payloads", func(p *chain.ConsensusParams) (string, bool) { return strconv.FormatBool(p.StrictPayloads), true }, sameString},
+	{"draw-window", func(p *chain.ConsensusParams) (string, bool) {
+		return strconv.FormatUint(p.DrawWindowSeconds, 10), true
+	}, sameString},
 }
 
 // joinNetwork reads the network's genesis (saved, else from a peer), checks it against

@@ -45,11 +45,14 @@ func (bk *beaconKeys) onionChainOf(id ports.NodeID, gen uint32) []ports.Hash {
 }
 
 // fill sets b's beacon fields for proposer id as an honest proposer would.
+// Its timestamp is one window per height, so every block may open a waiting draw: tests that
+// exercise the window itself stamp their own.
 func (bk *beaconKeys) fill(c *Chain, b *Block, id ports.NodeID) {
-	b.Reveal, b.OnionTip = nil, nil
+	b.Reveal, b.OnionTip, b.Timestamp = nil, nil, 0
 	if !c.beaconActive(b.Height) {
 		return
 	}
+	b.Timestamp = c.BeaconTimestamp(b.Height, b.Height*drawWindow(c.cfg))
 	o, ok := c.onion[id]
 	if !ok || !o.Live() {
 		var gen uint32

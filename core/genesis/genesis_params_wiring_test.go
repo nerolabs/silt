@@ -173,6 +173,11 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	//	 reused, and representativeParams no longer sets it. It was omitempty, so the production
 	//	 genesis did NOT move for this step.
 	//
+	//	b45c93ce…14b2 -> 319a7123…6bd1, 2026-12-05: quantized init-challenge draws: ConsensusParams
+	//	 key 29 (DrawWindowSeconds, the draw window T) is added and representativeParams sets it. It
+	//	 is omitempty and the daemon's default is 0 (= 12 hours), so a production genesis that does
+	//	 not set -draw-window did NOT move for this step.
+	//
 	// WHY IT IS PAID ONCE PER MOVE. Block.Hash covers Params and (*Chain).ChainID is
 	// blocks[0].Hash, so every field added here — and every byte of every Entry — re-mints
 	// every genesis and re-runs the graded set. Era 4 is open, no live network exists, and the
@@ -185,7 +190,7 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	// and a block-format change have different prices; all three of these are the first kind.
 	const (
 		wantParamless  = "c445f7e05700cd330c7b4936cb6d017c6f586049c80cc56790f0908e3b9037e5"
-		wantWithParams = "b45c93cec0dd2c74239d91ed424cac1b161842c47412df2f30325af9cb2214b2"
+		wantWithParams = "319a712316dcf53db432127286471b27665c2e193f813bfbef098bfd7ec26bd1"
 	)
 	p := representativeParams()
 	withParams, _, _, err := genesis.Build(memstore.New(), &p)
@@ -244,5 +249,6 @@ func representativeParams() chain.ConsensusParams {
 		MaxBonded:               32,
 		StrictPayloads:          true,
 		TokenIssuerKeys:         []chain.TokenIssuerKey{{ID: ports.NodeID{0xc3}, Pub: []byte{0x30, 0x01}}},
+		DrawWindowSeconds:       43200,
 	}
 }

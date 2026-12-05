@@ -263,7 +263,7 @@ func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h u
 			if env.strict && (e.Size%stackSizeUnit != 0 || e.Size > stackSizeMax) {
 				return rec, fmt.Errorf("%w: validator %s size %d is not a whole number of MiB up to 1 TiB", ErrBondInit, id, e.Size)
 			}
-			return BondInitRec{Size: e.Size, Layer: 0, Root: e.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize, ChalDraw: env.beaconDraw + 1, Attempt: NextAttempt(rec, exists)}, nil
+			return BondInitRec{Size: e.Size, Layer: 0, Root: e.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize, ChalDraw: env.beaconDraw, Attempt: NextAttempt(rec, exists)}, nil
 		}
 		if !exists || rec.Layer != e.Layer-1 || !rec.Proved || rec.Size != e.Size || rec.Done() {
 			return rec, fmt.Errorf("%w: validator %s commit of layer %d out of order", ErrBondInit, id, e.Layer)
@@ -271,7 +271,7 @@ func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h u
 		if expired, _ := rec.expiredAt(h); expired {
 			return rec, fmt.Errorf("%w: validator %s initialization expired", ErrBondInit, id)
 		}
-		return BondInitRec{Size: e.Size, Layer: e.Layer, Root: e.Root, Below: rec.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize, ChalDraw: env.beaconDraw + 1, Attempt: rec.Attempt}, nil
+		return BondInitRec{Size: e.Size, Layer: e.Layer, Root: e.Root, Below: rec.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize, ChalDraw: env.beaconDraw, Attempt: rec.Attempt}, nil
 	}
 	// Prove
 	if !exists || rec.Layer != e.Layer || rec.Proved || rec.Size != e.Size {
@@ -305,7 +305,7 @@ func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h u
 		return rec, fmt.Errorf("%w: validator %s layer %d's challenge draw %d has not closed", ErrBondInitTooSoon, id, e.Layer, rec.ChalDraw)
 	}
 	if !env.shed {
-		chal := InitChallenge(ms.R, id, e.Layer, rec.Root)
+		chal := InitChallenge(ms.R, id, rec.Attempt, e.Layer, rec.Root)
 		if env.verifyLayer == nil || !env.verifyLayer(e.Validator, e.Size, StackLayers, rec.Attempt, int(e.Layer), root, rec.Below, chal, StackInitK, e.Proof) {
 			return rec, fmt.Errorf("%w: validator %s layer %d proof", ErrBondInit, id, e.Layer)
 		}
@@ -387,7 +387,7 @@ func (c *Chain) bondInitEnvAt(h uint64) bondInitEnv {
 		minBond:      c.cfg.MinBond,
 		minBondBytes: c.cfg.MinBondBytes,
 		verifyLayer:  c.verifyLayer,
-		beaconDraw:   c.beacon.Draw,
+		beaconDraw:   c.beacon.NextDrawable(),
 		draw:         c.DrawOf,
 		strict:       c.cfg.StrictPayloads,
 	}
@@ -440,7 +440,7 @@ func (c *Chain) applyBondInits(b Block) {
 	}
 	// Verified at validation; apply only transitions, so it needs only its own bond floors.
 	env := bondInitEnv{minBond: c.cfg.MinBond, minBondBytes: c.cfg.MinBondBytes, shed: true, strict: c.cfg.StrictPayloads,
-		beaconDraw: c.beacon.Draw, draw: c.DrawOf}
+		beaconDraw: c.beacon.NextDrawable(), draw: c.DrawOf}
 	es := append([]BondInit(nil), b.BondInits...)
 	slices.SortFunc(es, func(x, y BondInit) int {
 		a, b := x.ValidatorID(), y.ValidatorID()

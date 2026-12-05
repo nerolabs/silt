@@ -81,6 +81,7 @@ func v5BeaconInputs(v StateView, b *Block) (beaconInputs, FloorBoxOutcome, error
 	if fav == NoWitness {
 		return beaconInputs{}, IndeterminateTrustlessly, stall(fmt.Sprintf("draw[%d] (beacon floor)", st.DrawFloor))
 	}
+	in.window = drawWindow(v.Params().Config)
 	return in, Accept, nil
 }
 
@@ -90,7 +91,7 @@ func v5BeaconActive(v StateView, h uint64) bool { return v.Objective() && v.Stac
 // v5ValidateBeacon mirrors Chain.validateBeacon.
 func v5ValidateBeacon(v StateView, b *Block) (FloorBoxOutcome, error) {
 	if !v5BeaconActive(v, b.Height) {
-		if b.Reveal != nil || b.OnionTip != nil {
+		if b.Reveal != nil || b.OnionTip != nil || b.Timestamp != 0 {
 			return Reject, fmt.Errorf("%w: beacon fields at height %d, before the beacon is active", ErrBeacon, b.Height)
 		}
 		return Accept, nil
@@ -114,9 +115,9 @@ func v5EmptyBlockRefused(v StateView, b *Block) (bool, FloorBoxOutcome, error) {
 	if !v5BeaconActive(v, b.Height) {
 		return true, Accept, nil
 	}
-	st, av := v.Beacon()
-	if av == NoWitness {
-		return false, IndeterminateTrustlessly, stall("beacon (empty-block rule)")
+	in, out, err := v5BeaconInputs(v, b)
+	if out != Accept {
+		return false, out, err
 	}
-	return emptyBlockRefused(b, true, st), Accept, nil
+	return emptyBlockRefused(b, true, in), Accept, nil
 }

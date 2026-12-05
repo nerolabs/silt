@@ -253,7 +253,7 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 	if !build {
 		return chain.BondInit{}, true
 	}
-	p, err := sp.ProveLayer(j, chain.InitChallenge(ms.R, n.id, rec.Layer, rec.Root), chain.StackInitK)
+	p, err := sp.ProveLayer(j, chain.InitChallenge(ms.R, n.id, rec.Attempt, rec.Layer, rec.Root), chain.StackInitK)
 	if err != nil {
 		n.logf(ports.LogWarn, "stacked bond: cannot prove layer", "layer", j, "err", err)
 		return chain.BondInit{}, false
@@ -360,6 +360,7 @@ func (n *Node) offerBeaconWork() {
 	}
 	_, h := n.chain.Head()
 	if !n.beaconWorkDue(h) {
+		n.armDrawBoundary(h)
 		return
 	}
 	if d, ok := n.chain.DesignatedProposer(h, 0); !ok || d != n.id {
@@ -385,9 +386,14 @@ func (n *Node) offerBeaconWork() {
 // commit). A stranger's throwaway Layer-0 commit, backed by no audited plot, keeps no honest
 // proposer making empty blocks (MFL Council confirmation read, 5 Dec 2026). Policy, not validity.
 func (n *Node) beaconWorkDue(h uint64) bool {
-	if n.chain == nil || !n.chain.BeaconAwaiting(h) {
+	if n.chain == nil || !n.chain.BeaconWorkFreeAt(h, n.nowSeconds()) {
 		return false
 	}
+	return n.countedLayerWaiting()
+}
+
+// countedLayerWaiting reports whether some waiting layer counts as this node's proposer work.
+func (n *Node) countedLayerWaiting() bool {
 	pb, audited := n.ledger.(provenBonds)
 	if !audited {
 		pb = nil
@@ -406,4 +412,26 @@ func beaconWorkFor(self ports.NodeID, awaiting []chain.AwaitingInit, audit prove
 		}
 	}
 	return false
+}
+
+// armDrawBoundary wakes this node at the next draw-window boundary when a layer it counts is
+// waiting for a draw that has not opened yet: on an idle chain nothing else makes a block at the
+// boundary, and the boundary block is the one that opens the draw.
+func (n *Node) armDrawBoundary(h uint64) {
+	if n.drawBoundaryArmed {
+		return
+	}
+	at, ok := n.chain.NextDrawOpensAt()
+	if !ok || !n.chain.BeaconAwaiting(h) || !n.countedLayerWaiting() {
+		return
+	}
+	wait := ports.Duration(0)
+	if now := n.nowSeconds(); at > now {
+		wait = ports.Duration(at-now) * ports.Second
+	}
+	n.drawBoundaryArmed = true
+	n.clock.AfterFunc(wait+stackedStepDelay, func() {
+		n.drawBoundaryArmed = false
+		n.offerBeaconWork()
+	})
 }

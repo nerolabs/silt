@@ -409,6 +409,11 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 			n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
 			return true
 		}
+		if ts, now, ahead := n.timestampAhead(b); ahead {
+			n.logf(ports.LogInfo, "gather/prepare: REFUSED (timestamp ahead of this node's clock)", "from", from, "height", b.Height, "timestamp", ts, "now", now)
+			n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
+			return true
+		}
 		rs := n.roundsFor()
 		if b.Height == rs.Height {
 			rs.Armed = true // a verified proposal for the working height arms the round clock
