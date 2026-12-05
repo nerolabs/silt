@@ -912,8 +912,12 @@ type BondReg struct {
 	// NakamotoDomains), so free domains can only LOWER the min, never trip the wheels
 	// off early (verified against a colluding-validator adversary).
 	Domain uint64 `cbor:"6,keyasint,omitempty"`
-	// Version is the highest block-rule era this validator's software validates —
-	// the readiness signal. It rides the bond reg (not the attestation)
+	// Version is the readiness signal the activation tallies in rotateEpoch count. It is a
+	// property of the binary, set by NewBondReg, and NOT the highest era the software
+	// validates: every shipped binary signals BlockVersionRegGate (3), including those that
+	// validate v4 and v5, because era-3 and era-4 activate at their genesis heights and never
+	// needed a higher signal. A release that brings a new era signals that era's version here,
+	// so only binaries of that release count toward its tally. It rides the bond reg (not the attestation)
 	// because a reg is hash-covered (Block.Hash commits BondRegs; Atts are NOT
 	// committed and are strippable by any re-serving peer), validator-signed
 	// (signingBytes, conditionally — the Domain idiom), renewed every ≤ TTL/2,
