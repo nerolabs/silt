@@ -115,6 +115,11 @@ func (c *Chain) beaconRecomputeGoverning(prevStateRoot ports.Hash, b Block, w St
 	if len(got) != len(members) {
 		return nil, fmt.Errorf("%w: %d of %d governing weights witnessed", ErrRecomputeBeacon, len(got), len(members))
 	}
+	if !mature {
+		// The qualified leaves hold raw bonded weight; the beacon counts it (countedWeights), as
+		// Chain.beaconGoverningBase does. The frozen set's leaves are stored counted already.
+		got = countedWeights(c.cfg.Anchors, got)
+	}
 	for id, wt := range got {
 		if _, s := slashed[id]; !s {
 			gov[id] = wt

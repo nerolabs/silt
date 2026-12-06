@@ -41,7 +41,7 @@ func v5BeaconGoverning(v StateView, h uint64) (map[ports.NodeID]int64, FloorBoxO
 			if av != Present {
 				return nil, IndeterminateTrustlessly, stall("qualified (whole set, beacon governing)")
 			}
-			base = q
+			base = countedWeights(p.Anchors, q) // counted, as Chain.beaconGoverningBase
 		}
 	}
 	gov := make(map[ports.NodeID]int64, len(base))

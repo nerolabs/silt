@@ -434,7 +434,11 @@ func (c *Chain) beaconGoverningBase(h uint64) map[ports.NodeID]int64 {
 		}
 		return out
 	}
-	return c.qualified
+	// After the hand-off without epochs, the qualified set governs, COUNTED (countedWeights) as every
+	// post-hand-off quorum and tally is: the designee draw and the draw threshold are both weighted,
+	// so the anchors count for under a third here too. The frozen set above is stored counted. With
+	// no anchors, counting changes nothing.
+	return c.countedWeights(c.qualified)
 }
 
 // DesignatedProposer is the designee of (h, round) on a beacon network: the governing set ranked
