@@ -36,9 +36,10 @@ services:
       - -listen=0.0.0.0:4001
       - -store=/data
       - -validator
-      - -objective=false
-      - -min-rep=100
-      - -quorum=1
+      - -anchors=171e68f02e6f66bf9ff65c13c75d9b2b492c2f40ed61e06507cb8b227c3970d5,49a396496b0973f889ae30bf6f546ef366c535c2b13f6be4f91791cf42375fbd   # val1, val2: the objective launch set
+      - -mature-validators=3
+      - -min-bond=1M
+      - -min-bond-floor=0
       - -attesters=171e68f02e6f66bf9ff65c13c75d9b2b492c2f40ed61e06507cb8b227c3970d5
       - -require-tokens=1
       - -bond=8M
@@ -65,9 +66,10 @@ services:
       - -serve-registry=0.0.0.0:4003
       - -store=/data
       - -validator
-      - -objective=false
-      - -min-rep=100
-      - -quorum=1
+      - -anchors=171e68f02e6f66bf9ff65c13c75d9b2b492c2f40ed61e06507cb8b227c3970d5,49a396496b0973f889ae30bf6f546ef366c535c2b13f6be4f91791cf42375fbd   # val1, val2: the objective launch set
+      - -mature-validators=3
+      - -min-bond=1M
+      - -min-bond-floor=0
       - -attesters=49a396496b0973f889ae30bf6f546ef366c535c2b13f6be4f91791cf42375fbd
       - -require-tokens=1
       - -bond=8M
