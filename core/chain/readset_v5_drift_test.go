@@ -1231,8 +1231,8 @@ func allV5GuardCorpora(t *testing.T) []v5GuardCorpus {
 // guard exists to kill.
 func TestWitnessReadSetV5AllKeyspacesRedOnDrop(t *testing.T) {
 	tags := v5CommittedKeyspaceTags()
-	if len(tags) != 35 {
-		t.Fatalf("expected 35 committed keyspaces, got %d — the completeness proof must cover the full set", len(tags))
+	if len(tags) != 38 {
+		t.Fatalf("expected 38 committed keyspaces, got %d — the completeness proof must cover the full set", len(tags))
 	}
 	for _, tag := range tags {
 		tag := tag
@@ -1406,13 +1406,15 @@ func keyspaceReddensOnDrop(t *testing.T, tag string) bool {
 	return false
 }
 
-// v5CommittedKeyspaceTags is the closed set of the 32 committed v5 keyspaces the drift guard
+// v5CommittedKeyspaceTags is the closed set of the 35 committed v5 keyspaces the drift guard
 // iterates: the tag constants of statehash.go MINUS the five whole-set digest roots (which
 // allDigestRootLeafKeys covers). tagRevLogSize joined with freeze-manifest item 1; tagIssuerKey
 // and tagIssuerKeyEpochs when the box began reproducing issuer-key registrations (class I);
 // tagVersionFloor with the version-floor advisory; tagMatureSince with the maturity window;
 // tagBondInit with stacked-plot initialization (class BI); tagBeacon, tagOnion and tagBeaconDraw
-// with the init-challenge beacon (class BC); tagValidatorKey and tagEpochKey with attester keys by id.
+// with the init-challenge beacon (class BC); tagValidatorKey and tagEpochKey with attester keys by id;
+// tagPublishKey, tagPublishKeyPrev and tagPublishKeyOwner with publish-token issuer keys on chain
+// (class PK).
 func v5CommittedKeyspaceTags() []string {
 	return []string{
 		tagByRoot, tagSpent, tagRevoked, tagSlashed, tagValidatorsSeen, tagBonded, tagEpochSet,
@@ -1420,7 +1422,7 @@ func v5CommittedKeyspaceTags() []string {
 		tagQualified, tagDueBucket, tagEverMature, tagMatureEpoch, tagGateLockedIn, tagGateHeight,
 		tagEra3LockedIn, tagEra3Height, tagEpochStart, tagEra4LockedIn, tagEra4Height, tagRevLogSize,
 		tagIssuerKey, tagIssuerKeyEpochs, tagVersionFloor, tagMatureSince, tagBondInit, tagInitDue,
-		tagBeacon, tagOnion, tagBeaconDraw, tagValidatorKey, tagEpochKey,
+		tagBeacon, tagOnion, tagBeaconDraw, tagValidatorKey, tagEpochKey, tagPublishKey, tagPublishKeyPrev, tagPublishKeyOwner,
 	}
 }
 
@@ -1454,9 +1456,24 @@ func buildStrictInitCorpus(t *testing.T) ([]v5ReadSetCorpusBlock, *Chain) {
 	Sign(b1, a)
 	b2 := &Block{Version: 1, Height: 2, Prev: b1.Hash(), Entries: []ports.Entry{entry(2)}, Reveal: &reveal}
 	Sign(b2, a)
+	// A strict network that pins no issuer keys takes publish-key registrations: a first key, then
+	// a rotation, so the current, previous and owner keyspaces all enter the ground truth.
+	pk := func(h uint64, prev Block, seed int64) *Block {
+		r, err := SignPublishKeyReg(a, testRSAKey(t, seed), snap.ChainID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := &Block{Version: 1, Height: h, Prev: prev.Hash(), Entries: []ports.Entry{entry(byte(h))}, PublishKeys: []PublishKeyReg{r}}
+		Sign(b, a)
+		return b
+	}
+	b3 := pk(3, *b2, 1)
+	b4 := pk(4, *b3, 2)
 	return []v5ReadSetCorpusBlock{
 		{block: *g, label: "strict genesis", class: "boundary"},
 		{block: *b1, label: "strict bond-init (reap index, onion tip)", class: "bond-init"},
 		{block: *b2, label: "beacon reveal closing a draw", class: "bond-init"},
+		{block: *b3, label: "strict publish-key registration", class: "publish-key"},
+		{block: *b4, label: "strict publish-key rotation", class: "publish-key"},
 	}, snap
 }

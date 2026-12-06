@@ -124,6 +124,13 @@ var genesisFlags = []genesisFlag{
 		return strconv.FormatUint(p.DrawWindowSeconds, 10), true
 	}, sameString},
 	{"require-tokens", func(p *chain.ConsensusParams) (string, bool) { return gitoa(p.TokenQuorum), true }, sameString},
+	// The publish-key windows: committed only by a genesis that takes registrations.
+	{"publish-key-rotation-blocks", func(p *chain.ConsensusParams) (string, bool) {
+		return gitoa(p.PublishKeyRotationBlocks), p.PublishKeyRotationBlocks > 0
+	}, sameString},
+	{"publish-key-overlap-blocks", func(p *chain.ConsensusParams) (string, bool) {
+		return gitoa(p.PublishKeyOverlapBlocks), p.PublishKeyOverlapBlocks > 0
+	}, sameString},
 	{"entry-bytes-cap", func(p *chain.ConsensusParams) (string, bool) {
 		// Only a strict genesis commits the ceiling; one without the field (no strict payloads)
 		// leaves the flag alone, and the daemon commits nothing for it.
@@ -177,6 +184,11 @@ func joinNetwork(fs *flag.FlagSet, storeDir, bootstrap, expect string) (ports.Ha
 	if chain.SingleLayerGenesis(g.Params) {
 		return none, "", nil, fmt.Errorf("-join: %s: %w. This release joins networks whose bonds are stacked from height 1; "+
 			"a network founded on single-layer bonds is joined with the release its operators name", display, chain.ErrSingleLayerBonds)
+	}
+	// A genesis that could hand off with epochs off is refused here as AppendGenesis refuses it,
+	// before any flag is adopted from it.
+	if err := g.Params.HandOffNeedsEpochs(); err != nil {
+		return none, "", nil, fmt.Errorf("-join: refusing %s: %w", display, err)
 	}
 
 	// An operator may still type a genesis flag, but only one that agrees with the network.

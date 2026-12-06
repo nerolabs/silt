@@ -81,7 +81,7 @@ func TestChainlessReceiptBanksAfterTheHandOff(t *testing.T) {
 	// The anchors bond before the joiners do. The hand-off freezes the bonded set, and nothing in
 	// its bar requires the anchors' own bonds, so joiners that finished their stacked
 	// initialization first would hand off to a set without the anchors (deploy/pq/HANDOFF-ORDER.md;
-	// TestAHandOffBeforeTheAnchorsBondStillCommits covers that order). This test is about the light
+	// TestTheHandOffWaitsForSlowAnchorsAndThenCommits covers that order). This test is about the light
 	// client walking a hand-off, so it fixes the order a healthy launch has. Three anchors at a 5 s
 	// draw window: about 91 s measured (Try silt, 6 Dec 2026, after the drain fix); 5 min for margin.
 	a.waitFor(t, regexp.MustCompile(`chain: saved .* bonded=3 `), 5*time.Minute)

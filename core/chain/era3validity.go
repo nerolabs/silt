@@ -216,6 +216,8 @@ func (c *Chain) cloneForDryRun() *Chain {
 	// per-epoch issuer-key binding: deep-copied for the same reason —
 	// apply on the clone must maintain the copy, not the live chain.
 	s.issuerKeyCommit = cloneIssuerKeyCommit(c.issuerKeyCommit)
+	s.publishKey, s.publishKeyPrev = clonePublishKeys(c.publishKey), clonePublishKeys(c.publishKeyPrev)
+	s.publishKeyOwner = clonePublishKeyOwner(c.publishKeyOwner)
 	// the advisory in force: copied, so apply on the clone cannot reach the live record.
 	if c.versionFloor != nil {
 		vf := *c.versionFloor

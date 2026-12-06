@@ -165,6 +165,8 @@ func cmdDaemon(args []string) error {
 	era4Activation := fs.Uint64("era4-activation-height", 1, "GENESIS CONFIG: the height at or above which era-4 (v5, witnessable transitions) is the required block format. Committed at chain.ConsensusParams cbor key 14, same joining rule as -era3-activation-height, and it MUST be >= it (a v5 block commits a superset of the v4 leaves, so era-4 cannot activate below the era-3 boundary; a misconfigured pair is refused at start-up). 1 (default) = the settled launch posture: every block above the genesis is era-4, so the sub-era-4 interval where a consensus attestation carries NO chain id is EMPTY. That is not only convenience — the era-4 attestation form binds the chain id, and emptying the interval below the boundary is what leaves no height at which a signature harvested from another silt network could be replayed as evidence here. 0 = no pre-latch override (the >2/3 readiness tally, needs -epoch-blocks)")
 	tokenIssuerKeys := fs.String("token-issuer-keys", "", "GENESIS CONFIG: each -token-issuers node's publish key, as ID:HEX pairs separated by commas (print a node's with `silt id -store DIR -publish-key`). A strict network with -token-issuers requires one per issuer: every token signature is then checked against these keys from the genesis, never against a key fetched from a peer")
 	strictPayloads := fs.Bool("strict-payloads", true, "GENESIS CONFIG: every block field a stranger can fill must be verified structure with a cap (compact slash evidence against a qualified culprit, canonical attestation lists, strict proof encodings, a block-size ceiling). On for every new network; a network whose genesis predates it passes -strict-payloads=false. Open bonding (-token-issuers or -max-bonded) requires it")
+	publishKeyRotation := fs.Uint64("publish-key-rotation-blocks", chain.DefaultPublishKeyRotationBlocks, "GENESIS CONFIG (strict payloads, no -token-issuers): the fewest blocks between two publish-key registrations by one validator. A network that pins no issuer keys checks publish tokens only against keys its validators commit on chain; this bounds how often each may replace its key. Default about a day")
+	publishKeyOverlap := fs.Uint64("publish-key-overlap-blocks", 0, "GENESIS CONFIG (strict payloads, no -token-issuers): how many blocks a replaced publish key still counts for token signatures. A token's validity depends on the height of the block that includes it, so a publisher whose signer rotated must publish within this window or collect fresh signatures. 0 = one epoch (-epoch-blocks), or 64 blocks with epochs off")
 	entryBytesCap := fs.Int("entry-bytes-cap", chain.DefaultEntryBytesCap, "GENESIS CONFIG (strict payloads): the most bytes of publish entries one block may carry, summed over their encodings. A block over it is invalid. It bounds the entry history every archive keeps: at the default 32 KiB and a block every 45.9 s, about 5,600 endorsed or 75,000 token-only publishes a day. Raising it shrinks the signer count a 600 GiB archive holds for 5 years (see the archival gate). The proposer budget -max-entry-bytes-per-block never exceeds it")
 	maxBonded := fs.Int("max-bonded", 0, "GENESIS CONFIG: the most non-anchor validators that may hold a bond at once. Once the set is full, a newcomer seats only with a bond strictly larger than the smallest sitting one, which loses its seat; anchors never count and are never evicted. It bounds how large a stranger can grow the validator set. 0 = no cap")
 	tokenIssuers := fs.String("token-issuers", "", "GENESIS CONFIG: comma-separated node IDs that alone may sign publish tokens, which closes publishing to their operator while bonding and consensus stay open to anyone. Without it, any qualified validator signs tokens, so anyone who bonds can publish. Empty = the validator rule")
@@ -1298,6 +1300,9 @@ func cmdDaemon(args []string) error {
 		if tqErr != nil {
 			return tqErr
 		}
+		// THE PUBLISH-KEY WINDOWS (keys 32 and 33) are committed resolved, so the overlap a node
+		// applies never depends on how it reads a default.
+		pkRotation, pkOverlap := committedPublishKeyWindows(*strictPayloads, len(tokenIssuerIDs)+len(pinnedKeys), *publishKeyRotation, *publishKeyOverlap, effEpoch)
 		ch = chain.New(chain.Config{
 			MinProposerRep: *minRep, MinAttesterRep: *minRep, Quorum: *quorum,
 			ByzantineQuorum: effByz,
@@ -1338,6 +1343,9 @@ func cmdDaemon(args []string) error {
 			EntryBytesCap: strictEntryBytesCap(*strictPayloads, *entryBytesCap),
 			// The token quorum (and, closed, the endorsement count): genesis config, key 31.
 			TokenQuorum: genesisTokenQuorum,
+			// Publish keys on chain: genesis config, keys 32 and 33, committed where registrations are taken.
+			PublishKeyRotationBlocks: pkRotation,
+			PublishKeyOverlapBlocks:  pkOverlap,
 		}, ledger.Reputation)
 		// Every chain role checks tokens, followers and floor boxes included, against the same
 		// committed quorum; on a network that pins no issuer keys it fetches them from peers.
@@ -1482,6 +1490,11 @@ func cmdDaemon(args []string) error {
 		// block.
 		if ch.Len() == 0 {
 			gp := ch.ConsensusParams(cfg.BondLabelSamples)
+			// Minting: refuse a network that could hand off with epochs off, before a genesis
+			// exists to refuse (AppendGenesis would refuse it too, but silently here).
+			if err := gp.HandOffNeedsEpochs(); err != nil {
+				return fmt.Errorf("genesis: refusing to mint this network — %w. Set -epoch-blocks (the default for an untrusted network is 8), or run without -anchors", err)
+			}
 			if gb, gh, _, gerr := genesis.Build(store, &gp); gerr == nil {
 				if err := ch.AppendGenesis(gb); err == nil {
 					gbh := gb.Hash()
@@ -1847,6 +1860,9 @@ func cmdDaemon(args []string) error {
 				}
 				fmt.Printf("publish tokens: required (%d validator signatures, committed in the genesis), issuing\n", reqTokens)
 			}
+			if ch.PublishKeysOnChain() {
+				fmt.Printf("publish keys: committed on chain; this node registers its own and counts a token signature only under a committed key (rotation every %d blocks at most, overlap %d)\n", ch.PublishKeyRotationBlocks(), ch.PublishKeyOverlapBlocks())
+			}
 		} else {
 			return fmt.Errorf("token issuer key: %w", kerr)
 		}
@@ -1990,6 +2006,30 @@ func cmdDaemon(args []string) error {
 			}
 			attesterIDs = append(attesterIDs, aid)
 		}
+	}
+
+	// PUBLISH KEYS ON A LEGACY (non-objective) NETWORK. There a block is proposed only for a publish,
+	// and no publish carries a valid token until a key is committed: this validator proposes its own
+	// registration until it lands. Objective networks carry it through the drain.
+	if *validator && !follow && ch != nil && !ch.Objective() && ch.PublishKeysOnChain() {
+		var landPublishKey func()
+		landPublishKey = func() {
+			if !nd.PublishKeyRegDue() {
+				return
+			}
+			nd.ProposeOwnPublishKey(attesterIDs, attesterIDs, *quorum, func(err error) {
+				if err != nil {
+					fmt.Printf("publish keys: registration not committed yet (%v); retrying\n", err)
+					clk.AfterFunc(5*ports.Second, landPublishKey)
+					return
+				}
+				if !nd.PublishKeyRegDue() {
+					fmt.Println("publish keys: this node's key is committed")
+					saveChain("publish-key")
+				}
+			})
+		}
+		clk.AfterFunc(1*ports.Second, landPublishKey)
 	}
 
 	// A validator running below the safe thresholds self-commits the
@@ -3608,6 +3648,23 @@ const stackedActivationHeight = 1
 var weakSubjectivityExit = func(err error) {
 	fmt.Fprintf(os.Stderr, "silt: refusing to sync: %v\n", err)
 	os.Exit(3)
+}
+
+// committedPublishKeyWindows is the publish-key rotation window and overlap a genesis commits: on a
+// strict network that names no token issuers (the one kind that takes registrations), the rotation
+// flag and the overlap flag, an unset overlap resolved to one epoch or, with epochs off, 64 blocks;
+// elsewhere nothing, so such a genesis encodes exactly as before.
+func committedPublishKeyWindows(strict bool, issuers int, rotation, overlap, epochBlocks uint64) (uint64, uint64) {
+	if !strict || issuers > 0 {
+		return 0, 0
+	}
+	if overlap == 0 {
+		overlap = epochBlocks
+		if overlap == 0 {
+			overlap = chain.DefaultPublishKeyOverlapEpochsOff
+		}
+	}
+	return rotation, overlap
 }
 
 // strictEntryBytesCap is the entry ceiling a genesis commits: the flag's value on a strict network,

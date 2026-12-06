@@ -155,6 +155,13 @@ const (
 	tagIssuerKey       = "issuerKeyCommit\x00"
 	tagIssuerKeyEpochs = "issuerKeyEpochs\x00"
 
+	// The committed publish-token issuer keys (publishkey.go), v5 only: each identity's current
+	// and previous key by NodeID, and the owner of each committed key by SHA-256 of its bytes.
+	// \x00-terminated, so `publishKey\x00` and `publishKeyPrev\x00` stay injective.
+	tagPublishKey      = "publishKey\x00"
+	tagPublishKeyPrev  = "publishKeyPrev\x00"
+	tagPublishKeyOwner = "publishKeyOwner\x00"
+
 	// versionFloor (v5 only): ONE scalar leaf, the version-floor advisory in force and the
 	// height that committed it (encodeVersionFloor; versionfloor.go). Emitted only once an
 	// advisory has been committed, so every root of a chain that never carried one is unchanged.
@@ -268,7 +275,7 @@ var stateRootDigestTagsV5 = []string{
 // to era-3.
 var stateRootTagsV5 = []string{
 	"qualified", "dueBucket", "epochStart", "matureSince", "era4LockedIn", "era4Height", "issuerKeyCommit", "versionFloor", "bondInit", "initDue",
-	"beacon", "onion", "beaconDraw", "validatorKey", "epochKey",
+	"beacon", "onion", "beaconDraw", "validatorKey", "epochKey", "publishKey", "publishKeyPrev", "publishKeyOwner",
 }
 
 // stateRootTags is the set of committedSet field names this file commits, used by
@@ -477,6 +484,15 @@ func (c *Chain) boundedLeavesV5() []statehash.Leaf {
 	}
 	if len(issuerEpochs) > 0 {
 		add(tagIssuerKeyEpochs, nil, encodeIssuerKeyEpochs(issuerEpochs))
+	}
+	for id, e := range c.publishKey {
+		add(tagPublishKey, id[:], encodePublishKeyEntry(e))
+	}
+	for id, e := range c.publishKeyPrev {
+		add(tagPublishKeyPrev, id[:], encodePublishKeyEntry(e))
+	}
+	for h, id := range c.publishKeyOwner {
+		add(tagPublishKeyOwner, h[:], statehash.EncodeID(id))
 	}
 
 	// versionFloor: the advisory in force, once there is one (see tagVersionFloor).

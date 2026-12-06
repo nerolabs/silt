@@ -69,6 +69,7 @@ type witnessableSwarm struct {
 	sched  *simclock.Scheduler
 	ids    []*identity.Identity
 	tok    *swarmTokens // nil: the network requires no publish tokens
+	nodes  []*Node      // every validator, server and second included
 }
 
 func witnessableValidators(t *testing.T) witnessableSwarm {
@@ -198,7 +199,7 @@ func witnessableValidatorsWith(t *testing.T, tok *swarmTokens) witnessableSwarm 
 	}
 
 	return witnessableSwarm{
-		server: nodes[0], second: nodes[1], vals: all, box: boxNode, cold: cold,
+		server: nodes[0], second: nodes[1], vals: all, box: boxNode, cold: cold, nodes: nodes,
 		parent: parent, cand: mintCandidate(t, c, ids, tok.entry(t, "the-candidate")),
 		head: head, net: net, sched: sched, ids: ids, tok: tok,
 	}

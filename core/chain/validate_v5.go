@@ -138,7 +138,7 @@ var nodeStages = []nodeStage{
 	{ID: "P2", Node: "", Mirror: ""},                           // proposer key size
 	{ID: "P3", Node: "", Mirror: ""},                           // proposer signature over b.Hash
 	{ID: "P4", Node: "", Mirror: "v5RequireProposerQualified"}, // proposerQualifiedAt (+ the branches, P4a)
-	{ID: "P5", Node: "", Mirror: ""},                           // non-empty block, EIGHT clauses
+	{ID: "P5", Node: "", Mirror: ""},                           // non-empty block, NINE clauses
 	{ID: "P6", Node: "validateTakedowns", Mirror: "v5ValidateTakedowns"},
 	{ID: "P7", Node: "validateBondRegs", Mirror: "v5ValidateBondRegs", Nested: []nodeStage{
 		{Node: "validateBondRegWindow", Mirror: "v5ValidateBondRegWindow", Nested: []nodeStage{
@@ -146,7 +146,8 @@ var nodeStages = []nodeStage{
 		}},
 	}},
 	{ID: "P8", Node: "validateSlashes", Mirror: "v5ValidateSlashes"},
-	{ID: "P8b", Node: "validateIssuerKeys", Mirror: "v5ValidateIssuerKeys"}, // v5-ONLY
+	{ID: "P8b", Node: "validateIssuerKeys", Mirror: "v5ValidateIssuerKeys"},   // v5-ONLY
+	{ID: "P8d", Node: "validatePublishKeys", Mirror: "v5ValidatePublishKeys"}, // v5-ONLY (checkPublishKeys is shared)
 	{ID: "P8c", Node: "validateVersionFloor", Mirror: "v5ValidateVersionFloor", Nested: []nodeStage{ // v5-ONLY
 		{Node: "admitAdvisory", Mirror: "admitAdvisory"}, // shared: each path supplies the sequence in force
 	}},
@@ -276,8 +277,9 @@ func ValidateProposalV5(v StateView, b *Block) (FloorBoxOutcome, error) {
 		return out, err
 	}
 
-	// ---- 4. P5 non-empty block — EIGHT clauses (IssuerKeys the sixth, Advisory the seventh,
-	// BondInits the eighth: a stacked-plot initialization step is work, as a registration is). ----
+	// ---- 4. P5 non-empty block — NINE clauses (IssuerKeys the sixth, Advisory the seventh,
+	// BondInits the eighth: a stacked-plot initialization step is work, as a registration is;
+	// PublishKeys the ninth). ----
 	// A block carrying nothing else is admitted while the init-challenge beacon awaits a draw
 	// (beacon.go, emptyBlockRefused); the box reads that state through the view.
 	if refused, out, err := v5EmptyBlockRefused(v, b); out != Accept {
@@ -308,6 +310,9 @@ func ValidateProposalV5(v StateView, b *Block) (FloorBoxOutcome, error) {
 		return out, err
 	}
 	if out, err := v5ValidateIssuerKeys(v, b); out != Accept {
+		return out, err
+	}
+	if out, err := v5ValidatePublishKeys(v, b); out != Accept {
 		return out, err
 	}
 	if out, err := v5ValidateVersionFloor(v, b); out != Accept {

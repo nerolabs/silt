@@ -360,9 +360,14 @@ func strictPayload(cfg Config, chainID ports.Hash, b *Block) error {
 // signatures Verify would skip. On a strict closed-publishing network with pinned keys, every
 // signature is checked against its genesis-pinned key and none is skipped (pinnedTokenRule): the
 // verdict then depends only on the chain, never on which keys a node has fetched.
-func (cfg Config) verifyToken(tok ports.PublishToken, k int, issuerKey func(ports.NodeID) *rsa.PublicKey, signers func(ports.NodeID) bool) error {
+func (cfg Config) verifyToken(tok ports.PublishToken, k int, issuerKey func(ports.NodeID) *rsa.PublicKey, signers func(ports.NodeID) bool,
+	h uint64, committed publishKeyView) error {
 	if !cfg.StrictPayloads {
 		return publishtoken.Verify(tok, k, issuerKey, signers)
+	}
+	if cfg.publishKeysOnChain() {
+		// An open-publishing strict network: committed keys only, never a fetched one.
+		return committedTokenRule(tok, k, cfg.strictSignerCap(), h, committed, signers)
 	}
 	if len(cfg.TokenIssuers) > 0 {
 		// A strict closed-publishing network always checks tokens from its genesis. One that names

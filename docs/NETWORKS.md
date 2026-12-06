@@ -40,6 +40,9 @@ The genesis cannot be edited. Changing a network's rules means creating a new ne
   and a strict majority of its anchors (3 of 5) hold a bond at or above the network's minimum. An
   anchor that has not finished bonding holds the hand-off back, so the set it hands to always
   includes the founders. A running node's status prints `hand-off held: N of A anchors bonded` until then.
+- After the hand-off, both 2/3 rules bite on a small validator set. A validator holding a third of
+  the counted weight can veto an era activation, and in a five-validator set, restarting one
+  validator can pause commits until it is back. Size your set accordingly.
 
 ## Create the network
 
@@ -70,6 +73,11 @@ The genesis cannot be edited. Changing a network's rules means creating a new ne
 
    Every `GENESIS CONFIG` flag must be identical on every anchor, including `-network-name` and the
    order-independent `-anchors` list. An anchor with a different value creates a different network.
+
+   A network with `-anchors` must run epochs: `-epoch-blocks 0` with anchors is refused when the
+   network is created, when a genesis is adopted and on `-join`. After the hand-off the quorum is
+   the frozen epoch set's counted weight, and with epochs off it would fall back to a head count
+   the anchors' cap can't bound. Leave `-epoch-blocks` at its default (8) unless you have a reason.
 
 4. **Check that they agree.** Each anchor prints its network on start-up:
 
@@ -163,3 +171,22 @@ which lets a closed group run registry nodes that only its members can publish t
 
 Every node checks its rules against its chain's genesis at start-up. A node whose flags no longer
 match refuses to start, rather than quietly applying different rules to the history it holds.
+
+### Publish keys on an open network
+
+On a network with `-strict-payloads` and no `-token-issuers`, any qualified validator may sign
+publish tokens. Each validator registers its token-signing key on chain, and a token signature
+counts only under a key its signer committed there. No node fetches a key to judge a token, so a
+validator, a follower and a floor box always reach the same verdict. Publishers blind only against
+committed keys, and refuse a validator that serves a different one.
+
+Two genesis rules set how keys change:
+
+- `-publish-key-rotation-blocks` (default 1,882, about a day): the fewest blocks between two
+  registrations by one validator.
+- `-publish-key-overlap-blocks` (default one epoch, or 64 blocks with epochs off): how long a
+  replaced key still counts.
+
+A token's validity depends on the height of the block that includes it. After a validator rotates
+its key, signatures under the old key stop counting once the overlap ends. Publish within an epoch
+of collecting a token, or collect fresh signatures.

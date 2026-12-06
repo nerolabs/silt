@@ -28,6 +28,16 @@ var (
 	ErrInsufficientSigs = errors.New("publishtoken: too few distinct qualified validator signatures")
 )
 
+// SigError is ErrBadSig naming the validator whose signature did not verify under the issuer key
+// the checker holds. A checker that fetched that key, rather than reading it from its genesis, can
+// tell from it which cached key to re-check: the validator may have replaced its key since.
+type SigError struct{ Validator ports.NodeID }
+
+func (e *SigError) Error() string { return fmt.Sprintf("%v: validator %s", ErrBadSig, e.Validator) }
+
+// Is makes a SigError match ErrBadSig.
+func (e *SigError) Is(target error) bool { return target == ErrBadSig }
+
 // Verify checks a quorum token (ports.PublishToken): at least k DISTINCT
 // validators, each qualified (qualified) and each signature valid under that
 // validator's issuer key (issuerKey). Mirrors chain.ValidateCommit — distinct,
@@ -46,7 +56,7 @@ func Verify(tok ports.PublishToken, k int, issuerKey func(ports.NodeID) *rsa.Pub
 			continue // unknown or unqualified issuer — ignored, not fatal
 		}
 		if !blindtoken.Verify(pub, tok.Serial, s.Sig) {
-			return fmt.Errorf("%w: validator %s", ErrBadSig, s.Validator)
+			return &SigError{Validator: s.Validator}
 		}
 		seen[s.Validator] = true
 		valid++

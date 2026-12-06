@@ -630,3 +630,11 @@ func (v provenView) DrawOf(ms uint64) (BeaconDraw, bool, Availability) {
 func (v provenView) VerifyPossession(root ports.Hash, size int64, nonce uint64, answer []byte) bool {
 	return v.verifyPossession != nil && v.verifyPossession(root, size, nonce, answer)
 }
+
+func (v provenView) PublishKeyLeaf(tag string, rawKey []byte) ([]byte, Availability) {
+	switch tag {
+	case tagPublishKey, tagPublishKeyPrev, tagPublishKeyOwner:
+		return v.resolveLeaf(tag, rawKey)
+	}
+	return nil, NoWitness
+}

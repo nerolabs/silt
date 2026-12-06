@@ -2250,6 +2250,7 @@ func buildLeaveOneOutWorlds(t *testing.T) []worldGroup {
 	keyC := v5RootWorld(t)
 	versionFloorC, versionFloorReplay := versionFloorWorld(t)
 	matureSinceC := matureSinceWorld(t)
+	pkC, pkProbes := publishKeyWorld(t)
 
 	return []worldGroup{
 		{"launch", func(*testing.T) *Chain { return replayed }, probes(revokedRoot, keys, prev)},
@@ -2276,6 +2277,7 @@ func buildLeaveOneOutWorlds(t *testing.T) []worldGroup {
 		{"v5-key-roots", func(*testing.T) *Chain { return keyC }, []probe{keyRootProbe(t, keyC, "validatorKey"), keyRootProbe(t, keyC, "epochKey")}},
 		{"v5-version-floor", func(*testing.T) *Chain { return versionFloorC }, []probe{versionFloorProbe(versionFloorReplay)}},
 		{"maturity-window", func(*testing.T) *Chain { return matureSinceC }, []probe{matureSinceProbe(matureSinceC)}},
+		{"publish-keys", func(*testing.T) *Chain { return pkC }, pkProbes},
 	}
 }
 

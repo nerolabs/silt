@@ -19,6 +19,7 @@ import (
 	"sort"
 
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -128,6 +129,7 @@ var (
 func (n *Node) EnableTokenIssuer(rng io.Reader, key *rsa.PrivateKey) {
 	n.tokenIssuer = blindtoken.NewIssuer(rng, key)
 	n.issuerKeyDER = blindtoken.MarshalPub(&key.PublicKey)
+	n.tokenIssuerKey, n.ownPublishKeyReg = key, nil
 }
 
 func (n *Node) answerIssuerKey() ports.Message {
@@ -520,7 +522,7 @@ func (n *Node) LoadCreditSpent() error {
 func (n *Node) AcquireCredits(rng io.Reader, v ports.NodeID, count int,
 	issuerPub func(ports.NodeID) *rsa.PublicKey, done func([]ports.PublishCredit, error)) {
 
-	pub := issuerPub(v)
+	pub := n.blindKey(v, issuerPub) // the committed key only, where the network commits them
 	// The two refusals are SPLIT because they are different diagnoses. No cached issuer key is
 	// the operator-visible one — it is what a client that never fetched the canonical issuer set
 	// hits, and it is the cause cmd/silt reports when a publish is refused. Self-issuer and a
@@ -660,7 +662,7 @@ func (n *Node) acquireToken(rng io.Reader, serial []byte, validators []ports.Nod
 			i := nextIdx
 			nextIdx++
 			v := validators[i]
-			pub := issuerPub(v)
+			pub := n.blindKey(v, issuerPub) // the committed key only, where the network commits them
 			if pub == nil || v == n.id {
 				continue
 			}
@@ -753,29 +755,45 @@ const maxPrefetchSigners = 16
 // asked within issuerKeyRetry is not asked again, whether that fetch is in flight or failed, so a
 // signer that does not answer costs one request budget per window, not one per submission.
 func (n *Node) PrefetchTokenIssuerKeys(e ports.Entry, done func()) {
-	if e.Token == nil || n.chain == nil {
+	n.prefetchTokenSigners([]*ports.PublishToken{e.Token}, done)
+}
+
+// PrefetchBlockTokenIssuerKeys is PrefetchTokenIssuerKeys over every token a proposed block carries,
+// under the same bounds (maxPrefetchSigners for the whole block). An attester calls it before it
+// judges a proposal, so a token signer it has not met yet costs a fetch, not a round.
+func (n *Node) PrefetchBlockTokenIssuerKeys(b *chain.Block, done func()) {
+	n.prefetchTokenSigners(blockTokens(b), done)
+}
+
+func (n *Node) prefetchTokenSigners(toks []*ports.PublishToken, done func()) {
+	if n.chain == nil || n.keysCommitted() { // committed keys decide; a fetched one never would
 		done()
 		return
 	}
 	now := n.clock.Now()
 	var missing []ports.NodeID
 	seen := map[ports.NodeID]bool{}
-	for _, s := range e.Token.Sigs {
-		if len(missing) >= maxPrefetchSigners {
-			break
-		}
-		v := s.Validator
-		if seen[v] || n.IssuerKeyOf(v) != nil || !n.chain.TokenSignerMayCount(v) {
+	for _, tok := range toks {
+		if tok == nil {
 			continue
 		}
-		seen[v] = true
-		if at, ok := n.issuerKeyAsked[v]; ok && now < at.Add(issuerKeyRetry) {
-			continue // asked recently: in flight, or it failed
+		for _, s := range tok.Sigs {
+			if len(missing) >= maxPrefetchSigners {
+				break
+			}
+			v := s.Validator
+			if seen[v] || n.IssuerKeyOf(v) != nil || !n.chain.TokenSignerMayCount(v) {
+				continue
+			}
+			seen[v] = true
+			if at, ok := n.issuerKeyAsked[v]; ok && now < at.Add(issuerKeyRetry) {
+				continue // asked recently: in flight, or it failed
+			}
+			if len(n.issuerKeyAsked) >= maxIssuerKeyAsked {
+				continue
+			}
+			missing = append(missing, v)
 		}
-		if len(n.issuerKeyAsked) >= maxIssuerKeyAsked {
-			continue
-		}
-		missing = append(missing, v)
 	}
 	if len(missing) == 0 {
 		done()

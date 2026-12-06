@@ -1,6 +1,7 @@
 package chain
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
 
 	"github.com/nerolabs/silt/core/hybridsig"
@@ -115,6 +116,7 @@ func (c *Chain) WitnessReadSetV5(b Block) []statehash.ReadEntry {
 	c.readSetBondInits(b, acc)    // stacked init: each stepping identity's record; a v6 reg's record
 	c.readSetBeacon(b, acc)       // the init-challenge beacon: its state, the proposer's onion, the governing set
 	c.readSetAttKeys(b, acc)      // attester keys by id: each v5 signer's frozen-key leaf, present or absent
+	c.readSetPublishKeys(b, acc)  // publish keys: each registrant's and each slash culprit's key leaves and index entries
 
 	// ---- (2) the attestation loop (apply:3293-3298) ----
 	// Per attester in b.Atts that is a qualified non-proposer, the recompute reads the
@@ -697,6 +699,7 @@ func (c *Chain) readSetTTLCompleteness(b Block, acc *readSetAcc) {
 		}
 		c.addQualifiedRead(acc, id)
 		c.addValidatorKeyRead(acc, id) // the lapse removes the live key
+		c.addPublishKeyReads(acc, id)  // and its publish keys
 	}
 	acc.addScalar(tagValidatorKeyRoot, nodeSetMTHFromKeys(c.validatorKey))
 }
@@ -1019,5 +1022,51 @@ func (c *Chain) readSetAttKeys(b Block, acc *readSetAcc) {
 				acc.addAbsent(tagEpochKey, id[:])
 			}
 		}
+	}
+}
+
+// readSetPublishKeys emits class PK's payload reads (floorbox_recompute_stateroot_publishkey_v5.go):
+// for each registrant and each slash culprit, its current and previous key leaves and the index
+// entries of those keys, present or absent; for each registrant, the index entry of the key it
+// registers. The TTL sweep's lapses are emitted with the sweep (readSetTTLCompleteness). Only a
+// network that takes registrations reads any.
+func (c *Chain) readSetPublishKeys(b Block, acc *readSetAcc) {
+	if !c.cfg.publishKeysOnChain() {
+		return
+	}
+	for _, r := range b.PublishKeys {
+		c.addPublishKeyReads(acc, r.RegistrantID())
+		c.addPublishKeyOwnerRead(acc, r.Key)
+	}
+	for i := range b.Slashes {
+		c.addPublishKeyReads(acc, b.Slashes[i].CulpritID())
+	}
+}
+
+// addPublishKeyReads emits id's publishKey and publishKeyPrev leaves and the index entries of the
+// keys they hold. A no-op on a network that takes no registrations.
+func (c *Chain) addPublishKeyReads(acc *readSetAcc, id ports.NodeID) {
+	if !c.cfg.publishKeysOnChain() {
+		return
+	}
+	for _, s := range []struct {
+		tag string
+		m   map[ports.NodeID]publishKeyEntry
+	}{{tagPublishKey, c.publishKey}, {tagPublishKeyPrev, c.publishKeyPrev}} {
+		if e, ok := s.m[id]; ok {
+			acc.addPresent(s.tag, id[:], encodePublishKeyEntry(e))
+			c.addPublishKeyOwnerRead(acc, e.Key)
+		} else {
+			acc.addAbsent(s.tag, id[:])
+		}
+	}
+}
+
+func (c *Chain) addPublishKeyOwnerRead(acc *readSetAcc, key []byte) {
+	h := ports.Hash(sha256.Sum256(key))
+	if id, ok := c.publishKeyOwner[h]; ok {
+		acc.addPresent(tagPublishKeyOwner, h[:], statehash.EncodeID(id))
+	} else {
+		acc.addAbsent(tagPublishKeyOwner, h[:])
 	}
 }
