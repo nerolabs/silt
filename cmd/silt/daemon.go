@@ -3385,6 +3385,17 @@ func startFloorBox(nd *node.Node, clk ports.Clock, cold *chain.Chain, chainID po
 					fmt.Printf("floor-box: verdict=ACCEPTED height=%d providers=%d (judged against witnesses, holding no tree — the full node's verdict; following: pin advanced to %d)\n", v.Height, len(providers), v.Height)
 					state.record("ACCEPTED", v.Height, pin.Height, "")
 					again(0) // behind the head, judge the next block at once
+				case errors.Is(v.Err, node.ErrFloorBoxIssuerKeysPending):
+					// Not a refusal: the box lacks a token signer's issuer key and is fetching it.
+					fmt.Printf("floor-box: verdict=WAITING height=%d providers=%d reason=%v\n", v.Height, len(providers), v.Err)
+					state.record("WAITING", v.Height, pin.Height, fmt.Sprint(v.Err))
+					again(interval)
+				case errors.Is(v.Err, node.ErrFloorBoxIssuerKeysUndecidable):
+					// Still not a refusal: the key has not come within the wait, so the box cannot
+					// check the token and says so by name. It keeps asking; the pin stays.
+					fmt.Printf("floor-box: verdict=UNDECIDABLE height=%d providers=%d reason=%v\n", v.Height, len(providers), v.Err)
+					state.record("UNDECIDABLE", v.Height, pin.Height, fmt.Sprint(v.Err))
+					again(interval)
 				case v.Outcome == chain.Reject:
 					fmt.Printf("floor-box: verdict=REFUSED height=%d providers=%d reason=%v\n", v.Height, len(providers), v.Err)
 					state.record("REFUSED", v.Height, pin.Height, fmt.Sprint(v.Err))
