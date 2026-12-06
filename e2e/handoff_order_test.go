@@ -173,7 +173,7 @@ func slowAnchors(t *testing.T, lateAnchors int, handsOff bool) {
 	// 3. The late anchors bond: each restarts on its store with a real bond, one at a time.
 	for i := anchorsN - lateAnchors; i < anchorsN; i++ {
 		ds[i].cmd.Process.Kill()
-		ds[i].cmd.Wait()
+		ds[i].wait()
 		ds[i] = restartDaemon(t, fmt.Sprintf("v%d-bonded", i), argsFor(i, true)...)
 	}
 	if lateAnchors == anchorsN {

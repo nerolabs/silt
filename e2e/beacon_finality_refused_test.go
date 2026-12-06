@@ -39,7 +39,7 @@ func TestAnObjectiveStackedNetworkWithoutFinalityRefusesToStart(t *testing.T) {
 	if !strings.Contains(line[0], "init-challenge beacon") {
 		t.Fatalf("the refusal must say why: %q", line[0])
 	}
-	err := a.cmd.Wait()
+	err := a.wait()
 	var ee *exec.ExitError
 	if !errors.As(err, &ee) {
 		t.Fatalf("the daemon must EXIT on an objective stacked network without finality; got err=%v\n--- output ---\n%s", err, a.out.dump())

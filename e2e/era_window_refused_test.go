@@ -51,7 +51,7 @@ func TestDaemonRefusesAPreWitnessableEraWindow(t *testing.T) {
 			if !strings.Contains(line[0], "activation-height") {
 				t.Fatalf("the refusal must name the flag it is refusing: %q", line[0])
 			}
-			err := a.cmd.Wait()
+			err := a.wait()
 			var ee *exec.ExitError
 			if !errors.As(err, &ee) {
 				t.Fatalf("the daemon must EXIT rather than run on a pre-witnessable era window; got err=%v\n--- output ---\n%s",
