@@ -427,7 +427,18 @@ func (c *Chain) assembleStateRootRecomputeOps(
 	// The post value is threaded into class P (below) so P can gate its freeze on it WITHOUT
 	// re-emitting (single owner — no double-emit at a boundary-coincident crossing). See
 	// floorbox_recompute_stateroot_maturitylatch_v5.go.
-	mOps, postEverMature, mErr := c.maturityLatchOps(committedStateRoot, w, pre, b.Height)
+	//
+	// The latch, and the hand-off freeze below, also need a strict majority of the genesis anchors
+	// in the post-apply qualified set (anchorMajorityOf, the node's rule). The qualified set is
+	// anchored here when no class read it, so the check reads the committed set, never a witness.
+	anchorsOK := true
+	if len(c.cfg.Anchors) > 0 && (!pre.everMature || (isBoundary && !pre.matureEpoch)) {
+		if err := idSets.anchor(tagQualifiedRoot); err != nil {
+			return nil, err
+		}
+		anchorsOK = anchorMajorityOf(c.cfg.Anchors, idSets.Qualified())
+	}
+	mOps, postEverMature, mErr := c.maturityLatchOps(committedStateRoot, w, pre, b.Height, anchorsOK)
 	if mErr != nil {
 		return nil, mErr
 	}
@@ -441,7 +452,7 @@ func (c *Chain) assembleStateRootRecomputeOps(
 	// tagEverMature leaf.
 	if isBoundary {
 		pOps, pErr := c.rotateOps(prevStateRoot, b, w,
-			idSets.Qualified(), idSets.qualWrites, idSets.regVerWrites, postEverMature)
+			idSets.Qualified(), idSets.qualWrites, idSets.regVerWrites, postEverMature, pre.matureEpoch || anchorsOK)
 		if pErr != nil {
 			return nil, pErr
 		}

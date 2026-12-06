@@ -22,6 +22,9 @@ can't. Until Aslan's genesis is created, AE Laboratories' network is the test ne
   of the validators' weight: they help keep the chain running but cannot commit or block alone.
   That AE Laboratories bonds only as launch validators is a promise; the chain cannot check who
   runs a node.
+- **The hand-off also needs 3 of AE Laboratories' 5 launch validators bonded.** Until the hand-off,
+  the founders' anchors decide what enters the chain; a network hands off when its founders let it.
+  silt makes that visible on chain; it can't force it.
 
 ## What the hand-off bar does and does not buy
 

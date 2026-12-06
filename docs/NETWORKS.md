@@ -36,6 +36,10 @@ The genesis cannot be edited. Changing a network's rules means creating a new ne
   commit blocks alone. Until the hand-off, a block needs every anchor but a third of them
   (rounded down): 2 of 2, 3 of 3, 3 of 4, 4 of 5. So a network keeps running with one anchor
   down only from four anchors up; with two or three, every anchor must be up.
+- Until the hand-off, the founders' anchors decide what enters the chain; a network hands off when its founders let it. silt makes that visible on chain; it can't force it. The hand-off happens at an epoch boundary once the network meets its maturity bar
+  and a strict majority of its anchors (3 of 5) hold a bond at or above the network's minimum. An
+  anchor that has not finished bonding holds the hand-off back, so the set it hands to always
+  includes the founders. A running node's status prints `hand-off held: N of A anchors bonded` until then.
 
 ## Create the network
 

@@ -1930,6 +1930,9 @@ func cmdDaemon(args []string) error {
 				// checkpoint: a fresh/long-offline node pins one via -ws-checkpoint
 				// to refuse a long-range reorg. Publish it / cross-check across nodes.
 				fmt.Printf("  checkpoint: %d:%s\n", b.Height, b.Hash())
+				if line := handOffHeldLine(ch); line != "" {
+					fmt.Println("  " + line)
+				}
 				// λ_H — the honest-arrival RATE the maturity-before-capture
 				// conditional theorem needs (§6). A(t) is the SAME
 				// operator/domain-distinct distinctness the shed gates on
@@ -3612,4 +3615,15 @@ func committedTokenQuorum(flag int, set bool, issuers int, objective bool, ancho
 		q = derivedTokenQuorum(anchors)
 	}
 	return q, nil
+}
+
+// handOffHeldLine is the on-chain answer to "why hasn't this network handed off?" while its genesis
+// anchors govern: how many of them hold a qualified bond, of the strict majority the hand-off needs.
+// Empty once the network has handed off, or when it has no anchors.
+func handOffHeldLine(ch *chain.Chain) string {
+	bonded, anchors := ch.AnchorsBonded()
+	if anchors == 0 || ch.HandedOff() {
+		return ""
+	}
+	return fmt.Sprintf("hand-off held: %d of %d anchors bonded (it needs %d, and the maturity bar)", bonded, anchors, anchors/2+1)
 }
