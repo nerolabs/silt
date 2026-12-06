@@ -152,6 +152,12 @@ type ConsensusParams struct {
 	// DrawWindowSeconds is the init-challenge draw window T (Config). omitempty: 0 means the
 	// default, so a genesis that does not set it keeps its encoding and chain id.
 	DrawWindowSeconds uint64 `cbor:"29,keyasint,omitempty"`
+	// EntryBytesCap is a strict network's ceiling on one block's entry bytes (Config). omitempty, as
+	// key 23. Key 29 is DrawWindowSeconds.
+	EntryBytesCap int `cbor:"30,keyasint,omitempty"`
+	// TokenQuorum is how many token signatures (and, closed, endorsements) an entry carries
+	// (Config). omitempty, as key 23.
+	TokenQuorum int `cbor:"31,keyasint,omitempty"`
 }
 
 // TokenIssuerKey is one pinned publish key: the issuer and its blindtoken.MarshalPub bytes.
@@ -240,6 +246,8 @@ func ParamsFromConfig(cfg Config, bondLabelSamples int) ConsensusParams {
 		StrictPayloads:          cfg.StrictPayloads,
 		TokenIssuerKeys:         SortedIssuerKeys(cfg.TokenIssuerKeys),
 		DrawWindowSeconds:       cfg.DrawWindowSeconds,
+		EntryBytesCap:           cfg.EntryBytesCap,
+		TokenQuorum:             cfg.TokenQuorum,
 	}
 }
 
@@ -272,6 +280,8 @@ func (p ConsensusParams) Diff(q ConsensusParams) []string {
 	add("-strict-payloads", p.StrictPayloads, q.StrictPayloads)
 	add("-draw-window", p.DrawWindowSeconds, q.DrawWindowSeconds)
 	add("-token-issuer-keys", fmt.Sprintf("%x", p.TokenIssuerKeys), fmt.Sprintf("%x", q.TokenIssuerKeys))
+	add("-entry-bytes-cap", p.EntryBytesCap, q.EntryBytesCap)
+	add("-require-tokens", p.TokenQuorum, q.TokenQuorum)
 	add("-allow-publisher", p.AllowPublisher, q.AllowPublisher)
 	add("-bond-label-k", p.BondLabelSamples, q.BondLabelSamples)
 	// The name reaches no validity verdict, but it IS committed, so a node whose -network-name

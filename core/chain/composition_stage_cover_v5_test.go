@@ -529,7 +529,7 @@ func TestStageCover_ArmC_ReverseCover(t *testing.T) {
 var nodeBodyDigests = map[string]string{
 	"admitAdvisory":        "fcf57befb907d0e6d87c85df06bfddfedd20d2bc325d1db2abb71c00141c8952",
 	"validateVersionFloor": "6676aa0ede6c5f5ec26537cb5344e970f952ba4905a8fa5bce7d8d1438f19219",
-	"ValidateEntry":        "b1abfd9b73e02a95f0f93489adba911f6dd3dcaa1ea8160a868957a5f0909ff6",
+	"ValidateEntry":        "1f0fb0abcf8ed031f821c109a104df9abbdb8e9a61ebef92992690a32b12e272", // 2026-12-06 endorsements: checkEndorsements last, as v5ValidateEntry; the token quorum is the committed cfg.TokenQuorum, which p.TokenQuorum reads too
 	"RequiredQuorum":       "c3a413ba707abae6cfdd40806fe5c195a79a2c4a7e4fa2939d8ee1cb92257454",
 	// 2026-12-06 integrated: the hybrid legacy arm (v5 unchanged) and the beacon's P5 exception
 	// and validateBeacon, mirrored by v5EmptyBlockRefused and v5ValidateBeacon.
@@ -559,7 +559,7 @@ var nodeBodyDigests = map[string]string{
 	"validateEra4Version":        "9a1a52aa6d4d5182afddeae6b3b3da3fb6b1b93e1a517b6b026c687afd33edac",
 	"validateIssuerKeys":         "7dc3c8cf2152278f91089dff4443040520d084ee5d025e208e5cb1a98f4eb19c",
 	"validateSlashes":            "3a15ba218c1b3e7d2ff7add9b42daabe178972c2598b6723ea4d56a53de6bd3a",
-	"validateTakedowns":          "94e34b5555ba740a421bd41c9d9d4dfdeb61f2fe2fef6b292400f318852a1c52",
+	"validateTakedowns":          "3cfda9a9609a89275897c732659a13ea04cfd6702b8b83ccdc88ce6b6b7213e5", // 2026-12-06: the fee-token quorum is the committed cfg.TokenQuorum, which v5ValidateTakedowns reads as p.TokenQuorum
 	"validatorSetSize":           "393c775422214e528015d9833602d1ee7b6a58e4e5da45c2f339d604f4aae919",
 }
 

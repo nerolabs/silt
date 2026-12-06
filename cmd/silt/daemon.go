@@ -69,7 +69,7 @@ import (
 // green while the shipped binary refuses to start.
 const (
 	defaultMaxBondRegBytesPerBlock = 2 << 20
-	defaultMaxEntryBytesPerBlock   = 64 << 10
+	defaultMaxEntryBytesPerBlock   = chain.DefaultEntryBytesCap
 )
 
 func cmdDaemon(args []string) error {
@@ -165,13 +165,14 @@ func cmdDaemon(args []string) error {
 	era4Activation := fs.Uint64("era4-activation-height", 1, "GENESIS CONFIG: the height at or above which era-4 (v5, witnessable transitions) is the required block format. Committed at chain.ConsensusParams cbor key 14, same joining rule as -era3-activation-height, and it MUST be >= it (a v5 block commits a superset of the v4 leaves, so era-4 cannot activate below the era-3 boundary; a misconfigured pair is refused at start-up). 1 (default) = the settled launch posture: every block above the genesis is era-4, so the sub-era-4 interval where a consensus attestation carries NO chain id is EMPTY. That is not only convenience — the era-4 attestation form binds the chain id, and emptying the interval below the boundary is what leaves no height at which a signature harvested from another silt network could be replayed as evidence here. 0 = no pre-latch override (the >2/3 readiness tally, needs -epoch-blocks)")
 	tokenIssuerKeys := fs.String("token-issuer-keys", "", "GENESIS CONFIG: each -token-issuers node's publish key, as ID:HEX pairs separated by commas (print a node's with `silt id -store DIR -publish-key`). A strict network with -token-issuers requires one per issuer: every token signature is then checked against these keys from the genesis, never against a key fetched from a peer")
 	strictPayloads := fs.Bool("strict-payloads", true, "GENESIS CONFIG: every block field a stranger can fill must be verified structure with a cap (compact slash evidence against a qualified culprit, canonical attestation lists, strict proof encodings, a block-size ceiling). On for every new network; a network whose genesis predates it passes -strict-payloads=false. Open bonding (-token-issuers or -max-bonded) requires it")
+	entryBytesCap := fs.Int("entry-bytes-cap", chain.DefaultEntryBytesCap, "GENESIS CONFIG (strict payloads): the most bytes of publish entries one block may carry, summed over their encodings. A block over it is invalid. It bounds the entry history every archive keeps: at the default 32 KiB and a block every 45.9 s, about 5,600 endorsed or 75,000 token-only publishes a day. Raising it shrinks the signer count a 600 GiB archive holds for 5 years (see the archival gate). The proposer budget -max-entry-bytes-per-block never exceeds it")
 	maxBonded := fs.Int("max-bonded", 0, "GENESIS CONFIG: the most non-anchor validators that may hold a bond at once. Once the set is full, a newcomer seats only with a bond strictly larger than the smallest sitting one, which loses its seat; anchors never count and are never evicted. It bounds how large a stranger can grow the validator set. 0 = no cap")
 	tokenIssuers := fs.String("token-issuers", "", "GENESIS CONFIG: comma-separated node IDs that alone may sign publish tokens, which closes publishing to their operator while bonding and consensus stay open to anyone. Without it, any qualified validator signs tokens, so anyone who bonds can publish. Empty = the validator rule")
 	drawWindow := fs.Uint64("draw-window", 0, "GENESIS CONFIG: T, the init-challenge draw window in seconds (committed at chain.ConsensusParams cbor key 29). A stacked layer's challenge draw opens at most once per window, which bounds the blocks the beacon can add to the archive. 0 = the default, 12 hours: a new validator's four-layer initialization then takes up to about 2 days. Test networks set it short (e2e uses 5)")
 	joinFlag := fs.Bool("join", false, "ONE-STEP JOIN: read the network's genesis from a -bootstrap peer and adopt every GENESIS CONFIG rule it commits (its name included), instead of repeating the founder's flags. The genesis is saved in -store, so restarts need no peer. Refuses typed genesis flags that disagree, and refuses to start unless the genesis this node builds is the network's")
 	expectNetwork := fs.String("expect-network", "", "with -join: the network's tag (12 hex characters, as every surface shows it beside the name) or full genesis hash; refuse to join any other")
 	networkName := fs.String("network-name", "", "GENESIS CONFIG: this network's canonical text NAME, committed into the genesis block (chain.ConsensusParams cbor key 18) and reported at start-up beside the genesis hash. It reaches NO validity verdict — nothing in the block-validation path reads it. It exists so a node reports the network it is actually serving by a name read FROM THE CHAIN, instead of reading this flag back to you. THE HASH IS THE IDENTITY AND THE NAME IS A LABEL: name collisions are not preventable and are not meant to be, two networks may both choose \"silt mainnet\", and neither can choose the other's genesis hash — so the name is never displayed without the hash. Empty (default) = an unnamed network, reported as such. Changing it on a chain this node has already joined is REFUSED at start-up")
-	requireTokens := fs.Int("require-tokens", 0, "publisher privacy: require every published entry to carry a publish token blind-signed by this many validators, instead of a Publisher identity. Unset: an untrusted (objective) validator requires the number derived from its launch anchors (at least one honest signer, never fewer than two); every other node requires none. 0 = off (a trusted or demo swarm). Validators issue tokens; publishers acquire them automatically")
+	requireTokens := fs.Int("require-tokens", 0, "GENESIS CONFIG (publisher privacy): every published entry carries a publish token blind-signed by this many validators, instead of a Publisher identity, and on a closed-publishing network as many issuer endorsements. Committed in the genesis, so every node's validity reads the same number; -join adopts it, and a node restarted with a different value refuses to start. Unset: a closed-publishing network derives it from its token issuers, an untrusted (objective) swarm from its launch anchors (at least one honest signer, never fewer than two), and every other network requires none. 0 = off (a trusted or demo swarm). Validators issue tokens; publishers acquire them automatically")
 	allowPublisher := fs.Bool("allow-publisher", false, "permit entries that carry a durable Publisher identity (records a PERMANENT Publisher→root link on the append-only chain; off by default for privacy/M0 — only for explicitly trusted deployments)")
 	blockPeers := fs.String("block-peers", "", "TEST-HARNESS / FIEL: comma-separated peer IDs to PARTITION away from — this node drops all messages to/from them, simulating a severed link (partition→heal). HEAL by restarting without the flag (the persisted chain reloads and reconciles). Empty = no partition; a real deployment never sets it")
 	forgeBlock := fs.String("forge-block", "", "ADVERSARY / TEST-HARNESS ONLY: propose a block with a FORGED (corrupted) proposer signature to this peer ID, to prove an honest validator rejects it before attesting (forged-block→reject). Never honest")
@@ -1288,6 +1289,12 @@ func cmdDaemon(args []string) error {
 		if err := beaconFinalityConfigError(useObjective, stackedActivationHeight, effByz); err != nil {
 			return err
 		}
+		// THE TOKEN QUORUM is genesis-committed (ConsensusParams key 31): every node's validity
+		// reads the one number the genesis carries, never its own flag.
+		genesisTokenQuorum, tqErr := committedTokenQuorum(*requireTokens, tokensSet, len(tokenIssuerIDs), useObjective, len(anchorSet))
+		if tqErr != nil {
+			return tqErr
+		}
 		ch = chain.New(chain.Config{
 			MinProposerRep: *minRep, MinAttesterRep: *minRep, Quorum: *quorum,
 			ByzantineQuorum: effByz,
@@ -1324,7 +1331,14 @@ func cmdDaemon(args []string) error {
 			StrictPayloads: *strictPayloads,
 			// Pinned publish keys: genesis config, ConsensusParams key 28.
 			TokenIssuerKeys: pinnedKeys,
+			// The entry ceiling: genesis config, ConsensusParams key 30, committed on strict networks.
+			EntryBytesCap: strictEntryBytesCap(*strictPayloads, *entryBytesCap),
+			// The token quorum (and, closed, the endorsement count): genesis config, key 31.
+			TokenQuorum: genesisTokenQuorum,
 		}, ledger.Reputation)
+		// Every chain role checks tokens, followers and floor boxes included, against the same
+		// committed quorum; on a network that pins no issuer keys it fetches them from peers.
+		ch.SetIssuerKeyFetch(nd.IssuerKeyOrFetch)
 		if *allowPublisher {
 			fmt.Println("publisher: durable Publisher entries PERMITTED — publishes may record permanent linkage (trusted deployment)")
 		}
@@ -1810,31 +1824,14 @@ func cmdDaemon(args []string) error {
 				nd.EnableRelayAccept()
 				fmt.Println("relay payments: ACCEPTING — verifying sender-funded PayWord chains anchored to blind prepayment credentials under this node's committed demand key; settlement pays min(count, Σ face) (balance only, never standing); DARK until THIS NODE commits a demand issuer key (era-4/v5 is live from height 1 on the shipped -era4-activation-height default; the missing piece is the committed IssuerKeyReg, which needs an objective, bonded, epoch-enabled validator)")
 			}
-			// An untrusted (objective) swarm requires publish tokens unless the operator says
-			// otherwise: every entry then carries a token blind-signed by validators instead of any
-			// identity, so a publish is paid for and unlinkable by default. The value is derived
-			// from the anchor set, which every validator of the network shares, so they all
-			// require the same quorum (derivedTokenQuorum). -require-tokens 0 opts out (a trusted
-			// or demo swarm).
-			reqTokens := *requireTokens
-			if len(tokenIssuerIDs) > 0 {
-				// Closed publishing: the genesis names the only signers, so the quorum is drawn from
-				// them, not from the anchors, and a quorum they cannot meet is refused here rather
-				// than discovered as a network that can never publish.
-				if !tokensSet {
-					reqTokens = derivedTokenQuorum(len(tokenIssuerIDs))
+			// The quorum is the genesis-committed one (committedTokenQuorum, ConsensusParams key 31).
+			if reqTokens := ch.TokenQuorum(); reqTokens > 0 {
+				if len(tokenIssuerIDs) > 0 {
+					fmt.Printf("publish tokens: publishing is closed to this network's %d token issuers; a token needs %d of their signatures\n", len(tokenIssuerIDs), reqTokens)
+				} else if !tokensSet && useObjective && len(anchorSet) > 0 {
+					fmt.Printf("publish tokens: required by default for this untrusted (objective) swarm — %d validator signatures of the %d launch anchors, so at least one honest issuer signs and charges every token; publishers acquire them automatically. The founder sets it with -require-tokens at genesis (0 opts out: a trusted or demo swarm)\n", reqTokens, len(anchorSet))
 				}
-				if reqTokens < 1 || reqTokens > len(tokenIssuerIDs) {
-					return fmt.Errorf("-require-tokens %d: this network's genesis names %d token issuers, so a token needs between 1 and %d of their signatures", reqTokens, len(tokenIssuerIDs), len(tokenIssuerIDs))
-				}
-				fmt.Printf("publish tokens: publishing is closed to this network's %d token issuers; a token needs %d of their signatures\n", len(tokenIssuerIDs), reqTokens)
-			} else if !tokensSet && useObjective && len(anchorSet) > 0 {
-				reqTokens = derivedTokenQuorum(len(anchorSet))
-				fmt.Printf("publish tokens: required by default for this untrusted (objective) swarm — %d validator signatures of the %d launch anchors, so at least one honest issuer signs and charges every token; publishers acquire them automatically. Override with -require-tokens, identically across the swarm (0 opts out: a trusted or demo swarm)\n", reqTokens, len(anchorSet))
-			}
-			if reqTokens > 0 {
-				ch.RequireTokens(reqTokens, nd.IssuerKeyOrFetch)
-				fmt.Printf("publish tokens: required (%d validator signatures), issuing\n", reqTokens)
+				fmt.Printf("publish tokens: required (%d validator signatures, committed in the genesis), issuing\n", reqTokens)
 			}
 		} else {
 			return fmt.Errorf("token issuer key: %w", kerr)
@@ -3583,4 +3580,36 @@ const stackedActivationHeight = 1
 var weakSubjectivityExit = func(err error) {
 	fmt.Fprintf(os.Stderr, "silt: refusing to sync: %v\n", err)
 	os.Exit(3)
+}
+
+// strictEntryBytesCap is the entry ceiling a genesis commits: the flag's value on a strict network,
+// where it is a validity rule, and nothing on a network without strict payloads, whose genesis then
+// encodes exactly as before.
+func strictEntryBytesCap(strict bool, v int) int {
+	if !strict {
+		return 0
+	}
+	return v
+}
+
+// committedTokenQuorum is the token quorum a genesis commits: the founder's -require-tokens when
+// set, else on a closed-publishing network the number derived from its issuers, else on an
+// untrusted (objective) swarm the number derived from its launch anchors, else none. Every node of
+// a network computes it from the same genesis flags (and -join sets them from the genesis), so it
+// is one number; validity reads only the committed value. A quorum the named issuers cannot meet is
+// refused here rather than discovered as a network that can never publish.
+func committedTokenQuorum(flag int, set bool, issuers int, objective bool, anchors int) (int, error) {
+	q := flag
+	switch {
+	case issuers > 0:
+		if !set {
+			q = derivedTokenQuorum(issuers)
+		}
+		if q < 1 || q > issuers {
+			return 0, fmt.Errorf("-require-tokens %d: this network's genesis names %d token issuers, so a token needs between 1 and %d of their signatures", q, issuers, issuers)
+		}
+	case !set && objective && anchors > 0:
+		q = derivedTokenQuorum(anchors)
+	}
+	return q, nil
 }

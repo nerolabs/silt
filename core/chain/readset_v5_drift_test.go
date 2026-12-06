@@ -1146,7 +1146,8 @@ func buildV5ValidityReadCorpus(t *testing.T) ([]v5ReadSetCorpusBlock, *Chain) {
 	build := func() *Chain {
 		c := New(cfg, func(ports.NodeID) int64 { return 0 })
 		c.SetBondVerifier(objectiveVerify)
-		c.RequireTokens(2, oi.issuer)
+		c.cfg.TokenQuorum = 2
+		c.SetIssuerKeyFetch(oi.issuer)
 		return c
 	}
 	c := build()

@@ -1718,9 +1718,26 @@ func (s *uiServer) apiPublish(w http.ResponseWriter, r *http.Request) {
 			done()
 			return
 		}
-		e.nd.DistributeFrom(e.nd.Store(), entry, m, func(p int, derr error) {
-			placed, distErr, staged = p, derr, entry
-			done()
+		distribute := func(entry ports.Entry) {
+			e.nd.DistributeFrom(e.nd.Store(), entry, m, func(p int, derr error) {
+				placed, distErr, staged = p, derr, entry
+				done()
+			})
+		}
+		// A closed-publishing network takes the entry only with k of its pinned issuers'
+		// endorsements; k is the token's quorum, which the token was gathered for.
+		issuers, chainID, closed := genesisEndorsers(e)
+		if !closed || tok == nil {
+			distribute(entry)
+			return
+		}
+		e.nd.AcquireEndorsements(entry, chainID, issuers, len(tok.Sigs), func(endorsed ports.Entry, eerr error) {
+			if eerr != nil {
+				opErr = fmt.Errorf("issuer endorsements: %w", eerr)
+				done()
+				return
+			}
+			distribute(endorsed)
 		})
 	})
 	if rerr != nil {

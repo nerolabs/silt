@@ -447,6 +447,9 @@ func swarmAdd(args []string) error {
 	validators = appendRegistryValidators(validators, *regURL)
 
 	var h link.Handle
+	// endorseK is the network's token quorum once learned: on a closed-publishing network the entry
+	// also carries that many issuer endorsements.
+	endorseK := -1
 	// Price the publish before it is staged: the shard a repair will pull is the
 	// object's own bytes when it fits in one frame, so the SIZE is part of the price. A
 	// file that cannot be stat'd prices the geometry alone.
@@ -486,15 +489,37 @@ func swarmAdd(args []string) error {
 				return
 			}
 			legs.mark("stage")
-			e.nd.Distribute(entry, mf, false, func(p int, derr error) {
-				legs.mark("place")
-				// Publish only on a confirmed scatter; a failed one leaves the
-				// registry untouched so no dangling entry survives.
-				placed, err = pipeline.RegisterAfterDistribute(context.Background(), reg, entry, p, derr)
-				if derr == nil && err == nil {
-					legs.mark("commit")
+			distribute := func(entry ports.Entry) {
+				e.nd.Distribute(entry, mf, false, func(p int, derr error) {
+					legs.mark("place")
+					// Publish only on a confirmed scatter; a failed one leaves the
+					// registry untouched so no dangling entry survives.
+					placed, err = pipeline.RegisterAfterDistribute(context.Background(), reg, entry, p, derr)
+					if derr == nil && err == nil {
+						legs.mark("commit")
+					}
+					done()
+				})
+			}
+			// A closed-publishing network takes an entry only with k of its pinned issuers'
+			// endorsements (chain endorse.go). Gather them before anything is placed.
+			issuers, chainID, closed := genesisEndorsers(e)
+			if !closed {
+				distribute(entry)
+				return
+			}
+			k := endorseK
+			if k < 0 && tok != nil {
+				k = len(tok.Sigs) // a re-presented token: it carries the quorum it was gathered for
+			}
+			e.nd.AcquireEndorsements(entry, chainID, issuers, k, func(endorsed ports.Entry, aerr error) {
+				legs.mark("endorse")
+				if aerr != nil {
+					err = fmt.Errorf("%w: this network takes an entry only with %d of its %d token issuers' endorsements; publish from a host its issuers list in -writers", aerr, k, len(issuers))
+					done()
+					return
 				}
-				done()
+				distribute(endorsed)
 			})
 		}
 		if *useToken != "" {
@@ -563,6 +588,7 @@ func swarmAdd(args []string) error {
 						if k < 0 {
 							k = q // learn the network's requirement
 						}
+						endorseK = q
 						if k > 0 && ferr == nil && q > k {
 							// A token with fewer signatures than the network requires is refused at commit, so
 							// asking for fewer only manufactures a failure. Raise it, and say so.
@@ -1022,4 +1048,23 @@ func genesisTokenIssuers(e *ephemeral) []ports.NodeID {
 		return nil
 	}
 	return e.network.Genesis.Params.TokenIssuers
+}
+
+// genesisEndorsers is what a publisher needs to gather endorsements on a closed-publishing network,
+// read from the genesis it verified: the pinned issuers, the chain ID, and whether the network
+// requires them at all.
+func genesisEndorsers(e *ephemeral) (issuers []ports.NodeID, chainID ports.Hash, closed bool) {
+	if e == nil || !e.networkOK || e.network.Genesis.Params == nil || len(e.network.Genesis.Params.TokenIssuerKeys) == 0 {
+		return nil, ports.Hash{}, false
+	}
+	pinned := map[ports.NodeID]bool{}
+	for _, k := range e.network.Genesis.Params.TokenIssuerKeys {
+		pinned[k.ID] = len(k.Pub) > 0
+	}
+	for _, id := range e.network.Genesis.Params.TokenIssuers {
+		if pinned[id] {
+			issuers = append(issuers, id)
+		}
+	}
+	return issuers, e.network.ID, true
 }

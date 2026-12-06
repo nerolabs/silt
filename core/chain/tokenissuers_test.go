@@ -55,7 +55,8 @@ func TestTokenIssuersCloseBondedPublishing(t *testing.T) {
 	newChain := func(issuers []ports.NodeID) *Chain {
 		c := New(Config{MinProposerRep: 100, MinAttesterRep: 100, Quorum: 2, TokenIssuers: issuers},
 			func(n ports.NodeID) int64 { return reps[n] })
-		c.RequireTokens(2, func(n ports.NodeID) *rsa.PublicKey {
+		c.cfg.TokenQuorum = 2
+		c.SetIssuerKeyFetch(func(n ports.NodeID) *rsa.PublicKey {
 			if k, ok := rsaKeys[n]; ok {
 				return &k.PublicKey
 			}

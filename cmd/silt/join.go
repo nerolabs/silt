@@ -123,6 +123,12 @@ var genesisFlags = []genesisFlag{
 	{"draw-window", func(p *chain.ConsensusParams) (string, bool) {
 		return strconv.FormatUint(p.DrawWindowSeconds, 10), true
 	}, sameString},
+	{"require-tokens", func(p *chain.ConsensusParams) (string, bool) { return gitoa(p.TokenQuorum), true }, sameString},
+	{"entry-bytes-cap", func(p *chain.ConsensusParams) (string, bool) {
+		// Only a strict genesis commits the ceiling; one without the field (no strict payloads)
+		// leaves the flag alone, and the daemon commits nothing for it.
+		return gitoa(p.EntryBytesCap), p.StrictPayloads
+	}, sameString},
 }
 
 // joinNetwork reads the network's genesis (saved, else from a peer), checks it against

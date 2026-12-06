@@ -156,7 +156,8 @@ func TestATakedownPaysAFee(t *testing.T) {
 		}
 		issuers[idOf(k)] = rk
 	}
-	f.c.RequireTokens(2, func(n ports.NodeID) *rsa.PublicKey {
+	f.c.cfg.TokenQuorum = 2
+	f.c.SetIssuerKeyFetch(func(n ports.NodeID) *rsa.PublicKey {
 		if k, ok := issuers[n]; ok {
 			return &k.PublicKey
 		}

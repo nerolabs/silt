@@ -160,7 +160,7 @@ func (c *Chain) postApplyRoots(b Block) (state ports.Hash, log ports.Hash, err e
 
 // cloneForDryRun returns a scratch Chain whose accumulating state is a deep copy of
 // this chain's, so apply on the clone mutates the copy and leaves the live chain
-// untouched. Config/injected fields (cfg, rep, verifyBond, tokenQuorum, issuerKey) are
+// untouched. Config/injected fields (cfg, rep, verifyBond, issuerKey) are
 // copied by reference: they are immutable during a validation and apply's callees
 // (objective, epochsEnabled, Mature, rotateEpoch) must read the SAME config the live
 // chain would, or the dry-run apply diverges. Accumulating maps/slices/the revLog are
@@ -179,7 +179,6 @@ func (c *Chain) cloneForDryRun() *Chain {
 		verifyBond:         c.verifyBond,
 		verifyLayer:        c.verifyLayer,
 		verifyPossession:   c.verifyPossession,
-		tokenQuorum:        c.tokenQuorum,
 		issuerKey:          c.issuerKey,
 		trustFloorOverride: c.trustFloorOverride,
 		archiveAnchor:      c.archiveAnchor,
