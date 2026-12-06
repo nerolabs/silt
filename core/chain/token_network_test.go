@@ -37,7 +37,8 @@ func oneSigToken(t *testing.T, net ports.Hash, signer ports.NodeID, k *rsa.Priva
 // TestATokenFromAnotherNetworkIsRefusedByEveryTokenRule: each of the three token rules (keys fetched
 // on a network without strict payloads or with them, keys pinned in a closed genesis) accepts a token
 // minted for its own network and refuses the same signer's token, under the same key, minted for
-// another network. Committed keys (#1027's rule) are held on both validation paths below.
+// another network. Committed keys (the rule a network without genesis issuers uses) are held on both
+// validation paths below.
 func TestATokenFromAnotherNetworkIsRefusedByEveryTokenRule(t *testing.T) {
 	k := testRSAKey(t, 41)
 	a := ports.NodeID{0x81}

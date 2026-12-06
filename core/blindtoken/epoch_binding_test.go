@@ -134,10 +134,8 @@ func TestDemandDomainStillSeparatesFromPublishAndCredit(t *testing.T) {
 	}
 }
 
-// TestPublishFDHIsUnchanged: the publish domain must hash EXACTLY as before (v1, no
-// epoch). Committed publish tokens are re-verified against the issuer key on every
-// chain replay, so a change here would invalidate history. (Credits never reach the
-// chain, so the credit domain could move to v2; TestCreditFDHInputBindsTheEpoch pins it.)
+// (TestPublishFDHInputBindsTheNetwork, below, pins the publish domain: committed publish tokens are
+// re-verified on every chain replay, so its input changes only as a new domain version.)
 // TestPublishFDHInputBindsTheNetwork pins the publish token's v2 input byte for byte:
 // "silt/blindtoken/fdh/v2" ‖ ctr ‖ chainID ‖ serial. v1 (no network) is retired: a token's
 // verifier supplies its own chain ID, so a token minted for another network fails here.

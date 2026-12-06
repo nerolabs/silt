@@ -361,13 +361,6 @@ func parseDeclaredChainID(s string) (ports.Hash, bool, error) {
 // no test on this branch: swarmAdd builds its client internally and exposes it to nobody, so a
 // dead guard there is invisible (measured — blind-review ablation A9, recorded on the source gate
 // below).
-// adoptPeerNetworkIdentity installs the identity of the genesis the peers serve, when no -chain-id
-// was declared (declareNetworkIdentity's flag path). It is the same install; the separate name
-// keeps the declared path's source gate about the operator's value alone.
-func adoptPeerNetworkIdentity(run func(fn func(done func())) error, nd *node.Node, id ports.Hash, adopt bool) error {
-	return declareNetworkIdentity(run, nd, id, adopt)
-}
-
 func declareNetworkIdentity(run func(fn func(done func())) error, nd *node.Node, id ports.Hash, declared bool) error {
 	if !declared {
 		return nil
@@ -431,13 +424,6 @@ func swarmAdd(args []string) error {
 		return fmt.Errorf("-chain-id %s is not the network these peers serve: %s", declaredChainID, e.network.Display)
 	}
 	if serr := declareNetworkIdentity(run, e.nd, declaredChainID, chainIDDeclared); serr != nil {
-		return serr
-	}
-	// Every token and credit is bound to its network. Undeclared, the client takes the identity
-	// of the genesis these peers serve (its hash); with neither it blinds nothing and the publish
-	// is refused with the remedy (node.ErrNoNetworkIdentity), never signed under a guess. A wrong
-	// genesis can only deny this client its own token: every verifier checks under its own chain.
-	if serr := adoptPeerNetworkIdentity(run, e.nd, e.network.ID, !chainIDDeclared && e.networkOK); serr != nil {
 		return serr
 	}
 	reg, err := openRegistries(*regURL)
@@ -587,66 +573,76 @@ func swarmAdd(args []string) error {
 				// the DHT first: the registry's validator is known only by ID to a publisher
 				// that joined through a storage node.
 				locatePeers(e.nd, validators, func() {
-					e.nd.FetchPublishRequirementsFromAny(validators, func(canon []ports.NodeID, q int, ferr error) {
-						legs.mark("issuers")
-						k := *tokenQuorum
-						if k < 0 && ferr != nil && !node.IsNoChainAnswer(ferr) && len(appendRegistryValidators(nil, *regURL)) > 0 {
-							// The registry's node was named and could not be reached, so this network's
-							// requirement is unknown, not zero: publishing without a token might only be
-							// refused. A peer that answered "I hold no chain" did answer — a plain registry
-							// host on a token-free network — and the publish goes ahead without a token.
-							err = fmt.Errorf("could not learn this network's publish requirements from any of %d peer(s) (%v); retry, or name a validator in -peers", len(validators), ferr)
-							done()
-							return
-						}
-						if k < 0 {
-							k = q // learn the network's requirement
-						}
-						endorseK = q
-						if k > 0 && ferr == nil && q > k {
-							// A token with fewer signatures than the network requires is refused at commit, so
-							// asking for fewer only manufactures a failure. Raise it, and say so.
-							fmt.Fprintf(os.Stderr, "note: -token-quorum %d is below this network's requirement of %d; gathering %d\n", k, q, q)
-							k = q
-						}
-						if k == 0 {
-							publish(nil) // this network requires no token
-							return
-						}
-						if ferr != nil || len(canon) == 0 {
-							fmt.Fprintln(os.Stderr, "note: no canonical issuer set from peers; signing from -peers in given order — the signer subset may narrow the publisher anonymity set (connect to canonical validators for full privacy)")
-							acquire(validators, k)
-							return
-						}
-						if gi := genesisTokenIssuers(e); len(gi) > 0 {
-							// Publishing is closed: the genesis this client verified names the only signers,
-							// so no peer chooses them.
-							canon = gi
-							if k > len(gi) {
-								err = fmt.Errorf("this network requires %d token signatures, but its genesis names only %d token issuers", k, len(gi))
+					// Every token and credit is bound to its network. Undeclared (-chain-id), the client
+					// takes the identity of the genesis its registry validators serve, the network that
+					// will judge the token; failing that, the genesis its entry peers served. With
+					// neither it blinds nothing and the publish is refused with the remedy
+					// (node.ErrNoNetworkIdentity). A wrong genesis can only deny this client its token.
+					bindNetworkFrom(e.nd, validators, e.network.ID, e.networkOK, func() {
+						e.nd.FetchPublishRequirementsFromAny(validators, func(canon []ports.NodeID, q int, ferr error) {
+							legs.mark("issuers")
+							k := *tokenQuorum
+							if k < 0 && ferr != nil && !node.IsNoChainAnswer(ferr) && len(appendRegistryValidators(nil, *regURL)) > 0 {
+								// The registry's node was named and could not be reached, so this network's
+								// requirement is unknown, not zero: publishing without a token might only be
+								// refused. A peer that answered "I hold no chain" did answer — a plain registry
+								// host on a token-free network — and the publish goes ahead without a token.
+								err = fmt.Errorf("could not learn this network's publish requirements from any of %d peer(s) (%v); retry, or name a validator in -peers", len(validators), ferr)
 								done()
 								return
 							}
-						}
-						signers := rankByCanonical(validators, canon)
-						if len(signers) < k {
-							// The network asks for more signatures than the named peers can give:
-							// continue down the same canonical list, which every publisher shares,
-							// so the signer set still says nothing about this publisher.
-							have := map[ports.NodeID]bool{}
-							for _, id := range signers {
-								have[id] = true
+							if k < 0 {
+								k = q // learn the network's requirement
 							}
-							for _, id := range canon {
-								if !have[id] {
-									signers = append(signers, id)
+							endorseK = q
+							if k > 0 && ferr == nil && q > k {
+								// A token with fewer signatures than the network requires is refused at commit, so
+								// asking for fewer only manufactures a failure. Raise it, and say so.
+								fmt.Fprintf(os.Stderr, "note: -token-quorum %d is below this network's requirement of %d; gathering %d\n", k, q, q)
+								k = q
+							}
+							if k == 0 {
+								publish(nil) // this network requires no token
+								return
+							}
+							if ferr != nil || len(canon) == 0 {
+								fmt.Fprintln(os.Stderr, "note: no canonical issuer set from peers; signing from -peers in given order — the signer subset may narrow the publisher anonymity set (connect to canonical validators for full privacy)")
+								acquire(validators, k)
+								return
+							}
+							if gi := genesisTokenIssuers(e); len(gi) > 0 {
+								// Publishing is closed: the genesis this client verified names the only signers,
+								// so no peer chooses them.
+								canon = gi
+								if k > len(gi) {
+									err = fmt.Errorf("this network requires %d token signatures, but its genesis names only %d token issuers", k, len(gi))
+									done()
+									return
 								}
 							}
-						}
-						acquire(signers, k)
+							signers := rankByCanonical(validators, canon)
+							if len(signers) < k {
+								// The network asks for more signatures than the named peers can give:
+								// continue down the same canonical list, which every publisher shares,
+								// so the signer set still says nothing about this publisher.
+								have := map[ports.NodeID]bool{}
+								for _, id := range signers {
+									have[id] = true
+								}
+								for _, id := range canon {
+									if !have[id] {
+										signers = append(signers, id)
+									}
+								}
+							}
+							acquire(signers, k)
+						})
 					})
 				})
 			} else if *tokenQuorum > 0 {
+				if !e.nd.HasNetworkIdentity() && e.networkOK {
+					_ = e.nd.SetNetworkIdentity(e.network.ID) // the genesis its entry peers served
+				}
 				acquire(validators, *tokenQuorum)
 			} else {
 				publish(nil)
@@ -1081,4 +1077,23 @@ func genesisEndorsers(e *ephemeral) (issuers []ports.NodeID, chainID ports.Hash,
 		}
 	}
 	return issuers, e.network.ID, true
+}
+
+// bindNetworkFrom gives a chainless client that knows no network the identity of the genesis the
+// given chain-holders serve (node.FetchNetworkIdentity), else the fallback (the genesis its entry
+// peers served), then continues. A client that already knows its network (-chain-id) keeps it.
+func bindNetworkFrom(nd *node.Node, holders []ports.NodeID, fallback ports.Hash, fallbackOK bool, next func()) {
+	if nd.HasNetworkIdentity() {
+		next()
+		return
+	}
+	nd.FetchNetworkIdentity(holders, func(pn node.PeerNetwork, err error) {
+		switch {
+		case err == nil:
+			_ = nd.SetNetworkIdentity(pn.ID) // refuses only a zero hash or a chain-holder
+		case fallbackOK:
+			_ = nd.SetNetworkIdentity(fallback)
+		}
+		next()
+	})
 }
