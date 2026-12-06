@@ -245,9 +245,15 @@ func (n *Node) judgeAbovePin(mkBox func(chain.WitnessSource) (*chain.Box, error)
 			// A shortfall with keys missing is not a refusal: REFUSED means the block breaks
 			// a rule given every input. Every other verdict stands, an Accept included (the
 			// keys it lacked did not matter), and so does a refusal with every key held.
-			if out == chain.Reject && len(missing) > 0 && errors.Is(vErr, publishtoken.ErrInsufficientSigs) {
+			var se *publishtoken.SigError
+			switch {
+			case out == chain.Reject && len(missing) > 0 && errors.Is(vErr, publishtoken.ErrInsufficientSigs):
 				v = n.floorBoxKeysPending(v, hash, missing)
-			} else if n.floorBoxPending.hash == hash {
+			case out == chain.Reject && errors.As(vErr, &se) && n.floorBoxRecheckKey(se.Validator):
+				// A signature failed under a key the box FETCHED: the signer may have replaced it
+				// since. Until the box has re-asked, the block is one it cannot judge yet.
+				v = n.floorBoxKeysPending(v, hash, []ports.NodeID{se.Validator})
+			case n.floorBoxPending.hash == hash:
 				n.floorBoxPending.hash = ports.Hash{}
 			}
 			done(v)
@@ -312,8 +318,8 @@ func (n *Node) floorBoxKeysPending(v FloorBoxVerdict, hash ports.Hash, missingAt
 	}
 	var still []ports.NodeID
 	for _, id := range missingAtJudge {
-		if n.IssuerKeyOf(id) == nil {
-			still = append(still, id)
+		if n.IssuerKeyOf(id) == nil || n.floorBoxKeyFetching[id] {
+			still = append(still, id) // not held, or being re-asked
 		}
 	}
 	kind := ErrFloorBoxIssuerKeysPending
@@ -329,4 +335,43 @@ func (n *Node) floorBoxKeysPending(v FloorBoxVerdict, hash ports.Hash, missingAt
 	}
 	v.Err = fmt.Errorf("%w: %d signer(s), first %s (%v)", kind, len(still), still[0], v.Err)
 	return v
+}
+
+// floorBoxKeyRecheckEvery is how often the floor box re-asks a signer for its issuer key after a
+// signature failed under the key it fetched. Once a minute re-learns a replaced key quickly; a
+// forgery under the current key is then refused after one re-check, not re-asked on every audit.
+const floorBoxKeyRecheckEvery = 60 * ports.Second
+
+// floorBoxRecheckKey re-asks v for its issuer key after a signature failed under the key the box
+// fetched from it (FetchIssuerKey replaces the cached key when v serves a different one). It
+// reports whether a re-check is in flight: started now or still running. Never for this node's
+// own key or one it never fetched; a network that pins its issuers' keys in the genesis refuses
+// with a plain error, never a SigError, so its keys are never re-asked.
+func (n *Node) floorBoxRecheckKey(v ports.NodeID) bool {
+	if v == n.id || n.peerIssuerKeys[v] == nil {
+		return false
+	}
+	if n.floorBoxKeyFetching[v] {
+		return true
+	}
+	now := n.clock.Now()
+	if n.floorBoxKeyRechecked == nil {
+		n.floorBoxKeyRechecked = map[ports.NodeID]ports.Time{}
+	}
+	if at, ok := n.floorBoxKeyRechecked[v]; ok && now < at.Add(floorBoxKeyRecheckEvery) {
+		return false
+	}
+	if len(n.floorBoxKeyRechecked) >= maxIssuerKeyAsked {
+		for id, at := range n.floorBoxKeyRechecked {
+			if now >= at.Add(floorBoxKeyRecheckEvery) {
+				delete(n.floorBoxKeyRechecked, id)
+			}
+		}
+		if len(n.floorBoxKeyRechecked) >= maxIssuerKeyAsked {
+			return false
+		}
+	}
+	n.floorBoxKeyRechecked[v] = now
+	n.fetchFloorBoxIssuerKeys([]ports.NodeID{v})
+	return n.floorBoxKeyFetching[v]
 }
