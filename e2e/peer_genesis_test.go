@@ -38,7 +38,7 @@ func TestAFollowerOnAnotherGenesisRefusesToStart(t *testing.T) {
 	if strings.Count(line[0], "(genesis ") < 2 || !strings.Contains(line[0], founder) {
 		t.Fatalf("the refusal must name both networks, the peers' (%s) among them: %q", founder, line[0])
 	}
-	err := f.cmd.Wait()
+	err := f.wait()
 	var ee *exec.ExitError
 	if !errors.As(err, &ee) || ee.ExitCode() == 0 {
 		t.Fatalf("the follower must exit non-zero, got %v\n%s", err, f.out.dump())
