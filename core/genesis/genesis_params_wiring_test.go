@@ -168,6 +168,9 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	//	 hybrid key, so the genesis block's Proposer and ProposerSig, both hash-covered, grew to the
 	//	 hybrid widths. The production genesis MOVED too, for the same reason and only that one: no
 	//	 entry, root, chunk or parameter changed.
+	//	423bddc9…083f -> 6dd898e6…d044, 2026-12-06: the strict entry ceiling: ConsensusParams gained
+	//	 EntryBytesCap at cbor key 30 (omitempty; key 29 is Track B's); representativeParams a value
+	//	 for it. The paramless and production genesis are unchanged (no params, or no strict ceiling).
 	//
 	// WHY IT IS PAID ONCE PER MOVE. Block.Hash covers Params and (*Chain).ChainID is
 	// blocks[0].Hash, so every field added here — and every byte of every Entry — re-mints
@@ -181,7 +184,7 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	// and a block-format change have different prices; all three of these are the first kind.
 	const (
 		wantParamless  = "c4d38e6d35a294c0f11479a6b02ecb0d6cd4c4ce65f34d2a611b045784789dc6"
-		wantWithParams = "423bddc9f411faf0ffb9362d06f0e434de7e2c68c80276f691a804700b36083f"
+		wantWithParams = "6dd898e6e3ef2e05cf31a5e9ced666a1c95980b0affe16ca4d4ee3e9fd30d044"
 	)
 	p := representativeParams()
 	withParams, _, _, err := genesis.Build(memstore.New(), &p)
@@ -240,6 +243,7 @@ func representativeParams() chain.ConsensusParams {
 		StackInitVDFDelay:       31337,
 		TokenIssuers:            []ports.NodeID{{0xc3}, {0xd4}},
 		MaxBonded:               32,
+		EntryBytesCap:           24 << 10,
 		StrictPayloads:          true,
 		TokenIssuerKeys:         []chain.TokenIssuerKey{{ID: ports.NodeID{0xc3}, Pub: []byte{0x30, 0x01}}},
 	}

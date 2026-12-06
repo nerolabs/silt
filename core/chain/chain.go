@@ -343,6 +343,13 @@ type Config struct {
 	// validator set a stranger can grow, and with it every all-to-all cost. 0 = no cap.
 	// Genesis-committed (ConsensusParams key 26, omitempty).
 	MaxBonded int
+	// EntryBytesCap is a strict network's ceiling on one block's publish entries: the sum of their
+	// canonical encodings (EntryBytes). It is what bounds the archive's entry history, since nothing
+	// else does short of the block cap; the proposer's own budget is a local choice a Byzantine
+	// proposer ignores. 0 = DefaultEntryBytesCap. The daemon commits the value on every strict
+	// genesis, so a network never depends on this build's default. Genesis-committed
+	// (ConsensusParams key 30, omitempty).
+	EntryBytesCap int
 	// StrictPayloads, when set, makes every field a stranger can fill verified structure with a cap
 	// (strictpayloads.go): slash evidence in the compact vote form against a qualified culprit,
 	// canonical attestation lists, empty unverified fields, strict proof encodings, and a block-size

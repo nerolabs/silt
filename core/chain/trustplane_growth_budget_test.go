@@ -75,7 +75,8 @@ const beaconTypicalBlocksPerWindow = 16
 //     about 16 per window.
 //
 // THE CLAIM AND ITS ASSUMPTIONS. "Full history fits a 600 GiB volunteer archive for 5 years up to
-// N signers", assuming a block every 45.9 s, archives that shed the PrepareQC past 30 days,
+// N signers", assuming a block every 45.9 s, archives that shed the PrepareQC past 60 days, entries
+// at most the strict genesis ceiling of 32 KiB a block (priced full in every block),
 // EpochBlocks > 0 (keys freeze only at boundaries; with
 // no epochs every attestation is inline), honest attesters' clocks within ±30 s of each other
 // (Track B's beacon), and a network that caps its signer count. It is priced at the capped count,
@@ -135,13 +136,18 @@ func TestTrustPlaneGrowthFitsAVolunteerArchivalTier(t *testing.T) {
 	stored := func(whole, shed int) float64 {
 		return (depth*float64(whole) + (horizonBlocks-depth)*float64(shed)) / horizonBlocks
 	}
+	// ENTRIES AT THEIR WORST CASE. A strict network's genesis caps one block's encoded entries
+	// (Config.EntryBytesCap, DefaultEntryBytesCap = 32 KiB), and nothing sheds them, so every block,
+	// the beacon's work-free ones included, is priced carrying a full ceiling of entries: the most a
+	// Byzantine proposer holding valid tokens can add, not the rate an honest network expects.
+	entryCeiling := float64(DefaultEntryBytesCap)
 	type terms struct{ light, lightUnshed, heavy, heavyUnbounded, beacon, beaconTypical, total float64 }
 	price := func(n int) terms {
 		w, sh := lightBlockBytes(n)
-		lb := stored(w, sh)
+		lb := stored(w, sh) + entryCeiling
 		var tm terms
 		tm.light = lb * horizonBlocks
-		tm.lightUnshed = float64(w) * horizonBlocks
+		tm.lightUnshed = (float64(w) + entryCeiling) * horizonBlocks
 		heavyPerBlock := float64(n) / float64(bondRenewalBlocks) * float64(bondAnswerBytes)
 		tm.heavy = heavyPerBlock * float64(DefaultArchiveProofHeavyWindow)
 		tm.heavyUnbounded = heavyPerBlock * blocksPerYear * archivalHorizonYears
@@ -168,6 +174,7 @@ func TestTrustPlaneGrowthFitsAVolunteerArchivalTier(t *testing.T) {
 		t.Fatalf("GATE VACUOUS: every signer count up to %d fits, so the probe does not reach the ceiling", maxProbe)
 	}
 	margin := enthusiastArchivalBudgetBytes - at.total
+	t.Logf("entries priced at the genesis ceiling, %d bytes in every block: %.1f GiB of the light term", DefaultEntryBytesCap, gib(entryCeiling*horizonBlocks))
 	t.Logf("at %d signers (the cap), a block every %.1f s, the PrepareQC shed below %d blocks: light %.1f GiB "+
 		"(%.1f unshed) + heavy %.1f GiB resident over a %d-block window + beacon ceiling %.1f GiB (typical %.1f GiB) = "+
 		"%.1f GiB over %d years; margin %.1f GiB (%.1f%%) of %d GiB. Fits up to %d signers.",
@@ -181,13 +188,17 @@ func TestTrustPlaneGrowthFitsAVolunteerArchivalTier(t *testing.T) {
 			"%.1f GiB over %d years against a %d GiB volunteer budget (light %.1f, heavy %.1f, beacon ceiling %.1f GiB). "+
 			"The claim assumes a block every %.1f s, EpochBlocks > 0 (keys freeze at boundaries, so certificates name "+
 			"signers by id), honest attesters' clocks within ±30 s, a capped signer count, and archives that shed the "+
-			"PrepareQC to its author's prepare below %d blocks (30 days). The beacon term is the sequential-work beacon's "+
+			"PrepareQC to its author's prepare below %d blocks (60 days), and entries <= %d bytes per block (the strict genesis "+
+			"entry ceiling, DefaultEntryBytesCap, priced full in every block). A network whose genesis raises the ceiling to C "+
+			"gets a smaller N: N(C) is the largest n with base(n) + C x (H + W x max(64, 2n)) <= %d GiB, where base(n) is "+
+			"this total without entries, H = %.0f blocks in %d years and W = %.0f beacon windows. The beacon term is the sequential-work beacon's "+
 			"adversarial ceiling, max(64, 2n) work-free blocks per %d h draw window at the largest block, reached only "+
 			"under attack (typical use: about %d per window, %.1f GiB). Each bonded validator also re-publishes a %d KiB "+
 			"possession proof every %d blocks, so the stored volume grows with the number of independent operators, "+
 			"and the deep past ends up held by whoever can afford terabytes rather than by the many.",
 			cappedSigners, gib(at.total), archivalHorizonYears, enthusiastArchivalBudgetBytes>>30,
-			gib(at.light), gib(at.heavy), gib(at.beacon), secondsPerBlock, PrepareQCShedDepth, beaconDrawWindowHours,
+			gib(at.light), gib(at.heavy), gib(at.beacon), secondsPerBlock, PrepareQCShedDepth, DefaultEntryBytesCap,
+			enthusiastArchivalBudgetBytes>>30, horizonBlocks, archivalHorizonYears, windows, beaconDrawWindowHours,
 			beaconTypicalBlocksPerWindow, gib(at.beaconTypical), bondAnswerBytes>>10, bondRenewalBlocks)
 	}
 	if maxFit < cappedSigners {

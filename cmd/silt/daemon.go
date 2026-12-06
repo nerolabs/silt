@@ -69,7 +69,7 @@ import (
 // green while the shipped binary refuses to start.
 const (
 	defaultMaxBondRegBytesPerBlock = 2 << 20
-	defaultMaxEntryBytesPerBlock   = 64 << 10
+	defaultMaxEntryBytesPerBlock   = chain.DefaultEntryBytesCap
 )
 
 func cmdDaemon(args []string) error {
@@ -165,6 +165,7 @@ func cmdDaemon(args []string) error {
 	era4Activation := fs.Uint64("era4-activation-height", 1, "GENESIS CONFIG: the height at or above which era-4 (v5, witnessable transitions) is the required block format. Committed at chain.ConsensusParams cbor key 14, same joining rule as -era3-activation-height, and it MUST be >= it (a v5 block commits a superset of the v4 leaves, so era-4 cannot activate below the era-3 boundary; a misconfigured pair is refused at start-up). 1 (default) = the settled launch posture: every block above the genesis is era-4, so the sub-era-4 interval where a consensus attestation carries NO chain id is EMPTY. That is not only convenience — the era-4 attestation form binds the chain id, and emptying the interval below the boundary is what leaves no height at which a signature harvested from another silt network could be replayed as evidence here. 0 = no pre-latch override (the >2/3 readiness tally, needs -epoch-blocks)")
 	tokenIssuerKeys := fs.String("token-issuer-keys", "", "GENESIS CONFIG: each -token-issuers node's publish key, as ID:HEX pairs separated by commas (print a node's with `silt id -store DIR -publish-key`). A strict network with -token-issuers requires one per issuer: every token signature is then checked against these keys from the genesis, never against a key fetched from a peer")
 	strictPayloads := fs.Bool("strict-payloads", true, "GENESIS CONFIG: every block field a stranger can fill must be verified structure with a cap (compact slash evidence against a qualified culprit, canonical attestation lists, strict proof encodings, a block-size ceiling). On for every new network; a network whose genesis predates it passes -strict-payloads=false. Open bonding (-token-issuers or -max-bonded) requires it")
+	entryBytesCap := fs.Int("entry-bytes-cap", chain.DefaultEntryBytesCap, "GENESIS CONFIG (strict payloads): the most bytes of publish entries one block may carry, summed over their encodings. A block over it is invalid. It bounds the entry history every archive keeps: at the default 32 KiB and a block every 45.9 s, about 5,600 endorsed or 75,000 token-only publishes a day. Raising it shrinks the signer count a 600 GiB archive holds for 5 years (see the archival gate). The proposer budget -max-entry-bytes-per-block never exceeds it")
 	maxBonded := fs.Int("max-bonded", 0, "GENESIS CONFIG: the most non-anchor validators that may hold a bond at once. Once the set is full, a newcomer seats only with a bond strictly larger than the smallest sitting one, which loses its seat; anchors never count and are never evicted. It bounds how large a stranger can grow the validator set. 0 = no cap")
 	tokenIssuers := fs.String("token-issuers", "", "GENESIS CONFIG: comma-separated node IDs that alone may sign publish tokens, which closes publishing to their operator while bonding and consensus stay open to anyone. Without it, any qualified validator signs tokens, so anyone who bonds can publish. Empty = the validator rule")
 	stackedActivation := fs.Uint64("stacked-activation-height", 1, "GENESIS CONFIG: the height from which bonds are stacked plots (format v6: layered, proved once at initialization; third red team R3-7). Committed at chain.ConsensusParams cbor key 23. Default 1: a new network starts with the current safe rules. 0 = never (legacy single-layer bonds, for test harnesses and networks founded before stacked bonds).")
@@ -1322,6 +1323,8 @@ func cmdDaemon(args []string) error {
 			StrictPayloads: *strictPayloads,
 			// Pinned publish keys: genesis config, ConsensusParams key 28.
 			TokenIssuerKeys: pinnedKeys,
+			// The entry ceiling: genesis config, ConsensusParams key 30, committed on strict networks.
+			EntryBytesCap: strictEntryBytesCap(*strictPayloads, *entryBytesCap),
 		}, ledger.Reputation)
 		if *allowPublisher {
 			fmt.Println("publisher: durable Publisher entries PERMITTED — publishes may record permanent linkage (trusted deployment)")
@@ -3566,4 +3569,14 @@ func orNone(s string) string {
 var weakSubjectivityExit = func(err error) {
 	fmt.Fprintf(os.Stderr, "silt: refusing to sync: %v\n", err)
 	os.Exit(3)
+}
+
+// strictEntryBytesCap is the entry ceiling a genesis commits: the flag's value on a strict network,
+// where it is a validity rule, and nothing on a network without strict payloads, whose genesis then
+// encodes exactly as before.
+func strictEntryBytesCap(strict bool, v int) int {
+	if !strict {
+		return 0
+	}
+	return v
 }

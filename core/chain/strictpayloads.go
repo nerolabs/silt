@@ -159,6 +159,36 @@ func strictSlashForm(e *Equivocation) error {
 // sheet measures the largest honest block against it.
 const strictBlockBytesMax = 16 << 20
 
+// DefaultEntryBytesCap is the entry ceiling a strict network's genesis commits by default: 32 KiB of
+// encoded entries per block. At a block every 45.9 s that is about 5,600 publishes a day carrying
+// two issuer endorsements (8.6 KB each) or about 75,000 token-only ones (815 B), and it keeps the
+// archival tier's 5-year history inside its budget (TestTrustPlaneGrowthFitsAVolunteerArchivalTier).
+const DefaultEntryBytesCap = 32 << 10
+
+// EntryBytes is one entry's size as the entry ceiling counts it: its canonical encoding.
+func EntryBytes(e ports.Entry) int {
+	raw, err := encMode.Marshal(e)
+	if err != nil {
+		return 0
+	}
+	return len(raw)
+}
+
+// EntryBytesCap is the ceiling on one block's entry bytes this chain enforces, 0 when it enforces
+// none (a network without strict payloads).
+func (c *Chain) EntryBytesCap() int { return c.cfg.entryBytesCap() }
+
+func (cfg Config) entryBytesCap() int {
+	switch {
+	case !cfg.StrictPayloads:
+		return 0
+	case cfg.EntryBytesCap > 0:
+		return cfg.EntryBytesCap
+	default:
+		return DefaultEntryBytesCap
+	}
+}
+
 // strictRoundMax bounds a vote's round on a strict network. Rounds advance on timeouts, so an
 // honest height reaches a handful; 65536 is far past any live round and leaves a signer at most
 // two chosen bytes per vote.
@@ -203,6 +233,16 @@ func strictPayload(cfg Config, chainID ports.Hash, b *Block) error {
 	}
 	if n := len(Encode(b)); n > strictBlockBytesMax {
 		return fmt.Errorf("%w: block of %d bytes exceeds %d", ErrStrictPayload, n, strictBlockBytesMax)
+	}
+	// The entry ceiling: the archive's entry history grows by at most this much a block.
+	if capBytes := cfg.entryBytesCap(); capBytes > 0 {
+		sum := 0
+		for _, e := range b.Entries {
+			sum += EntryBytes(e)
+		}
+		if sum > capBytes {
+			return fmt.Errorf("%w: %d entries of %d encoded bytes exceed the %d-byte entry ceiling", ErrStrictPayload, len(b.Entries), sum, capBytes)
+		}
 	}
 	limit := cfg.strictSignerCap()
 	// Attestation lists: every entry a distinct, well-formed signature over THIS block. A skipped

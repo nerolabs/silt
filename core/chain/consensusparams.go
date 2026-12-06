@@ -145,6 +145,9 @@ type ConsensusParams struct {
 	StrictPayloads bool `cbor:"27,keyasint,omitempty"`
 	// TokenIssuerKeys pins the issuers' publish keys, sorted by ID (Config). omitempty, as key 23.
 	TokenIssuerKeys []TokenIssuerKey `cbor:"28,keyasint,omitempty"`
+	// EntryBytesCap is a strict network's ceiling on one block's entry bytes (Config). omitempty, as
+	// key 23. Key 29 is Track B's.
+	EntryBytesCap int `cbor:"30,keyasint,omitempty"`
 }
 
 // TokenIssuerKey is one pinned publish key: the issuer and its blindtoken.MarshalPub bytes.
@@ -234,6 +237,7 @@ func ParamsFromConfig(cfg Config, bondLabelSamples int, bondVDFDelay uint64) Con
 		MaxBonded:               cfg.MaxBonded,
 		StrictPayloads:          cfg.StrictPayloads,
 		TokenIssuerKeys:         SortedIssuerKeys(cfg.TokenIssuerKeys),
+		EntryBytesCap:           cfg.EntryBytesCap,
 	}
 }
 
@@ -266,6 +270,7 @@ func (p ConsensusParams) Diff(q ConsensusParams) []string {
 	add("-max-bonded", p.MaxBonded, q.MaxBonded)
 	add("-strict-payloads", p.StrictPayloads, q.StrictPayloads)
 	add("-token-issuer-keys", fmt.Sprintf("%x", p.TokenIssuerKeys), fmt.Sprintf("%x", q.TokenIssuerKeys))
+	add("-entry-bytes-cap", p.EntryBytesCap, q.EntryBytesCap)
 	add("-allow-publisher", p.AllowPublisher, q.AllowPublisher)
 	add("-bond-label-k", p.BondLabelSamples, q.BondLabelSamples)
 	// NOT a flag: node.Config.BondVDFDelay is a compiled default (core/node/node.go), so a
