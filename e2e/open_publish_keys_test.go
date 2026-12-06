@@ -10,7 +10,10 @@ import (
 	"time"
 )
 
-var rePublishKeysOnChain = regexp.MustCompile(`publish keys: committed on chain`)
+var (
+	rePublishKeysOnChain = regexp.MustCompile(`publish keys: committed on chain`)
+	reOwnKeyCommitted    = regexp.MustCompile(`publish keys: this node's key is committed`)
+)
 
 // TestOpenStrictPublishUsesOnlyCommittedKeysOverTCP: on a strict network that names no token
 // issuers, the validator registers its publish key on chain, and `silt swarm add`, a chainless
@@ -32,9 +35,9 @@ func TestOpenStrictPublishUsesOnlyCommittedKeysOverTCP(t *testing.T) {
 	a.waitFor(t, rePublishKeysOnChain, 20*time.Second)
 	bootstrapA := peer[1] + "@" + peer[2]
 	regRef := a.waitFor(t, reRegistry, 20*time.Second)[1]
-	// The validator carries its own registration as soon as it can propose; that block is the
-	// first one committed.
-	a.waitFor(t, reCommitted, 30*time.Second)
+	// No publish can carry a valid token before a key is committed, so the validator proposes its
+	// own registration first.
+	a.waitFor(t, reOwnKeyCommitted, 30*time.Second)
 
 	src := filepath.Join(t.TempDir(), "open.bin")
 	want := make([]byte, 64<<10)

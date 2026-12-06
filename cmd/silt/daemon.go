@@ -1991,6 +1991,30 @@ func cmdDaemon(args []string) error {
 		}
 	}
 
+	// PUBLISH KEYS ON A LEGACY (non-objective) NETWORK. There a block is proposed only for a publish,
+	// and no publish carries a valid token until a key is committed: this validator proposes its own
+	// registration until it lands. Objective networks carry it through the drain.
+	if *validator && !follow && ch != nil && !ch.Objective() && ch.PublishKeysOnChain() {
+		var landPublishKey func()
+		landPublishKey = func() {
+			if !nd.PublishKeyRegDue() {
+				return
+			}
+			nd.ProposeOwnPublishKey(attesterIDs, attesterIDs, *quorum, func(err error) {
+				if err != nil {
+					fmt.Printf("publish keys: registration not committed yet (%v); retrying\n", err)
+					clk.AfterFunc(5*ports.Second, landPublishKey)
+					return
+				}
+				if !nd.PublishKeyRegDue() {
+					fmt.Println("publish keys: this node's key is committed")
+					saveChain("publish-key")
+				}
+			})
+		}
+		clk.AfterFunc(1*ports.Second, landPublishKey)
+	}
+
 	// A validator running below the safe thresholds self-commits the
 	// registry (a lone/fresh node can rubber-stamp). Legitimate for a
 	// one-box or fully-trusted swarm, dangerous on an open network — so it

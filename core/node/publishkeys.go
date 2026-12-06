@@ -171,3 +171,20 @@ func publishKeyRegDecode(raw []byte) (chain.PublishKeyReg, bool) {
 	}
 	return b.PublishKeys[0], true
 }
+
+// ProposeOwnPublishKey proposes a block whose only payload is this validator's due registration:
+// the legacy (non-objective) network's way to land it. There a block is proposed only for a
+// publish, and on a network that commits publish keys no publish can carry a valid token until a
+// key is committed, so without this the first registration would never ride. done(nil) when
+// nothing is due. Objective networks carry registrations through the drain instead.
+func (n *Node) ProposeOwnPublishKey(attesters, broadcast []ports.NodeID, quorum int, done func(error)) {
+	if n.chain == nil || n.chain.Objective() || n.ownPublishKeyRegDue() == nil {
+		done(nil)
+		return
+	}
+	prev, height := n.chain.Head()
+	n.proposeBlock(&chain.Block{Version: chain.BlockVersion, Height: height, Prev: prev}, attesters, broadcast, quorum, done)
+}
+
+// PublishKeyRegDue reports whether this validator has a publish-key registration to land.
+func (n *Node) PublishKeyRegDue() bool { return n.ownPublishKeyRegDue() != nil }
