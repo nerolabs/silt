@@ -1513,6 +1513,13 @@ func cmdDaemon(args []string) error {
 		if err := ch.CheckConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay); err != nil {
 			return fmt.Errorf("consensus config: REFUSING TO START — %w", err)
 		}
+		// A genesis from before params were committed carries none, so AppendGenesis could not
+		// apply the epochs rule to it and CheckConsensusParams has nothing to compare. Minting and
+		// -join both refuse an anchored network with epochs off; a chain loaded from disk is the
+		// one remaining way to run one, so this node's own config is held to the same rule.
+		if err := paramlessGenesisNeedsEpochs(ch, ch.ConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay)); err != nil {
+			return fmt.Errorf("consensus config: REFUSING TO START — %w", err)
+		}
 		// THE WEAK-SUBJECTIVITY CHECKPOINT, once the genesis is known: this release's for the
 		// network (usable one period from the release date), the operator's -ws-checkpoint, or
 		// the newer of the two. Logged with its source either way.
@@ -3599,4 +3606,14 @@ func handOffHeldLine(ch *chain.Chain) string {
 		return ""
 	}
 	return fmt.Sprintf("hand-off held: %d of %d anchors bonded (it needs %d, and the maturity bar)", bonded, anchors, anchors/2+1)
+}
+
+// paramlessGenesisNeedsEpochs refuses a chain whose genesis commits no params when this node's own
+// config would hand off with epochs off (ConsensusParams.HandOffNeedsEpochs). A genesis with params
+// was already held to the rule at AppendGenesis.
+func paramlessGenesisNeedsEpochs(ch *chain.Chain, local chain.ConsensusParams) error {
+	if ch.Len() == 0 || ch.BlockAt(0).Params != nil {
+		return nil
+	}
+	return local.HandOffNeedsEpochs()
 }
