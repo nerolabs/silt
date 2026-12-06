@@ -137,8 +137,12 @@ func TestSetWSCheckpointRefusesAForeignBlock(t *testing.T) {
 	}
 }
 
-// TestTheDaemonAppliesTheCheckpointOnceTheGenesisIsKnown: the daemon calls applyFullNodeCheckpoint
-// after the replay and the genesis seed, where the chain's genesis is the network's.
+// TestTheDaemonAppliesTheCheckpointOnceTheGenesisIsKnown is a SOURCE GATE: it checks only that
+// daemon.go calls applyFullNodeCheckpoint, by text, after the genesis seed's text.
+// RUNTIME GATE: TestAJoinerOfAKnownNetworkSyncsFromTheReleaseCheckpoint runs applyFullNodeCheckpoint
+// on a chain holding a network's genesis and observes the pin, the log line and the sync.
+// UNGATED: no test runs a whole daemon on a network this release ships a checkpoint for, so the call
+// site is seen only as text here.
 func TestTheDaemonAppliesTheCheckpointOnceTheGenesisIsKnown(t *testing.T) {
 	src, err := os.ReadFile("daemon.go")
 	if err != nil {
@@ -148,6 +152,6 @@ func TestTheDaemonAppliesTheCheckpointOnceTheGenesisIsKnown(t *testing.T) {
 	call := strings.Index(s, "applyFullNodeCheckpoint(ch, time.Now())")
 	seed := strings.Index(s, "if ch.Len() == 0 {\n\t\t\tgp := ch.ConsensusParams(")
 	if call < 0 || seed < 0 || call < seed {
-		t.Fatalf("the daemon must apply the checkpoint after the genesis is known (call at %d, genesis seed at %d)", call, seed)
+		t.Fatalf("SOURCE GATE: in daemon.go the text applyFullNodeCheckpoint(ch, time.Now()) must appear after the genesis seed's text (call at offset %d, seed at %d)", call, seed)
 	}
 }
