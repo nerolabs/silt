@@ -65,7 +65,7 @@ const beaconTypicalBlocksPerWindow = 16
 // Three terms, each the design's own:
 //   - LIGHT: every block's certificate, as an archive stores it: the precommits and the prepare QC
 //     with each frozen signer named by id, the LastCommit carrier with its signatures deduplicated
-//     at rest against the parent's certificate, and, past PrepareQCShedDepth (30 days), the
+//     at rest against the parent's certificate, and, past PrepareQCShedDepth (60 days: the weak-subjectivity period plus the archive's margin), the
 //     PrepareQC cut to the author's own prepare (archivereplay.go). Measured on the shipped
 //     encoding at the signer count.
 //   - HEAVY: the possession proof each bonded validator re-publishes to keep its standing,

@@ -24,18 +24,44 @@ import (
 //
 // The depth an archive sheds below is its own retention choice; the verifier never reads it.
 
-// PrepareQCShedDepth is the depth below an archive's head at which it may shed PrepareQCs: 30 days of
-// blocks at the 45.9 s block rate, the light client's weak-subjectivity window
-// (lightSetStaleAfter). The code bounds no evidence age, so that window governs.
-const PrepareQCShedDepth = uint64(56470)
+// THE WEAK-SUBJECTIVITY PERIOD, stated once. silt is weakly subjective, like every proof-of-stake
+// chain: a node that last trusted a block longer ago than this cannot tell the real chain from one
+// that keys which have since left the bonded set signed, so it needs a recent checkpoint. The full
+// node, the light client (cmd/silt) and the docs all use this one period.
+const (
+	// WeakSubjectivityPeriodSeconds is 30 days.
+	WeakSubjectivityPeriodSeconds = 30 * 24 * 3600
+	// TargetSecondsPerBlock is the block rate the period is counted in blocks at.
+	TargetSecondsPerBlock = 45.9
+	// WeakSubjectivityBlocks is the period in blocks: how far past its trusted anchor (its finalized
+	// head or its checkpoint) a node may sync. Further than that, it refuses and asks for a recent
+	// checkpoint.
+	WeakSubjectivityBlocks = uint64(WeakSubjectivityPeriodSeconds * 10 / 459) // 56,470: the period at TargetSecondsPerBlock (45.9 s = 459/10)
+	// ArchiveWholeMarginBlocks is how much more than the period an archive keeps whole: another 30
+	// days. A node accepts a checkpoint up to one period behind the head it syncs to, so every block
+	// above an acceptable checkpoint must be whole; the margin covers blocks arriving up to twice as
+	// fast as the target rate within a period, and the archive's own head running ahead of the one
+	// the node measured against.
+	ArchiveWholeMarginBlocks = WeakSubjectivityBlocks
+)
+
+// PrepareQCShedDepth is the depth below an archive's head at which it may shed PrepareQCs: the
+// weak-subjectivity period plus the archive's margin, 60 days of blocks. The code bounds no
+// evidence age, so the period governs.
+const PrepareQCShedDepth = WeakSubjectivityBlocks + ArchiveWholeMarginBlocks
 
 var (
 	// ErrPrepareQCShedAboveAnchor is a shed block above the verifier's trusted anchor: the
 	// archive shed history this node must check whole. On a joiner it means the checkpoint is
 	// older than the archives' shedding window.
-	ErrPrepareQCShedAboveAnchor = errors.New("chain: block is in an archive's shed form (its prepare QC cut to the author's prepare) above this node's trusted anchor; " +
-		"weak subjectivity: archives keep only the last 30 days of blocks whole, so a checkpoint must be more recent than that — obtain a recent -ws-checkpoint " +
-		"out-of-band (several independent nodes' `checkpoint:` lines) and sync again")
+	ErrPrepareQCShedAboveAnchor = fmt.Errorf("chain: block is in an archive's shed form (its prepare QC cut to the author's prepare) above this node's trusted anchor; %w", ErrWeakSubjectivityGap)
+	// ErrWeakSubjectivityGap is a sync that would carry a node more than the weak-subjectivity period
+	// past its trusted anchor: a fresh node with no checkpoint on a network older than the period, a
+	// checkpoint older than the period, or a node offline longer than it. The node cannot tell the
+	// real chain from a long-range forgery there, and needs a recent checkpoint.
+	ErrWeakSubjectivityGap = errors.New("weak subjectivity: this node is more than 30 days behind the network with nothing recent it trusts. " +
+		"Like every proof-of-stake chain, joining needs a recent checkpoint from sources you trust; any node prints one (`silt status`, the `checkpoint:` line). " +
+		"Restart with -ws-checkpoint HEIGHT:HASH, cross-checked across several independent nodes")
 	// ErrPrepareQCShedNeedsReplay is a shed block at or below the anchor offered one block at a
 	// time: its link to the anchor is not yet proven, so it is taken only on a whole-fork replay
 	// (Reconcile), which proves the link first.
@@ -78,6 +104,31 @@ func (b Block) PrepareQCShed() bool {
 	return b.Version >= BlockVersionWitnessable && len(b.PrepareQC) == 1 && isAuthorPrepare(&b, b.PrepareQC[0])
 }
 
+// wsPeriodBlocks is this node's weak-subjectivity period in blocks.
+func (c *Chain) wsPeriodBlocks() uint64 {
+	if c.cfg.WSPeriodBlocks > 0 {
+		return c.cfg.WSPeriodBlocks
+	}
+	return WeakSubjectivityBlocks
+}
+
+// wsGap is the refusal for a sync whose head lies more than the period past this node's anchor,
+// worded for the node's situation.
+func (c *Chain) wsGap(head, anchor uint64) error {
+	_, next := c.Head()
+	switch {
+	case c.cfg.WSCheckpoint.Height > 0 && anchor == c.cfg.WSCheckpoint.Height:
+		return fmt.Errorf("%w (the checkpoint at %d is %d blocks behind the network's head %d; the period is %d)",
+			ErrWeakSubjectivityGap, anchor, head-anchor, head, c.wsPeriodBlocks())
+	case next <= 1:
+		return fmt.Errorf("%w (this node holds nothing past its genesis and the network's head is at %d; the period is %d blocks)",
+			ErrWeakSubjectivityGap, head, c.wsPeriodBlocks())
+	default:
+		return fmt.Errorf("%w (this node's history ends at %d, %d blocks behind the network's head %d: offline longer than the %d-block period)",
+			ErrWeakSubjectivityGap, anchor, head-anchor, head, c.wsPeriodBlocks())
+	}
+}
+
 // trustedAnchor is this node's own trusted anchor: the higher of its finalized head and its
 // weak-subjectivity checkpoint.
 func (c *Chain) trustedAnchor() uint64 {
@@ -111,7 +162,13 @@ func (c *Chain) admitArchived(b *Block) error {
 		anchor = *c.archiveAnchor
 	}
 	if b.Height > anchor {
-		return fmt.Errorf("%w (block %d, anchor %d): %v", ErrPrepareQCShedAboveAnchor, b.Height, anchor, err)
+		// Above the anchor the block must be whole. Name it a weak-subjectivity gap only if it is
+		// a genuinely committed block that an archive shed (its precommit certificate and author's
+		// prepare verify), so a peer serving junk cannot make a node report, or act on, a gap.
+		if c.validateCommitArchived(b) == nil {
+			return fmt.Errorf("%w (block %d, anchor %d)", ErrPrepareQCShedAboveAnchor, b.Height, anchor)
+		}
+		return err
 	}
 	return fmt.Errorf("%w (block %d): %v", ErrPrepareQCShedNeedsReplay, b.Height, err)
 }
@@ -155,3 +212,31 @@ func validateCommitArchivedV5(v StateView, b *Block) (FloorBoxOutcome, error) {
 	}
 	return Accept, nil
 }
+
+// PastWeakSubjectivity reports whether a head at height head lies more than the weak-subjectivity
+// period past this node's trusted anchor. It is a routing hint for a claimed head, never a verdict:
+// Reconcile decides the gap after replaying the fork that reaches it.
+func (c *Chain) PastWeakSubjectivity(head uint64) bool {
+	return head > c.trustedAnchor()+c.wsPeriodBlocks()
+}
+
+// SetWSCheckpoint pins a weak-subjectivity checkpoint learned after construction: the daemon knows
+// which release checkpoint applies only once it knows the network's genesis. It replaces the
+// configured checkpoint, so the caller passes the newer of the two. A checkpoint naming a different
+// block at a height this node already holds is refused: the node's own history and its trusted
+// anchor would disagree.
+func (c *Chain) SetWSCheckpoint(cp WSCheckpoint) error {
+	if cp.Height == 0 {
+		return errors.New("chain: a weak-subjectivity checkpoint must be above the genesis")
+	}
+	if cp.Height < uint64(c.blocks.Len()) {
+		if got := c.blocks.At(int(cp.Height)).Hash(); got != cp.Hash {
+			return fmt.Errorf("chain: the checkpoint names block %s at %d, but this node's history holds %s there", cp.Hash, cp.Height, got)
+		}
+	}
+	c.cfg.WSCheckpoint = cp
+	return nil
+}
+
+// WSCheckpointPinned is the weak-subjectivity checkpoint this chain trusts (zero: none).
+func (c *Chain) WSCheckpointPinned() WSCheckpoint { return c.cfg.WSCheckpoint }

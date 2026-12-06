@@ -184,7 +184,7 @@ func cmdDaemon(args []string) error {
 	forgeRepairClaim := fs.Bool("forge-repair-claim", false, "ADVERSARY / TEST-HARNESS ONLY: every repair claim this caretaker emits names a shard id the object does not commit at the claimed leaf — a signed lie, to prove a judge reports it and the chain evicts this node's bond. Never honest")
 	liar := fs.Bool("liar", false, "ADVERSARY / TEST-HARNESS ONLY: run this storage node as a PoR LIAR — it keeps its storage proof but silently drops the shard bytes (\"keep the receipt, ditch the goods\"). It still answers a MsgChallenge, but holds nothing to open against the committed shard root, so an -audit auditor CATCHES it and slashes its standing. Never honest")
 	goodPropose := fs.String("goodpropose", "", "TEST-HARNESS ONLY: POSITIVE CONTROL for -forge-block/-lowbond-propose. As a properly-bonded proposer, send a WELL-FORMED block to this peer ID and prove the honest target ACCEPTS it — so a target that refuses EVERY proposal (a broken/wedged node) cannot make the forged/low-bond REJECT tests false-pass ('reject the good one too' would otherwise look identical to 'reject the bad one', audit). Retries until its bond earns standing. Logs 'goodpropose proposal ACCEPTED by <id>' on accept, 'goodpropose proposal UNEXPECTEDLY REJECTED by <id>' after giving up")
-	wsCheckpoint := fs.String("ws-checkpoint", "", "weak-subjectivity checkpoint HEIGHT:HASH (M0 F-1): a recent trusted committed block this node REFUSES to reorg at or before, regardless of fork weight — the long-range-attack defense that makes the objective maturity latch safe for a fresh/long-offline node. Obtain it out-of-band (the daemon prints `checkpoint: HEIGHT:HASH` for its committed head; cross-check several independent nodes). It must be recent — within ~the bond-TTL window. Empty = genesis-trusting (safe only at launch, on a trusted swarm, or before the network matures)")
+	wsCheckpoint := fs.String("ws-checkpoint", "", "weak-subjectivity checkpoint HEIGHT:HASH (M0 F-1): a recent trusted committed block this node REFUSES to reorg at or before, regardless of fork weight — the long-range-attack defense that makes the objective maturity latch safe for a fresh/long-offline node. Obtain it out-of-band (`silt chain-status` and the daemon both print `checkpoint: HEIGHT:HASH` for the committed head; cross-check several independent nodes). It must be recent — within the 30-day weak-subjectivity period; an older one, or none on a network older than that, is refused at sync with this remedy. Empty = trust the genesis (fine at launch and on a network younger than the period)")
 	acceptChainLoss := fs.Bool("accept-chain-loss", false, "START even if replaying chain.cbor would DISCARD finalized history — a torn file (power loss / OOM-kill mid-write, now prevented by the fsync'd atomic write) or a block that fails structural verification. Default OFF: the daemon REFUSES TO START and names the loss, because a validator that silently restarts from genesis (or a stale prefix) re-enters consensus holding its frozen-epoch seat with a history it does not have, and below the swarm's prune horizon the suffix can never be re-synced without a fresh -ws-checkpoint. Set it ONLY after reading the refusal: the node keeps the longest valid prefix and re-syncs the rest from peers")
 	livenessRecoveryHeight := fs.Uint64("liveness-recovery-height", 0, "OPERATOR-DIRECTED liveness-floor recovery (weak-subjectivity trust class, like -ws-checkpoint): an epoch-boundary height at which mature-epoch validation re-bases the finality quorum and validator qualification against the LIVE qualified bonded set instead of the frozen epoch snapshot — for ONE boundary only, after which the normal rotation governs. Use it ONLY when members holding > 1/3 of the frozen epoch's weight have genuinely left (bonds lapsed, not returning) and the chain is stalled at an epoch boundary (chain-status names the state): that loss is outside the BFT liveness model, so the stall is deliberate safety and recovery REQUIRES a human judgment the protocol cannot make. CONFIRM OUT-OF-BAND that the loss is a real outage — not a partition or an attack (a wrongly-invoked recovery can fork; that risk is the accepted weak-subjectivity residual) — and COORDINATE: every honest operator must set the SAME height, or replicas diverge. Must be a multiple of the epoch cadence (-epoch-blocks). 0 = off (default): a bled boundary stalls, which is the verified-correct behavior. A FLOOR BOX (a root-only witness-validating client) does NOT follow this recovery at all: at that boundary it is a COLD AUDITOR — it stalls unconditionally, and the stall is TERMINAL, because it would need a verified state root for H+1 and its only source is the height it just declined to reproduce. A floor box recovers ONLY by an operator supplying a fresh -ws-checkpoint H+1:HASH, on which it discards its derived state and cold-starts; if that pin cannot be reached the box treats it as a CRITICAL AND IRRECOVERABLE FAILURE and does not degrade to indeterminate-and-keep-going (D0; the design notes E2a)")
 	debug := fs.Bool("debug", false, "shorthand for -log debug (the full firehose)")
@@ -730,6 +730,8 @@ func cmdDaemon(args []string) error {
 	nd.SetScratchStore(scratch)
 	nd.SetSigner(ident.Signer()) // sign self-certifying provider records (H5), not just chain blocks
 	nd.SetFloorNotice(func(line string) { fmt.Println(line) })
+	// A proven weak-subjectivity gap is fatal, not a retry loop: print the remedy and exit.
+	nd.SetOnWeakSubjectivity(weakSubjectivityExit)
 	// The DHT eclipse cap reads the transport's observed (class, group) per peer
 	// — never the declared -domain label. Shadow by default: counted, never
 	// applied. The reserve is refused below K/2 (the table would clamp it; the
@@ -1265,7 +1267,6 @@ func cmdDaemon(args []string) error {
 				return cperr
 			}
 			wsCP = chain.WSCheckpoint{Height: h, Hash: hash}
-			fmt.Printf("chain: weak-subjectivity checkpoint pinned at %d:%s — a reorg at or before it is refused (F-1)\n", h, hash)
 		}
 		// The recovery directive is consensus-coordination config: refuse a
 		// value that can never fire (a non-boundary height) instead of silently
@@ -1492,6 +1493,12 @@ func cmdDaemon(args []string) error {
 		// anyway.
 		if err := ch.CheckConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay); err != nil {
 			return fmt.Errorf("consensus config: REFUSING TO START — %w", err)
+		}
+		// THE WEAK-SUBJECTIVITY CHECKPOINT, once the genesis is known: this release's for the
+		// network (usable one period from the release date), the operator's -ws-checkpoint, or
+		// the newer of the two. Logged with its source either way.
+		if err := applyFullNodeCheckpoint(ch, time.Now()); err != nil {
+			return err
 		}
 		// THE ERA PAIR (freeze manifest item 19). Printed HERE — after the replay and after the
 		// genesis seed — because both halves must describe the chain this daemon will actually
@@ -3550,4 +3557,13 @@ func orNone(s string) string {
 		return "no limit"
 	}
 	return s
+}
+
+// weakSubjectivityExit is the daemon's answer to a proven weak-subjectivity gap: the node is more than
+// the period behind the network with nothing recent it trusts, so it prints the remedy and exits
+// non-zero rather than retry a sync that can never become safe. It is a variable so a test can
+// observe it without exiting.
+var weakSubjectivityExit = func(err error) {
+	fmt.Fprintf(os.Stderr, "silt: refusing to sync: %v\n", err)
+	os.Exit(3)
 }

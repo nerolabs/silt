@@ -85,6 +85,9 @@ func cmdChainStatus(args []string) error {
 	}
 	fmt.Printf("  head height:  %d\n", head.Height)
 	fmt.Printf("  head hash:    %s\n", headHash)
+	// A copy-pasteable weak-subjectivity checkpoint: a joining or long-offline node pins one with
+	// -ws-checkpoint, cross-checked across nodes its operator trusts.
+	fmt.Printf("  checkpoint:   %d:%s\n", head.Height, headHash)
 	// COMPARING REPLICAS AT A COMMON HEIGHT. A live chain keeps committing, so two
 	// replicas read moments apart report different heads even when they agree on
 	// every block. The hash at a height both hold is the comparison that means

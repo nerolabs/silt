@@ -621,6 +621,13 @@ type pending struct {
 }
 
 type Node struct {
+	// onWeakSubjectivity is called once when a sync proves this node is more than the
+	// weak-subjectivity period behind the network with nothing recent it trusts
+	// (chain.ErrWeakSubjectivityGap). The daemon prints the remedy and exits; without it the node
+	// logs the error and stops syncing.
+	onWeakSubjectivity func(error)
+	wsFatal            bool
+
 	// floorBoxKeys is the frozen-key cache this node's floor boxes share across the blocks of an
 	// epoch (chain.FrozenKeyCache); created on first audit.
 	floorBoxKeys *chain.FrozenKeyCache

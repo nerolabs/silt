@@ -244,6 +244,10 @@ silt daemon -join -bootstrap ID@ADDR [-expect-network TAG] [-store DIR] [-capaci
 # the same, as a validator (the bond defaults to the network's floor: 256 MiB on a new network)
 silt daemon -join -bootstrap ID@ADDR -validator
 
+# on a network older than 30 days, add a recent checkpoint: on nodes you trust, run
+#   silt chain-status          # prints  checkpoint:   HEIGHT:HASH
+silt daemon -join -bootstrap ID@ADDR -ws-checkpoint HEIGHT:HASH
+
 # create a new network: see docs/NETWORKS.md
 silt daemon -network-name "NAME" -validator -anchors ID,ID,ID -attesters ID,ID -persistent-peers ID@HOST:4001,...
 ```
@@ -275,7 +279,7 @@ Run `silt help` for the full flag surface.
 Two documents govern this repository:
 
 - [`docs/NETWORKS.md`](docs/NETWORKS.md) — create a new silt network with its own name and rules,
-  and join one in a single step.
+  and join one in a single step. Like every proof-of-stake chain, joining needs a recent checkpoint from sources you trust; any node prints one.
 - [`docs/TENETS.md`](docs/TENETS.md) — the mission, what silt is, how it is built and
   tested, the bright lines, and the three tiers that say which decisions are
   immutable.
