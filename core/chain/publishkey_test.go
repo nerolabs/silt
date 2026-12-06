@@ -307,3 +307,54 @@ func rebaseStateRootFixture(t *testing.T, f stateRootFixture) stateRootFixture {
 	f.prover, f.prevRoot = prover, prover.Root()
 	return f
 }
+
+// publishKeyWorld is the leave-one-out world for class PK: a strict open network on which
+// keys[1] registered k1, then rotated to k2, and the next height is still inside k1's overlap.
+// Each probe's verdict depends on one of the three committed fields:
+//   - publishKey: a token under k2 (the current key) is accepted; without it, refused.
+//   - publishKeyPrev: a token under k1 (in its overlap) is accepted; without it, refused.
+//   - publishKeyOwner: keys[2] registering k2 (it holds the key, so its proof verifies) is refused
+//     as committed to keys[1]; without the index, admitted.
+func publishKeyWorld(t *testing.T) (*Chain, []probe) {
+	t.Helper()
+	f := pkNet(t)
+	f.c.cfg.PublishKeyOverlapBlocks = 4
+	signer := f.keys[1]
+	k1, k2 := testRSAKey(t, 21), testRSAKey(t, 22)
+	commitAndBox(t, f, pkBlock(t, f, func(b *Block) { b.PublishKeys = []PublishKeyReg{pkReg(t, f, signer, k1)} }))
+	for i := 0; i < 3; i++ {
+		commitAndBox(t, f, pkBlock(t, f, func(b *Block) { b.Entries = []ports.Entry{pkTokenEntry(byte(210+i), pkToken(t, idOf(signer), k1))} }))
+	}
+	commitAndBox(t, f, pkBlock(t, f, func(b *Block) { b.PublishKeys = []PublishKeyReg{pkReg(t, f, signer, k2)} }))
+	tok1, tok2 := pkToken(t, idOf(signer), k1), pkToken(t, idOf(signer), k2)
+	steal := pkReg(t, f, f.keys[2], k2)
+	// A snapshot-booted chain holds no blocks, so its own head reads height 0: every probe asks
+	// at the world's real next height, which is inside k1's overlap.
+	_, next := f.c.Head()
+	chainID := f.c.ChainID()
+	tokenProbe := func(field, under string, tok *ports.PublishToken) probe {
+		return probe{
+			name:   "a token under " + under + " must be accepted; a snapshot that lost " + field + " refuses it",
+			detect: []string{field},
+			ask: func(c *Chain) string {
+				signers := c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualifiedAt(v, next) })
+				return verdict(c.cfg.verifyToken(*tok, c.cfg.TokenQuorum, c.issuerKey, signers, next, chainPublishKeys{c}))
+			},
+		}
+	}
+	return f.c, []probe{
+		tokenProbe("publishKey", "the current committed key", tok2),
+		tokenProbe("publishKeyPrev", "the replaced key inside its overlap", tok1),
+		{
+			name:   "a key committed to another identity must be refused at registration; a snapshot that lost publishKeyOwner admits it",
+			detect: []string{"publishKeyOwner"},
+			ask: func(c *Chain) string {
+				// The chain ID too comes from the world: a snapshot holds no genesis to hash.
+				b := Block{Version: BlockVersionWitnessable, Height: next, PublishKeys: []PublishKeyReg{steal}}
+				return verdict(c.cfg.checkPublishKeys(chainID, &b, chainPublishKeys{c}, func(v ports.NodeID) (bool, error) {
+					return c.cfg.tokenSigners(func(x ports.NodeID) bool { return c.attesterQualifiedAt(x, next) })(v), nil
+				}))
+			},
+		},
+	}
+}
