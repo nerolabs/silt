@@ -14,6 +14,7 @@ package e2e
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"math/rand"
 	"os"
@@ -195,10 +196,21 @@ func (d *daemon) exitedNow() bool {
 // fails the wait at once.
 const maxBindRelaunches = 2
 
-var (
-	rePeerLine = regexp.MustCompile(`^peer: `)
-	reBindBusy = regexp.MustCompile(`bind: address already in use`)
-)
+// exitStartupBind is the daemon's exit status when a listener it binds before its event loop
+// finds its address in use (cmd/silt's exitStartupBind). It is the only exit relaunched: output
+// text cannot tell a startup bind failure from a bind warning followed by some other exit.
+const exitStartupBind = 4
+
+// exitedOnStartupBind reports whether the daemon has exited with exitStartupBind.
+func (d *daemon) exitedOnStartupBind() bool {
+	if !d.exitedNow() {
+		return false
+	}
+	var ee *exec.ExitError
+	return errors.As(d.exitErr, &ee) && ee.ExitCode() == exitStartupBind
+}
+
+var rePeerLine = regexp.MustCompile(`^peer: `)
 
 // restartDaemon relaunches a daemon on the address it held before it was stopped.
 //
@@ -207,37 +219,30 @@ var (
 // source and connect to itself (TCP simultaneous open); the dialer drops the socket at
 // once, but for that instant the port is taken and the restart's bind fails. The race
 // is the test rig's — a real node restarts on a routable address no local dial borrows
-// — so a bind collision is retried, and any other failure is left to the caller. The
-// daemon binds every listener before it prints its `peer:` line.
+// — so a bind collision (exit status exitStartupBind) is retried, and any other failure
+// is left to the caller. A port from reservePort is below the ephemeral range and cannot
+// be borrowed this way; the retry covers addresses chosen otherwise.
 func restartDaemon(t *testing.T, name string, args ...string) *daemon {
 	t.Helper()
 	const attempts = 5
 	for i := 1; ; i++ {
 		d := startDaemon(t, name, args...)
 		deadline := time.Now().Add(20 * time.Second)
-		for time.Now().Before(deadline) {
-			if d.out.find(rePeerLine) != nil {
-				return d
-			}
-			if d.out.find(reBindBusy) != nil {
-				break
-			}
+		for time.Now().Before(deadline) && d.out.find(rePeerLine) == nil && !d.exitedNow() {
 			time.Sleep(50 * time.Millisecond)
 		}
-		if d.out.find(reBindBusy) == nil || i == attempts {
+		if !d.exitedOnStartupBind() || i == attempts {
 			return d // listening, or failing for a reason the caller's own wait reports
 		}
 		t.Logf("restart %s: its address was briefly taken (attempt %d of %d), retrying", name, i, attempts)
-		d.cmd.Process.Kill()
-		d.wait()
 		time.Sleep(time.Duration(i) * 250 * time.Millisecond)
 	}
 }
 
 // waitFor waits for a line matching re. It fails at once, naming the exit, if the daemon exits
 // first, instead of waiting out the timeout on a dead process; a daemon that exited because its
-// listen address was taken is relaunched on the same command line, at most maxBindRelaunches
-// times, each logged.
+// listen address was taken (exit status exitStartupBind) is relaunched on the same command line,
+// at most maxBindRelaunches times, each logged.
 func (d *daemon) waitFor(t *testing.T, re *regexp.Regexp, timeout time.Duration) []string {
 	t.Helper()
 	m, err := d.waitForErr(t, re, timeout)
@@ -259,7 +264,7 @@ func (d *daemon) waitForErr(t *testing.T, re *regexp.Regexp, timeout time.Durati
 			if m := d.out.find(re); m != nil { // printed just before it exited
 				return m, nil
 			}
-			if d.args != nil && d.relaunches < maxBindRelaunches && d.out.find(reBindBusy) != nil {
+			if d.args != nil && d.relaunches < maxBindRelaunches && d.exitedOnStartupBind() {
 				d.relaunches++
 				t.Logf("daemon %s: its listen address was taken (%v); relaunching, %d of %d", d.name, d.exitErr, d.relaunches, maxBindRelaunches)
 				time.Sleep(time.Duration(d.relaunches) * 250 * time.Millisecond)

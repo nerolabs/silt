@@ -19,6 +19,7 @@ import (
 	"runtime/pprof"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/nerolabs/silt/adapters/cachestore"
@@ -349,7 +350,7 @@ func cmdDaemon(args []string) error {
 		}
 		bound, shutdown, err := httpregistry.ServeTLS(*serveRegistry, ident, freg, httpregistry.WithClientRate(*registryRate), httpregistry.WithPublishers(writers))
 		if err != nil {
-			return err
+			return startupBind(err)
 		}
 		defer shutdown()
 		fmt.Printf("registry-only: %s serving a file-backed registry at https://%s (no storage node)\n", id, bound)
@@ -360,7 +361,7 @@ func cmdDaemon(args []string) error {
 	loop := eventloop.New()
 	tr, err := tcpnet.New(loop, ident, *listen)
 	if err != nil {
-		return err
+		return startupBind(err)
 	}
 	// Bound the inbound working set so a fast/adversarial sender can't OOM the
 	// single loop (the MATURING crash-loop root cause). The documented "0 =
@@ -2074,7 +2075,7 @@ func cmdDaemon(args []string) error {
 			Attesters: attesterIDs, Broadcast: attesterIDs, Quorum: *quorum}
 		bound, _, err := httpregistry.ServeTLS(*serveRegistry, ident, host, httpregistry.WithClientRate(*registryRate), httpregistry.WithPublishers(writers))
 		if err != nil {
-			return err
+			return startupBind(err)
 		}
 		reg = host
 		fmt.Printf("registry: chain-backed, serving %s@https://%s (quorum %d)\n", id, bound, *quorum)
@@ -2085,7 +2086,7 @@ func cmdDaemon(args []string) error {
 		}
 		bound, _, err := httpregistry.ServeTLS(*serveRegistry, ident, freg, httpregistry.WithClientRate(*registryRate), httpregistry.WithPublishers(writers))
 		if err != nil {
-			return err
+			return startupBind(err)
 		}
 		reg = freg
 		fmt.Printf("registry: serving %s@https://%s (persisted in %s)\n", id, bound, *storeDir)
@@ -2191,7 +2192,7 @@ func cmdDaemon(args []string) error {
 		bbootstrapWireUI(ui, bbootstrapOn())
 		bound, err := ui.serve(*uiAddr)
 		if err != nil {
-			return err
+			return startupBind(err)
 		}
 		// The token rides the URL query so the operator's browser is
 		// authorized in one click; state-changing calls need it, reads don't.
@@ -2799,6 +2800,26 @@ func dialableRelayAddr(bound, advertise string) string {
 // openRegistry accepts either "http://host:port" (plain, trusted
 // loopback) or "ID@https://host:port" (TLS pinned to the hosting
 // daemon's identity).
+// exitStartupBind is the daemon's exit status when a listener it binds before its event loop
+// starts finds its address in use. Nothing has run yet, so starting again on the same command line
+// is safe; a supervisor (or the e2e harness) may retry on this status and on no other.
+const exitStartupBind = 4
+
+// startupBindError marks a listen failure, before the event loop, whose address was in use.
+type startupBindError struct{ err error }
+
+func (e startupBindError) Error() string { return e.err.Error() }
+func (e startupBindError) Unwrap() error { return e.err }
+
+// startupBind marks err as a startup-bind failure when its address was in use, and returns any
+// other error unchanged. Only the listeners bound before loop.Run go through it.
+func startupBind(err error) error {
+	if err != nil && errors.Is(err, syscall.EADDRINUSE) {
+		return startupBindError{err}
+	}
+	return err
+}
+
 func openRegistry(ref string) (ports.Registry, error) {
 	c, err := openRegistryClient(ref)
 	if err != nil {

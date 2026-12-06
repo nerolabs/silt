@@ -1,26 +1,70 @@
 package e2e
 
 import (
+	"fmt"
+	"math/rand"
 	"net"
 	"regexp"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/nerolabs/silt/adapters/identity"
 )
 
-// reservePort binds a throwaway listener on an ephemeral port, then frees it, so a
-// daemon can be told to dial (and later another to bind) that exact address. There
-// is a small window between free and reuse — acceptable for a local test.
+// reservePort returns a loopback address no listener holds, for a daemon to be told to dial (and
+// later another to bind). Its port comes from reservedPorts, below every ephemeral range, so no
+// outbound connection on this host can take it as its source port between this probe and the
+// daemon's bind, which an ephemeral port freed by a probe allowed. Ports are handed out once per
+// test binary; one another process holds is skipped.
 func reservePort(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("reserve port: %v", err)
+	for i := 0; i < reservedPortSpan; i++ {
+		addr := fmt.Sprintf("127.0.0.1:%d", nextReservedPort())
+		l, err := net.Listen("tcp", addr)
+		if err != nil {
+			continue // held elsewhere
+		}
+		l.Close()
+		return addr
 	}
-	addr := l.Addr().String()
-	l.Close()
-	return addr
+	t.Fatalf("reserve port: every port in %d..%d is held", reservedPortBase, reservedPortBase+reservedPortSpan-1)
+	return ""
+}
+
+// The ports reservePort hands out: below Linux's ephemeral range (32768 and up by default) and
+// macOS's (49152 and up), so only a deliberate bind can hold one.
+const (
+	reservedPortBase = 20000
+	reservedPortSpan = 10000
+)
+
+var (
+	reservedPortMu   sync.Mutex
+	reservedPortNext = -1
+)
+
+// nextReservedPort is the next port in the reserved range, starting at a random offset so two test
+// binaries on one host rarely walk the same ports, and wrapping.
+func nextReservedPort() int {
+	reservedPortMu.Lock()
+	defer reservedPortMu.Unlock()
+	if reservedPortNext < 0 {
+		reservedPortNext = rand.Intn(reservedPortSpan)
+	}
+	p := reservedPortBase + reservedPortNext
+	reservedPortNext = (reservedPortNext + 1) % reservedPortSpan
+	return p
+}
+
+// peekReservedPort is the port nextReservedPort hands out next, without taking it.
+func peekReservedPort() int {
+	reservedPortMu.Lock()
+	defer reservedPortMu.Unlock()
+	if reservedPortNext < 0 {
+		reservedPortNext = rand.Intn(reservedPortSpan)
+	}
+	return reservedPortBase + reservedPortNext
 }
 
 var reReBootstrap = regexp.MustCompile(`re-bootstrapped: recovered from an empty routing table \((\d+) table entries\)`)
