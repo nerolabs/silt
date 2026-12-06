@@ -344,21 +344,30 @@ func TestEveryChainRoleGetsTheSameValidityInputs(t *testing.T) {
 // probeChain is one role's replica of one young objective network: the genesis, then exactly the
 // base validity setters cmdDaemon reaches for that role (roleReach), each invoked as the daemon does.
 func probeChain(t *testing.T, role chainRole, reach map[string]map[chainRole]bool) *chain.Chain {
-	return probeChainOn(t, role, reach, false)
+	return probeChainOn(t, role, reach, ruleFetched)
 }
 
 // probeChainOn is probeChain on the plain probe network, or (publishKeys) on a strict network that
 // pins no issuer keys, where a1 commits its publish key at height 1. On that network the issuer-key
 // fetch serves a1 a DIFFERENT key: a role whose cache held it must still judge by the committed one.
-func probeChainOn(t *testing.T, role chainRole, reach map[string]map[chainRole]bool, publishKeys bool) *chain.Chain {
+func probeChainOn(t *testing.T, role chainRole, reach map[string]map[chainRole]bool, rule tokenRule) *chain.Chain {
 	t.Helper()
 	a1, a2 := identity.FromSeed(51001), identity.FromSeed(51002)
 	cfg := chain.Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, TokenQuorum: 1,
 		Anchors: map[ports.NodeID]bool{a1.NodeID(): true, a2.NodeID(): true}, AnchorQuorum: 2, MatureValidators: 3}
 	served := probeIssuer
-	if publishKeys {
+	publishKeys := rule == ruleCommitted
+	switch rule {
+	case ruleCommitted:
 		cfg.StrictPayloads, cfg.EpochBlocks = true, 8
 		cfg.Era3ActivationHeight, cfg.Era4ActivationHeight = 1, 1
+		served = probeStray
+	case rulePinned:
+		// Closed publishing (Aslan's shape): a1 is the one token issuer, its key pinned in the
+		// genesis; the fetch serves a stray key, which the pinned rule never reads.
+		cfg.StrictPayloads, cfg.EpochBlocks = true, 8
+		cfg.TokenIssuers = []ports.NodeID{a1.NodeID()}
+		cfg.TokenIssuerKeys = map[ports.NodeID][]byte{a1.NodeID(): blindtoken.MarshalPub(&probeIssuer.PublicKey)}
 		served = probeStray
 	}
 	ch := chain.New(cfg, func(ports.NodeID) int64 { return 0 })
@@ -502,7 +511,7 @@ func TestRoleParityOnCommittedPublishKeys(t *testing.T) {
 	reach := roleReach(t, validitySetters(t))
 	chains := map[chainRole]*chain.Chain{}
 	for _, r := range chainRoles {
-		chains[r] = probeChainOn(t, r, reach, true)
+		chains[r] = probeChainOn(t, r, reach, ruleCommitted)
 	}
 	man := []ports.ChunkID{ports.HashBytes([]byte("m"))}
 	want := map[string]string{
@@ -528,24 +537,34 @@ func TestRoleParityOnCommittedPublishKeys(t *testing.T) {
 	}
 }
 
+// tokenRule is which of the three token rules a probe network runs.
+type tokenRule int
+
+const (
+	ruleFetched   tokenRule = iota // keys fetched from the signer
+	ruleCommitted                  // keys committed on chain (a strict network that pins none)
+	rulePinned                     // keys pinned in a closed genesis (closed publishing)
+)
+
 // TestRoleParityOnCrossNetworkTokens: every publish token is bound to its network. The three
 // roles, each wired as cmdDaemon wires it, accept a1's token minted for their network and refuse
 // a1's token minted for another network under the same key, under both rules a token meets:
 //   - keys fetched from the signer (the plain probe network): the refusal is the typed
 //     publishtoken.SigError naming a1, on every role;
-//   - keys committed on chain (a strict network that pins no issuer keys).
+//   - keys committed on chain (a strict network that pins no issuer keys);
+//   - keys pinned in a closed genesis (closed publishing, Aslan's configuration).
 func TestRoleParityOnCrossNetworkTokens(t *testing.T) {
 	reach := roleReach(t, validitySetters(t))
 	a1 := identity.FromSeed(51001).NodeID()
 	foreignNet := ports.HashBytes([]byte("another network, same keys"))
 	man := []ports.ChunkID{ports.HashBytes([]byte("m"))}
 	for _, rule := range []struct {
-		name        string
-		publishKeys bool
-	}{{"keys fetched from the signer", false}, {"keys committed on chain", true}} {
+		name string
+		rule tokenRule
+	}{{"keys fetched from the signer", ruleFetched}, {"keys committed on chain", ruleCommitted}, {"keys pinned in a closed genesis", rulePinned}} {
 		chains := map[chainRole]*chain.Chain{}
 		for _, r := range chainRoles {
-			chains[r] = probeChainOn(t, r, reach, rule.publishKeys)
+			chains[r] = probeChainOn(t, r, reach, rule.rule)
 		}
 		own := chains[roleValidator].ChainID()
 		for _, r := range chainRoles {
@@ -555,16 +574,25 @@ func TestRoleParityOnCrossNetworkTokens(t *testing.T) {
 		}
 		ownTok := probeTokenUnder(t, own, probeIssuer)
 		foreignTok := probeTokenUnder(t, foreignNet, probeIssuer)
+		// A closed network takes an entry only with its issuers' endorsements: a1 endorses both
+		// entries for THIS network, so the token is the only thing that differs.
+		entryWith := func(tag string, tok *ports.PublishToken) ports.Entry {
+			e := ports.Entry{Root: ports.HashBytes([]byte(rule.name + tag)), ManifestChunks: man, Token: tok}
+			if rule.rule == rulePinned {
+				e.Endorsements = []ports.Endorsement{chain.Endorse(identity.FromSeed(51001).Signer(), own, e)}
+			}
+			return e
+		}
 		for _, r := range chainRoles {
-			if err := chains[r].ValidateEntry(ports.Entry{Root: ports.HashBytes([]byte(rule.name + " own")), ManifestChunks: man, Token: ownTok}); err != nil {
+			if err := chains[r].ValidateEntry(entryWith(" own", ownTok)); err != nil {
 				t.Errorf("%s: %s must accept a token minted for its own network (control): %v", rule.name, r, err)
 			}
-			err := chains[r].ValidateEntry(ports.Entry{Root: ports.HashBytes([]byte(rule.name + " foreign")), ManifestChunks: man, Token: foreignTok})
+			err := chains[r].ValidateEntry(entryWith(" foreign", foreignTok))
 			if err == nil {
 				t.Errorf("%s: %s accepted a token minted for another network under the same key", rule.name, r)
 				continue
 			}
-			if !rule.publishKeys {
+			if rule.rule == ruleFetched {
 				var se *publishtoken.SigError
 				if !errors.As(err, &se) || se.Validator != a1 {
 					t.Errorf("%s: %s must refuse with publishtoken.SigError naming a1, got %v", rule.name, r, err)
