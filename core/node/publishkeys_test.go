@@ -60,6 +60,10 @@ func newPKSwarm(t *testing.T) pkSwarm {
 	pid := identity.FromSeed(7812)
 	p := New(pid.NodeID(), DefaultConfig(), sched, net.Endpoint(pid.NodeID()), memstore.New())
 	p.SetLedger(credit.New(50_000, 0))
+	// A chainless publisher binds its tokens to the network its operator names (-chain-id).
+	if err := p.SetNetworkIdentity(nodes[0].chain.ChainID()); err != nil {
+		t.Fatal(err)
+	}
 	return pkSwarm{sched: sched, net: net, a: nodes[0], b: nodes[1], p: p, all: []ports.NodeID{ids[0].NodeID(), ids[1].NodeID()}, ids: ids}
 }
 
@@ -205,9 +209,9 @@ func TestAPublisherBlindsOnlyAgainstTheCommittedKey(t *testing.T) {
 	iss := blindtoken.NewIssuer(rand.Reader, other)
 	rng := mrand.New(mrand.NewSource(9))
 	serial, _ := blindtoken.NewSerial(rng)
-	blinded, secret, _ := blindtoken.Blind(rng, iss.Public(), serial)
-	bs, _ := iss.Issue(func() error { return nil }, blinded)
-	sig, err := blindtoken.Unblind(iss.Public(), serial, bs, secret)
+	blinded, secret, _ := blindtoken.Blind(rng, iss.Public(), s.a.chain.ChainID(), serial)
+	bs, _ := iss.Issue(s.a.chain.ChainID(), func() error { return nil }, blinded)
+	sig, err := blindtoken.Unblind(iss.Public(), s.a.chain.ChainID(), serial, bs, secret)
 	if err != nil {
 		t.Fatal(err)
 	}

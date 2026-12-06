@@ -2198,6 +2198,22 @@ func (s *uiServer) publishToken(e *ephemeral, run func(fn func(done func())) err
 	if k == 0 {
 		return nil, nil
 	}
+	// The publish client is chainless, so it is told which network to bind the token to: this
+	// node's own chain when it holds one, else the genesis the peers serve. With neither it blinds
+	// nothing (node.ErrNoNetworkIdentity).
+	var own ports.Hash
+	s.onLoop(func() {
+		if ch := s.nd.Chain(); ch != nil {
+			own = ch.ChainID()
+		}
+	})
+	netID, known := own, own != (ports.Hash{})
+	if !known && e.networkOK {
+		netID, known = e.network.ID, true
+	}
+	if err := declareNetworkIdentity(run, e.nd, netID, known); err != nil {
+		return nil, err
+	}
 	var tok *ports.PublishToken
 	var aerr error
 	if err := run(func(done func()) {

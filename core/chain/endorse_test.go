@@ -60,7 +60,7 @@ func (es endorsers) closed(cfg Config) Config {
 }
 
 // token is a valid publish token from the first k issuers (or a stand-in when they hold no RSA key).
-func (es endorsers) token(t *testing.T, seed int64, k int) *ports.PublishToken {
+func (es endorsers) token(t *testing.T, net ports.Hash, seed int64, k int) *ports.PublishToken {
 	t.Helper()
 	rng := mrand.New(mrand.NewSource(seed))
 	serial, _ := blindtoken.NewSerial(rng)
@@ -71,12 +71,12 @@ func (es endorsers) token(t *testing.T, seed int64, k int) *ports.PublishToken {
 			continue
 		}
 		iss := blindtoken.NewIssuer(rand.Reader, es.rsa[i])
-		blinded, secret, err := blindtoken.Blind(rng, iss.Public(), serial)
+		blinded, secret, err := blindtoken.Blind(rng, iss.Public(), net, serial)
 		if err != nil {
 			t.Fatal(err)
 		}
-		bs, _ := iss.Issue(func() error { return nil }, blinded)
-		sig, err := blindtoken.Unblind(iss.Public(), serial, bs, secret)
+		bs, _ := iss.Issue(net, func() error { return nil }, blinded)
+		sig, err := blindtoken.Unblind(iss.Public(), net, serial, bs, secret)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,7 +106,7 @@ func TestEndorsementsHaveOneCanonicalForm(t *testing.T) {
 	chainID := ports.HashBytes([]byte("endorse-net"))
 	const k = 2
 	e := entry(1)
-	e.Token = es.token(t, 1, k)
+	e.Token = es.token(t, chainID, 1, k)
 	honest := es.endorse(chainID, e, 0, 1)
 	if err := cfg.checkEndorsements(chainID, honest, k); err != nil {
 		t.Fatalf("CONTROL: k sorted endorsements by pinned issuers must pass: %v", err)
@@ -155,7 +155,7 @@ func TestEndorsementsHaveOneCanonicalForm(t *testing.T) {
 	refuse("endorsements made for another chain", cfg, otherChain)
 
 	otherToken := e
-	otherToken.Token = es.token(t, 2, k)
+	otherToken.Token = es.token(t, chainID, 2, k)
 	moved := es.endorse(chainID, otherToken, 0, 1) // endorsed over another token...
 	moved.Token = e.Token                          // ...presented with this one
 	refuse("endorsements made over another entry's token", cfg, moved)
@@ -190,7 +190,7 @@ func TestEndorsedEntriesOnBothPaths(t *testing.T) {
 	f.c.cfg.TokenQuorum = k
 	f.c.SetIssuerKeyFetch(func(ports.NodeID) *rsa.PublicKey { return nil })
 	e := entry(42)
-	e.Token = es.token(t, 3, k)
+	e.Token = es.token(t, f.c.ChainID(), 3, k)
 
 	both := func(name string, x ports.Entry) {
 		t.Helper()
@@ -227,7 +227,7 @@ func TestAnIssuerEndorsesOnlyAnEntryValidButForItsEndorsements(t *testing.T) {
 	f.c.cfg.TokenQuorum = k
 	f.c.SetIssuerKeyFetch(func(ports.NodeID) *rsa.PublicKey { return nil })
 	e := entry(43)
-	e.Token = es.token(t, 4, k)
+	e.Token = es.token(t, f.c.ChainID(), 4, k)
 	if err := f.c.ValidateEntryToEndorse(e); err != nil {
 		t.Fatalf("CONTROL: an entry valid but for its endorsements is endorsable: %v", err)
 	}
@@ -263,7 +263,7 @@ func TestTheTokenQuorumIsTheGenesisOnly(t *testing.T) {
 		}
 	}
 	e := entry(62)
-	e.Token = es.token(t, 5, k)
+	e.Token = es.token(t, validator.c.ChainID(), 5, k)
 	good := validator.mkBlock(t, func(bl *Block) { bl.Entries = []ports.Entry{es.endorse(validator.c.ChainID(), e, 0, 1)} })
 	for name, c := range map[string]*Chain{"validator": validator.c, "follower": follower} {
 		if err := c.ValidateCommit(&good); err != nil {

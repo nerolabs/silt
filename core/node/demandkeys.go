@@ -366,7 +366,7 @@ func (n *Node) AcquireDemandTokenInWindow(rng io.Reader, issuer ports.NodeID, do
 		done(demand.Token{}, 0, ErrNoIssuerKey)
 		return
 	}
-	n.withdrawDemandToken(rng, issuer, pub, cur, nil, done)
+	n.withdrawDemandToken(rng, issuer, pub, n.RequesterChainID(), cur, nil, done)
 }
 
 // withdrawDemandToken is the shared fetcher half of every sound demand withdrawal:
@@ -384,10 +384,10 @@ func (n *Node) AcquireDemandTokenInWindow(rng io.Reader, issuer ports.NodeID, do
 // credit, when non-nil, pays the fee with a PREPAID BLIND CREDIT instead of charging
 // this node's account (the D3 path).
 func (n *Node) withdrawDemandToken(rng io.Reader, issuer ports.NodeID, pub *rsa.PublicKey,
-	epoch uint64, credit *ports.PublishCredit, done func(demand.Token, uint64, error)) {
-	n.withdrawBlind(rng, issuer, pub, epoch, credit, demand.Withdraw,
-		func(p *rsa.PublicKey, e uint64, serial, blindSig, secret []byte) ([]byte, error) {
-			tok, err := demand.Unblind(p, e, serial, blindSig, secret)
+	chainID ports.Hash, epoch uint64, credit *ports.PublishCredit, done func(demand.Token, uint64, error)) {
+	n.withdrawBlind(rng, issuer, pub, chainID, epoch, credit, demand.Withdraw,
+		func(p *rsa.PublicKey, cid ports.Hash, e uint64, serial, blindSig, secret []byte) ([]byte, error) {
+			tok, err := demand.Unblind(p, cid, e, serial, blindSig, secret)
 			return tok.Sig, err
 		},
 		func(serial, sig []byte, err error) {
@@ -407,9 +407,9 @@ func (n *Node) withdrawDemandToken(rng io.Reader, issuer ports.NodeID, pub *rsa.
 // (it signs opaque blinded bytes). done fires once with the serial and the
 // unblinded signature, or the error.
 func (n *Node) withdrawBlind(rng io.Reader, issuer ports.NodeID, pub *rsa.PublicKey,
-	epoch uint64, credit *ports.PublishCredit,
-	blind func(io.Reader, *rsa.PublicKey, uint64, []byte) (blinded, secret []byte, err error),
-	unblind func(pub *rsa.PublicKey, epoch uint64, serial, blindSig, secret []byte) ([]byte, error),
+	chainID ports.Hash, epoch uint64, credit *ports.PublishCredit,
+	blind func(io.Reader, *rsa.PublicKey, ports.Hash, uint64, []byte) (blinded, secret []byte, err error),
+	unblind func(pub *rsa.PublicKey, chainID ports.Hash, epoch uint64, serial, blindSig, secret []byte) ([]byte, error),
 	done func(serial, sig []byte, err error)) {
 
 	serial, err := blindtoken.NewSerial(rng)
@@ -417,7 +417,7 @@ func (n *Node) withdrawBlind(rng io.Reader, issuer ports.NodeID, pub *rsa.Public
 		done(nil, nil, err)
 		return
 	}
-	blinded, secret, err := blind(rng, pub, epoch, serial)
+	blinded, secret, err := blind(rng, pub, chainID, epoch, serial)
 	if err != nil {
 		done(nil, nil, err)
 		return
@@ -444,7 +444,7 @@ func (n *Node) withdrawBlind(rng io.Reader, issuer ports.NodeID, pub *rsa.Public
 		// a dud used to charge the withdrawal fee and hand back something that only
 		// failed at the session open — and an anchor the keyset refuses never reaches
 		// the ledger, so the serve's eager self-mint is never reversed. Refuse here.
-		sig, uerr := unblind(pub, epoch, serial, resp.Data, secret)
+		sig, uerr := unblind(pub, chainID, epoch, serial, resp.Data, secret)
 		if uerr != nil {
 			done(nil, nil, uerr)
 			return
@@ -500,7 +500,7 @@ func (n *Node) answerDemandTokenRequest(from ports.NodeID, msg ports.Message) po
 		n.logCreditGuardRefusal(err) // F1
 		return reply                 // no publish issuer to verify an attached credit, or the credit is invalid/spent
 	}
-	blindSig, err := iss.Issue(charge, msg.Data)
+	blindSig, err := iss.Issue(n.chainID(), charge, msg.Data)
 	if err != nil {
 		return reply
 	}

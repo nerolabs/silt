@@ -24,7 +24,7 @@ func TestUnblindRefusesASignatureThatDoesNotVerify(t *testing.T) {
 	priv := testKey(t)
 	pub := &priv.PublicKey
 	serial, _ := NewSerial(rand.Reader)
-	blinded, secret, err := Blind(rand.Reader, pub, serial)
+	blinded, secret, err := Blind(rand.Reader, pub, testChainID, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestUnblindRefusesASignatureThatDoesNotVerify(t *testing.T) {
 	// ONLY thing that can catch it is the Finalize verification.
 	dud := new(big.Int).Add(new(big.Int).SetBytes(good), bigOne)
 	dud.Mod(dud, pub.N)
-	if _, uerr := Unblind(pub, serial, dud.Bytes(), secret); uerr == nil {
+	if _, uerr := Unblind(pub, testChainID, serial, dud.Bytes(), secret); uerr == nil {
 		t.Fatal("BREAK C-1: Unblind returned a token for a signature that does not verify. " +
 			"RFC 9474 §4.4 requires Finalize to verify and stop. A malicious issuer could " +
 			"charge the withdrawal fee and hand back a dud whose failure only surfaces at " +
@@ -43,8 +43,8 @@ func TestUnblindRefusesASignatureThatDoesNotVerify(t *testing.T) {
 			"the serve's eager self-mint is never reversed.")
 	}
 	// The honest leg — a positive control, so the refusal above is not vacuous.
-	sig, uerr := Unblind(pub, serial, good, secret)
-	if uerr != nil || !Verify(pub, serial, sig) {
+	sig, uerr := Unblind(pub, testChainID, serial, good, secret)
+	if uerr != nil || !Verify(pub, testChainID, serial, sig) {
 		t.Fatalf("the honest withdrawal must still finalize: %v", uerr)
 	}
 }
@@ -54,19 +54,19 @@ func TestUnblindDemandRefusesTheWrongEpochAndTheWrongKey(t *testing.T) {
 	other := testKey(t)
 	pub := &priv.PublicKey
 	serial, _ := NewSerial(rand.Reader)
-	blinded, secret, err := BlindDemand(rand.Reader, pub, 7, serial)
+	blinded, secret, err := BlindDemand(rand.Reader, pub, testChainID, 7, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sig := mustSign(t, priv, blinded)
 
-	if _, uerr := UnblindDemand(pub, 7, serial, sig, secret); uerr != nil {
+	if _, uerr := UnblindDemand(pub, testChainID, 7, serial, sig, secret); uerr != nil {
 		t.Fatalf("the honest (key, epoch) pair must finalize: %v", uerr)
 	}
-	if _, uerr := UnblindDemand(pub, 8, serial, sig, secret); uerr == nil {
+	if _, uerr := UnblindDemand(pub, testChainID, 8, serial, sig, secret); uerr == nil {
 		t.Fatal("BREAK C-1: a signature made for epoch 7 finalized at epoch 8")
 	}
-	if _, uerr := UnblindDemand(&other.PublicKey, 7, serial, sig, secret); uerr == nil {
+	if _, uerr := UnblindDemand(&other.PublicKey, testChainID, 7, serial, sig, secret); uerr == nil {
 		t.Fatal("BREAK C-1: a signature finalized under a key that did not make it")
 	}
 }
@@ -81,7 +81,7 @@ func TestSignBlindedRoundTripsAndKeepsTheWireFormat(t *testing.T) {
 	pub := &priv.PublicKey
 	for i := 0; i < 16; i++ {
 		serial, _ := NewSerial(rand.Reader)
-		blinded, secret, err := Blind(rand.Reader, pub, serial)
+		blinded, secret, err := Blind(rand.Reader, pub, testChainID, serial)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -95,7 +95,7 @@ func TestSignBlindedRoundTripsAndKeepsTheWireFormat(t *testing.T) {
 			t.Fatalf("iteration %d: blinding the private op CHANGED the signature bytes — "+
 				"the wire format moved and every retry-dedup assertion with it", i)
 		}
-		if _, uerr := Unblind(pub, serial, sig, secret); uerr != nil {
+		if _, uerr := Unblind(pub, testChainID, serial, sig, secret); uerr != nil {
 			t.Fatalf("iteration %d: %v", i, uerr)
 		}
 	}
@@ -105,7 +105,7 @@ func TestSignBlindedRefusesANonCanonicalOrOutOfRangeInput(t *testing.T) {
 	priv := testKey(t)
 	pub := &priv.PublicKey
 	serial, _ := NewSerial(rand.Reader)
-	blinded, _, err := Blind(rand.Reader, pub, serial)
+	blinded, _, err := Blind(rand.Reader, pub, testChainID, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestFuzzBlindedInputsNeverPanicAndNeverForge(t *testing.T) {
 func TestVerifyAfterSignRefusesAFaultedModexp(t *testing.T) {
 	priv := testKey(t)
 	serial, _ := NewSerial(rand.Reader)
-	blinded, _, err := Blind(rand.Reader, &priv.PublicKey, serial)
+	blinded, _, err := Blind(rand.Reader, &priv.PublicKey, testChainID, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,22 +196,22 @@ func TestANonCanonicalEncodingOfAValidSignatureIsRefused(t *testing.T) {
 	priv := testKey(t)
 	pub := &priv.PublicKey
 	serial, _ := NewSerial(rand.Reader)
-	blinded, secret, err := Blind(rand.Reader, pub, serial)
+	blinded, secret, err := Blind(rand.Reader, pub, testChainID, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig, uerr := Unblind(pub, serial, mustSign(t, priv, blinded), secret)
+	sig, uerr := Unblind(pub, testChainID, serial, mustSign(t, priv, blinded), secret)
 	if uerr != nil {
 		t.Fatal(uerr)
 	}
-	if !Verify(pub, serial, sig) {
+	if !Verify(pub, testChainID, serial, sig) {
 		t.Fatal("setup: the canonical signature must verify")
 	}
 	for name, bad := range map[string][]byte{
 		"zero-padded": append([]byte{0}, sig...),
 		"plus N":      new(big.Int).Add(new(big.Int).SetBytes(sig), pub.N).Bytes(),
 	} {
-		if Verify(pub, serial, bad) {
+		if Verify(pub, testChainID, serial, bad) {
 			t.Fatalf("BREAK C-5: the %s spelling of a valid signature ALSO verifies. "+
 				"RFC 8017 §5.2.2 requires the representative to be in [0, N-1]; silt "+
 				"additionally requires minimal encoding, so that anything keyed on the raw "+
@@ -323,11 +323,11 @@ func TestHardnessRunsAtAdmissionNotOnEveryModexp(t *testing.T) {
 	pub := &priv.PublicKey
 	PrewarmValidatePub()
 	serial, _ := NewSerial(rand.Reader)
-	blinded, secret, err := Blind(rand.Reader, pub, serial)
+	blinded, secret, err := Blind(rand.Reader, pub, testChainID, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig, uerr := Unblind(pub, serial, mustSign(t, priv, blinded), secret)
+	sig, uerr := Unblind(pub, testChainID, serial, mustSign(t, priv, blinded), secret)
 	if uerr != nil {
 		t.Fatal(uerr)
 	}
@@ -335,7 +335,7 @@ func TestHardnessRunsAtAdmissionNotOnEveryModexp(t *testing.T) {
 	const n = 200
 	start := time.Now()
 	for i := 0; i < n; i++ {
-		if !Verify(pub, serial, sig) {
+		if !Verify(pub, testChainID, serial, sig) {
 			t.Fatal("setup: the signature must verify")
 		}
 	}
@@ -372,13 +372,13 @@ func TestShapeStillRefusesTheDegenerateKeysBeforeEveryModexp(t *testing.T) {
 		{"E = 1", &rsa.PublicKey{N: testKey(t).N, E: 1}},
 		{"N even", &rsa.PublicKey{N: new(big.Int).Lsh(bigOne, 2048), E: 65537}},
 	} {
-		if Verify(tc.key, []byte("serial"), []byte{1}) {
+		if Verify(tc.key, testChainID, []byte("serial"), []byte{1}) {
 			t.Fatalf("%s: verifyD ACCEPTED a pair under a degenerate key", tc.name)
 		}
-		if _, _, berr := Blind(rand.Reader, tc.key, []byte("serial")); berr == nil {
+		if _, _, berr := Blind(rand.Reader, tc.key, testChainID, []byte("serial")); berr == nil {
 			t.Fatalf("%s: blindD ran the modexp against a degenerate modulus", tc.name)
 		}
-		if _, uerr := Unblind(tc.key, []byte("serial"), []byte{1}, []byte{1}); uerr == nil {
+		if _, uerr := Unblind(tc.key, testChainID, []byte("serial"), []byte{1}, []byte{1}); uerr == nil {
 			t.Fatalf("%s: Unblind ran the modexp against a degenerate modulus", tc.name)
 		}
 	}

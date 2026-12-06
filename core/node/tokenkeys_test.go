@@ -43,7 +43,8 @@ func (r *tokenRig) entry(t *testing.T, label string, signer ports.NodeID) ports.
 	e := mkEntry(label)
 	serial := sha256.Sum256([]byte("token-rig/" + label))
 	key := r.keys[signer]
-	blinded, secret, err := blindtoken.Blind(rand.Reader, &key.PublicKey, serial[:])
+	cid := blindtoken.ChainID(r.server.Chain().ChainID())
+	blinded, secret, err := blindtoken.Blind(rand.Reader, &key.PublicKey, cid, serial[:])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +52,7 @@ func (r *tokenRig) entry(t *testing.T, label string, signer ports.NodeID) ports.
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig, err := blindtoken.Unblind(&key.PublicKey, serial[:], blindSig, secret)
+	sig, err := blindtoken.Unblind(&key.PublicKey, cid, serial[:], blindSig, secret)
 	if err != nil {
 		t.Fatal(err)
 	}

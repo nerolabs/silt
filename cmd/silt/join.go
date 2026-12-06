@@ -178,6 +178,9 @@ func joinNetwork(fs *flag.FlagSet, storeDir, bootstrap, expect string) (ports.Ha
 			return none, "", nil, fmt.Errorf("-join: the peers serve %s, not the expected network [%s]", display, expect)
 		}
 	}
+	if len(g.PublishKeys) > 0 {
+		return none, "", nil, fmt.Errorf("-join: %s: %w", display, chain.ErrGenesisPublishKeys)
+	}
 	if g.Height != 0 || g.Params == nil {
 		return none, "", nil, fmt.Errorf("-join: %s has a genesis that commits no rules (it predates committed parameters); join it with its founder's flags instead", display)
 	}
