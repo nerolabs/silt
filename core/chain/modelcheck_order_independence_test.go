@@ -116,7 +116,8 @@ func orderWorld(t *testing.T, oi *orderIssuers, squatRoot ports.Hash, squatKey *
 		Anchors: anchors, AnchorQuorum: 1, MatureValidators: 99}
 	c := New(cfg, func(ports.NodeID) int64 { return 0 })
 	c.SetBondVerifier(objectiveVerify)
-	c.RequireTokens(2, oi.issuer)
+	c.cfg.TokenQuorum = 2
+	c.SetIssuerKeyFetch(oi.issuer)
 	g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
 	if squatRoot != (ports.Hash{}) {
 		// The squatter DECLARES squatRoot at genesis with no proof: bondRootOwner

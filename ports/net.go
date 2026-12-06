@@ -224,6 +224,10 @@ const (
 	// carry, as MsgSubmitBondReg carries a non-proposer's registration.
 	MsgSubmitBondInit    // Data: canonical CBOR of ONE chain.BondInit, the sender's own step
 	MsgSubmitBondInitAck // OK: the step verified against this node's head and is queued for a block
+	// The closed-publishing endorsement: a publisher asks a token issuer to sign its entry with the
+	// issuer's hybrid identity key (chain.Endorse). Closed to non-writers, like a token request.
+	MsgEndorseRequest // Data: a block-CBOR wrapper carrying exactly ONE entry, without endorsements
+	MsgEndorseReply   // OK + Data: canonical CBOR of the issuer's Endorsement; OK=false if refused
 )
 
 // StorageProof is a Merkle inclusion proof shipped alongside a chunk:
@@ -449,6 +453,7 @@ func (k MsgKind) String() string {
 		MsgSubmitSlash: "SubmitSlash", MsgSubmitSlashAck: "SubmitSlashAck",
 		MsgSubmitAdvisory: "SubmitAdvisory", MsgSubmitAdvisoryAck: "SubmitAdvisoryAck",
 		MsgSubmitBondInit: "SubmitBondInit", MsgSubmitBondInitAck: "SubmitBondInitAck",
+		MsgEndorseRequest: "EndorseRequest", MsgEndorseReply: "EndorseReply",
 		MsgHaveBondReg:  "HaveBondReg",
 		MsgGetChainHead: "GetChainHead", MsgChainHeadReply: "ChainHeadReply",
 		MsgCheckReachability: "CheckReachability", MsgReachabilityReply: "ReachabilityReply",
@@ -479,7 +484,7 @@ func (k MsgKind) String() string {
 // IsReply reports whether this kind terminates a pending request.
 func (m Message) IsReply() bool {
 	switch m.Kind {
-	case MsgFindNodeReply, MsgGetProvidersReply, MsgAddProviderAck, MsgStoreChunkAck, MsgFetchChunkReply, MsgHasChunkReply, MsgChallengeReply, MsgAttestReply, MsgCommitAck, MsgChainReply, MsgChainHeadReply, MsgBondReply, MsgTokenReply, MsgIssuerKeyReply, MsgSubmitBondRegAck, MsgSubmitEntryAck, MsgRepairVote, MsgDeliveryReceiptAck, MsgCanonicalIssuersReply, MsgPrecommitReply, MsgRoundChangeAck, MsgRelayOpenAck, MsgRelayPayAck, MsgDemandIssuerKeysReply, MsgDemandTokenReply, MsgSubmitIssuerKeyRegAck, MsgDeliveryOpenAck, MsgDeliveryFundAck, MsgDeliverySettleAck, MsgRoundCertAck, MsgWitnessReply, MsgSubmitSlashAck, MsgSubmitBondInitAck:
+	case MsgFindNodeReply, MsgGetProvidersReply, MsgAddProviderAck, MsgStoreChunkAck, MsgFetchChunkReply, MsgHasChunkReply, MsgChallengeReply, MsgAttestReply, MsgCommitAck, MsgChainReply, MsgChainHeadReply, MsgBondReply, MsgTokenReply, MsgIssuerKeyReply, MsgSubmitBondRegAck, MsgSubmitEntryAck, MsgRepairVote, MsgDeliveryReceiptAck, MsgCanonicalIssuersReply, MsgPrecommitReply, MsgRoundChangeAck, MsgRelayOpenAck, MsgRelayPayAck, MsgDemandIssuerKeysReply, MsgDemandTokenReply, MsgSubmitIssuerKeyRegAck, MsgDeliveryOpenAck, MsgDeliveryFundAck, MsgDeliverySettleAck, MsgRoundCertAck, MsgWitnessReply, MsgSubmitSlashAck, MsgSubmitBondInitAck, MsgEndorseReply:
 		return true
 	}
 	return false

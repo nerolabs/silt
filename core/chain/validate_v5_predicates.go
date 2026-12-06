@@ -591,6 +591,9 @@ func v5ValidateEntry(v StateView, p Params, e ports.Entry) (FloorBoxOutcome, err
 			return Reject, fmt.Errorf("chain: entry %s: %w", e.Root, err)
 		}
 	}
+	if err := p.Config.checkEndorsements(v.Head().ChainID, e, p.TokenQuorum); err != nil {
+		return Reject, err
+	}
 	return Accept, nil
 }
 

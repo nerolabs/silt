@@ -265,6 +265,18 @@ var configDecls = map[string]configDecl{
 		binding: genesisBind,
 		readIn:  []string{regimeObjective},
 	},
+	"TokenQuorum": {
+		class:   classConsensusCritical,
+		why:     "How many token signatures every entry carries, and on a closed-publishing network how many issuer endorsements. It was a node-local setting (RequireTokens) until 6 Dec 2026: a node whose -require-tokens differed, or a follower that never set it, accepted entries a validator refused. Replicas that disagree accept different blocks.",
+		binding: genesisBind,
+		readIn:  []string{regimeLegacy, regimeTrustedOptOut, regimeObjective, regimeEpochs, regimeYoungAnchors},
+	},
+	"EntryBytesCap": {
+		class:   classConsensusCritical,
+		why:     "A strict network's ceiling on one block's encoded entry bytes. Replicas that disagree accept different blocks: one refuses a block the other commits. It is read only on a strict network, which none of these regimes is, so no regime here drives it; TestStrictEntryCeilingOnBothPaths drives it on both validation paths.",
+		binding: genesisBind,
+		readIn:  nil,
+	},
 	"MaxBonded": {
 		class:   classConsensusCritical,
 		why:     "Caps the non-anchor bonded set; once it is full a newcomer seats only by outbidding and evicting the smallest member. Replicas that disagree commit different bonded sets, a fork of the state transition.",
@@ -488,6 +500,8 @@ var configMemberships = map[string]configMembership{
 	"StackInitVDFDelay":       {carriedAs: "StackInitVDFDelay"},
 	"TokenIssuers":            {carriedAs: "TokenIssuers"},
 	"MaxBonded":               {carriedAs: "MaxBonded"},
+	"EntryBytesCap":           {carriedAs: "EntryBytesCap"},
+	"TokenQuorum":             {carriedAs: "TokenQuorum"},
 	"StrictPayloads":          {carriedAs: "StrictPayloads"},
 	"TokenIssuerKeys":         {carriedAs: "TokenIssuerKeys"},
 	"OperatorMargin":          {carriedAs: "OperatorMargin"},
@@ -594,6 +608,10 @@ func perturbConfig(cfg Config, field string) (Config, bool) {
 		cfg.StrictPayloads = !cfg.StrictPayloads
 	case "MaxBonded":
 		cfg.MaxBonded = 1 // the fixture seats more than one non-anchor bond
+	case "TokenQuorum":
+		cfg.TokenQuorum = 1 // the fixture's entry carries no token
+	case "EntryBytesCap":
+		cfg.EntryBytesCap = 1 // read only with StrictPayloads, which no regime sets
 	case "TokenIssuers":
 		cfg.TokenIssuers = []ports.NodeID{ports.HashBytes([]byte("not-an-issuer"))} // no fixture signer is named
 	case "StackedActivationHeight":
@@ -1048,6 +1066,9 @@ func TestConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 		"MaxBonded":            {regimeEpochs, regimeObjective, regimeTrustedOptOut},
 		"Era3ActivationHeight": {regimeEpochs, regimeLegacy, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
 		"Era4ActivationHeight": {regimeEpochs, regimeLegacy, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
+		// Genesis-committed since 6 Dec 2026 (ConsensusParams key 31). Before, it was a node-local
+		// RequireTokens setting this table could not see: the hole the commit closes.
+		"TokenQuorum": {regimeEpochs, regimeLegacy, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
 	}
 	if !reflect.DeepEqual(got, wantDivergence) {
 		t.Fatalf("the CONFIG DIVERGENCE MAP changed.\n  got:  %v\n  want: %v\n"+

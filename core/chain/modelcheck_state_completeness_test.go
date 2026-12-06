@@ -249,21 +249,16 @@ var stateClass = map[string]struct {
 	"rep": {injected, "local reputation view — the rule excludes it explicitly: " +
 		"local and divergent by design"},
 
-	// RE-DERIVED 2026-09-11. This row read "set by SetTokenQuorum". SetTokenQuorum does
-	// not exist and never did — grep the tree; the ONE hit is the sentence itself. The
-	// setter is `RequireTokens`. The backtick gate below exists because of this row.
-	"tokenQuorum": {injected, "set by `RequireTokens`, not derived from history. NOT " +
-		"genesis-covered and NOT a chain.Config field, so the config-in-consensus gate's " +
-		"reflection never sees it: nothing in silt makes it swarm-uniform. `ValidateEntry` " +
-		"reads it, so this row records the shape rather than claiming uniformity it cannot " +
-		"deliver."},
+	// RETIRED 2026-12-06: the "tokenQuorum" row. It recorded that the token quorum was set by
+	// RequireTokens, "NOT genesis-covered and NOT a chain.Config field ... nothing in silt makes it
+	// swarm-uniform". That hole is closed: the quorum is Config.TokenQuorum, committed in the genesis
+	// (ConsensusParams key 31), and the field is gone.
 
 	// RE-DERIVED 2026-09-11. "injected callback" is true and is the whole of what this row
 	// may claim. The class doc used to add "identical on every replica by configuration",
 	// which is FALSE here and not marginally: the wiring is (*node.Node).IssuerKeyOf,
 	// returning n.peerIssuerKeys[v]. NOT THIS FILE'S TO FIX — recorded, not repaired.
-	"issuerKey": {injected, "injected callback, set by `RequireTokens` alongside " +
-		"`tokenQuorum`. Wired in cmd/silt to (*node.Node).IssuerKeyOf, which answers from a " +
+	"issuerKey": {injected, "injected callback, set by `SetIssuerKeyFetch`. Wired in cmd/silt to (*node.Node).IssuerKeyOf, which answers from a " +
 		"PEER-POPULATED cache (node.peerIssuerKeys), and `ValidateEntry` reads it on the " +
 		"block-validity path. So it is injected AND divergent; this row states that rather " +
 		"than inheriting a uniformity premise the wiring contradicts."},
@@ -541,7 +536,7 @@ func TestAdoptCopiesEveryCommittedField(t *testing.T) {
 // indistinguishable from a passing check.
 //
 //	A0 baseline..................................................... GREEN exit 0
-//	A1 restore the real defect (`RequireTokens` -> `SetTokenQuorum`). RED exit 1
+//	A1 restore the real defect (`SetIssuerKeyFetch` -> `SetTokenQuorum`). RED exit 1
 //	A2 revert....................................................... GREEN exit 0
 //	A3 backtick a package-qualified name (`translog.MTH`)........... RED exit 1
 //	A4 revert....................................................... GREEN exit 0
@@ -551,7 +546,7 @@ func TestAdoptCopiesEveryCommittedField(t *testing.T) {
 // see. Collapsing them into one message would tell a reader to fix the wrong thing.
 //
 // The in-test self-check is the third leg: the resolver must answer NO to
-// `SetTokenQuorum` and YES to `RequireTokens` before it judges anything. A resolver that
+// `SetTokenQuorum` and YES to `SetIssuerKeyFetch` before it judges anything. A resolver that
 // says yes to everything passes every reason string, which is the vacuous-gate shape.
 
 // reasonBacktick captures a `token` inside a reason string.
@@ -627,8 +622,8 @@ func TestStateClassReasonSymbolsResolve(t *testing.T) {
 		t.Fatal("the resolver claims `SetTokenQuorum` is declared in package chain. It is not — " +
 			"that name is the defect this gate was built for. The declaration set is wrong.")
 	}
-	if !decls["RequireTokens"] {
-		t.Fatal("the resolver cannot find `RequireTokens`, which IS declared in package chain " +
+	if !decls["SetIssuerKeyFetch"] {
+		t.Fatal("the resolver cannot find `SetIssuerKeyFetch`, which IS declared in package chain " +
 			"(chain.go). The parse is not reaching the package's real sources.")
 	}
 
@@ -660,7 +655,7 @@ func TestStateClassReasonSymbolsResolve(t *testing.T) {
 			"in package chain: %v\n\n"+
 			"A reason string is the claim being made about a field, and a claim that names a symbol\n"+
 			"is a claim that the symbol exists. This table shipped \"set by SetTokenQuorum\" for months\n"+
-			"against a symbol that never existed; the setter is RequireTokens.\n\n"+
+			"against a symbol that never existed; the setter was RequireTokens (since 6 Dec 2026, SetIssuerKeyFetch).\n\n"+
 			"Fix the NAME, not this gate. If the symbol was renamed, use the new name. If it was\n"+
 			"removed, the claim it supported is gone too — re-derive the reason rather than deleting\n"+
 			"the backticks to go green.", len(unresolved), unresolved)

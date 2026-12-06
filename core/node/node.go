@@ -303,8 +303,8 @@ func DefaultConfig() Config {
 		// 2 MiB registration budget then gains ~8 s of transport headroom over the base
 		// RequestTimeout, and one carrying a single ~120 KB registration ~0.5 s.
 		RequestSizeFloorBytesPerSec: 262144,
-		MaxBondRegBytesPerBlock:     2 << 20,  // ~2 MiB/block stays gatherable; ~17 full ~120 KB proofs, or more small renewals
-		MaxEntryBytesPerBlock:       64 << 10, // entries are tens of bytes — 64 KiB admits hundreds/block; reg+entry sum stays WAN-gatherable
+		MaxBondRegBytesPerBlock:     2 << 20,                    // ~2 MiB/block stays gatherable; ~17 full ~120 KB proofs, or more small renewals
+		MaxEntryBytesPerBlock:       chain.DefaultEntryBytesCap, // a strict network's entry ceiling: 3 endorsed or ~40 token-only entries a block; reg+entry sum stays WAN-gatherable
 		Replication:                 3,
 		RepairInterval:              60 * ports.Second,
 		RepairSlack:                 2,
@@ -2454,6 +2454,8 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 		n.reply(from, msg, n.answerBondChallenge(from, msg))
 	case ports.MsgTokenRequest:
 		n.reply(from, msg, n.answerTokenRequest(from, msg))
+	case ports.MsgEndorseRequest:
+		n.reply(from, msg, n.answerEndorseRequest(from, msg))
 	case ports.MsgGetIssuerKey:
 		n.reply(from, msg, n.answerIssuerKey())
 	case ports.MsgGetDemandIssuerKeys:
