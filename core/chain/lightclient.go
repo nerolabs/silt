@@ -56,6 +56,9 @@ func LightGenesisParams(chainID ports.Hash, g Block) (ConsensusParams, error) {
 	if g.Height != 0 || g.Params == nil {
 		return ConsensusParams{}, ErrLightGenesis
 	}
+	if len(g.PublishKeys) > 0 {
+		return ConsensusParams{}, fmt.Errorf("%w: %w", ErrLightGenesis, ErrGenesisPublishKeys)
+	}
 	h, err := g.VerifiedHash()
 	if err != nil {
 		return ConsensusParams{}, fmt.Errorf("%w: %v", ErrLightGenesis, err)
