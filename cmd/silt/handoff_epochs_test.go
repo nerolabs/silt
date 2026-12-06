@@ -17,7 +17,8 @@ import (
 // AppendGenesis does (chain.TestAHandOffNeedsEpochs) and as minting does.
 func TestAJoinerRefusesAGenesisThatCanHandOffWithoutEpochs(t *testing.T) {
 	a := identity.FromSeed(59101)
-	p := chain.ConsensusParams{Anchors: []ports.NodeID{a.NodeID()}, MinBond: 1 << 20, MatureValidators: 3}
+	// Stacked from height 1, as this launch era requires (-join refuses single-layer bonds first).
+	p := chain.ConsensusParams{Anchors: []ports.NodeID{a.NodeID()}, MinBond: 1 << 20, MatureValidators: 3, StackedActivationHeight: 1, ByzantineQuorum: true}
 	g := chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{{Root: ports.HashBytes([]byte("g-591"))}}, Params: &p}
 	chain.Sign(&g, a.Signer())
 	dir := t.TempDir()
