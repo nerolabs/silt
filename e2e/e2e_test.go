@@ -706,12 +706,18 @@ func TestChainRevocationCommitsOverTCP(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e spawns processes; skipped under -short")
 	}
+	// Objective consensus: three launch anchors, so a commit takes two of them (a real quorum), and
+	// C, the revoker, is an anchor too: before the hand-off only anchors propose. Tokens are not
+	// under test here, so the founder opts out of them (-require-tokens 0).
+	idA0 := identity.FromSeed(3001).NodeID().String()
 	idB := identity.FromSeed(3002).NodeID().String()
+	idC := identity.FromSeed(3003).NodeID().String()
+	revAnchors := idA0 + "," + idB + "," + idC
 	a := startDaemon(t, "A",
 		"-listen", "127.0.0.1:0", "-store", t.TempDir(),
 		"-serve-registry", "127.0.0.1:0", "-validator",
-		"-objective=false", "-min-rep", "100", "-quorum", "1", "-attesters", idB,
-		"-bond", "8M", "-bond-audit", "1s",
+		"-anchors", revAnchors, "-mature-validators", "3", "-require-tokens", "0", "-attesters", idB+","+idC,
+		"-min-bond", "1M", "-min-bond-floor", "0", "-bond", "8M", "-bond-audit", "1s",
 		"-capacity", "1G", "-mdns=false", "-id-seed", "3001")
 	peer := a.waitFor(t, rePeer, 20*time.Second)
 	idA, addrA := peer[1], peer[2]
@@ -721,12 +727,24 @@ func TestChainRevocationCommitsOverTCP(t *testing.T) {
 	b := startDaemon(t, "B",
 		"-listen", "127.0.0.1:0", "-store", t.TempDir(),
 		"-bootstrap", bootstrapA, "-validator",
-		"-objective=false", "-min-rep", "100", "-quorum", "1",
-		"-bond", "8M", "-bond-audit", "1s",
+		"-anchors", revAnchors, "-mature-validators", "3", "-require-tokens", "0", "-attesters", idA+","+idC,
+		"-min-bond", "1M", "-min-bond-floor", "0", "-bond", "8M", "-bond-audit", "1s",
 		"-capacity", "1G", "-mdns=false", "-id-seed", "3002")
 	b.waitFor(t, reBootstrap, 20*time.Second)
+	// C runs from the start, so all three anchors commit the publish; it restarts on its own store
+	// below with the root to revoke.
+	storeC := t.TempDir()
+	cArgs := func(extra ...string) []string {
+		return append([]string{"-listen", "127.0.0.1:0", "-store", storeC,
+			"-bootstrap", bootstrapA, "-validator",
+			"-anchors", revAnchors, "-mature-validators", "3", "-require-tokens", "0", "-attesters", idA + "," + idB,
+			"-min-bond", "1M", "-min-bond-floor", "0", "-bond", "8M", "-bond-audit", "1s",
+			"-capacity", "1G", "-mdns=false", "-id-seed", "3003"}, extra...)
+	}
+	c0 := startDaemon(t, "C", cArgs()...)
+	c0.waitFor(t, reBootstrap, 20*time.Second)
 
-	// Publish a root, retrying until the bonded quorum can commit it.
+	// Publish a root, retrying until the anchors' quorum can commit it.
 	src := filepath.Join(t.TempDir(), "payload.bin")
 	want := make([]byte, 128<<10)
 	rand.New(rand.NewSource(0xF5)).Read(want)
@@ -735,7 +753,7 @@ func TestChainRevocationCommitsOverTCP(t *testing.T) {
 	}
 	reAnyLink := regexp.MustCompile(`silt:v1:\S+`)
 	var linkStr, lastOut string
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	for {
 		// Consensus/revocation test, not encryption: pin convergent so each retry
 		// re-proposes the SAME root as the quorum forms (private mints a fresh root
@@ -757,20 +775,16 @@ func TestChainRevocationCommitsOverTCP(t *testing.T) {
 		t.Fatalf("parse link %q: %v", linkStr, err)
 	}
 
-	// A third validator is told to REVOKE that root: once it has earned standing
-	// and seen the root committed, it proposes an on-chain takedown that commits
-	// through the quorum, signed by its own key as the curator. It follows itself (F5).
-	c := startDaemon(t, "C",
-		"-listen", "127.0.0.1:0", "-store", t.TempDir(),
-		"-bootstrap", bootstrapA, "-validator",
-		"-objective=false", "-min-rep", "100", "-quorum", "1", "-attesters", idA,
-		"-bond", "8M", "-bond-audit", "1s",
-		"-revoke", h.Root.String(), "-honor-curators", "self",
-		"-capacity", "1G", "-mdns=false", "-id-seed", "3003")
+	// The third anchor is told to REVOKE that root: restarted on its store with the root, once it
+	// has seen the root committed it proposes an on-chain takedown that commits through the quorum,
+	// signed by its own key as the curator. It follows itself (F5).
+	c0.cmd.Process.Kill()
+	_ = c0.wait()
+	c := startDaemon(t, "C-revoker", cArgs("-revoke", h.Root.String(), "-honor-curators", "self")...)
 	c.waitFor(t, reBootstrap, 20*time.Second)
 
 	reRevoked := regexp.MustCompile(`proposed on-chain revocation of ` + h.Root.String())
-	c.waitFor(t, reRevoked, 40*time.Second)
+	c.waitFor(t, reRevoked, 60*time.Second)
 	_ = b
 }
 
@@ -871,12 +885,13 @@ func TestUnlinkablePublishOverTCP(t *testing.T) {
 	idB := identity.FromSeed(3002).NodeID().String()
 	idC := identity.FromSeed(3003).NodeID().String()
 
-	// Three validators: each a token issuer, requires a 2-of-3 token, knows the
-	// other two as attesters. Fast bond audit so standing/issuer-keys warm up.
+	// Three validators, the objective network's launch anchors: each a token issuer (a launch
+	// anchor is a qualified signer before the hand-off), requiring a 2-of-3 token.
 	common := func(seed string, others string) []string {
 		return []string{
 			"-listen", "127.0.0.1:0", "-store", t.TempDir(), "-validator",
-			"-objective=false", "-min-rep", "100", "-quorum", "1", "-attesters", others,
+			"-anchors", idA + "," + idB + "," + idC, "-mature-validators", "3", "-attesters", others,
+			"-min-bond", "1M", "-min-bond-floor", "0",
 			"-require-tokens", "2", "-bond", "8M", "-bond-audit", "1s",
 			"-capacity", "1G", "-mdns=false", "-id-seed", seed,
 		}
@@ -903,11 +918,11 @@ func TestUnlinkablePublishOverTCP(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Publish with a 2-of-3 token, retrying while standing + issuer keys warm up.
+	// Publish with a 2-of-3 token, retrying while the issuer keys warm up.
 	allPeers := strings.Join([]string{bootA, bootB, bootC}, ",")
 	reAnyLink := regexp.MustCompile(`silt:v1:\S+`)
 	var link, lastOut string
-	deadline := time.Now().Add(40 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	for {
 		out, err := runClientAllowErr(t, "swarm", "add", src,
 			"-peers", allPeers, "-registry", regRef, "-token-quorum", "2", "-chunk-size", "65536")

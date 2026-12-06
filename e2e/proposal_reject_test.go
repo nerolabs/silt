@@ -17,7 +17,7 @@ import (
 func rejectVal(store string, extra ...string) []string {
 	return append([]string{
 		"-listen", "127.0.0.1:0", "-store", store, "-validator",
-		"-objective=false", "-min-rep", "100", "-quorum", "1",
+		"-min-rep", "0", "-quorum", "1", // trusted: a forged signature is refused in every mode
 		"-bond", "8M", "-bond-audit", "1s",
 		"-capacity", "1G", "-mdns=false",
 	}, extra...)

@@ -27,8 +27,6 @@ func TestHonouredTakedownCarriesAReceiptAnAuditorVerifies(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e spawns processes; skipped under -short")
 	}
-	idA := identity.FromSeed(4881).NodeID().String()
-	idB := identity.FromSeed(4882).NodeID().String()
 	// The curators: each revoker signs its takedown with its own key. B follows two of them; the
 	// third (4885) lists a root too, and B must not honour it.
 	idCur1 := identity.FromSeed(4883).NodeID().String()
@@ -38,8 +36,7 @@ func TestHonouredTakedownCarriesAReceiptAnAuditorVerifies(t *testing.T) {
 	a := startDaemon(t, "takedown-A",
 		"-listen", "127.0.0.1:0", "-store", storeA,
 		"-serve-registry", "127.0.0.1:0", "-validator",
-		"-objective=false", "-min-rep", "100", "-quorum", "1", "-attesters", idB,
-		"-bond", "8M", "-bond-audit", "1s",
+		"-min-rep", "0", "-quorum", "0", // trusted self-commit: the receipt, not the quorum, is under test
 		"-capacity", "1G", "-mdns=false", "-id-seed", "4881")
 	peer := a.waitFor(t, rePeer, 20*time.Second)
 	bootstrapA := peer[1] + "@" + peer[2]
@@ -47,8 +44,7 @@ func TestHonouredTakedownCarriesAReceiptAnAuditorVerifies(t *testing.T) {
 	b := startDaemon(t, "takedown-B",
 		"-listen", "127.0.0.1:0", "-store", storeB,
 		"-bootstrap", bootstrapA, "-validator",
-		"-objective=false", "-min-rep", "100", "-quorum", "1",
-		"-bond", "8M", "-bond-audit", "1s", "-honor-curators", idCur1+","+idCur2,
+		"-min-rep", "0", "-quorum", "0", "-honor-curators", idCur1+","+idCur2,
 		"-capacity", "1G", "-mdns=false", "-id-seed", "4882")
 	b.waitFor(t, reBootstrap, 20*time.Second)
 
@@ -90,8 +86,7 @@ func TestHonouredTakedownCarriesAReceiptAnAuditorVerifies(t *testing.T) {
 		d := startDaemon(t, "takedown-revoker-"+seed,
 			"-listen", "127.0.0.1:0", "-store", t.TempDir(),
 			"-bootstrap", bootstrapA, "-validator",
-			"-objective=false", "-min-rep", "100", "-quorum", "1", "-attesters", idA,
-			"-bond", "8M", "-bond-audit", "1s", "-revoke", root,
+			"-min-rep", "0", "-quorum", "0", "-revoke", root,
 			"-capacity", "1G", "-mdns=false", "-id-seed", seed)
 		d.waitFor(t, regexp.MustCompile(`proposed on-chain revocation of `+root), 60*time.Second)
 	}

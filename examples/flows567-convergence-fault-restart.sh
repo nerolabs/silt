@@ -41,7 +41,8 @@ LAST_PID=""
 start_val(){ # seed port store attesters [extra args...]
   local seed=$1 port=$2 store=$3 att=$4; shift 4
   $SILT daemon -draw-window=5 -id-seed "$seed" -listen "127.0.0.1:$port" -store "$W/$store" \
-    -validator -objective=false -min-rep 100 -quorum 1 -attesters "$att" -bond 8M -bond-audit 1s \
+    -validator -anchors "$IDA,$IDB,$IDC" -mature-validators 4 -min-bond 1M -min-bond-floor 0 -require-tokens 0 \
+    -attesters "$att" -bond 8M -bond-audit 1s \
     -capacity 1G -log info "$@" >"$W/$store.stdout" 2>&1 &
   LAST_PID=$!; PIDS+=("$LAST_PID")
 }
