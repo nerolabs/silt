@@ -525,7 +525,7 @@ func TestStageCover_ArmC_ReverseCover(t *testing.T) {
 var nodeBodyDigests = map[string]string{
 	"admitAdvisory":              "fcf57befb907d0e6d87c85df06bfddfedd20d2bc325d1db2abb71c00141c8952",
 	"validateVersionFloor":       "6676aa0ede6c5f5ec26537cb5344e970f952ba4905a8fa5bce7d8d1438f19219",
-	"ValidateEntry":              "b1abfd9b73e02a95f0f93489adba911f6dd3dcaa1ea8160a868957a5f0909ff6",
+	"ValidateEntry":              "ccf184738451c53d11a957f985600cbc728c1afbcc41ba535508060a3c6e2269", // 2026-12-06 endorsements: checkEndorsements last, as v5ValidateEntry (same Config rule, v.Head().ChainID, p.TokenQuorum)
 	"RequiredQuorum":             "c3a413ba707abae6cfdd40806fe5c195a79a2c4a7e4fa2939d8ee1cb92257454",
 	"ValidateProposal":           "cc6a532b9fe92665dd5609edb1e96c1f23f869e8767685092e227dea26344953", // 2026-12-05 hybrid: legacy arm, v5 unchanged
 	"attesterQualifiedAt":        "fd5de208dcecba70d1fcaf32172ef185c20b12020413ba7fff0ddd04fef3723f",

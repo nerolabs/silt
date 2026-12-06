@@ -3849,17 +3849,7 @@ func (c *Chain) ValidateProposal(b *Block) error {
 // reg path's ValidateBondReg discipline. Intra-block dedup (two entries in ONE
 // block sharing a root or a serial) stays in ValidateProposal, where the block
 // exists.
-func (c *Chain) ValidateEntry(e ports.Entry) error { return c.validateEntry(e, true) }
-
-// ValidateEntryToEndorse is ValidateEntry without the endorsement rule, on the entry with its
-// endorsements removed: what a token issuer checks before it endorses an entry. An issuer endorses
-// only an entry that would be valid but for the endorsements it is gathering.
-func (c *Chain) ValidateEntryToEndorse(e ports.Entry) error {
-	e.Endorsements = nil
-	return c.validateEntry(e, false)
-}
-
-func (c *Chain) validateEntry(e ports.Entry, endorsements bool) error {
+func (c *Chain) ValidateEntry(e ports.Entry) error {
 	if c.byRoot.Has(e.Root) {
 		return fmt.Errorf("%w: %s", ErrDupRoot, e.Root)
 	}
@@ -3894,8 +3884,19 @@ func (c *Chain) validateEntry(e ports.Entry, endorsements bool) error {
 			return fmt.Errorf("chain: entry %s: %w", e.Root, err)
 		}
 	}
-	if endorsements {
-		return c.cfg.checkEndorsements(c.ChainID(), e, c.tokenQuorum)
+	// The endorsements, LAST: every other rule has passed when this one runs, which is what
+	// ValidateEntryToEndorse relies on.
+	return c.cfg.checkEndorsements(c.ChainID(), e, c.tokenQuorum)
+}
+
+// ValidateEntryToEndorse is what a token issuer checks before it endorses an entry: every entry rule
+// but the endorsements, on the entry with its endorsements removed. An issuer endorses only an entry
+// that would be valid but for the endorsements it is gathering. The endorsement rule runs last in
+// ValidateEntry, so an endorsement refusal means every other rule passed.
+func (c *Chain) ValidateEntryToEndorse(e ports.Entry) error {
+	e.Endorsements = nil
+	if err := c.ValidateEntry(e); err != nil && !errors.Is(err, ErrEndorsement) {
+		return err
 	}
 	return nil
 }

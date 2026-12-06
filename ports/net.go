@@ -453,6 +453,7 @@ func (k MsgKind) String() string {
 		MsgSubmitSlash: "SubmitSlash", MsgSubmitSlashAck: "SubmitSlashAck",
 		MsgSubmitAdvisory: "SubmitAdvisory", MsgSubmitAdvisoryAck: "SubmitAdvisoryAck",
 		MsgSubmitBondInit: "SubmitBondInit", MsgSubmitBondInitAck: "SubmitBondInitAck",
+		MsgEndorseRequest: "EndorseRequest", MsgEndorseReply: "EndorseReply",
 		MsgHaveBondReg:  "HaveBondReg",
 		MsgGetChainHead: "GetChainHead", MsgChainHeadReply: "ChainHeadReply",
 		MsgCheckReachability: "CheckReachability", MsgReachabilityReply: "ReachabilityReply",
