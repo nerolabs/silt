@@ -28,6 +28,11 @@ type anchorNet struct {
 // before the boundary at handoffEpoch) and nobody else yet. The genesis bonds no one, so no key is
 // frozen before the boundary under test.
 func newAnchorNet(t *testing.T, lapsing int) anchorNet {
+	return newAnchorNetWith(t, lapsing, 4<<20, nil)
+}
+
+// newAnchorNetWith is newAnchorNet with the lapsing anchor's bond size and a config tweak.
+func newAnchorNetWith(t *testing.T, lapsing int, size int64, tweak func(*Config)) anchorNet {
 	t.Helper()
 	var n anchorNet
 	anchors := map[ports.NodeID]bool{}
@@ -39,8 +44,13 @@ func newAnchorNet(t *testing.T, lapsing int) anchorNet {
 	for i := 0; i < 3; i++ {
 		n.strange = append(n.strange, key(int64(57101+i)))
 	}
-	ch := New(Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, EpochBlocks: handoffEpoch,
-		MatureValidators: 2, BondTTLBlocks: handoffTTL, Anchors: anchors, AnchorQuorum: 3}, func(ports.NodeID) int64 { return 0 })
+	cfg := Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, EpochBlocks: handoffEpoch,
+		MatureValidators: 2, BondTTLBlocks: handoffTTL, Anchors: anchors, AnchorQuorum: 3,
+		Era3ActivationHeight: 1, Era4ActivationHeight: 1} // the shipped shape: v5 from height 1
+	if tweak != nil {
+		tweak(&cfg)
+	}
+	ch := New(cfg, func(ports.NodeID) int64 { return 0 })
 	ch.SetBondVerifier(objectiveVerify)
 	g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
 	Sign(g, n.anchors[0])
@@ -48,7 +58,7 @@ func newAnchorNet(t *testing.T, lapsing int) anchorNet {
 		t.Fatal(err)
 	}
 	n.f = structFixture{c: ch, keys: append(append([]*hybridsig.PrivateKey(nil), n.anchors...), n.strange...)}
-	n.bond(t, 4<<20, n.anchors[lapsing]) // h=1
+	n.bond(t, size, n.anchors[lapsing]) // h=1
 	return n
 }
 

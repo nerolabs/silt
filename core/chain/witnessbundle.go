@@ -430,7 +430,8 @@ func (p *WitnessProvider) rotateWitness(post *Chain) (*StateRootRotateWitness, e
 		return m, err
 	}
 	for _, id := range sortIDs(weightedIDs(post.epochSet)) {
-		m, err := member(id, post.epochSet[id], false)
+		m, err := member(id, post.qualified[id], false) // raw: the box counts it itself
+
 		if err != nil {
 			return nil, err
 		}

@@ -2357,6 +2357,11 @@ func (c *Chain) BoundaryLivenessFloorLost(h uint64) bool {
 func (c *Chain) effectiveEpochSet(h uint64) map[ports.NodeID]int64 {
 	if c.cfg.LivenessRecoveryHeight != 0 && h == c.cfg.LivenessRecoveryHeight &&
 		c.epochsEnabled() && h%c.cfg.EpochBlocks == 0 {
+		// The recovery re-base validates against the live set, counted like a frozen one
+		// (countedWeights), so the anchors are capped exactly when an operator re-bases.
+		if c.era4Active(h) {
+			return c.countedWeights(c.liveQualifiedSet())
+		}
 		return c.liveQualifiedSet()
 	}
 	return c.epochSet
@@ -4305,16 +4310,22 @@ func (c *Chain) SupportMeetsQuorum(proposer ports.NodeID, attesters []ports.Node
 // window launchAnchor is false, so `seen` is bonded validators only). A pure function
 // of the committed bonded set, so every replica agrees.
 func (c *Chain) requireDeMatureSuperQuorum(b *Block, seen map[ports.NodeID]bool) error {
+	// From v5 the live bonded weight is counted like a frozen set's (countedWeights): the network is
+	// weakest here, so the anchors' cap holds here too.
+	weights := c.bonded
+	if b.Version >= BlockVersionWitnessable {
+		weights = c.countedWeights(c.bonded)
+	}
 	var total int64
-	for _, w := range c.bonded {
+	for _, w := range weights {
 		total += w
 	}
 	if total <= 0 {
 		return nil // no bonded weight to measure against (nothing to protect)
 	}
-	committed := c.bonded[b.ProposerID()]
+	committed := weights[b.ProposerID()]
 	for id := range seen {
-		committed += c.bonded[id]
+		committed += weights[id]
 	}
 	need := (2*total + 2) / 3 // ⌈2·total/3⌉
 	if committed < need {
@@ -5130,6 +5141,11 @@ func (c *Chain) rotateEpoch(h, v uint64) {
 	// anchors keep governing. Only the first freeze; afterwards anchors are ordinary validators.
 	if !c.matureEpoch && v >= BlockVersionWitnessable && !c.anchorMajorityIn(set) {
 		return
+	}
+	// From v5 the frozen set holds COUNTED weight (countedWeights): the anchors under a third.
+	// Every reader of the frozen weight, the tallies below included, then counts the same way.
+	if v >= BlockVersionWitnessable {
+		set = c.countedWeights(set)
 	}
 	c.matureEpoch = true
 	c.epochSet = set
