@@ -3849,7 +3849,17 @@ func (c *Chain) ValidateProposal(b *Block) error {
 // reg path's ValidateBondReg discipline. Intra-block dedup (two entries in ONE
 // block sharing a root or a serial) stays in ValidateProposal, where the block
 // exists.
-func (c *Chain) ValidateEntry(e ports.Entry) error {
+func (c *Chain) ValidateEntry(e ports.Entry) error { return c.validateEntry(e, true) }
+
+// ValidateEntryToEndorse is ValidateEntry without the endorsement rule, on the entry with its
+// endorsements removed: what a token issuer checks before it endorses an entry. An issuer endorses
+// only an entry that would be valid but for the endorsements it is gathering.
+func (c *Chain) ValidateEntryToEndorse(e ports.Entry) error {
+	e.Endorsements = nil
+	return c.validateEntry(e, false)
+}
+
+func (c *Chain) validateEntry(e ports.Entry, endorsements bool) error {
 	if c.byRoot.Has(e.Root) {
 		return fmt.Errorf("%w: %s", ErrDupRoot, e.Root)
 	}
@@ -3883,6 +3893,9 @@ func (c *Chain) ValidateEntry(e ports.Entry) error {
 		if err := c.cfg.verifyToken(*e.Token, c.tokenQuorum, c.issuerKey, qualified); err != nil {
 			return fmt.Errorf("chain: entry %s: %w", e.Root, err)
 		}
+	}
+	if endorsements {
+		return c.cfg.checkEndorsements(c.ChainID(), e, c.tokenQuorum)
 	}
 	return nil
 }
@@ -5575,9 +5588,10 @@ func (c *Chain) LookupRoot(root ports.Hash) (ports.Entry, bool) {
 	return c.byRoot.Get(root)
 }
 
-// indexedEntry is e as the root index keeps it: without its token.
+// indexedEntry is e as the root index keeps it: without its token or its endorsements.
 func indexedEntry(e ports.Entry) ports.Entry {
 	e.Token = nil
+	e.Endorsements = nil
 	return e
 }
 

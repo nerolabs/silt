@@ -18,6 +18,7 @@ const (
 	BondInitSigDomain  = "silt/bondinit/v1"
 	TakedownSigDomain  = "silt/takedown/v1"
 	IssuerKeySigDomain = "silt/issuer-key/v1"
+	EndorseSigDomain   = "silt/endorse/v1"
 )
 
 // legacyEd reports whether a signature on an object of block version v is a bare Ed25519 one: an
