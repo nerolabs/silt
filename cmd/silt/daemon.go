@@ -1452,6 +1452,11 @@ func cmdDaemon(args []string) error {
 		// block.
 		if ch.Len() == 0 {
 			gp := ch.ConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay)
+			// Minting: refuse a network that could hand off with epochs off, before a genesis
+			// exists to refuse (AppendGenesis would refuse it too, but silently here).
+			if err := gp.HandOffNeedsEpochs(); err != nil {
+				return fmt.Errorf("genesis: refusing to mint this network — %w. Set -epoch-blocks (the default for an untrusted network is 8), or run without -anchors", err)
+			}
 			if gb, gh, _, gerr := genesis.Build(store, &gp); gerr == nil {
 				if err := ch.AppendGenesis(gb); err == nil {
 					gbh := gb.Hash()

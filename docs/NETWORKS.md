@@ -74,6 +74,11 @@ The genesis cannot be edited. Changing a network's rules means creating a new ne
    Every `GENESIS CONFIG` flag must be identical on every anchor, including `-network-name` and the
    order-independent `-anchors` list. An anchor with a different value creates a different network.
 
+   A network with `-anchors` must run epochs: `-epoch-blocks 0` with anchors is refused when the
+   network is created, when a genesis is adopted and on `-join`. After the hand-off the quorum is
+   the frozen epoch set's counted weight, and with epochs off it would fall back to a head count
+   the anchors' cap can't bound. Leave `-epoch-blocks` at its default (8) unless you have a reason.
+
 4. **Check that they agree.** Each anchor prints its network on start-up:
 
    ```
