@@ -1,15 +1,15 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
 // bondRegDom is bondReg with a committed A-axis domain label (BondReg.Domain).
-func bondRegDom(priv ed25519.PrivateKey, size int64, prev ports.Hash, domain uint64) BondReg {
-	pub := priv.Public().(ed25519.PublicKey)
+func bondRegDom(priv *hybridsig.PrivateKey, size int64, prev ports.Hash, domain uint64) BondReg {
+	pub := priv.Public()
 	r := BondReg{
 		Validator: append([]byte(nil), pub...),
 		Root:      ports.HashBytes(pub),
@@ -17,12 +17,12 @@ func bondRegDom(priv ed25519.PrivateKey, size int64, prev ports.Hash, domain uin
 		Answer:    []byte("valid"),
 		Domain:    domain,
 	}
-	r.Sig = ed25519.Sign(priv, r.signingBytes(BondRegNonce(prev)))
+	r.Sig = priv.Sign(BondRegSigDomain, r.signingBytes(BondRegNonce(prev)))
 	return r
 }
 
 type c2DomBond struct {
-	priv ed25519.PrivateKey
+	priv *hybridsig.PrivateKey
 	size int64
 	dom  uint64
 }
@@ -115,7 +115,7 @@ func TestC2Metric_AddressDiversityGate(t *testing.T) {
 func TestBondRegDomainSignatureBackwardCompatible(t *testing.T) {
 	k := key(7)
 	nonce := BondRegNonce(ports.Hash{})
-	r0 := BondReg{Validator: []byte(k.Public().(ed25519.PublicKey)), Root: ports.HashBytes([]byte("x")), Size: 1 << 20}
+	r0 := BondReg{Validator: []byte(k.Public()), Root: ports.HashBytes([]byte("x")), Size: 1 << 20}
 	// The pre-A-axis message is: tag(21) ‖ root(32) ‖ size+nonce(16) = 69 bytes.
 	const legacyLen = 21 + 32 + 16
 	if got := len(r0.signingBytes(nonce)); got != legacyLen {

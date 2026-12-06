@@ -90,8 +90,8 @@ var rehearsalPatches = []rehearsalPatch{
 	// Before the hand-off the anchors govern, so the era-5 tally counts them: enough anchors
 	// signalling 6 to commit a block on their own.
 	{"core/chain/chain.go",
-		"func (c *Chain) rotateEpoch(h uint64) {\n\tc.epochStart = h\n\tif !c.everMature {\n\t\treturn\n\t}\n",
-		"func (c *Chain) rotateEpoch(h uint64) {\n\tc.epochStart = h\n\tif !c.everMature {\n\t\tc.tallyEra5Anchors(h)\n\t\treturn\n\t}\n"},
+		"\tc.freezeEpochKeys()\n\tif !c.everMature {\n\t\treturn\n\t}\n",
+		"\tc.freezeEpochKeys()\n\tif !c.everMature {\n\t\tc.tallyEra5Anchors(h)\n\t\treturn\n\t}\n"},
 	// After the hand-off the era-5 tally runs at every boundary, after the era-4 tally.
 	{"core/chain/chain.go",
 		"\t\t\tc.era4Height = h + c.cfg.EpochBlocks\n\t\t}\n\t}\n}\n",

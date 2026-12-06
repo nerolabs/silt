@@ -6,7 +6,6 @@ package node
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -14,13 +13,14 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 	"github.com/nerolabs/silt/core/chain"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
 // EnableChain turns on the validator role: ch is this node's replica,
 // priv its signing key (the SAME key whose hash is its NodeID — M10's
 // identity doing double duty).
-func (n *Node) EnableChain(ch *chain.Chain, priv ed25519.PrivateKey) {
+func (n *Node) EnableChain(ch *chain.Chain, priv *hybridsig.PrivateKey) {
 	n.chain = ch
 	n.signer = priv
 	n.retainWitnessHead() // the head it starts on is servable after it commits past it
@@ -474,10 +474,10 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		// precommit it. The lock is what a round-change carries forward.
 		//
 		// THE SENDER SCREEN RUNS FIRST.
-		// VerifyPrepareQC below pays one ed25519.Verify per entry of the
+		// VerifyPrepareQC below pays one hybrid verify per entry of the
 		// sender's list, and collectQuorumSigs records seen[id] only for
 		// QUALIFIED ids — so byte-identical entries are never deduplicated.
-		// One offline ed25519.Sign over a block the attacker chooses itself,
+		// One offline hybrid sign over a block the attacker chooses itself,
 		// replayed to the CBOR decoder's 131,072-element ceiling, buys 131,072
 		// verifies (4.19-6.89 s of one core) for 13.1 MiB of wire, from ANY
 		// peer, at line rate: ~3.8-6.3 cores at 100 Mbit/s, with no bond, no
@@ -1022,7 +1022,8 @@ func (n *Node) holdsAll(served []chain.Block) bool {
 // quorum/commit re-proof, bond re-verification), so a lying peer wastes only
 // the suffix's validation time and cannot feed us an invalid block.
 //
-// Returns ext=false when the window is not a provable extension (no block at
+// A window made only of blocks this node already holds (holdsAll) is an extension of zero: the
+// caller fetches the next window. Returns ext=false when the window is not a provable extension (no block at
 // our next height, or its Prev differs — a divergent or equal-height fork, a
 // peer behind us, or a gap): the caller falls back to the slow reconcile
 // path, which keeps the reorg/equivocation/finality-gate guarantees for
@@ -1041,6 +1042,15 @@ func (n *Node) appendExtension(window []chain.Block) (appended int, ext bool, er
 	i := 0
 	for i < len(window) && window[i].Height < next {
 		i++
+	}
+	if i == len(window) && n.holdsAll(window) {
+		// Every served block is one this node already holds, byte for byte: the window is the
+		// overlap at our own finalized head and nothing past it. That happens whenever the
+		// head block alone fills the reply window (a block larger than the window is still
+		// served, alone) — with hybrid signatures and a full registration budget, an ordinary
+		// event. It is an extension of zero blocks, not a fork, so the caller asks for the
+		// next window rather than falling back to a full reconcile from genesis.
+		return 0, true, nil
 	}
 	if i == len(window) || window[i].Height != next || window[i].Prev != head {
 		return 0, false, nil
@@ -1130,7 +1140,7 @@ func (n *Node) ValidateEntryProposal(e ports.Entry) error {
 	if n.chain == nil {
 		return ErrNoChain
 	}
-	return n.chain.ValidateSubmission(n.signer.Public().(ed25519.PublicKey), e)
+	return n.chain.ValidateSubmission(n.signer.Public(), e)
 }
 
 // ValidateEntrySubmission checks an entry this node will hand to the mempool for whichever validator
@@ -1436,7 +1446,7 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 	n.foldBeacon(b)
 	// The committed roots read who proposes (the beacon writes the proposer's onion), so the
 	// proposer is set before they are populated; Sign sets the same key again.
-	b.Proposer = append([]byte(nil), n.signer.Public().(ed25519.PublicKey)...)
+	b.Proposer = append([]byte(nil), n.signer.Public()...)
 	if n.chain.EmptyBlockRefused(b) {
 		done(fmt.Errorf("propose: nothing to carry (empty block — waiting for forwarded or submitted work)"))
 		return
@@ -1729,6 +1739,9 @@ func (n *Node) gatherTwoPhase(b *chain.Block, attesters, broadcast []ports.NodeI
 				// mutate a committed certificate's backing array. One entry per signer, so a
 				// retried reply never puts a signer in twice (a strict network refuses that).
 				b.Atts = chain.DedupAttestations(pcs)
+				// The wire votes are inline; the block carries each in the form its validation
+				// demands: by id for a signer in the frozen key set, inline otherwise.
+				n.chain.CanonicalCertificate(b)
 				if err := n.chain.Append(*b); err != nil {
 					done(fmt.Errorf("propose: commit rejected by own replica: %w", err))
 					return
@@ -2161,7 +2174,7 @@ func (n *Node) slashEquivocators(a, b []chain.Block) {
 	if n.ledger == nil {
 		return
 	}
-	for _, e := range chain.FindEquivocations(a, b, n.chainID(), n.eraFloor()) {
+	for _, e := range chain.FindEquivocationsWithKeys(a, b, n.chainID(), n.eraFloor(), n.chain.KnownKey) {
 		cid := e.CulpritID()
 		// Idempotent-once: a live fork is re-observed by EVERY reconcile sweep
 		// until it heals, so the same double-sign is re-detected over and over —
@@ -2309,6 +2322,10 @@ func (n *Node) SyncChain(peers []ports.NodeID, done func(added int, err error)) 
 				n.logf(ports.LogInfo, "chain reconciled from peer", "peer", p, "len", n.chain.Len())
 				n.honourTakedowns()
 				n.retainWitnessHead()
+			} else if errors.Is(rerr, chain.ErrWeakSubjectivityGap) {
+				// Proven, not claimed: the fork replayed and still lies past the period, or an
+				// archive's genuinely committed block was shed above our anchor. Not a retry: stop.
+				n.weakSubjectivityFatal(rerr)
 			} else if errors.Is(rerr, chain.ErrPrunedAboveHorizon) {
 				// Deep-cold (behind > safetyDepth): the peer pruned the gap and we
 				// cannot re-verify it — refuse to trust it from a peer (C1 guard).
@@ -2382,7 +2399,23 @@ func (n *Node) SyncChain(peers []ports.NodeID, done func(added int, err error)) 
 					// the window byte budget, and control returns to the loop
 					// between windows.
 					if finActive && len(served) == 0 {
-						if k, ext, aerr := n.appendExtension(window); ext {
+						var k int
+						var ext bool
+						var aerr error
+						// A peer whose head is more than the weak-subjectivity period past our anchor
+						// is not appended block by block: its whole fork goes through Reconcile, which
+						// checks the gap after a full replay, so a peer that lies about its head can
+						// only fail to be followed, never stop this node.
+						if !(peerHeadKnown && n.chain.PastWeakSubjectivity(peerHead)) {
+							k, ext, aerr = n.appendExtension(window)
+						}
+						if errors.Is(aerr, chain.ErrPrepareQCShedNeedsReplay) {
+							// The peer is an archive serving shed history at or below this node's
+							// checkpoint: fall through to the slow path, whose Reconcile takes the whole
+							// fork on the archive-replay path after linking it to the checkpoint.
+							ext = false
+						}
+						if ext {
 							added += k
 							diag.suffixAppends += k
 							if k > 0 {
@@ -2397,7 +2430,9 @@ func (n *Node) SyncChain(peers []ports.NodeID, done func(added int, err error)) 
 								// synced one sweep earlier) — keep them; drop the peer
 								// for this sweep. A pruned gap keeps the slice-5 deep-cold
 								// signal: refuse-to-trust + name the remedy (I4/S5).
-								if errors.Is(aerr, chain.ErrPrunedAboveHorizon) {
+								if errors.Is(aerr, chain.ErrWeakSubjectivityGap) {
+									n.weakSubjectivityFatal(aerr)
+								} else if errors.Is(aerr, chain.ErrPrunedAboveHorizon) {
 									n.Stats.ChainSyncNeedCheckpoint++
 									n.logf(ports.LogWarn, "cannot catch up from peer: behind the weak-subjectivity window and the peer pruned the gap — obtain a recent -ws-checkpoint out-of-band or sync from an archive node", "peer", p, "err", ErrNeedCheckpoint)
 								} else {
@@ -2739,6 +2774,38 @@ func (n *Node) proposeDrain(early bool) {
 	if dist > 0 && early {
 		return // only the designee proposes between sweeps
 	}
+	// A LOCKED VALUE IS THE ONLY THING THIS ROUND CAN COMMIT. When the round's certificate carries
+	// a lock, every attester refuses a fresh block (the forced-value rule), and so does our own
+	// proposeBlock, so a fresh drain here can never succeed. Re-propose the forced value instead,
+	// as the round's designee does from fireDesignee.
+	//
+	// Who may: the designee and the first LIVE member after it at once, and the k-th live member
+	// once k-1 sweeps have passed in the round without a commit. The first live rank goes with the
+	// designee because the designee's one attempt may already be spent, and a member that entered
+	// the round late (by timeout rather than catch-up) starts its sweep count a sweep behind the
+	// cohort: waiting one sweep for rank 1 cost a rotation on one of 60 proposer orders. The rank walk below exists to keep two members from proposing
+	// DIFFERENT fresh blocks at one (h, r); a forced re-proposal is the same block under the same
+	// certificate whoever carries it, so there is no second value to race and no reason to make the
+	// round wait out its whole duration for a designee that is silent, or whose single attempt was
+	// lost. Without this, a cohort that catch-up landed on a dead designee's round could leave it
+	// only by its timeout, and the timeout grows with the round (sweepsForRound).
+	//
+	// STAGGERED, because a gather is not cheap: every prepare leg carries the whole block (only the
+	// bond proofs inside it are relayed by digest, and only to a peer that evidences holding them),
+	// so N members gathering at once is N full block broadcasts per sweep. Two carriers at entry
+	// and one more per sweep keep the escape inside the bound and the load small. Ranks whose member
+	// has sent no round-change for this round are skipped: the certificate is the evidence of who is
+	// live, so a dead rank does not cost the cohort a sweep (liveRankFrom).
+	if rs := n.roundsFor(); rs.Round > 0 && rs.Height == height {
+		if c := rs.Certs[rs.Round]; c != nil && c.Forced != nil {
+			if dist == 0 || rs.Sweeps >= n.liveRankFrom(rs, height, dist)-1 {
+				n.drainWaitSweeps = 0
+				n.Stats.DrainProposalsArmed++
+				n.proposeAtNewView(rs, rs.Round, c.Raws, c.Forced)
+			}
+			return
+		}
+	}
 	if dist > 0 {
 		// A queued equivocation proof is takeover-worthy for the same reason pending
 		// entries are: the designation is height-keyed, a silent designee stalls the
@@ -2794,6 +2861,27 @@ func (n *Node) proposeDrain(early bool) {
 		}
 		n.logf(ports.LogInfo, "bond-reg drain: pending registrations committed", "height", height)
 	})
+}
+
+// liveRankFrom is this node's rank among the round's LIVE members, counting from the round's
+// designee: 1 for the first live member after it. dist is the raw rank distance. A member counts as
+// live when it has declared this round or a later one (a round-change it signed), which is what
+// the round's certificate is assembled from; a rank with no such declaration is skipped, the way a
+// dead rank should not hold up the takeover.
+func (n *Node) liveRankFrom(rs *heightRounds, height uint64, dist int) int {
+	props := n.chain.EligibleProposers()
+	if len(props) == 0 || dist <= 0 {
+		return dist
+	}
+	declared := rs.declaredRounds()
+	d := int((height + rs.Round) % uint64(len(props)))
+	rank := 1
+	for k := 1; k < dist; k++ {
+		if declared[props[(d+k)%len(props)]] >= rs.Round {
+			rank++
+		}
+	}
+	return rank
 }
 
 // syncTargets is the set of validators to reconcile against this sweep: the
@@ -2889,7 +2977,7 @@ func bondRegDecode(raw []byte) (chain.BondReg, error) {
 
 // issuerKeyRegEncode / issuerKeyRegDecode ride the same block-CBOR wrapper. The
 // decoder pins the payload to exactly ONE registration BEFORE any verify: the per-sender
-// budget bounds messages, so an unbounded list would let one budget unit buy N ed25519
+// budget bounds messages, so an unbounded list would let one budget unit buy N hybrid
 // verifies on the consensus loop (8,192 regs pack into ~1.1 MB).
 func issuerKeyRegEncode(r chain.IssuerKeyReg) []byte {
 	b := chain.Block{Version: chain.BlockVersion, IssuerKeys: []chain.IssuerKeyReg{r}}
@@ -3067,5 +3155,24 @@ func (n *Node) endDrain(seq uint64) {
 func (n *Node) releaseDrainAt(height uint64) {
 	if n.bondDrainInFlight && height >= n.drainHeight {
 		n.bondDrainInFlight = false
+	}
+}
+
+// SetOnWeakSubjectivity installs the handler for a proven weak-subjectivity gap: the daemon prints
+// the remedy and exits non-zero, because no amount of retrying can make an unanchored sync safe.
+func (n *Node) SetOnWeakSubjectivity(fn func(error)) { n.onWeakSubjectivity = fn }
+
+// weakSubjectivityFatal reports a proven weak-subjectivity gap once, loudly, and hands it to the
+// installed handler. It is not a retry: the node has no recent block it trusts, and following the
+// network from here would be trusting chain data a long-range attacker can forge.
+func (n *Node) weakSubjectivityFatal(err error) {
+	if n.wsFatal {
+		return
+	}
+	n.wsFatal = true
+	n.Stats.ChainSyncNeedCheckpoint++
+	n.logf(ports.LogError, "cannot sync: weak-subjectivity period exceeded", "err", err)
+	if n.onWeakSubjectivity != nil {
+		n.onWeakSubjectivity(err)
 	}
 }

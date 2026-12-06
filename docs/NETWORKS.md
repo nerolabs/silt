@@ -117,6 +117,18 @@ start unless the result hashes to the network's identity.
   the flag and the committed value.
 - The genesis is saved in the store, so restarts need no peer.
 
+Like every proof-of-stake chain, joining needs a recent checkpoint from sources you trust; any node prints one. On a network older
+than the weak-subjectivity period (30 days), take the checkpoint from `silt chain-status` on several
+nodes you trust and pass it with `-ws-checkpoint`:
+
+```sh
+silt chain-status -store DIR      # on each trusted node: prints  checkpoint:   HEIGHT:HASH
+silt daemon -join -bootstrap ID@HOST:4001 -ws-checkpoint HEIGHT:HASH
+```
+
+A node with no checkpoint on an older network, a checkpoint older than the period, or a node
+offline longer than the period stops at once, prints this remedy and exits. It does not retry.
+
 ## Use the network
 
 Publish a file and fetch it back:

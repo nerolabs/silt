@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -19,9 +19,9 @@ import (
 // roundsWorld builds a 4-anchor objective launch chain (the field shape:
 // strict anchor majority 3-of-4) with an era-1 genesis, plus the anchor
 // keys. Genesis stays v1 — a v2 block extends a v1 history (the upgrade path).
-func roundsWorld(t *testing.T) (*Chain, []ed25519.PrivateKey, *Block) {
+func roundsWorld(t *testing.T) (*Chain, []*hybridsig.PrivateKey, *Block) {
 	t.Helper()
-	keys := make([]ed25519.PrivateKey, 4)
+	keys := make([]*hybridsig.PrivateKey, 4)
 	anchors := map[ports.NodeID]bool{}
 	for i := range keys {
 		keys[i] = key(int64(11000 + i))
@@ -45,7 +45,7 @@ func roundsWorld(t *testing.T) (*Chain, []ed25519.PrivateKey, *Block) {
 // each set; prepare + precommit signatures from the three non-proposer anchors
 // (3-of-4 = the strict anchor majority with the proposer counted; non-proposer
 // sigs alone also reach 3 only with all three).
-func v2Block(g *Block, keys []ed25519.PrivateKey, round uint64) *Block {
+func v2Block(g *Block, keys []*hybridsig.PrivateKey, round uint64) *Block {
 	b := &Block{Version: BlockVersionRounds, Height: 1, Prev: g.Hash(), Entries: []ports.Entry{entry(9)}}
 	Sign(b, keys[0])
 	b.CommitRound = round
@@ -242,15 +242,15 @@ func TestV2EquivocationRoundScoped(t *testing.T) {
 		return b
 	}
 
-	samePR := &Equivocation{Culprit: culprit.Public().(ed25519.PublicKey), A: mk(1, 2, PhasePrecommit), B: mk(2, 2, PhasePrecommit)}
+	samePR := &Equivocation{Culprit: culprit.Public(), A: mk(1, 2, PhasePrecommit), B: mk(2, 2, PhasePrecommit)}
 	if !VerifyEquivocation(samePR, ports.Hash{}, eraFloorOf(0)) {
 		t.Fatal("two different-hash precommits at the same (h, r) must be slashable equivocation")
 	}
-	crossRound := &Equivocation{Culprit: culprit.Public().(ed25519.PublicKey), A: mk(1, 2, PhasePrecommit), B: mk(2, 3, PhasePrecommit)}
+	crossRound := &Equivocation{Culprit: culprit.Public(), A: mk(1, 2, PhasePrecommit), B: mk(2, 3, PhasePrecommit)}
 	if VerifyEquivocation(crossRound, ports.Hash{}, eraFloorOf(0)) {
 		t.Fatal("different-hash precommits at DIFFERENT rounds are an honest lock-change, never slashable (I5 under)")
 	}
-	crossPhase := &Equivocation{Culprit: culprit.Public().(ed25519.PublicKey), A: mk(1, 2, PhasePrepare), B: mk(2, 2, PhasePrecommit)}
+	crossPhase := &Equivocation{Culprit: culprit.Public(), A: mk(1, 2, PhasePrepare), B: mk(2, 2, PhasePrecommit)}
 	if VerifyEquivocation(crossPhase, ports.Hash{}, eraFloorOf(0)) {
 		t.Fatal("a prepare and a precommit at one (h, r) are two phases of one honest flow, never slashable")
 	}
@@ -261,7 +261,7 @@ func TestV2EquivocationRoundScoped(t *testing.T) {
 	Sign(&pa, culprit)
 	pb := Block{Version: BlockVersionRounds, Height: 1, Prev: g.Hash(), Entries: []ports.Entry{entry(4)}}
 	Sign(&pb, culprit)
-	author := &Equivocation{Culprit: culprit.Public().(ed25519.PublicKey), A: pa, B: pb}
+	author := &Equivocation{Culprit: culprit.Public(), A: pa, B: pb}
 	if VerifyEquivocation(author, ports.Hash{}, eraFloorOf(0)) {
 		t.Fatal("era-2 authorship signatures alone must not be slashable (the consensus vote is the phase-scoped attestation)")
 	}
@@ -272,7 +272,7 @@ func TestV2EquivocationRoundScoped(t *testing.T) {
 	// shape, restored in era 2 via the round-scoped prepare.
 	pa.PrepareQC = append(pa.PrepareQC, AttestAt(&pa, culprit, 0, PhasePrepare, ports.Hash{}))
 	pb.PrepareQC = append(pb.PrepareQC, AttestAt(&pb, culprit, 0, PhasePrepare, ports.Hash{}))
-	if !VerifyEquivocation(&Equivocation{Culprit: culprit.Public().(ed25519.PublicKey), A: pa, B: pb}, ports.Hash{}, eraFloorOf(0)) {
+	if !VerifyEquivocation(&Equivocation{Culprit: culprit.Public(), A: pa, B: pb}, ports.Hash{}, eraFloorOf(0)) {
 		t.Fatal("a double-proposer's same-(h, r) self-prepares over different hashes must be slashable (in era 2)")
 	}
 
@@ -281,7 +281,7 @@ func TestV2EquivocationRoundScoped(t *testing.T) {
 	pc := Block{Version: BlockVersionRounds, Height: 1, Prev: g.Hash(), Entries: []ports.Entry{entry(7)}}
 	Sign(&pc, culprit)
 	pc.PrepareQC = append(pc.PrepareQC, AttestAt(&pc, culprit, 1, PhasePrepare, ports.Hash{}))
-	if VerifyEquivocation(&Equivocation{Culprit: culprit.Public().(ed25519.PublicKey), A: pa, B: pc}, ports.Hash{}, eraFloorOf(0)) {
+	if VerifyEquivocation(&Equivocation{Culprit: culprit.Public(), A: pa, B: pc}, ports.Hash{}, eraFloorOf(0)) {
 		t.Fatal("an honest cross-round re-proposal (self-prepares at different rounds) must never be slashable (I5)")
 	}
 
@@ -289,7 +289,7 @@ func TestV2EquivocationRoundScoped(t *testing.T) {
 	v1 := Block{Version: 1, Height: 1, Prev: g.Hash(), Entries: []ports.Entry{entry(5)}}
 	Sign(&v1, keys[0])
 	v1.Atts = append(v1.Atts, Attest(&v1, culprit))
-	mixed := &Equivocation{Culprit: culprit.Public().(ed25519.PublicKey), A: v1, B: mk(6, 0, PhasePrecommit)}
+	mixed := &Equivocation{Culprit: culprit.Public(), A: v1, B: mk(6, 0, PhasePrecommit)}
 	if VerifyEquivocation(mixed, ports.Hash{}, eraFloorOf(0)) {
 		t.Fatal("a cross-era signature pair must never be slashable (fail-safe)")
 	}

@@ -1,7 +1,6 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"fmt"
 
 	"github.com/nerolabs/silt/ports"
@@ -17,7 +16,7 @@ import (
 // It reads committed state and copies none of it, so its cost does not grow with the
 // chain. Building and validating the candidate block instead would clone the state
 // and rebuild its tree twice for every submitted publish.
-func (c *Chain) ValidateSubmission(proposer ed25519.PublicKey, e ports.Entry) error {
+func (c *Chain) ValidateSubmission(proposer []byte, e ports.Entry) error {
 	_, height := c.Head()
 	// The proposal's own qualification rule, with its attribution of the branch
 	// that disqualifies, read from the live chain.

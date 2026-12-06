@@ -90,6 +90,9 @@ func newSlowReader(t *testing.T, seed int64, bytesPerSec int) *slowReader {
 					<-done
 					c.Close()
 				}()
+				if !fixtureProve(c, ident) {
+					return
+				}
 				// Drain at the configured rate, one small slice at a time, and report a
 				// message the moment its last byte has been read.
 				const slice = 4 << 10
@@ -385,7 +388,7 @@ func newLaneReader(t *testing.T, seed int64, bytesPerSec int) *laneReader {
 			go func(c net.Conn) {
 				go func() { <-done; c.Close() }()
 				tc := c.(*tls.Conn)
-				if err := tc.Handshake(); err != nil {
+				if !fixtureProve(c, ident) {
 					return
 				}
 				lane := tc.ConnectionState().NegotiatedProtocol

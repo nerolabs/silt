@@ -12,7 +12,7 @@
 // where p₁..p₃ are DRSample parents (Alwen–Blocki–Harsha, "Practical Graphs for
 // Optimal Side-Channel Resistant Proofs of Work", CCS'17) drawn from the public seed
 //
-//	seed = H("silt/bond/plot/v4" ‖ pk ‖ n) // pk = validator ed25519 key
+//	seed = H("silt/bond/plot/v4" ‖ pk ‖ n) // pk = validator hybrid public key
 //
 // The stored plot IS the labels, 32 bytes per node, back to back. No byte of it is an
 // expansion of something shorter: every 32 bytes is one hash output, so a prover
@@ -450,7 +450,7 @@ func commitBlocks(pk []byte, size int64, seed []byte, blocks [][]byte) *Commitme
 // the seed label the answer opens), so the answer carries only the opened labels and
 // what it takes to check them.
 type Answer struct {
-	// PK is the prover's ed25519 public key. The plot seed is H(PK, n), so the
+	// PK is the prover's hybrid public key. The plot seed is H(PK, n), so the
 	// verifier needs PK to recompute labels; the caller BINDS it (the live audit
 	// checks sha256(PK)==challenged NodeID, the chain uses BondReg.Validator as the
 	// authoritative key). It is already public (NodeID = sha256(PK), gossiped bond

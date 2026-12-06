@@ -121,6 +121,11 @@ var (
 	// quantity the maturity shed gates on.
 	//
 	// The fix is the shared call, not a box-side counterpart: one function, three callers.
+	// ErrRecomputeFrozenKey marks a boundary whose key freeze adds a member the box holds no key
+	// for: neither this block's registration nor the witness supplies a hybrid-width key that hashes
+	// to the member's id.
+	ErrRecomputeFrozenKey = errors.New("chain: floor-box state-root recompute — the boundary key freeze adds a member with no key that hashes to its id")
+
 	ErrRecomputeCarrierInvalid = errors.New("chain: floor-box state-root recompute — the block's LastCommit carrier fails the shared O1 validity rule (validateCarrier); the box refuses to derive a class-A write-set from a carrier every full node rejects")
 )
 
@@ -216,6 +221,17 @@ type StateRootWitness struct {
 	// reads its own latch fields. See
 	// floorbox_recompute_stateroot_maturitylatch_v5.go.
 	Maturity *StateRootMaturityWitness
+	// FrozenKeys carries, at an epoch boundary, the key of each member the key freeze adds to the
+	// frozen set that this block did not itself register. UNTRUSTED: the box takes a key only if it
+	// is hybrid-width and hashes to the member's id, so a wrong key stalls rather than freezes.
+	// Over-supply is ignored.
+	FrozenKeys []StateRootFrozenKey
+}
+
+// StateRootFrozenKey is one member's hybrid public key, supplied for the boundary key freeze.
+type StateRootFrozenKey struct {
+	ID  ports.NodeID
+	Key []byte
 }
 
 // recomputeStateRootEntriesRevocations reproduces validateEra3Roots' StateRoot equality check
@@ -330,7 +346,7 @@ func (c *Chain) assembleStateRootRecomputeOps(
 	// committed state, no witness, no clone — and it takes NO *Chain receiver, so it cannot read live
 	// box state (the compiler enforces that here; the AST allowlist pin is not widened).
 	//
-	// COST, and the coupling that comes with it: |b.LastCommit| x ed25519.Verify (52.6 us/op
+	// COST, and the coupling that comes with it: |b.LastCommit| x a hybrid verify (Ed25519 at 52.6 us/op
 	// measured at ~68 s single-core at the ~1.3M-entry frame ceiling). Calling it from the
 	// box promotes that cost from a stamp-raise item to a FLIP precondition — the box's
 	// per-block verification cost is now frame-bounded, not witness-bounded. Both candidate bounds

@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -86,7 +85,7 @@ func TestProposerDrainRefusesEvidenceBelowTheEraFloor(t *testing.T) {
 		b.Atts = []chain.Attestation{chain.AttestAt(&b, ck, 0, chain.PhasePrecommit, ch.ChainID())}
 		return b
 	}
-	stale := chain.Equivocation{Culprit: append([]byte(nil), culprit.Signer().Public().(ed25519.PublicKey)...),
+	stale := chain.Equivocation{Culprit: append([]byte(nil), culprit.Signer().Public()...),
 		A: leg("x"), B: leg("y")}
 
 	// (a) THE PRECONDITION IS REAL: the pair genuinely convicts at a pre-era-4 floor, so what the

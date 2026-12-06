@@ -24,7 +24,6 @@ package node
 // no-op) is asserted on top of it.
 
 import (
-	"crypto/ed25519"
 	"sync"
 	"testing"
 	"time"
@@ -67,7 +66,7 @@ func openSessionOnLoop(t *testing.T, n *Node, ephSeed int64, root []byte, S int)
 	t.Helper()
 	e := newEphemeral(ephSeed)
 	anchors := mintAnchorsFor(t, n, 0, 1)
-	sig := ed25519.Sign(e.priv, relayOpenCommitment(n.id, root, S, anchors))
+	sig := e.priv.Sign(relayOpenDomain, relayOpenCommitment(n.id, root, S, anchors))
 	done := make(chan uint64, 1)
 	n.clock.AfterFunc(0, func() {
 		sess, err := n.OpenRelaySession(e.id, root, S, FundingEphemeralBlind, anchors, e.pub, sig)

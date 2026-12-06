@@ -14,7 +14,6 @@ package node
 // receiptMsgV3.
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
@@ -29,6 +28,7 @@ import (
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/core/demand"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -537,7 +537,7 @@ func TestWitnessedDemandNeverExceedsCreditsSettled(t *testing.T) {
 // credited { … }` shape onto the v3 path.
 func TestSettlementIsNotGatedOnTheDemandObservable(t *testing.T) {
 	fetcher, server, ledger, sched := deliveryPairForTest(t, nil)
-	fPub := []byte(identity.FromSeed(7101).Signer().Public().(ed25519.PublicKey))
+	fPub := []byte(identity.FromSeed(7101).Signer().Public())
 	server.demandBank.RequireBondedFetcher(func(pub []byte) (string, bool) {
 		if string(pub) == string(fPub) {
 			return "slot-f", true
@@ -592,7 +592,7 @@ func liveEpochServer(t *testing.T, epoch int) (*Node, *rsa.PrivateKey, *credit.L
 	nd.SetLedger(ledger)
 	nd.EnableChain(c, signer)
 	nd.SetDemandIssuerKey(rand.Reader, 0, key0)
-	c3Advance(t, c, []ed25519.PrivateKey{signer}, epoch)
+	c3Advance(t, c, []*hybridsig.PrivateKey{signer}, epoch)
 	nd.SetDemandIssuerKey(rand.Reader, uint64(epoch), keyE)
 	if got := nd.chainEpoch(); got != uint64(epoch) {
 		t.Fatalf("fixture: chain epoch %d, want %d", got, epoch)

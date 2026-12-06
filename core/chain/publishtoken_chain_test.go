@@ -1,7 +1,6 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
@@ -9,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -19,7 +19,7 @@ import (
 // be spent only once, chain-wide.
 func TestPublishTokensGateAndPreventDoubleSpend(t *testing.T) {
 	prop := key(1)
-	vals := []ed25519.PrivateKey{key(2), key(3), key(4)}
+	vals := []*hybridsig.PrivateKey{key(2), key(3), key(4)}
 
 	// Each validator has a block-signing key (above) AND an RSA token-issuer
 	// key (here), both keyed by the same NodeID.
@@ -44,7 +44,7 @@ func TestPublishTokensGateAndPreventDoubleSpend(t *testing.T) {
 	})
 
 	rng := mrand.New(mrand.NewSource(1))
-	mint := func(serial []byte, signers []ed25519.PrivateKey) *ports.PublishToken {
+	mint := func(serial []byte, signers []*hybridsig.PrivateKey) *ports.PublishToken {
 		tok := &ports.PublishToken{Serial: serial}
 		for _, v := range signers {
 			iss := blindtoken.NewIssuer(rand.Reader, issuers[idOf(v)])

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"flag"
 	"os"
@@ -9,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nerolabs/silt/core/chain"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -17,10 +17,7 @@ import (
 // before it adopts a single rule. CONTROL: the same node joins the same network founded on bonds
 // stacked from height 1.
 func TestJoinRefusesASingleLayerGenesis(t *testing.T) {
-	_, priv, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	priv := hybridsig.NewKeyFromSeed(make([]byte, 32))
 	join := func(stacked uint64) error {
 		dir := t.TempDir()
 		p := chain.ConsensusParams{Quorum: 1, ByzantineQuorum: true, MinBond: 1 << 20, StackedActivationHeight: stacked, NetworkName: "join-test"}

@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -117,7 +117,7 @@ func TestFullBlockUnaffectedAtAnyHeight(t *testing.T) {
 // verifyBond(nil) → adopts-or-errors on the wrong basis).
 func TestReconcileGatesPrunedInReplay(t *testing.T) {
 	prop := key(1)
-	vals := []ed25519.PrivateKey{key(2), key(3), key(4), key(5)}
+	vals := []*hybridsig.PrivateKey{key(2), key(3), key(4), key(5)}
 	c, g := objectiveChain(prop, vals, func(ports.NodeID) int64 { return 0 })
 
 	// Pin the receiver's floor to 0 (a fresh node trusts no pruned history). Reconcile
@@ -162,7 +162,7 @@ func TestReconcileGatesPrunedInReplay(t *testing.T) {
 func TestPrunedEvidenceIsRefused(t *testing.T) {
 	w := newWorld(DefaultConfig())
 	g := w.genesis()
-	a, b := w.conflicting(g, w.prop, w.vals[3], []ed25519.PrivateKey{w.vals[0]}, []ed25519.PrivateKey{w.vals[0]})
+	a, b := w.conflicting(g, w.prop, w.vals[3], []*hybridsig.PrivateKey{w.vals[0]}, []*hybridsig.PrivateKey{w.vals[0]})
 	culpritID := idOf(w.vals[0])
 
 	if !VerifyEquivocation(&Equivocation{Culprit: pubOf(w.vals[0]), A: *a, B: *b}, ports.Hash{}, eraFloorOf(0)) {
@@ -306,7 +306,7 @@ func TestReconcileFloorIsReceiversNotForks(t *testing.T) {
 // bond re-verify to the Reload path that would choke on the dropped Answer.
 func TestReloadPrunedBlockRoundTrips(t *testing.T) {
 	prop := key(1)
-	vals := []ed25519.PrivateKey{key(2), key(3), key(4), key(5)}
+	vals := []*hybridsig.PrivateKey{key(2), key(3), key(4), key(5)}
 	_, g := objectiveChain(prop, vals, func(ports.NodeID) int64 { return 0 })
 
 	// A height-1 block carrying a real bond reg (the heavy payload). If validateStructural

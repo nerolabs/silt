@@ -23,7 +23,6 @@ package node
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -40,6 +39,7 @@ import (
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/core/demand"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/relaypay"
 	"github.com/nerolabs/silt/ports"
 )
@@ -198,14 +198,14 @@ func garbageAnchors(k int) []relaypay.Anchor {
 // ephemeral is a fresh session identity: ephID = sha256(pub), per the transport.
 type ephemeral struct {
 	id   ports.NodeID
-	priv ed25519.PrivateKey
-	pub  ed25519.PublicKey
+	priv *hybridsig.PrivateKey
+	pub  []byte
 }
 
 func newEphemeral(seed int64) ephemeral {
 	ident := identity.FromSeed(seed)
 	priv := ident.Signer()
-	return ephemeral{id: ident.NodeID(), priv: priv, pub: priv.Public().(ed25519.PublicKey)}
+	return ephemeral{id: ident.NodeID(), priv: priv, pub: priv.Public()}
 }
 
 // relayOpenCommitmentIndependent is M, recomputed independently here
@@ -247,7 +247,7 @@ func freshChain(t *testing.T, tag string, S int) *relaypay.Chain {
 
 // open signs M for relay r and presents the session.
 func (r *anchorRelay) open(e ephemeral, root []byte, S int, anchors []relaypay.Anchor) (*RelaySession, error) {
-	sig := ed25519.Sign(e.priv, relayOpenCommitmentIndependent(r.id(), root, S, serialsOf(anchors)))
+	sig := e.priv.Sign(relayOpenDomain, relayOpenCommitmentIndependent(r.id(), root, S, serialsOf(anchors)))
 	return r.node.OpenRelaySession(e.id, root, S, FundingEphemeralBlind, anchors, e.pub, sig)
 }
 
@@ -936,7 +936,7 @@ func TestRelayOpenCommitmentBindsRelayRootAndSerials(t *testing.T) {
 		want    error
 	}
 	signFor := func(e ephemeral, relayID ports.NodeID, r []byte, s int, an []relaypay.Anchor) []byte {
-		return ed25519.Sign(e.priv, relayOpenCommitmentIndependent(relayID, r, s, serialsOf(an)))
+		return e.priv.Sign(relayOpenDomain, relayOpenCommitmentIndependent(relayID, r, s, serialsOf(an)))
 	}
 	cases := []tamper{
 		{"relayID: A's commitment replayed at relay B", func(e ephemeral) (*RelaySession, error) {
@@ -1050,7 +1050,7 @@ func TestRelayOpenRefusesWithoutSelfKeyset(t *testing.T) {
 		e := newEphemeral(9390)
 		root := freshChain(t, "t13", 8).Root()
 		anchors := garbageAnchors(1)
-		sig := ed25519.Sign(e.priv, relayOpenCommitmentIndependent(relayID, root, 8, serialsOf(anchors)))
+		sig := e.priv.Sign(relayOpenDomain, relayOpenCommitmentIndependent(relayID, root, 8, serialsOf(anchors)))
 		sess, err := n.OpenRelaySession(e.id, root, 8, FundingEphemeralBlind, anchors, e.pub, sig)
 		if !errors.Is(err, errRelayNoIssuerKey) {
 			t.Fatalf("open with no self keyset returned (sess=%v, err=%v), want errRelayNoIssuerKey — the lane must be dark with a NAMED reason", sess != nil, err)

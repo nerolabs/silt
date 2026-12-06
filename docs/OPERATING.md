@@ -154,6 +154,10 @@ bonds and strict payloads; that commit still has them. To create a
 network of your own, or join one in a single step with `-join`, see
 [Create a new silt network](NETWORKS.md).
 
+Like every proof-of-stake chain, joining needs a recent checkpoint from sources you trust; any node prints one. On a network older
+than 30 days, run `silt chain-status` on several nodes you trust and add the `checkpoint:` line's
+value as `-ws-checkpoint HEIGHT:HASH`. Without it, the node stops, prints this remedy and exits.
+
 Each of the test network's six nodes serves a peer at most 2 MB a second, and 3 GB a day in all. A node started with
 `-serve-fetched` keeps the films it fetches and serves them to other viewers. It then announces
 itself as a holder of those films, so other nodes can see which films it has watched.

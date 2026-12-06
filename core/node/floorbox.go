@@ -122,8 +122,11 @@ func (n *Node) AuditAbovePin(cold *chain.Chain, pin FloorBoxPin, budgetBytes int
 			done(FloorBoxVerdict{Height: pin.Height + 1, Outcome: chain.IndeterminateTrustlessly, Err: err})
 			return
 		}
+		if n.floorBoxKeys == nil {
+			n.floorBoxKeys = chain.NewFrozenKeyCache()
+		}
 		mkBox := func(src chain.WitnessSource) (*chain.Box, error) {
-			return chain.NewBox(cold, *parent, chain.BoxConfig{BudgetBytes: budgetBytes, ChainID: pin.ChainID}, src)
+			return chain.NewBox(cold, *parent, chain.BoxConfig{BudgetBytes: budgetBytes, ChainID: pin.ChainID, KeyCache: n.floorBoxKeys}, src)
 		}
 		n.ValidateWithWitnesses(mkBox, *child, providers, pin.Hash,
 			func(out chain.FloorBoxOutcome, vErr error) {

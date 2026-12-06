@@ -1,9 +1,9 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -60,8 +60,8 @@ import (
 type rtGateWorld struct {
 	c        *Chain
 	cfg      Config
-	keys     []ed25519.PrivateKey // the anchors; keys[0] proposes every height
-	victims  []ed25519.PrivateKey // bonded, qualified, never seen
+	keys     []*hybridsig.PrivateKey // the anchors; keys[0] proposes every height
+	victims  []*hybridsig.PrivateKey // bonded, qualified, never seen
 	prevRoot ports.Hash
 	prover   *statehash.Prover
 }
@@ -71,7 +71,7 @@ type rtGateWorld struct {
 // and every block on the chain got there through ValidateCommit.
 func rtGateWorldWith(t *testing.T, matureValidators, nVictims int, seed int64) *rtGateWorld {
 	t.Helper()
-	keys := []ed25519.PrivateKey{key(seed), key(seed + 1), key(seed + 2), key(seed + 3)}
+	keys := []*hybridsig.PrivateKey{key(seed), key(seed + 1), key(seed + 2), key(seed + 3)}
 	anchors := map[ports.NodeID]bool{}
 	for _, k := range keys {
 		anchors[idOf(k)] = true
@@ -92,7 +92,7 @@ func rtGateWorldWith(t *testing.T, matureValidators, nVictims int, seed int64) *
 
 	// Height 1: the victims bond. Distinct domains so each counts separately in MatureCoefficient
 	// (a same-domain set collapses to one and would be unable to cross the bar).
-	var victims []ed25519.PrivateKey
+	var victims []*hybridsig.PrivateKey
 	var regs []BondReg
 	prev, _ := c.Head()
 	for i := 0; i < nVictims; i++ {
@@ -126,8 +126,8 @@ func rtGateWorldWith(t *testing.T, matureValidators, nVictims int, seed int64) *
 // launch-phase anchor gate) plus the bonded victims (which keep the post-handoff Byzantine quorum
 // reachable). Signing a certificate seats nobody on a v5 block — only the carrier does — so this
 // does not disturb what the gates measure.
-func (w *rtGateWorld) signers() []ed25519.PrivateKey {
-	return append(append([]ed25519.PrivateKey{}, w.keys...), w.victims...)
+func (w *rtGateWorld) signers() []*hybridsig.PrivateKey {
+	return append(append([]*hybridsig.PrivateKey{}, w.keys...), w.victims...)
 }
 
 // mintEmptyCarrier builds the next block with an EXPLICITLY EMPTY carrier.
@@ -176,12 +176,12 @@ func (w *rtGateWorld) blockWithCarrier(t *testing.T, carrier []Attestation) Bloc
 // rtForgedEntry is a carrier entry CLAIMING a precommit by victimPub over the parent, carrying a
 // zero signature. It costs the attacker nothing: the public key is public.
 func rtForgedEntry(victimPub []byte, round uint64) Attestation {
-	return Attestation{PubKey: append([]byte(nil), victimPub...), Sig: make([]byte, ed25519.SignatureSize),
+	return Attestation{PubKey: append([]byte(nil), victimPub...), Sig: make([]byte, hybridsig.SignatureSize),
 		Round: round, Phase: PhasePrecommit}
 }
 
 // genuineCarry is the honest twin of rtForgedEntry: a REAL PhasePrecommit over the parent block.
-func (w *rtGateWorld) genuineCarry(t *testing.T, k ed25519.PrivateKey) Attestation {
+func (w *rtGateWorld) genuineCarry(t *testing.T, k *hybridsig.PrivateKey) Attestation {
 	t.Helper()
 	head, ok := w.c.headBlock()
 	if !ok {
@@ -287,7 +287,7 @@ func (w *rtGateWorld) witnessFor(t *testing.T, b Block) StateRootWitness {
 		// decide the crossing, so the honest prover serves the post-state SeenSet (the arm).
 		wit.Maturity.SeenSet = w.seenWitnessPost(t, w.applied(b))
 	}
-	return wit
+	return withKeyLeaves(t, w.c, w.prover, b, wit)
 }
 
 func (w *rtGateWorld) digest(t *testing.T, tag string, preIDs []ports.NodeID) StateRootDigestWitness {
@@ -457,7 +457,7 @@ func TestBoxNeverAgreesOnPhaseForeignHashOrDuplicateID(t *testing.T) {
 // agreed, so its certificate must never pre-seat validatorsSeen). The entry carries a GENUINE
 // signature; only the height makes it invalid.
 func TestBoxNeverAgreesOnAHeightOneCarrier(t *testing.T) {
-	keys := []ed25519.PrivateKey{key(66000), key(66001), key(66002), key(66003)}
+	keys := []*hybridsig.PrivateKey{key(66000), key(66001), key(66002), key(66003)}
 	anchors := map[ports.NodeID]bool{}
 	for _, k := range keys {
 		anchors[idOf(k)] = true

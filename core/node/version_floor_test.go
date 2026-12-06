@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
@@ -12,19 +11,20 @@ import (
 	"github.com/nerolabs/silt/core/advisory"
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/release"
 	"github.com/nerolabs/silt/ports"
 )
 
-func floorMaintainers() ([]ed25519.PrivateKey, [][]byte) {
-	var privs []ed25519.PrivateKey
+func floorMaintainers() ([]*hybridsig.PrivateKey, [][]byte) {
+	var privs []*hybridsig.PrivateKey
 	var pubs [][]byte
 	for i := 0; i < 3; i++ {
-		seed := make([]byte, ed25519.SeedSize)
+		seed := make([]byte, hybridsig.SeedSize)
 		seed[0], seed[1] = 0x6d, byte(i+1)
-		p := ed25519.NewKeyFromSeed(seed)
+		p := hybridsig.NewKeyFromSeed(seed)
 		privs = append(privs, p)
-		pubs = append(pubs, p.Public().(ed25519.PublicKey))
+		pubs = append(pubs, p.Public())
 	}
 	return privs, pubs
 }

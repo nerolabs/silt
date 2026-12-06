@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -36,7 +35,7 @@ func TestEquivocateAtLiveTipSlashesOnAdvancedChain(t *testing.T) {
 	idB := identity.FromSeed(702)
 	idC := identity.FromSeed(703) // the culprit — a genesis-bonded validator
 	pub := func(id *identity.Identity) []byte {
-		return append([]byte(nil), id.Signer().Public().(ed25519.PublicKey)...)
+		return append([]byte(nil), id.Signer().Public()...)
 	}
 
 	anchors := map[ports.NodeID]bool{idA.NodeID(): true, idB.NodeID(): true, idC.NodeID(): true}

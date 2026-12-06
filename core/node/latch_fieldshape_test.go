@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"fmt"
 	"testing"
 
@@ -81,7 +80,7 @@ func TestLatchReplayFieldShape(t *testing.T) {
 
 	mkReg := func(i int, size int64, domain uint64) chain.BondReg {
 		sgn := ids[i].Signer()
-		pub := append([]byte(nil), sgn.Public().(ed25519.PublicKey)...)
+		pub := append([]byte(nil), sgn.Public()...)
 		head, _ := nodes[0].chain.Head()
 		return chain.NewBondReg(sgn, ports.HashBytes(pub), size, []byte("stub"), head, domain)
 	}

@@ -178,6 +178,12 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	//	 is omitempty and the daemon's default is 0 (= 12 hours), so a production genesis that does
 	//	 not set -draw-window did NOT move for this step.
 	//
+	//	319a7123…6bd1 -> ecf76953…b80f, and the paramless c445f7e0…37e5 ->
+	//	 c4d38e6d…9dc6, 2026-12-06: hybrid signatures (Ed25519 + ML-DSA-44) merged onto the steps
+	//	 above: the fixed public genesis key is now a hybrid key, so the genesis block's Proposer and
+	//	 ProposerSig, both hash-covered, grew to the hybrid widths. The production genesis MOVED for
+	//	 that reason only: no entry, root, chunk or parameter changed.
+	//
 	// WHY IT IS PAID ONCE PER MOVE. Block.Hash covers Params and (*Chain).ChainID is
 	// blocks[0].Hash, so every field added here — and every byte of every Entry — re-mints
 	// every genesis and re-runs the graded set. Era 4 is open, no live network exists, and the
@@ -189,8 +195,8 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	// commitment are inside a sealed blob that no block field describes. A genesis-hash change
 	// and a block-format change have different prices; all three of these are the first kind.
 	const (
-		wantParamless  = "c445f7e05700cd330c7b4936cb6d017c6f586049c80cc56790f0908e3b9037e5"
-		wantWithParams = "319a712316dcf53db432127286471b27665c2e193f813bfbef098bfd7ec26bd1"
+		wantParamless  = "c4d38e6d35a294c0f11479a6b02ecb0d6cd4c4ce65f34d2a611b045784789dc6"
+		wantWithParams = "ecf76953c3835d9b78e9404467cde6f2f3fa1612060a4e1f198e09e876d2b80f"
 	)
 	p := representativeParams()
 	withParams, _, _, err := genesis.Build(memstore.New(), &p)

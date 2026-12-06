@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -23,7 +23,7 @@ type rotateFixture struct {
 	c        *Chain
 	prevRoot ports.Hash
 	prover   *statehash.Prover
-	proposer ed25519.PrivateKey
+	proposer *hybridsig.PrivateKey
 }
 
 // buildRotateFixture advances a v5 chain to the block BEFORE an epoch boundary, with the epochSet
@@ -292,7 +292,7 @@ func (f rotateFixture) witnessForBoundary(t *testing.T, b Block) StateRootWitnes
 		}
 		w.DueBucketProof = dp
 	}
-	return w
+	return withKeyLeaves(t, f.c, f.prover, b, w)
 }
 
 func (f rotateFixture) preEpochSetIDs() []ports.NodeID {
@@ -344,6 +344,7 @@ func (f rotateFixture) addBondRegWitness(t *testing.T, b Block, w *StateRootWitn
 		BondRegScreens: w.BondRegScreens,
 		BondRegBuckets: w.BondRegBuckets,
 	}
+	tmp = withKeyLeaves(t, f.c, f.prover, b, tmp) // the live key registry the registration writes
 	idSets, err := f.c.composeIDSetTransition(f.prevRoot, b, tmp, false)
 	if err != nil {
 		t.Fatalf("composeIDSetTransition (witness build): %v", err)
@@ -689,10 +690,10 @@ type handoffFixture struct {
 	c        *Chain
 	prevRoot ports.Hash
 	prover   *statehash.Prover
-	proposer ed25519.PrivateKey
-	att1     ed25519.PrivateKey
-	att2     ed25519.PrivateKey
-	att3     ed25519.PrivateKey
+	proposer *hybridsig.PrivateKey
+	att1     *hybridsig.PrivateKey
+	att2     *hybridsig.PrivateKey
+	att3     *hybridsig.PrivateKey
 }
 
 func buildHandoffFixture(t *testing.T) handoffFixture {
@@ -952,7 +953,7 @@ func (f handoffFixture) witnessForHandoff(t *testing.T, b Block) StateRootWitnes
 	var hk [8]byte
 	putUint64BE(hk[:], b.Height)
 	w.DueBucketProof = f.prove(t, statehash.Key(tagDueBucket, hk[:]))
-	return w
+	return withKeyLeaves(t, f.c, f.prover, b, w)
 }
 
 func (f handoffFixture) sortedSeenIDs() []ports.NodeID {

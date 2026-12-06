@@ -1,9 +1,9 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -48,7 +48,7 @@ func TestRenewalPhaseOffset_SpreadDeterministicBounded(t *testing.T) {
 func TestBondRenewalDue_JitterSpreadsAndKeepsMargin(t *testing.T) {
 	const ttl = uint64(32)
 	const bond = int64(64) << 20
-	k := make([]ed25519.PrivateKey, 12)
+	k := make([]*hybridsig.PrivateKey, 12)
 	for i := range k {
 		k[i] = key(int64(71000 + i))
 	}

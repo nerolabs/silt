@@ -198,6 +198,33 @@ const (
 	// v5-ONLY: emitted by stateRootLeavesV5 alone, so a v4 block's root stays byte-identical to
 	// the frozen era-3 leaf set and no live-history block hash moves.
 	tagRevLogSize = "revLogSize\x00"
+
+	// Attester keys by NodeID (v5 only). Two keyspaces, each a per-member leaf plus a membership
+	// root, the same shape as qualified/qualifiedRoot and epochSet/epochSetRoot:
+	//
+	// - validatorKey: one leaf per bonded identity, rawKey = NodeID, value = the 1,344-byte hybrid
+	//   public key its registration carried (Chain.validatorKey, the live registry).
+	// - epochKey: one leaf per identity in the frozen key set, the copy of validatorKey taken at
+	//   the last epoch boundary (Chain.epochKey).
+	//
+	// THE ROOTS EXIST FOR THE BOUNDARY. A boundary rewrites the whole frozen keyspace, and a root-only
+	// box can prove inclusion of the members it is shown but nothing about members withheld. The
+	// MTH over each keyspace's canonical id list is what lets it prove the freeze copied every live
+	// key and dropped every stale one, exactly as epochSetRoot does for the set freeze. C-4
+	// always-emit: an empty keyspace commits translog.MTH(nil).
+	//
+	// PREFIX-SAFE: `validatorKey\x00` and `validatorKeyRoot\x00` diverge from `validatorsSeen\x00`
+	// and `validatorsSeenRoot\x00` at byte 9 (`K` vs `s`), and from each other at byte 12 (NUL vs
+	// `R`). `epochKey\x00` and `epochKeyRoot\x00` diverge from `epochSet\x00`, `epochSetRoot\x00`
+	// and `epochStart\x00` at byte 5 (`K` vs `S`), and from each other at byte 8. The roots are
+	// scalar leaves at tag||"", and every member raw key is a non-empty 32-byte NodeID.
+	//
+	// v5-ONLY: emitted by stateRootLeavesV5 alone, so a v4 block's root stays byte-identical to
+	// the frozen era-3 leaf set.
+	tagValidatorKey     = "validatorKey\x00"
+	tagEpochKey         = "epochKey\x00"
+	tagValidatorKeyRoot = "validatorKeyRoot\x00"
+	tagEpochKeyRoot     = "epochKeyRoot\x00"
 )
 
 // stateRootDerivedTagsV5 is the v5-only leaves DERIVED from a committedLog field rather than
@@ -210,7 +237,8 @@ const (
 // its own LogRoot; this leaf commits its SIZE, which the LogRoot does not.
 var stateRootDerivedTagsV5 = []string{"revLogSize", "issuerKeyEpochs"}
 
-// stateRootDigestTagsV5 is the five v5-only WHOLE-SET digest-root tags added in F1. They
+// stateRootDigestTagsV5 is the v5-only WHOLE-SET digest-root tags: the five added in F1, and the
+// two key-keyspace roots (validatorKeyRoot, epochKeyRoot) added with attester keys by id. They
 // are NOT committedSet field names — they are DERIVED digests over existing keyspaces —
 // so they are deliberately NOT in stateRootTagsV5 (which binds to the reflected field
 // classification and would report these as unclassified extras). Their own EMIT guard
@@ -218,6 +246,7 @@ var stateRootDerivedTagsV5 = []string{"revLogSize", "issuerKeyEpochs"}
 // digest-root leaf reddens, and a colliding/renamed tag is caught by the prefix match.
 var stateRootDigestTagsV5 = []string{
 	"bondedRoot", "epochSetRoot", "qualifiedRoot", "slashedRoot", "validatorsSeenRoot",
+	"validatorKeyRoot", "epochKeyRoot",
 }
 
 // stateRootTagsV5 is the era-4 (v5) committedSet field names committed ONLY under the
@@ -239,7 +268,7 @@ var stateRootDigestTagsV5 = []string{
 // to era-3.
 var stateRootTagsV5 = []string{
 	"qualified", "dueBucket", "epochStart", "matureSince", "era4LockedIn", "era4Height", "issuerKeyCommit", "versionFloor", "bondInit", "initDue",
-	"beacon", "onion", "beaconDraw",
+	"beacon", "onion", "beaconDraw", "validatorKey", "epochKey",
 }
 
 // stateRootTags is the set of committedSet field names this file commits, used by
@@ -372,6 +401,15 @@ func (c *Chain) boundedLeavesV5() []statehash.Leaf {
 		add(tagQualified, id[:], statehash.EncodeInt64(w))
 	}
 
+	// validatorKey / epochKey: one leaf per identity, value = the hybrid public key (see
+	// tagValidatorKey). The value is the key bytes themselves, a fixed 1,344-byte encoding.
+	for id, k := range c.validatorKey {
+		add(tagValidatorKey, id[:], k)
+	}
+	for id, k := range c.epochKey {
+		add(tagEpochKey, id[:], k)
+	}
+
 	// bondInit: one leaf per identity, value = the record's canonical CBOR.
 	for id, rec := range c.bondInit {
 		add(tagBondInit, id[:], encodeBondInitRec(rec))
@@ -464,6 +502,8 @@ func (c *Chain) boundedLeavesV5() []statehash.Leaf {
 	add(tagQualifiedRoot, nil, nodeSetMTHFromInt64(c.qualified))
 	add(tagSlashedRoot, nil, nodeSetMTHFromBool(c.slashed))
 	add(tagValidatorsSeenRoot, nil, nodeSetMTHFromBool(c.validatorsSeen))
+	add(tagValidatorKeyRoot, nil, nodeSetMTHFromKeys(c.validatorKey))
+	add(tagEpochKeyRoot, nil, nodeSetMTHFromKeys(c.epochKey))
 
 	return leaves
 }
@@ -473,6 +513,16 @@ func (c *Chain) boundedLeavesV5() []statehash.Leaf {
 // membership; the weights are committed by the per-member leaves (bonded/epochSet/
 // qualified). See nodeSetMTH.
 func nodeSetMTHFromInt64(m map[ports.NodeID]int64) []byte {
+	ids := make([]ports.NodeID, 0, len(m))
+	for id := range m {
+		ids = append(ids, id)
+	}
+	return nodeSetMTH(ids)
+}
+
+// nodeSetMTHFromKeys commits the id-SET of a key keyspace (validatorKey, epochKey) as the
+// canonical-list MTH. The keys themselves are committed by the per-member leaves.
+func nodeSetMTHFromKeys(m map[ports.NodeID][]byte) []byte {
 	ids := make([]ports.NodeID, 0, len(m))
 	for id := range m {
 		ids = append(ids, id)

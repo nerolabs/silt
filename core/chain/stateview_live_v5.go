@@ -148,6 +148,8 @@ func (v liveView) Spent(serial []byte) (bool, Availability) {
 
 func (v liveView) Revoked(r ports.Hash) (bool, Availability) { return v.c.revoked[r], Present }
 
+func (v liveView) FrozenKey(id ports.NodeID) ([]byte, Availability) { return v.c.frozenLookup()(id) }
+
 func (v liveView) BondRootOwner(r ports.Hash) (ports.NodeID, Availability) {
 	owner, ok := v.c.bondRootOwner[r]
 	if !ok {

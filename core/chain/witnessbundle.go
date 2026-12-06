@@ -81,8 +81,9 @@ func (p *WitnessProvider) Bundle(b Block) (StateRootWitness, error) {
 		w.ChangedLeaves = append(w.ChangedLeaves, cl)
 	}
 
-	// (2) The five whole-set digest pre-images, served unconditionally.
-	for _, tag := range []string{tagSlashedRoot, tagBondedRoot, tagQualifiedRoot, tagValidatorsSeenRoot, tagEpochSetRoot} {
+	// (2) The whole-set digest pre-images, served unconditionally.
+	for _, tag := range []string{tagSlashedRoot, tagBondedRoot, tagQualifiedRoot, tagValidatorsSeenRoot, tagEpochSetRoot,
+		tagValidatorKeyRoot, tagEpochKeyRoot} {
 		proof, pErr := p.prove(statehash.Key(tag, nil))
 		if pErr != nil {
 			return StateRootWitness{}, pErr
@@ -232,8 +233,24 @@ func (p *WitnessProvider) Bundle(b Block) (StateRootWitness, error) {
 		if w.Rotate, err = p.rotateWitness(post); err != nil {
 			return StateRootWitness{}, err
 		}
+		// The key freeze: the key of every member the boundary adds to the frozen set. The box
+		// checks each against the member's id, so these need no proof.
+		for _, id := range sortIDs(keyIDs(post.epochKey)) {
+			if _, held := p.snap.epochKey[id]; !held {
+				w.FrozenKeys = append(w.FrozenKeys, StateRootFrozenKey{ID: id, Key: post.epochKey[id]})
+			}
+		}
 	}
 	return w, nil
+}
+
+// keyIDs lists the ids of a key keyspace.
+func keyIDs(m map[ports.NodeID][]byte) []ports.NodeID {
+	out := make([]ports.NodeID, 0, len(m))
+	for id := range m {
+		out = append(out, id)
+	}
+	return out
 }
 
 // bundleKeys is the set of leaf keys the bundle carries a pre-state proof for: every leaf the
@@ -333,7 +350,7 @@ func (p *WitnessProvider) bundleKeys(b Block, post map[string][]byte) [][]byte {
 	}
 	for id := range ids {
 		for _, tag := range []string{tagBonded, tagBondRegHeight, tagRegVersion, tagBondDomain,
-			tagQualified, tagValidatorsSeen, tagSlashed, tagEpochSet} {
+			tagQualified, tagValidatorsSeen, tagSlashed, tagEpochSet, tagValidatorKey, tagEpochKey} {
 			add(statehash.Key(tag, id[:]))
 		}
 	}

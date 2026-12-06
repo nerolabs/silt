@@ -29,15 +29,14 @@ package demand
 // a message kind.
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
 
 	"github.com/fxamacker/cbor/v2"
-
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -49,6 +48,11 @@ const (
 	sessionOpenDomain = "silt/delivery/open/v1"
 	sessionFundDomain = "silt/delivery/fund/v1"
 	receiptDomainV3   = "silt/demand/receipt/v3"
+
+	// SessionOpenSigDomain and SessionFundSigDomain are the hybrid-signature domains of a session
+	// open and a session fund, for the node that verifies them.
+	SessionOpenSigDomain = sessionOpenDomain
+	SessionFundSigDomain = sessionFundDomain
 )
 
 // MaxAnchorsPerOpen is k_max_delivery, the decode/DoS bound on anchors per open or
@@ -64,7 +68,7 @@ const CommitmentSize = sha256.Size
 // SessionOpen is MsgDeliveryOpen's payload.
 type SessionOpen struct {
 	Anchors []Token `cbor:"1,keyasint"`
-	Fetcher []byte  `cbor:"2,keyasint"` // the durable fetcher's ed25519 public key; sha256(Fetcher) MUST equal the authenticated sender
+	Fetcher []byte  `cbor:"2,keyasint"` // the durable fetcher's hybrid public key; sha256(Fetcher) MUST equal the authenticated sender
 	Sig     []byte  `cbor:"3,keyasint"` // over SessionOpenCommitment(server, Anchors)
 }
 
@@ -143,26 +147,26 @@ func (r SessionReceipt) receiptMsgV3() []byte {
 
 // SignSessionOpen is the fetcher side of an open: the durable identity signs M for
 // server over the anchors it bought there.
-func SignSessionOpen(fetcher ed25519.PrivateKey, server ports.NodeID, anchors []Token) SessionOpen {
-	pub := fetcher.Public().(ed25519.PublicKey)
+func SignSessionOpen(fetcher *hybridsig.PrivateKey, server ports.NodeID, anchors []Token) SessionOpen {
+	pub := fetcher.Public()
 	return SessionOpen{Anchors: anchors, Fetcher: append([]byte(nil), pub...),
-		Sig: ed25519.Sign(fetcher, SessionOpenCommitment(server, anchors))}
+		Sig: fetcher.Sign(sessionOpenDomain, SessionOpenCommitment(server, anchors))}
 }
 
 // SignSessionFund is the fetcher side of a top-up.
-func SignSessionFund(fetcher ed25519.PrivateKey, server ports.NodeID, handle uint64, anchors []Token) SessionFund {
-	pub := fetcher.Public().(ed25519.PublicKey)
+func SignSessionFund(fetcher *hybridsig.PrivateKey, server ports.NodeID, handle uint64, anchors []Token) SessionFund {
+	pub := fetcher.Public()
 	return SessionFund{Handle: handle, Anchors: anchors, Fetcher: append([]byte(nil), pub...),
-		Sig: ed25519.Sign(fetcher, SessionFundCommitment(server, handle, anchors))}
+		Sig: fetcher.Sign(sessionFundDomain, SessionFundCommitment(server, handle, anchors))}
 }
 
 // AckSession is the fetcher side of a settlement: having content-verified the bytes
 // (B3), the fetcher signs its CUMULATIVE count for object on the session. Cheap by
-// design — one ed25519 sign — so it runs on the floor box at delivery rate.
-func AckSession(fetcher ed25519.PrivateKey, handle uint64, commitment []byte, object ports.Hash, server ports.NodeID, count uint64) SessionReceipt {
+// design — one hybrid sign — so it runs on the floor box at delivery rate.
+func AckSession(fetcher *hybridsig.PrivateKey, handle uint64, commitment []byte, object ports.Hash, server ports.NodeID, count uint64) SessionReceipt {
 	r := SessionReceipt{Handle: handle, Commitment: append([]byte(nil), commitment...), Object: object, Server: server,
-		Fetcher: append([]byte(nil), fetcher.Public().(ed25519.PublicKey)...), Count: count}
-	r.Sig = ed25519.Sign(fetcher, r.receiptMsgV3())
+		Fetcher: append([]byte(nil), fetcher.Public()...), Count: count}
+	r.Sig = fetcher.Sign(receiptDomainV3, r.receiptMsgV3())
 	return r
 }
 
@@ -170,8 +174,8 @@ func AckSession(fetcher ed25519.PrivateKey, handle uint64, commitment []byte, ob
 // receipt claims (the handle exists, the commitment is that session's, the count
 // advances) is the server's session table to check.
 func (r SessionReceipt) VerifySig() bool {
-	return len(r.Fetcher) == ed25519.PublicKeySize && len(r.Commitment) == CommitmentSize &&
-		ed25519.Verify(ed25519.PublicKey(r.Fetcher), r.receiptMsgV3(), r.Sig)
+	return len(r.Fetcher) == hybridsig.PublicKeySize && len(r.Commitment) == CommitmentSize &&
+		hybridsig.Verify(r.Fetcher, receiptDomainV3, r.receiptMsgV3(), r.Sig)
 }
 
 // Marshal / Unmarshal — every variable-length field is BOUNDED at decode, before any
@@ -199,11 +203,11 @@ func boundAnchors(anchors []Token) error {
 }
 
 func boundSigner(fetcher, sig []byte) error {
-	if len(fetcher) != ed25519.PublicKeySize {
-		return fmt.Errorf("%w: fetcher key %d B != %d", ErrSessionBounds, len(fetcher), ed25519.PublicKeySize)
+	if len(fetcher) != hybridsig.PublicKeySize {
+		return fmt.Errorf("%w: fetcher key %d B != %d", ErrSessionBounds, len(fetcher), hybridsig.PublicKeySize)
 	}
-	if len(sig) != ed25519.SignatureSize {
-		return fmt.Errorf("%w: signature %d B != %d", ErrSessionBounds, len(sig), ed25519.SignatureSize)
+	if len(sig) != hybridsig.SignatureSize {
+		return fmt.Errorf("%w: signature %d B != %d", ErrSessionBounds, len(sig), hybridsig.SignatureSize)
 	}
 	return nil
 }

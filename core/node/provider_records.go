@@ -8,8 +8,7 @@
 package node
 
 import (
-	"crypto/ed25519"
-
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -18,7 +17,7 @@ import (
 // SAME key whose hash is the NodeID, so a record it signs verifies against this
 // node's ID. EnableChain sets the same field for validators; calling both is
 // fine. No-op behavior when never called: records are left unsigned (legacy).
-func (n *Node) SetSigner(priv ed25519.PrivateKey) { n.signer = priv }
+func (n *Node) SetSigner(priv *hybridsig.PrivateKey) { n.signer = priv }
 
 func (n *Node) requireSignedProviders() bool { return n.cfg.RequireSignedProviders }
 
@@ -30,11 +29,11 @@ func (n *Node) requireSignedProviders() bool { return n.cfg.RequireSignedProvide
 func (n *Node) providerRecord(key ports.Hash) ports.ProviderRecord {
 	rec := ports.ProviderRecord{Key: key, ID: n.id}
 	if n.signer != nil {
-		rec.PubKey = append([]byte(nil), n.signer.Public().(ed25519.PublicKey)...)
+		rec.PubKey = append([]byte(nil), n.signer.Public()...)
 		if n.cfg.ProviderRecordTTL > 0 {
 			rec.Expiry = int64(n.clock.Now().Add(n.cfg.ProviderRecordTTL))
 		}
-		rec.Sig = ed25519.Sign(n.signer, ports.ProviderSigningBytes(key, n.id, rec.Expiry))
+		rec.Sig = n.signer.Sign(ports.ProviderSigDomain, ports.ProviderSigningBytes(key, n.id, rec.Expiry))
 	}
 	return rec
 }

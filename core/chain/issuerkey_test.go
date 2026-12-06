@@ -9,13 +9,13 @@ package chain
 // bound (unbounded committed state).
 
 import (
-	"crypto/ed25519"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
-func issuerKeyTestKey(seed int64) ed25519.PrivateKey { return key(seed) }
+func issuerKeyTestKey(seed int64) *hybridsig.PrivateKey { return key(seed) }
 
 // TestIssuerKeyRegIsSelfVerifying: the record verifies standalone, and any tamper —
 // to the epoch, the fingerprint, or the identity — breaks it. Without this a
@@ -29,7 +29,7 @@ func TestIssuerKeyRegIsSelfVerifying(t *testing.T) {
 	if !VerifyIssuerKeyReg(r) {
 		t.Fatal("an honestly signed registration did not verify")
 	}
-	if got := r.IssuerID(); got != ports.HashBytes(k.Public().(ed25519.PublicKey)) {
+	if got := r.IssuerID(); got != ports.HashBytes(k.Public()) {
 		t.Fatalf("IssuerID %x is not sha256(Pub) — the identity is asserted, not derived", got)
 	}
 
@@ -44,7 +44,7 @@ func TestIssuerKeyRegIsSelfVerifying(t *testing.T) {
 		t.Fatal("a registration with a rewritten FINGERPRINT verified — the key is outside the signature")
 	}
 	tampered = r
-	tampered.Pub = ed25519.PublicKey(issuerKeyTestKey(91002).Public().(ed25519.PublicKey))
+	tampered.Pub = []byte(issuerKeyTestKey(91002).Public())
 	if VerifyIssuerKeyReg(tampered) {
 		t.Fatal("a registration re-pointed at ANOTHER identity verified — a validator's binding is forgeable")
 	}
@@ -121,7 +121,7 @@ func TestIssuerKeyRejectsBackdating(t *testing.T) {
 func TestIssuerKeyIsAppendOnly(t *testing.T) {
 	c := issuerKeyChain(8)
 	k := issuerKeyTestKey(91030)
-	id := ports.HashBytes(k.Public().(ed25519.PublicKey))
+	id := ports.HashBytes(k.Public())
 	first := ports.Hash{0x55}
 	second := ports.Hash{0x66}
 
@@ -158,8 +158,8 @@ func TestIssuerKeyIsAppendOnly(t *testing.T) {
 // is skipped either way.
 func TestIssuerKeyFirstWriteWinsIsOrderIndependent(t *testing.T) {
 	kA, kB := issuerKeyTestKey(91040), issuerKeyTestKey(91041)
-	idA := ports.HashBytes(kA.Public().(ed25519.PublicKey))
-	idB := ports.HashBytes(kB.Public().(ed25519.PublicKey))
+	idA := ports.HashBytes(kA.Public())
+	idB := ports.HashBytes(kB.Public())
 
 	regs := []IssuerKeyReg{
 		SignIssuerKeyReg(kA, 0, ports.Hash{0x01}),
@@ -198,7 +198,7 @@ func TestIssuerKeyCommitIsBounded(t *testing.T) {
 	const epochBlocks = 8
 	c := issuerKeyChain(epochBlocks)
 	k := issuerKeyTestKey(91050)
-	id := ports.HashBytes(k.Public().(ed25519.PublicKey))
+	id := ports.HashBytes(k.Public())
 
 	// Register the current epoch's key at every epoch boundary for 50 epochs.
 	for e := uint64(0); e < 50; e++ {

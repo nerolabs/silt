@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -48,8 +48,8 @@ func eraFloorOf(at uint64) EraFloor {
 func m2CrossNetworkPair(t *testing.T, version, height uint64, cidX, cidY ports.Hash) (Equivocation, []byte) {
 	t.Helper()
 	victim, propX, propY := key(97001), key(97002), key(97003)
-	pub := []byte(victim.Public().(ed25519.PublicKey))
-	build := func(e byte, prop ed25519.PrivateKey, cid ports.Hash) Block {
+	pub := []byte(victim.Public())
+	build := func(e byte, prop *hybridsig.PrivateKey, cid ports.Hash) Block {
 		b := Block{Version: version, Height: height, Prev: ports.HashBytes([]byte("shared-prev")),
 			Entries: []ports.Entry{entry(e)}}
 		if version >= BlockVersionWitnessable {
@@ -75,7 +75,7 @@ func m2CrossNetworkPair(t *testing.T, version, height uint64, cidX, cidY ports.H
 // m2MintCarrying mints the chain's next block carrying evs, the way an honest proposer does:
 // the slashes are set BEFORE the era-4 roots are populated (the roots cover the slash's own
 // transition effect) and therefore before the block is signed.
-func m2MintCarrying(t *testing.T, c *Chain, keys []ed25519.PrivateKey, evs ...Equivocation) *Block {
+func m2MintCarrying(t *testing.T, c *Chain, keys []*hybridsig.PrivateKey, evs ...Equivocation) *Block {
 	t.Helper()
 	prev, next := c.Head()
 	b := &Block{Height: next, Prev: prev, Entries: []ports.Entry{entry(byte(next))}, Slashes: evs}
@@ -219,7 +219,7 @@ func TestTheTwoEraFloorDerivationsAgree(t *testing.T) {
 
 	// --- route 2: the LATCH, where the floor comes from committed scalars, not config. ---
 	whale := key(53421)
-	minnows := []ed25519.PrivateKey{key(53422), key(53423), key(53424)}
+	minnows := []*hybridsig.PrivateKey{key(53422), key(53423), key(53424)}
 	cfg := Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, EpochBlocks: 4, BondTTLBlocks: 64}
 	c := New(cfg, func(ports.NodeID) int64 { return 0 })
 	c.SetBondVerifier(objectiveVerify)
@@ -283,7 +283,7 @@ func TestTheDeferredSubEra4SurfaceIsStillAdmissible(t *testing.T) {
 
 	// (a) an ERA-1-form pair, at the weakest floor a silt chain can have.
 	culprit := key(98001)
-	pub := []byte(culprit.Public().(ed25519.PublicKey))
+	pub := []byte(culprit.Public())
 	mk1 := func(e byte) Block {
 		b := Block{Version: 1, Height: h, Prev: ports.HashBytes([]byte("p")), Entries: []ports.Entry{entry(e)}}
 		Sign(&b, culprit)

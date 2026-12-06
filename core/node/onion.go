@@ -69,7 +69,8 @@ func (oc *onionChain) reveal(used uint32) ports.Hash { return oc.at(chain.OnionD
 // onionFor returns this node's onion chain for generation gen, building it once per generation.
 func (n *Node) onionFor(gen uint32) *onionChain {
 	if n.onion == nil || n.onion.gen != gen {
-		n.onion = newOnionChain(n.signer.Seed(), gen)
+		seed := n.signer.Seed()
+		n.onion = newOnionChain(seed[:], gen)
 	}
 	return n.onion
 }

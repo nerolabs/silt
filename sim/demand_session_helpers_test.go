@@ -5,11 +5,11 @@ package sim
 // properties they pin are unchanged; only the driver is.
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/demand"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/node"
 	"github.com/nerolabs/silt/ports"
 )
@@ -45,11 +45,11 @@ func settleSession(t *testing.T, cl *Cluster, fetcher, server *node.Node, handle
 // the P3b gate (chain.IsBonded) consults, without standing up consensus rounds. Each
 // bond gets a distinct Root so the per-root dedup (F1) counts them as distinct
 // identities.
-func bondingGenesis(t *testing.T, proposer ed25519.PrivateKey, issuerReg chain.IssuerKeyReg,
-	bonded ...ed25519.PublicKey) *chain.Chain {
+func bondingGenesis(t *testing.T, proposer *hybridsig.PrivateKey, issuerReg chain.IssuerKeyReg,
+	bonded ...[]byte) *chain.Chain {
 	t.Helper()
 	const minBond = int64(1) << 20
-	propPub := proposer.Public().(ed25519.PublicKey)
+	propPub := proposer.Public()
 	cfg := chain.Config{
 		Quorum:           1,
 		MinBond:          minBond,
@@ -59,7 +59,7 @@ func bondingGenesis(t *testing.T, proposer ed25519.PrivateKey, issuerReg chain.I
 	}
 	ch := chain.New(cfg, func(ports.NodeID) int64 { return 0 })
 
-	reg := func(pub ed25519.PublicKey) chain.BondReg {
+	reg := func(pub []byte) chain.BondReg {
 		return chain.BondReg{
 			Validator: append([]byte(nil), pub...),
 			Root:      ports.HashBytes(pub), // distinct per identity (dodges F1 dedup)

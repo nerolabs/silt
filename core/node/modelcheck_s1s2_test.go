@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/fxamacker/cbor/v2"
@@ -59,7 +58,7 @@ func s1s2World(t *testing.T) ([]*Node, []*identity.Identity, *simnet.Network, *c
 		all[i] = ids[i].NodeID()
 	}
 	reg5 := identity.FromSeed(8990)
-	regPub := append([]byte(nil), reg5.Signer().Public().(ed25519.PublicKey)...)
+	regPub := append([]byte(nil), reg5.Signer().Public()...)
 	reg := chain.NewBondReg(reg5.Signer(), ports.HashBytes(regPub), 2<<20, []byte("stub"), g.Hash(), 0)
 	refill := func() {
 		for _, nd := range nodes {
@@ -268,12 +267,12 @@ func TestModelCheck_S2_ForgedLockMisreportCannotForkTheHeight(t *testing.T) {
 	forged := roundChangeEnv{
 		Height:    1,
 		NewRound:  1,
-		Sender:    append([]byte(nil), ids[byz].Signer().Public().(ed25519.PublicKey)...),
+		Sender:    append([]byte(nil), ids[byz].Signer().Public()...),
 		LockRound: 0,
 		LockQC:    []chain.Attestation{chain.AttestAt(blkY, ids[byz].Signer(), 0, chain.PhasePrepare, ports.Hash{})},
 		LockBlock: chain.Encode(blkY),
 	}
-	forged.Sig = ed25519.Sign(ids[byz].Signer(), forged.sigBytes())
+	forged.Sig = ids[byz].Signer().Sign(roundChangeSigDomain, forged.sigBytes())
 	forgedRaw, err := cbor.Marshal(forged)
 	if err != nil {
 		t.Fatal(err)

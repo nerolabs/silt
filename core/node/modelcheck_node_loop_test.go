@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -261,7 +260,7 @@ func runI5HonestSlash(t *testing.T) (honestSlashed bool) {
 	id := func(i int) ports.NodeID { return ids[i].NodeID() }
 	all := []ports.NodeID{id(0), id(1), id(2), id(3)}
 	pub := func(i int) []byte {
-		return append([]byte(nil), ids[i].Signer().Public().(ed25519.PublicKey)...)
+		return append([]byte(nil), ids[i].Signer().Public()...)
 	}
 	g := &chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{mkEntry("g")}}
 	for i := range ids {

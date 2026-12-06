@@ -1,11 +1,11 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -98,7 +98,7 @@ const csEpochBlocks = uint64(8)
 // qualifies" reddens at the setup instead of making every agreement assertion trivially true.
 type screenedID struct {
 	name      string
-	k         ed25519.PrivateKey
+	k         *hybridsig.PrivateKey
 	qualified bool
 }
 
@@ -112,10 +112,10 @@ type carrierWorld struct {
 	mature bool
 	// cert signs every block's two-phase certificate; cert[0] proposed height 1 and is
 	// therefore the parent proposer the transition excludes at height 2.
-	cert           []ed25519.PrivateKey
+	cert           []*hybridsig.PrivateKey
 	parentProposer ports.NodeID
 
-	big, mid, sub, unbonded, slashed, midEpoch ed25519.PrivateKey
+	big, mid, sub, unbonded, slashed, midEpoch *hybridsig.PrivateKey
 
 	// screened is the full population with its expected qualification.
 	screened []screenedID
@@ -205,7 +205,7 @@ func newCarrierWorld(t *testing.T, mature bool) *carrierWorld {
 		t.Fatalf("populate era-4 roots at height 1: %v", err)
 	}
 	signCert(h1, w.cert, 0, w.c.ChainID())
-	if err := w.c.Append(*h1); err != nil {
+	if err := appendCanon(w.c, h1); err != nil {
 		t.Fatalf("height 1: %v", err)
 	}
 	w.parentProposer = idOf(w.cert[0])
@@ -231,7 +231,7 @@ func newCarrierWorld(t *testing.T, mature bool) *carrierWorld {
 
 // signCert is twoPhaseSign with an EXPLICIT proposer: keys[proposer] signs the block and every
 // key signs both phases. Rotating the proposer is how "which replica proposed" is varied.
-func signCert(b *Block, keys []ed25519.PrivateKey, proposer int, chainID ports.Hash) {
+func signCert(b *Block, keys []*hybridsig.PrivateKey, proposer int, chainID ports.Hash) {
 	Sign(b, keys[proposer])
 	for _, k := range keys {
 		b.PrepareQC = append(b.PrepareQC, AttestAt(b, k, 0, PhasePrepare, chainID))
@@ -244,10 +244,10 @@ func signCert(b *Block, keys []ed25519.PrivateKey, proposer int, chainID ports.H
 // precommitOver returns a GENUINE PhasePrecommit attestation by k over hash h at round r —
 // the bytes validateCarrier verifies. A carrier built from these is a carrier the production
 // validity rule accepts; nothing here is a stub.
-func precommitOver(k ed25519.PrivateKey, h ports.Hash, round uint64) Attestation {
+func precommitOver(k *hybridsig.PrivateKey, h ports.Hash, round uint64) Attestation {
 	return Attestation{
-		PubKey: append([]byte(nil), k.Public().(ed25519.PublicKey)...),
-		Sig:    ed25519.Sign(k, consensusSigBytes(PhasePrecommit, round, h)),
+		PubKey: append([]byte(nil), k.Public()...),
+		Sig:    k.Sign(VoteSigDomain, consensusSigBytes(PhasePrecommit, round, h)),
 		Round:  round,
 		Phase:  PhasePrecommit,
 	}
@@ -359,7 +359,7 @@ func mintSubject(t *testing.T, w *carrierWorld, carrier []Attestation, proposer 
 }
 
 // carrierFrom builds a carrier over the world's head from the named population members.
-func (w *carrierWorld) carrierFrom(ks []ed25519.PrivateKey, round uint64) []Attestation {
+func (w *carrierWorld) carrierFrom(ks []*hybridsig.PrivateKey, round uint64) []Attestation {
 	head, _ := w.c.Head()
 	out := make([]Attestation, 0, len(ks))
 	for _, k := range ks {
@@ -368,8 +368,8 @@ func (w *carrierWorld) carrierFrom(ks []ed25519.PrivateKey, round uint64) []Atte
 	return out
 }
 
-func (w *carrierWorld) allScreenedKeys() []ed25519.PrivateKey {
-	out := make([]ed25519.PrivateKey, 0, len(w.screened))
+func (w *carrierWorld) allScreenedKeys() []*hybridsig.PrivateKey {
+	out := make([]*hybridsig.PrivateKey, 0, len(w.screened))
 	for _, s := range w.screened {
 		out = append(out, s.k)
 	}
@@ -492,7 +492,7 @@ func TestModelCheck_CarrierSeating_AgreementOverCarrierVariation(t *testing.T) {
 			// ---- (a) exhaustive over the 2^n carrier contents ----
 			distinct := map[string]bool{}
 			for mask := 0; mask < (1 << len(pool)); mask++ {
-				var ks []ed25519.PrivateKey
+				var ks []*hybridsig.PrivateKey
 				for i := range pool {
 					if mask&(1<<i) != 0 {
 						ks = append(ks, pool[i])
@@ -625,8 +625,17 @@ func TestModelCheck_CarrierSeating_AgreementOverCarrierVariation(t *testing.T) {
 					"non-empty — the producer path is not being exercised at all")
 			}
 			prodBlock := mintSubject(t, w, prod, 0, nil)
-			// It must satisfy the validity rule BY CONSTRUCTION (HeadCarrier's own claim).
-			if err := validateCarrier(prodBlock, w.c.ChainID(), 0); err != nil {
+			// It must satisfy the validity rule BY CONSTRUCTION (HeadCarrier's own claim): the
+			// canonical-form rule over this head's frozen key set, then validateCarrier on the
+			// resolved carrier, as every caller runs them.
+			resolved := *prodBlock
+			var out FloorBoxOutcome
+			var rerr error
+			resolved.LastCommit, out, rerr = resolveAtts(prodBlock.LastCommit, w.c.frozenLookup())
+			if out != Accept {
+				t.Fatalf("HeadCarrier emitted a carrier the canonical-form rule REFUSES: %v", rerr)
+			}
+			if err := validateCarrier(&resolved, w.c.ChainID(), 0); err != nil {
 				t.Fatalf("HeadCarrier emitted a carrier its own validity rule REFUSES: %v", err)
 			}
 			gotProd, _ := replicaSeats(t, w.c, *prodBlock)
@@ -661,7 +670,7 @@ func TestModelCheck_CarrierSeating_AgreementOverCarrierVariation(t *testing.T) {
 			// Everything above rides cloneForDryRun+apply. This one commits through Append, so the
 			// committed-root predicate re-runs the transition and would reject a block whose
 			// recomputed seating differed from the proposer's.
-			if err := w.c.Append(*refBlock); err != nil {
+			if err := appendCanon(w.c, refBlock); err != nil {
 				t.Fatalf("the reference subject block must COMMIT through the real validity path: %v", err)
 			}
 			if got := seenSet(w.c); !sameIDs(got, refSeats) {
@@ -872,7 +881,7 @@ func newCarrierWorldTTL(t *testing.T, ttl uint64) *carrierWorld {
 		t.Fatalf("ttl populate: %v", err)
 	}
 	signCert(h1, w2.cert, 0, w2.c.ChainID())
-	if err := w2.c.Append(*h1); err != nil {
+	if err := appendCanon(w2.c, h1); err != nil {
 		t.Fatalf("ttl height 1: %v", err)
 	}
 	w2.parentProposer = idOf(w2.cert[0])
@@ -909,7 +918,7 @@ func newCarrierWorldTTL(t *testing.T, ttl uint64) *carrierWorld {
 // cannot split over whether to fold carrier bytes on a pre-v5 block.
 func TestModelCheck_CarrierSeating_EraSeamV4ParentV5Child(t *testing.T) {
 	// H_era3 = 1, H_era4 = 2: height 1 mints v4, height 2 mints v5.
-	cert := []ed25519.PrivateKey{key(92100), key(92101), key(92102), key(92103)}
+	cert := []*hybridsig.PrivateKey{key(92100), key(92101), key(92102), key(92103)}
 	anchors := map[ports.NodeID]bool{}
 	for _, k := range cert {
 		anchors[idOf(k)] = true
@@ -956,7 +965,7 @@ func TestModelCheck_CarrierSeating_EraSeamV4ParentV5Child(t *testing.T) {
 	prev, _ := c.Head()
 	h1 := &Block{Height: 1, Prev: prev, Entries: []ports.Entry{entry(1)}}
 	h1.Proposer = append([]byte(nil), pubOf(cert[0])...)
-	seaters := append(append([]ed25519.PrivateKey{}, cert...), viaParentAtts)
+	seaters := append(append([]*hybridsig.PrivateKey{}, cert...), viaParentAtts)
 	for _, k := range seaters {
 		h1.Atts = append(h1.Atts, Attestation{PubKey: pubOf(k), Phase: PhasePrecommit})
 	}
@@ -971,7 +980,7 @@ func TestModelCheck_CarrierSeating_EraSeamV4ParentV5Child(t *testing.T) {
 	for _, k := range seaters {
 		h1.Atts = append(h1.Atts, AttestAt(h1, k, 0, PhasePrecommit, c.ChainID()))
 	}
-	if err := c.Append(*h1); err != nil {
+	if err := appendCanon(c, h1); err != nil {
 		t.Fatalf("v4 parent: %v", err)
 	}
 	afterParent := seenSet(c)
@@ -1013,7 +1022,7 @@ func TestModelCheck_CarrierSeating_EraSeamV4ParentV5Child(t *testing.T) {
 	// NO root re-population this time — and that is the property: under v5 the Atts are not a
 	// transition input, so bolting one on cannot move the recomputed root. If it did, Append
 	// would reject the block here.
-	if err := c.Append(*h2); err != nil {
+	if err := appendCanon(c, h2); err != nil {
 		t.Fatalf("the v5 seam child must COMMIT with an extra attester bolted onto its Atts — under v5 the "+
 			"Atts are NOT a transition input, so they cannot move the recomputed root: %v", err)
 	}

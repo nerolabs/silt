@@ -5,17 +5,17 @@ package demand
 //map[Hash]int64 on Bank; a map[Hash]map[NodeID]… field.
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"reflect"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
 func TestWitnessedDemandIsDenominatedInSettledIncrements(t *testing.T) {
 	obj := ports.HashBytes([]byte("g-dem-1"))
-	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	pub, _, _ := hybridsig.GenerateKey(rand.Reader)
 	batched := NewBank()
 	if ok, why := batched.Witness(obj, pub, 256); !ok {
 		t.Fatal(why)
@@ -34,8 +34,8 @@ func TestWitnessedDemandIsDenominatedInSettledIncrements(t *testing.T) {
 
 func TestBondedDistinctCountIsItsOwnSurface(t *testing.T) {
 	obj := ports.HashBytes([]byte("g-dem-5"))
-	bonded, _, _ := ed25519.GenerateKey(rand.Reader)
-	unbonded, _, _ := ed25519.GenerateKey(rand.Reader)
+	bonded, _, _ := hybridsig.GenerateKey(rand.Reader)
+	unbonded, _, _ := hybridsig.GenerateKey(rand.Reader)
 	b := NewBank()
 	b.RequireBondedFetcher(func(pub []byte) (string, bool) {
 		if string(pub) == string(bonded) {
@@ -67,7 +67,7 @@ func TestBondedDistinctCountIsItsOwnSurface(t *testing.T) {
 // "Bank holds 2 per-object count fields ([increments demand])".
 func TestTheBankHoldsExactlyOnePerObjectCount(t *testing.T) {
 	obj := ports.HashBytes([]byte("g-dem-6"))
-	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	pub, _, _ := hybridsig.GenerateKey(rand.Reader)
 	b := NewBank()
 	b.Witness(obj, pub, 40)
 	if b.WitnessedIncrements(obj) != 40 {

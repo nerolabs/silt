@@ -1,27 +1,27 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
-	"github.com/nerolabs/silt/core/blindtoken"
 	mrand "math/rand"
 	"testing"
 
 	"github.com/nerolabs/silt/core/advisory"
+	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
 // doubleVote builds block-pair evidence: culprit precommits two different blocks at one height.
-func doubleVote(t *testing.T, f structFixture, culprit ed25519.PrivateKey) Equivocation {
+func doubleVote(t *testing.T, f structFixture, culprit *hybridsig.PrivateKey) Equivocation {
 	t.Helper()
 	prev, h := f.c.Head()
 	x := Block{Version: BlockVersionWitnessable, Height: h, Prev: prev, Entries: []ports.Entry{entry(201)}}
 	y := Block{Version: BlockVersionWitnessable, Height: h, Prev: prev, Entries: []ports.Entry{entry(202)}}
 	x.Atts = []Attestation{AttestAt(&x, culprit, 0, PhasePrecommit, f.c.ChainID())}
 	y.Atts = []Attestation{AttestAt(&y, culprit, 0, PhasePrecommit, f.c.ChainID())}
-	return Equivocation{Culprit: append([]byte(nil), culprit.Public().(ed25519.PublicKey)...), A: x, B: y}
+	return Equivocation{Culprit: append([]byte(nil), culprit.Public()...), A: x, B: y}
 }
 
 // slashVerdicts runs a block carrying e through both node doors and the v5 composition.
@@ -126,7 +126,7 @@ func TestStrictPayloadFieldRules(t *testing.T) {
 	cfg := withMaintainers(Config{StrictPayloads: true})
 	chainID := ports.Hash{0x51}
 	k := key(91003)
-	pub := k.Public().(ed25519.PublicKey)
+	pub := k.Public()
 
 	honestAnswer := []byte{0xa0} // the canonical empty answer map
 	reg := BondReg{Validator: append([]byte(nil), pub...), Answer: append(honestAnswer, 0xff, 0xfe)}
@@ -169,7 +169,7 @@ func TestStrictPayloadFieldRules(t *testing.T) {
 // it committed to, and the size is a whole number of MiB. Elsewhere a Prove reveals nothing.
 func TestStrictStackedCommitHoldsOnlyACommitment(t *testing.T) {
 	k := key(91004)
-	pub := k.Public().(ed25519.PublicKey)
+	pub := k.Public()
 	root := ports.Hash{0x42}
 	env := bondInitEnv{chainID: ports.Hash{0x61}, minBond: 1, minBondBytes: 1, shed: true, strict: true,
 		draw: func(uint64) (BeaconDraw, bool) { return BeaconDraw{}, true }}
@@ -214,7 +214,7 @@ func TestStrictReapRemovesAnAbandonedInit(t *testing.T) {
 	stackProveWindow, stackSealGrace, stackCooldown = 2, 1, 2
 	defer func() { stackProveWindow, stackSealGrace, stackCooldown = w, g, c }()
 
-	keys := []ed25519.PrivateKey{key(92000), key(92001)}
+	keys := []*hybridsig.PrivateKey{key(92000), key(92001)}
 	anchors := map[ports.NodeID]bool{idOf(keys[0]): true, idOf(keys[1]): true}
 	ch := New(withMaintainers(Config{
 		Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, Anchors: anchors, AnchorQuorum: 1,
@@ -241,7 +241,7 @@ func TestStrictReapRemovesAnAbandonedInit(t *testing.T) {
 	}
 
 	x := key(92002)
-	pub := x.Public().(ed25519.PublicKey)
+	pub := x.Public()
 	xid := idOf(x)
 	commit := f.mkBlock(t, func(b *Block) {
 		b.BondInits = []BondInit{NewBondInitCommit(x, ch.ChainID(), 4<<20, 0, StackRootCommitment(ports.Hash{0x55}, pub))}
@@ -329,7 +329,9 @@ func TestPinnedIssuerKeysDecideEveryTokenAlike(t *testing.T) {
 		t.Fatal(err)
 	}
 	good := ports.PublishToken{Serial: serial, Sigs: []ports.TokenSig{{Validator: a, Sig: sig}}}
-	forged := ports.PublishToken{Serial: serial, Sigs: []ports.TokenSig{{Validator: a, Sig: append([]byte{0x01}, sig[1:]...)}}}
+	// Flip a bit rather than set a byte: setting sig[0] to 0x01 left the signature unchanged
+	// whenever it already began with 0x01 (about 1 run in 256), and the "forged" token passed.
+	forged := ports.PublishToken{Serial: serial, Sigs: []ports.TokenSig{{Validator: a, Sig: append([]byte{sig[0] ^ 0x01}, sig[1:]...)}}}
 	yes := func(ports.NodeID) bool { return true }
 	for name, cache := range map[string]func(ports.NodeID) *rsa.PublicKey{
 		"a node holding the key": func(ports.NodeID) *rsa.PublicKey { return &keyA.PublicKey },

@@ -1,9 +1,11 @@
 package chain
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"sort"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -48,6 +50,8 @@ var idKeyspaces = []struct{ leafTag, digestTag string }{
 	{tagBonded, tagBondedRoot},
 	{tagQualified, tagQualifiedRoot},
 	{tagSlashed, tagSlashedRoot},
+	{tagValidatorKey, tagValidatorKeyRoot},
+	{tagEpochKey, tagEpochKeyRoot},
 }
 
 // idSetTransition is one block's reproduced effect on the three id-keyed committed keyspaces —
@@ -86,6 +90,11 @@ type idSetTransition struct {
 	// class-P freeze cross-checks an in-block bond's frozen weight and tally readiness against.
 	qualWrites   map[ports.NodeID][]byte
 	regVerWrites map[ports.NodeID]uint8
+
+	// keyWrites is the live key registry's in-block writes: the key each seated registration
+	// carried, or nil for a member this block removed. The boundary key freeze reads a newly frozen
+	// member's key from here when this block wrote it.
+	keyWrites map[ports.NodeID][]byte
 }
 
 // composeIDSetTransition runs classes B, T and S over one running post-state and returns the
@@ -107,6 +116,7 @@ func (c *Chain) composeIDSetTransition(
 		registered:    map[ports.NodeID]struct{}{},
 		qualWrites:    map[ports.NodeID][]byte{},
 		regVerWrites:  map[ports.NodeID]uint8{},
+		keyWrites:     map[ports.NodeID][]byte{},
 	}
 
 	// (B) Bond registrations run FIRST, exactly as apply runs them. The delta is derived from the
@@ -129,6 +139,19 @@ func (c *Chain) composeIDSetTransition(
 		t.qualWrites = delta.qualWrites
 		t.regVerWrites = delta.regVerWrites
 		mergeBucketMoves(t.buckets, delta.bucketMoves)
+		// The live key registry: every seated registration writes its key (a renewal rewrites the
+		// same bytes, since NodeID = SHA-256(key)), and the cap pass then removes each member it
+		// evicts. Seats first, evictions after, because the evicted member may be a renewal seated
+		// earlier in this block, and apply leaves it removed.
+		if err := t.anchor(tagValidatorKeyRoot); err != nil {
+			return nil, err
+		}
+		for _, id := range sortIDs(idsOf(delta.registered)) {
+			t.setKey(id, registeredKey(b, id))
+		}
+		for _, id := range sortIDs(idsOf(delta.evicted)) {
+			t.dropKey(id)
+		}
 	}
 
 	// (T) The TTL sweep runs SECOND, over the state class B left. The expired set is the committed
@@ -157,6 +180,14 @@ func (c *Chain) composeIDSetTransition(
 			delete(t.post[tagQualifiedRoot], id)
 			drained.deletes[id] = struct{}{}
 		}
+		// The lapse removes each expired member's live key. A frozen copy, if the last boundary
+		// took one, stays in epochKey until the next boundary.
+		if err := t.anchor(tagValidatorKeyRoot); err != nil {
+			return nil, err
+		}
+		for _, id := range t.expired {
+			t.dropKey(id)
+		}
 	}
 
 	// (S) Slashes run LAST. The per-member evictions read the RUNNING sets, so a culprit this same
@@ -181,8 +212,88 @@ func (c *Chain) composeIDSetTransition(
 		if err := t.anchor(tagQualifiedRoot); err != nil {
 			return nil, err
 		}
+		// Class K, the key freeze: every boundary, before and after maturity, copies the live key
+		// registry as the classes above left it into the frozen key set (rotate-LAST).
+		if err := t.anchor(tagValidatorKeyRoot, tagEpochKeyRoot); err != nil {
+			return nil, err
+		}
+		if err := t.freezeKeys(w.FrozenKeys); err != nil {
+			return nil, err
+		}
 	}
 	return t, nil
+}
+
+// setKey records a seated registration's live key write.
+func (t *idSetTransition) setKey(id ports.NodeID, k []byte) {
+	t.post[tagValidatorKeyRoot][id] = struct{}{}
+	t.keyWrites[id] = k
+	t.writes = append(t.writes, stateRootWrite{key: statehash.Key(tagValidatorKey, id[:]), newValue: k})
+}
+
+// dropKey records the removal of a live key, if the running registry holds one. A member with a
+// bond but no registry entry (a pre-v5 Ed25519 declaration) has nothing to remove, and a delete of
+// an absent leaf is one the fold refuses.
+func (t *idSetTransition) dropKey(id ports.NodeID) {
+	if _, held := t.post[tagValidatorKeyRoot][id]; !held {
+		return
+	}
+	delete(t.post[tagValidatorKeyRoot], id)
+	t.keyWrites[id] = nil
+	t.writes = append(t.writes, stateRootWrite{key: statehash.Key(tagValidatorKey, id[:]), newValue: nil})
+}
+
+// registeredKey is the key a seated registration for id carried. Every registration for one id
+// carries the same key, because the id is its hash, so any of them serves.
+func registeredKey(b Block, id ports.NodeID) []byte {
+	for i := range b.BondRegs {
+		if b.BondRegs[i].ValidatorID() == id {
+			return b.BondRegs[i].Validator
+		}
+	}
+	return nil
+}
+
+// freezeKeys reproduces rotateEpoch's key freeze, epochKey = clone(validatorKey), as the change it
+// makes to the frozen keyspace: an add for each live member not frozen before, and a delete for each
+// frozen member no longer live. A member in both keeps its leaf, and that is not an assumption about
+// its value: both leaves hold a key whose SHA-256 is the member's id, so they are the same bytes.
+//
+// The membership of both sides is anchored (validatorKeyRoot after this block's classes, epochKeyRoot
+// before it), so a withheld or invented member stalls. An added member's key comes from this block's
+// own registration when it wrote one, and otherwise from the witness, where it is believed only if it
+// is a hybrid-width key that hashes to the member's id. No proof of the registry leaf is needed for
+// that: the id commits the key.
+func (t *idSetTransition) freezeKeys(supplied []StateRootFrozenKey) error {
+	byID := make(map[ports.NodeID][]byte, len(supplied))
+	for _, fk := range supplied {
+		byID[fk.ID] = fk.Key
+	}
+	live := t.post[tagValidatorKeyRoot]
+	frozen := t.post[tagEpochKeyRoot]
+	preFrozen := t.pre[tagEpochKeyRoot]
+	for _, id := range sortIDs(idsOf(live)) {
+		if _, held := preFrozen[id]; held {
+			continue
+		}
+		k, wrote := t.keyWrites[id]
+		if !wrote || k == nil {
+			k = byID[id]
+		}
+		if len(k) != hybridsig.PublicKeySize || sha256.Sum256(k) != [32]byte(id) {
+			return fmt.Errorf("%w: no key that hashes to newly frozen member %x", ErrRecomputeFrozenKey, id[:8])
+		}
+		frozen[id] = struct{}{}
+		t.writes = append(t.writes, stateRootWrite{key: statehash.Key(tagEpochKey, id[:]), newValue: k})
+	}
+	for _, id := range sortIDs(idsOf(preFrozen)) {
+		if _, still := live[id]; still {
+			continue
+		}
+		delete(frozen, id)
+		t.writes = append(t.writes, stateRootWrite{key: statehash.Key(tagEpochKey, id[:]), newValue: nil})
+	}
+	return nil
 }
 
 // anchor proves each named keyspace's committed pre-state member set against prevStateRoot and seeds

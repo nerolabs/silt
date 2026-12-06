@@ -183,6 +183,18 @@ var stateClass = map[string]struct {
 	"qualified": {committedSet, "era-4 4b (E-2) — live materialization of `liveQualifiedSet`; " +
 		"the boundary-computation accelerator `rotateEpoch` copies into the frozen `epochSet`. " +
 		"v5-only leaf (`tagQualified`)."},
+	"validatorKey": {committedSet, "the live key registry: each bonded identity's hybrid public " +
+		"key, written by a seated registration and removed by the TTL lapse and `evictBonded`. Its one " +
+		"reader is the boundary key freeze (`freezeEpochKeys`). v5-only leaf (`tagValidatorKey`) with a " +
+		"membership root (`tagValidatorKeyRoot`)."},
+	"epochKey": {committedSet, "the frozen key set: `validatorKey` copied at every epoch boundary, " +
+		"before and after the hand-off (`freezeEpochKeys`). Read by nothing yet; attestations will " +
+		"resolve a signer named by id against it. v5-only leaf (`tagEpochKey`) with a membership root " +
+		"(`tagEpochKeyRoot`)."},
+	"retiredEpochKey": {observable, "the frozen key set the last boundary replaced " +
+		"(`freezeEpochKeys`). Read only by `KnownKey`, which supplies key bytes to a proposer's " +
+		"carrier and certificate (`CanonicalCertificate`, `HeadCarrier`), never to a validity " +
+		"predicate: losing it can only make an honest carrier omit a precommit."},
 	"dueBucket": {committedSet, "era-4 4b (T-3) — due-height index; one bucket per occupied " +
 		"expiry height, committed as an MTH over the canonical id list. v5-only leaf (`tagDueBucket`)."},
 	"issuerKeyCommit": {committedSet, "the consensus-attested per-epoch demand-issuer " +
@@ -286,6 +298,9 @@ var stateClass = map[string]struct {
 		"kept, never what they are. Roots are the same in any store, so it cannot touch a " +
 		"verdict. `Reconcile` passes it to its scratch chain; dry-run clones keep their " +
 		"parent's tree and never build one."},
+	"archiveAnchor": {transient, "set only on the `Reconcile` scratch chain and read within " +
+		"that replay by `Append` to route a shed block to `validateCommitArchived`; the receiver's " +
+		"own anchor, never accumulated, and deliberately NOT copied by `adopt`"},
 	"trustFloorOverride": {transient, "set only on the `Reconcile` scratch chain and read " +
 		"within that replay by `trustFloor`; never accumulated across blocks, and " +
 		"deliberately NOT copied by `adopt`"},
@@ -421,6 +436,11 @@ func populateCommitted(c *Chain) {
 	c.matureSince = 9
 	// era-4 (v5) maintenance spine.
 	c.qualified = map[ports.NodeID]int64{id: 1 << 21}
+	// The key keyspaces: a distinctive key-width value. Nothing here checks that it hashes to
+	// the id; this enumeration only has to be non-zero.
+	c.validatorKey = map[ports.NodeID][]byte{id: []byte(strings.Repeat("K", 1344))}
+	c.epochKey = map[ports.NodeID][]byte{id: []byte(strings.Repeat("E", 1344))}
+	c.retiredEpochKey = map[ports.NodeID][]byte{id: []byte(strings.Repeat("R", 1344))}
 	c.dueBucket = map[uint64]map[ports.NodeID]struct{}{43: {id: struct{}{}}}
 	// per-epoch demand-issuer key binding: epoch -> issuer -> fingerprint.
 	c.issuerKeyCommit = map[uint64]map[ports.NodeID]ports.Hash{2: {id: ports.Hash{0xAB}}}

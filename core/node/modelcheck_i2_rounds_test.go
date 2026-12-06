@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/fxamacker/cbor/v2"
@@ -89,8 +88,8 @@ func craftNewView(t *testing.T, signers []*identity.Identity) [][]byte {
 	var out [][]byte
 	for _, id := range signers {
 		rc := roundChangeEnv{Height: 1, NewRound: 1,
-			Sender: append([]byte(nil), id.Signer().Public().(ed25519.PublicKey)...)}
-		rc.Sig = ed25519.Sign(id.Signer(), rc.sigBytes())
+			Sender: append([]byte(nil), id.Signer().Public()...)}
+		rc.Sig = id.Signer().Sign(roundChangeSigDomain, rc.sigBytes())
 		raw, err := cbor.Marshal(rc)
 		if err != nil {
 			t.Fatal(err)
@@ -204,7 +203,7 @@ func TestModelCheck_I2_RestartRepresentsLock(t *testing.T) {
 		// Drive a1's round-change (pending work + two sweeps) and read what a
 		// peer RECORDED from it: the envelope must carry the X lock.
 		reg5 := identity.FromSeed(9198)
-		regPub := append([]byte(nil), reg5.Signer().Public().(ed25519.PublicKey)...)
+		regPub := append([]byte(nil), reg5.Signer().Public()...)
 		reg := chain.NewBondReg(reg5.Signer(), ports.HashBytes(regPub), 2<<20, []byte("stub"), g.Hash(), 0)
 		nodes[1].pendingBondRegs = []pendingBondReg{{R: reg}}
 		nodes[1].maybeAdvanceRound()

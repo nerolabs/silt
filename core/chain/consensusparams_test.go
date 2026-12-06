@@ -25,6 +25,7 @@ import (
 var paramsExcluded = map[string]string{
 	"ArchiveProofHeavyWindow": "retention policy — how many recent blocks an archival node keeps heavy bond possession proofs for. An operator's storage choice; a shed proof leaves the block's hash and its committed state root intact, so it reaches no validity verdict.",
 	"Archive":                 "retention policy — whether THIS node keeps full bodies. An operator's storage choice by design (build-immutable #8); it reaches no validity verdict.",
+	"WSPeriodBlocks":          "a node's own weak-subjectivity policy: whether THIS node adopts a fork more than the period past its own anchor, decided after replay on the receiver, never a block's validity. Binding it would add nothing (every node verifies the same blocks) and tests need to shrink it.",
 	"WSCheckpoint":            "narrowing-only, and sharing it would DESTROY weak subjectivity. The pin is the operator's OWN trust anchor and silt is weakly subjective by design (TENETS Part 0); a network-wide value would make every node trust the same anchor, which is the opposite of the property.",
 	"MinProposerRep":          "binding it would be INEFFECTIVE, not merely unnecessary: the INPUT is the local reputation view, so two nodes sharing a threshold still diverge. The real fix for that leg is objective mode, which replaces the reputation gate with committed bond.",
 	"MinAttesterRep":          "same as MinProposerRep — the threshold is not the divergent term, the local view is.",

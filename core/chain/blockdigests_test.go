@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -15,7 +15,7 @@ import (
 // Slashes are bound by validateBlockDigests and by nothing else. A weak rule here leaves them
 // unbound on v5, which is strictly worse than the pre-v5 hash.
 
-func v5RegBlock(t *testing.T, k ed25519.PrivateKey, withAnswer bool) *Block {
+func v5RegBlock(t *testing.T, k *hybridsig.PrivateKey, withAnswer bool) *Block {
 	t.Helper()
 	r := bondReg(k, twoMiB, ports.Hash{})
 	if !withAnswer {

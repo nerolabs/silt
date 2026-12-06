@@ -1,9 +1,9 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"encoding/binary"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -114,6 +114,7 @@ func (c *Chain) WitnessReadSetV5(b Block) []statehash.ReadEntry {
 	c.readSetVersionFloor(b, acc) // advisory: the advisory in force, present or absent
 	c.readSetBondInits(b, acc)    // stacked init: each stepping identity's record; a v6 reg's record
 	c.readSetBeacon(b, acc)       // the init-challenge beacon: its state, the proposer's onion, the governing set
+	c.readSetAttKeys(b, acc)      // attester keys by id: each v5 signer's frozen-key leaf, present or absent
 
 	// ---- (2) the attestation loop (apply:3293-3298) ----
 	// Per attester in b.Atts that is a qualified non-proposer, the recompute reads the
@@ -432,7 +433,7 @@ func encodeEntryPresence(_ ports.Entry) []byte { return statehash.Present }
 // to derive the old due-bucket on a renew. This is O(payload), never O(registry).
 func (c *Chain) readSetBondRegs(b Block, acc *readSetAcc) {
 	for _, r := range canonicalBondRegs(b.BondRegs) {
-		if len(r.Validator) != ed25519.PublicKeySize {
+		if len(r.Validator) != hybridsig.PublicKeySize {
 			continue
 		}
 		if r.Size < c.cfg.MinBondBytes {
@@ -497,6 +498,11 @@ func (c *Chain) readSetBondRegs(b Block, acc *readSetAcc) {
 		c.addQualifiedRead(acc, id)
 		c.addRegVersionRead(acc, id)
 		c.addBondDomainRead(acc, id)
+
+		// validatorKey[id]: the live key the seat writes, and the registry's membership root,
+		// which moves when the id is new.
+		c.addValidatorKeyRead(acc, id)
+		acc.addScalar(tagValidatorKeyRoot, nodeSetMTHFromKeys(c.validatorKey))
 	}
 }
 
@@ -534,7 +540,7 @@ func (c *Chain) readSetSlashes(b Block, acc *readSetAcc) {
 // for none of that — it requires only PhasePrecommit, a verifying signature over b.Prev, and a
 // distinct id, all three of which ANY freshly minted keypair satisfies. An unqualified entry writes
 // nothing here, so it never enters the bounded set, but it is still hash-covered, still permanently
-// committed, and still ed25519-verified by every replica on every validation and reload. There is no
+// committed, and still hybrid-verified by every replica on every validation and reload. There is no
 // size rule. Derived ceiling: maxFrame = 132 MiB (adapters/tcpnet) / ~105 B per canonical-CBOR
 // Attestation ≈ 1.3M entries in one block; the verification wall-clock is UNMEASURED. Tracked as
 // open — a size rule on hash-covered content is a v5 VALIDITY rule and needs research.
@@ -690,7 +696,9 @@ func (c *Chain) readSetTTLCompleteness(b Block, acc *readSetAcc) {
 			acc.addAbsent(tagRegVersion, id[:])
 		}
 		c.addQualifiedRead(acc, id)
+		c.addValidatorKeyRead(acc, id) // the lapse removes the live key
 	}
+	acc.addScalar(tagValidatorKeyRoot, nodeSetMTHFromKeys(c.validatorKey))
 }
 
 // readSetIssuerKeys emits class I's reads (floorbox_recompute_stateroot_issuerkey_v5.go): on a
@@ -773,6 +781,38 @@ func (c *Chain) readSetBoundaryDelta(b Block, acc *readSetAcc) {
 	}
 	for id, w := range c.epochSet {
 		acc.addPresent(tagEpochSet, id[:], statehash.EncodeInt64(w))
+	}
+	// The key freeze (every boundary, before and after maturity): both membership roots, and for
+	// every live or frozen member its live key (the value a newly frozen member takes) and its
+	// frozen key (the write-target the freeze adds or removes). O(RegCap), like the set freeze.
+	acc.addScalar(tagValidatorKeyRoot, nodeSetMTHFromKeys(c.validatorKey))
+	acc.addScalar(tagEpochKeyRoot, nodeSetMTHFromKeys(c.epochKey))
+	ids := map[ports.NodeID]struct{}{}
+	for _, m := range []map[ports.NodeID][]byte{c.validatorKey, c.epochKey} {
+		for id := range m {
+			ids[id] = struct{}{}
+		}
+	}
+	for _, r := range canonicalBondRegs(b.BondRegs) { // a key this block registers freezes too
+		ids[r.ValidatorID()] = struct{}{}
+	}
+	for id := range ids {
+		c.addValidatorKeyRead(acc, id)
+		if k, ok := c.epochKey[id]; ok {
+			acc.addPresent(tagEpochKey, id[:], k)
+		} else {
+			acc.addAbsent(tagEpochKey, id[:])
+		}
+	}
+}
+
+// addValidatorKeyRead emits the validatorKey[id] read as the pre-apply presence/absence: the live
+// key a registration writes, a lapse or eviction removes, and a boundary freezes.
+func (c *Chain) addValidatorKeyRead(acc *readSetAcc, id ports.NodeID) {
+	if k, ok := c.validatorKey[id]; ok {
+		acc.addPresent(tagValidatorKey, id[:], k)
+	} else {
+		acc.addAbsent(tagValidatorKey, id[:])
 	}
 }
 
@@ -959,6 +999,25 @@ func (c *Chain) readSetBeacon(b Block, acc *readSetAcc) {
 			acc.addPresent(tagSlashed, id[:], statehash.Present)
 		} else {
 			acc.addAbsent(tagSlashed, id[:])
+		}
+	}
+}
+
+// readSetAttKeys emits the frozen-key read of every v5 attestation the block carries (PrepareQC,
+// Atts, LastCommit): the epochKey[id] leaf, present for a signer named by id (its key) and absent
+// for an inline signer (the canonical-form check reads that absence).
+func (c *Chain) readSetAttKeys(b Block, acc *readSetAcc) {
+	for _, set := range [][]Attestation{b.PrepareQC, b.Atts, b.LastCommit} {
+		for i := range set {
+			if !isV5Phase(set[i].Phase) {
+				continue
+			}
+			id := set[i].AttesterID()
+			if k, ok := c.epochKey[id]; ok {
+				acc.addPresent(tagEpochKey, id[:], k)
+			} else {
+				acc.addAbsent(tagEpochKey, id[:])
+			}
 		}
 	}
 }

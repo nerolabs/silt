@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -55,15 +55,15 @@ import (
 // threading (attester qualification at H must consult the SAME set the
 // denominator sums, or the quorum is sized over one set and filled from
 // another — the trap).
-func setup535Fix3(t *testing.T, recoveryHeight uint64) (c *Chain, ak, mk, yk []ed25519.PrivateKey, fresh ed25519.PrivateKey) {
+func setup535Fix3(t *testing.T, recoveryHeight uint64) (c *Chain, ak, mk, yk []*hybridsig.PrivateKey, fresh *hybridsig.PrivateKey) {
 	t.Helper()
 	const bigBond = int64(64) << 20
 	const sybilBond = int64(1) << 20
 	const freshBond = int64(256) << 20
 
-	ak = make([]ed25519.PrivateKey, 4) // anchors 64M
-	mk = make([]ed25519.PrivateKey, 4) // maturers 64M
-	yk = make([]ed25519.PrivateKey, 4) // sybils 1M
+	ak = make([]*hybridsig.PrivateKey, 4) // anchors 64M
+	mk = make([]*hybridsig.PrivateKey, 4) // maturers 64M
+	yk = make([]*hybridsig.PrivateKey, 4) // sybils 1M
 	for i := range ak {
 		ak[i] = key(int64(54000 + i))
 		mk[i] = key(int64(54100 + i))
@@ -134,7 +134,7 @@ func setup535Fix3(t *testing.T, recoveryHeight uint64) (c *Chain, ak, mk, yk []e
 // boundary535Fix3 builds the h2 boundary block attested by the full live
 // coalition: anchors 1-3, the surviving maturer, all 4 sybils — and, when
 // withFresh, the non-frozen fresh joiner.
-func boundary535Fix3(c *Chain, ak, mk, yk []ed25519.PrivateKey, fresh ed25519.PrivateKey, withFresh bool, tag byte) *Block {
+func boundary535Fix3(c *Chain, ak, mk, yk []*hybridsig.PrivateKey, fresh *hybridsig.PrivateKey, withFresh bool, tag byte) *Block {
 	prev, _ := c.Head()
 	b := &Block{Version: 1, Height: 2, Prev: prev, Entries: []ports.Entry{entry(100 + tag)}}
 	Sign(b, ak[0])
@@ -150,7 +150,7 @@ func boundary535Fix3(c *Chain, ak, mk, yk []ed25519.PrivateKey, fresh ed25519.Pr
 	return b
 }
 
-func coalition535Fix3(ak, mk, yk []ed25519.PrivateKey, fresh ed25519.PrivateKey, withFresh bool) []ports.NodeID {
+func coalition535Fix3(ak, mk, yk []*hybridsig.PrivateKey, fresh *hybridsig.PrivateKey, withFresh bool) []ports.NodeID {
 	ids := []ports.NodeID{idOf(ak[1]), idOf(ak[2]), idOf(ak[3]), idOf(mk[0]),
 		idOf(yk[0]), idOf(yk[1]), idOf(yk[2]), idOf(yk[3])}
 	if withFresh {

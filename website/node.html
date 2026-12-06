@@ -51,7 +51,7 @@
   </ul>
 
   <h2>Quick start</h2>
-  <p>One binary, no runtime. Build it from source; there are no binary releases. You need Go 1.26.5 or newer:</p>
+  <p>One binary, no runtime. Build it from source; there are no binary releases. You need Go 1.27.2 or newer:</p>
   <pre class="code">git clone https://github.com/nerolabs/silt && cd silt
 <span class="o">go</span> build -o silt ./cmd/silt</pre>
   <p>No silt network accepts files from the public yet. AE Laboratories runs one small test network for the
@@ -79,6 +79,11 @@
   <p>It mints a keypair on first run (your identity is that key — keep the store
   directory safe), joins via the peer you named, announces what it holds, and
   begins serving. Learned peers are remembered, so subsequent restarts need no flags.</p>
+  <p>Like every proof-of-stake chain, joining needs a recent checkpoint from sources you trust; any node prints one. On a network older than 30 days, run <code>silt chain-status</code> on
+  several nodes you trust and add the value of its <code>checkpoint:</code> line:</p>
+  <pre class="code"><span class="o">silt</span> daemon \
+  -bootstrap <span class="g">&lt;PEER-ID&gt;</span>@HOST:4001 \
+  -ws-checkpoint <span class="g">HEIGHT:HASH</span></pre>
 
   <h3>-capacity</h3>
   <p>The storage you pledge, e.g. <span class="mono">2G</span>, <span class="mono">500M</span>, <span class="mono">1T</span>.

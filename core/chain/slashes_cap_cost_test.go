@@ -1,12 +1,12 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"runtime"
 	"testing"
 	"time"
 
 	"github.com/fxamacker/cbor/v2"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -32,7 +32,7 @@ func TestSlashesBytesCapWorstCaseCost(t *testing.T) {
 	// signature over the body matters for evidence), so a synthetic payload measures
 	// the same cost as a real proof without the VDF.
 	const answerBytes = 1536 << 10 // ~1.5 MB; the shipped proof is ~120 KB at the bond floor
-	regLaden := func(seed byte, proposer ed25519.PrivateKey) *Block {
+	regLaden := func(seed byte, proposer *hybridsig.PrivateKey) *Block {
 		b := &Block{Version: 1, Height: 1, Prev: g.Hash(), Entries: []ports.Entry{entry(seed)}}
 		b.BondRegs = []BondReg{{Validator: pubOf(w.vals[1]), Answer: make([]byte, answerBytes)}}
 		for i := range b.BondRegs[0].Answer {

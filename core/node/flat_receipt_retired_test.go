@@ -25,14 +25,12 @@ package node
 // line.
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"testing"
 
 	"github.com/fxamacker/cbor/v2"
-
 	"github.com/nerolabs/silt/adapters/identity"
 	"github.com/nerolabs/silt/adapters/memstore"
 	"github.com/nerolabs/silt/adapters/simclock"
@@ -40,6 +38,7 @@ import (
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/core/demand"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -93,7 +92,7 @@ func TestFlatReceiptIsRefusedAndMovesNothing(t *testing.T) {
 	if e, ok := ks.VerifyInWindow(0, token); !ok || e != 0 {
 		t.Fatalf("setup: the anchor inside the bundle does not verify under the committed key (epoch %d, ok %v) — the gate would be vacuous", e, ok)
 	}
-	if !ed25519.Verify(receipt.Fetcher, receipt.msg(), receipt.Sig) {
+	if !hybridsig.Verify(receipt.Fetcher, v2ReceiptDomain, receipt.msg(), receipt.Sig) {
 		t.Fatal("setup: the v2 receipt signature does not verify — the gate would be vacuous")
 	}
 	blob, err := cbor.Marshal(v2Bundle{Token: token, Receipt: receipt})
@@ -147,7 +146,7 @@ type v2Receipt struct {
 	Serial  []byte
 	Object  ports.Hash
 	Server  ports.NodeID
-	Fetcher ed25519.PublicKey
+	Fetcher []byte
 	Sig     []byte
 }
 
@@ -155,6 +154,8 @@ type v2Bundle struct {
 	Token   demand.Token
 	Receipt v2Receipt
 }
+
+const v2ReceiptDomain = "silt/demand/receipt/v2"
 
 func (r v2Receipt) msg() []byte {
 	h := sha256.New()
@@ -166,13 +167,13 @@ func (r v2Receipt) msg() []byte {
 	return h.Sum(nil)
 }
 
-func v2Ack(fetcher ed25519.PrivateKey, token demand.Token, object ports.Hash, server ports.NodeID) v2Receipt {
+func v2Ack(fetcher *hybridsig.PrivateKey, token demand.Token, object ports.Hash, server ports.NodeID) v2Receipt {
 	r := v2Receipt{
 		Serial:  append([]byte(nil), token.Serial...),
 		Object:  object,
 		Server:  server,
-		Fetcher: append(ed25519.PublicKey(nil), fetcher.Public().(ed25519.PublicKey)...),
+		Fetcher: append([]byte(nil), fetcher.Public()...),
 	}
-	r.Sig = ed25519.Sign(fetcher, r.msg())
+	r.Sig = fetcher.Sign(v2ReceiptDomain, r.msg())
 	return r
 }

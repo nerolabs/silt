@@ -76,7 +76,7 @@ func newOnePipeReader(t *testing.T, seed int64, bytesPerSec int, pieced bool) *o
 			go func(c net.Conn) {
 				go func() { <-done; c.Close() }()
 				tc := c.(*tls.Conn)
-				if err := tc.Handshake(); err != nil {
+				if !fixtureProve(c, ident) {
 					return
 				}
 				lane := tc.ConnectionState().NegotiatedProtocol

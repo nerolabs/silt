@@ -3,7 +3,7 @@
 # container's loopback with `tc netem`. The silt source is MOUNTED at run time
 # (read-only) rather than copied in, so the cert always runs against the working
 # tree and there is no stale prebuilt binary (cf. the deleted flakynet/silt).
-FROM golang:1.26-bookworm
+FROM golang:1.27-bookworm
 RUN apt-get -qq update \
  && apt-get -qq install -y --no-install-recommends iproute2 \
  && rm -rf /var/lib/apt/lists/*

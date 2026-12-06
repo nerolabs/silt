@@ -1,17 +1,17 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
 // bondRegAt mints a signed BondReg for key s over root, bound to prev's nonce.
-func bondRegAt(s ed25519.PrivateKey, root ports.Hash, size int64, prev ports.Hash) BondReg {
+func bondRegAt(s *hybridsig.PrivateKey, root ports.Hash, size int64, prev ports.Hash) BondReg {
 	r := BondReg{Validator: pubOf(s), Root: root, Size: size, Answer: []byte("valid")}
-	r.Sig = ed25519.Sign(s, r.signingBytes(BondRegNonce(prev)))
+	r.Sig = s.Sign(BondRegSigDomain, r.signingBytes(BondRegNonce(prev)))
 	return r
 }
 
