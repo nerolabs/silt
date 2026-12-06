@@ -240,3 +240,39 @@ func TestAnUnauditedCommitKeepsNoProposerMakingEmptyBlocks(t *testing.T) {
 		t.Fatal("a governing launch anchor's waiting layer is not proposer work")
 	}
 }
+
+// TestTheDrainsDesigneeIsTheChainsDesignee: on a beacon network the proposer drain treats as
+// designee exactly the node the chain does (chain.DesignatedProposer): the round-r designee sits
+// at distance 0, every other node at a positive distance. The drain once offset the per-height
+// designee order by the height again, so the real round-0 designee waited for sync sweeps and
+// draws advanced only at the sweep's cadence. CONTROL: without the beacon, the drain keeps its
+// height-keyed rotation over the proposer list.
+func TestTheDrainsDesigneeIsTheChainsDesignee(t *testing.T) {
+	ch, _, _ := stackedFixtureWith(t, 1<<20, false)
+	_, head := ch.Head()
+	for h := head; h < head+4; h++ { // several heights, so a height offset cannot vanish by chance
+		if !ch.BeaconActiveAt(h) {
+			t.Fatal("fixture: the beacon is not active")
+		}
+		order := ch.DesigneeOrder(h)
+		if len(order) < 2 {
+			t.Fatalf("fixture: %d designees, want at least 2", len(order))
+		}
+		for round := uint64(0); round < 2*uint64(len(order)); round++ {
+			want, ok := ch.DesignatedProposer(h, round)
+			if !ok {
+				t.Fatal("no designee")
+			}
+			for self, id := range order {
+				dist := drainDistance(len(order), self, h, round, true)
+				if (id == want) != (dist == 0) {
+					t.Fatalf("height %d round %d: node %d has drain distance %d, chain designee is %v", h, round, self, dist, id == want)
+				}
+			}
+		}
+	}
+	// Control: the height-keyed rotation without the beacon.
+	if drainDistance(4, 3, 10, 1, false) != 0 || drainDistance(4, 0, 10, 1, false) != 1 {
+		t.Fatal("CONTROL FAILED: the non-beacon rotation moved")
+	}
+}

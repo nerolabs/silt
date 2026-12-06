@@ -684,3 +684,27 @@ func TestANetworkFoundedOnSingleLayerBondsIsRefused(t *testing.T) {
 		t.Fatalf("CONTROL FAILED: a trusted (MinBond 0) genesis was refused: %v", err)
 	}
 }
+
+// TestTheProposerStopsAtTheWindowsWorkFreeBudget: the node's own gate (BeaconWorkFreeAt) offers no
+// work-free proposal once a window has spent its B, however prompt the proposer is, so a faster
+// cadence cannot raise the archive's beacon ceiling; validity refuses the same block
+// (TestAWindowAdmitsAtMostBWorkFreeBlocks). CONTROL: one block short of B it offers, and the next
+// window refills the budget of a draw still open.
+func TestTheProposerStopsAtTheWindowsWorkFreeBudget(t *testing.T) {
+	c := New(Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, StackedActivationHeight: 1, DrawWindowSeconds: 100,
+		Anchors: map[ports.NodeID]bool{ports.HashBytes([]byte("a")): true}, AnchorQuorum: 1}, func(ports.NodeID) int64 { return 0 })
+	c.SetBondVerifier(objectiveVerify)
+	B := beaconWorkFreeCap(len(c.beaconGoverning(1)))
+	c.beacon = BeaconState{Open: true, Wanted: 1, Window: 2, LastTimestamp: 150, WorkFree: B}
+	if c.BeaconWorkFreeAt(1, 160) {
+		t.Fatalf("the proposer offered a work-free block after the window spent its %d", B)
+	}
+	c.beacon.WorkFree = B - 1
+	if !c.BeaconWorkFreeAt(1, 160) {
+		t.Fatal("CONTROL FAILED: one block short of the budget, no work-free block is offered")
+	}
+	c.beacon.WorkFree = B
+	if !c.BeaconWorkFreeAt(1, 200) {
+		t.Fatal("CONTROL FAILED: the next window does not refill an open draw's budget")
+	}
+}

@@ -2697,7 +2697,8 @@ func (n *Node) proposeDrain(early bool) {
 	// watermark still bounds that residue.
 	dist := 0
 	props := n.chain.EligibleProposers()
-	if n.chain.BeaconActiveAt(height) {
+	beacon := n.chain.BeaconActiveAt(height)
+	if beacon {
 		// On a beacon network the rotation is the per-height beacon ranking, the same one
 		// designatedProposer and the chain's reveal rule use (chain beacon.go).
 		props = n.chain.DesigneeOrder(height)
@@ -2720,9 +2721,7 @@ func (n *Node) proposeDrain(early bool) {
 			// at the published ≤ f+1 rounds). The accumulated wait is NOT
 			// reset on round entry (see advanceToRound): the walk stays
 			// monotone.
-			rs := n.roundsFor()
-			d := int((height + rs.Round) % uint64(len(props)))
-			dist = (self - d + len(props)) % len(props)
+			dist = drainDistance(len(props), self, height, n.roundsFor().Round, beacon)
 		}
 	}
 	if dist > 0 && early {
@@ -3016,4 +3015,19 @@ func encSlash(e chain.Equivocation) ([]byte, error) {
 		return nil, err
 	}
 	return enc.Marshal(e)
+}
+
+// drainDistance is how many seats self sits after the round's designee in props. Without the
+// beacon, props is the height-independent proposer list and the designee of (height, round) is
+// props[(height+round) mod N]. With it, props is already the per-height designee order
+// (chain.DesigneeOrder), whose round-r designee is props[r mod N], exactly as
+// chain.DesignatedProposer reads it; offsetting it by the height again named a different node
+// than the chain, so the real round-0 designee never proposed between sync sweeps and draws
+// advanced only at the sweep's cadence.
+func drainDistance(n, self int, height, round uint64, beacon bool) int {
+	d := int((height + round) % uint64(n))
+	if beacon {
+		d = int(round % uint64(n))
+	}
+	return (self - d + n) % n
 }
