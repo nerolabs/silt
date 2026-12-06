@@ -151,4 +151,3 @@ func TestTheDaemonAppliesTheCheckpointOnceTheGenesisIsKnown(t *testing.T) {
 		t.Fatalf("the daemon must apply the checkpoint after the genesis is known (call at %d, genesis seed at %d)", call, seed)
 	}
 }
-
