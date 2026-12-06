@@ -3196,6 +3196,14 @@ func (cfg Config) tokenSigners(qualified func(ports.NodeID) bool) func(ports.Nod
 	return cfg.IsTokenIssuer
 }
 
+// TokenSignerMayCount reports whether a signature by id could count toward a token's quorum at the
+// head: a genesis issuer on a closed-publishing network, otherwise a qualified attester (the
+// tokenSigners rule the check applies). The node fetches an unknown signer's issuer key only for
+// such an id, so a token naming arbitrary IDs cannot make it fetch keys for them.
+func (c *Chain) TokenSignerMayCount(id ports.NodeID) bool {
+	return c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualified(v) })(id)
+}
+
 // IsTokenIssuer reports whether id is one of the genesis TokenIssuers.
 func (cfg Config) IsTokenIssuer(id ports.NodeID) bool {
 	for _, x := range cfg.TokenIssuers {
