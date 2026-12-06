@@ -654,6 +654,7 @@ func TestEveryInitGetsItsOwnChallengeFromASharedDraw(t *testing.T) {
 		t.Fatal("CONTROL FAILED: the challenge is not a function of its inputs")
 	}
 }
+
 // TestTheProposerStopsAtTheWindowsWorkFreeBudget: the node's own gate (BeaconWorkFreeAt) offers no
 // work-free proposal once a window has spent its B, however prompt the proposer is, so a faster
 // cadence cannot raise the archive's beacon ceiling; validity refuses the same block
