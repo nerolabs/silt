@@ -5,10 +5,12 @@ import (
 	"crypto/rsa"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/nerolabs/silt/core/blindtoken"
 	"github.com/nerolabs/silt/core/hybridsig"
+	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -33,6 +35,20 @@ func pkBlock(t *testing.T, f structFixture, mutate func(*Block)) Block {
 		}
 	})
 }
+
+// testRSAKey is a fixed 2048-bit key per seed, generated once per test binary (key generation is
+// slow; a corpus that needs stable keys reuses them).
+func testRSAKey(t *testing.T, seed int64) *rsa.PrivateKey {
+	t.Helper()
+	if k, ok := testRSAKeys.Load(seed); ok {
+		return k.(*rsa.PrivateKey)
+	}
+	k := rsaKey(t)
+	v, _ := testRSAKeys.LoadOrStore(seed, k)
+	return v.(*rsa.PrivateKey)
+}
+
+var testRSAKeys sync.Map
 
 func rsaKey(t *testing.T) *rsa.PrivateKey {
 	t.Helper()
@@ -175,7 +191,7 @@ func TestARegistrationHasOneAdmissibleForm(t *testing.T) {
 		t.Fatal("rig")
 	}
 	pair := []PublishKeyReg{a, b}
-	if string(pair[0].ValidatorID().String()) < string(pair[1].ValidatorID().String()) {
+	if string(pair[0].RegistrantID().String()) < string(pair[1].RegistrantID().String()) {
 		pair[0], pair[1] = pair[1], pair[0]
 	}
 	pkBothRefuse(t, f, "unsorted registrations", pkBlock(t, f, func(bl *Block) { bl.PublishKeys = pair }), ErrPublishKey)
@@ -272,4 +288,16 @@ func TestARotatedOutKeyIsFreedAfterItsOverlap(t *testing.T) {
 	if n := len(f.c.publishKeyOwner); n != 2 {
 		t.Fatalf("the index must hold the current and previous key only, holds %d", n)
 	}
+}
+
+// rebaseStateRootFixture re-derives the fixture's prover and pre-state root after the test applied
+// more blocks to its chain.
+func rebaseStateRootFixture(t *testing.T, f stateRootFixture) stateRootFixture {
+	t.Helper()
+	prover, err := statehash.NewProver(f.c.stateRootLeavesV5())
+	if err != nil {
+		t.Fatalf("NewProver: %v", err)
+	}
+	f.prover, f.prevRoot = prover, prover.Root()
+	return f
 }

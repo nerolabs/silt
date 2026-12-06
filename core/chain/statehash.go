@@ -146,12 +146,15 @@ const (
 	// byte-identical to the frozen era-3 leaf set, and a v4 block carrying a
 	// registration is REJECTED (validateIssuerKeys) so no committed state can escape
 	// its own committed root.
-	tagIssuerKey = "issuerKeyCommit\x00"
-	// The committed publish-token issuer keys (publishkey.go), v5 only.
+	tagIssuerKey       = "issuerKeyCommit\x00"
+	tagIssuerKeyEpochs = "issuerKeyEpochs\x00"
+
+	// The committed publish-token issuer keys (publishkey.go), v5 only: each identity's current
+	// and previous key by NodeID, and the owner of each committed key by SHA-256 of its bytes.
+	// \x00-terminated, so `publishKey\x00` and `publishKeyPrev\x00` stay injective.
 	tagPublishKey      = "publishKey\x00"
 	tagPublishKeyPrev  = "publishKeyPrev\x00"
 	tagPublishKeyOwner = "publishKeyOwner\x00"
-	tagIssuerKeyEpochs = "issuerKeyEpochs\x00"
 
 	// versionFloor (v5 only): ONE scalar leaf, the version-floor advisory in force and the
 	// height that committed it (encodeVersionFloor; versionfloor.go). Emitted only once an

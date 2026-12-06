@@ -177,6 +177,15 @@ var stateClass = map[string]struct {
 		"key, written by a seated registration and removed by the TTL lapse and `evictBonded`. Its one " +
 		"reader is the boundary key freeze (`freezeEpochKeys`). v5-only leaf (`tagValidatorKey`) with a " +
 		"membership root (`tagValidatorKeyRoot`)."},
+	"publishKey": {committedSet, "each identity's current committed publish-token issuer key and the " +
+		"height it counts from (publishkey.go), on a strict network that pins no issuer keys. Written by " +
+		"`applyPublishKeys`, dropped by the TTL lapse, `evictBonded` and a slash. Read by the token rule " +
+		"(`committedTokenRule`) and the registration rate bound. v5-only leaf (`tagPublishKey`)."},
+	"publishKeyPrev": {committedSet, "the key each identity's last registration replaced and the last " +
+		"height it counts at (its overlap). Read by the token rule. v5-only leaf (`tagPublishKeyPrev`)."},
+	"publishKeyOwner": {committedSet, "the owner of every committed publish key, by SHA-256 of the key: " +
+		"refuses a key already committed to another identity. Read by the registration admission. " +
+		"v5-only leaf (`tagPublishKeyOwner`)."},
 	"epochKey": {committedSet, "the frozen key set: `validatorKey` copied at every epoch boundary, " +
 		"before and after the hand-off (`freezeEpochKeys`). Read by nothing yet; attestations will " +
 		"resolve a signer named by id against it. v5-only leaf (`tagEpochKey`) with a membership root " +
@@ -430,6 +439,9 @@ func populateCommitted(c *Chain) {
 	c.dueBucket = map[uint64]map[ports.NodeID]struct{}{43: {id: struct{}{}}}
 	// per-epoch demand-issuer key binding: epoch -> issuer -> fingerprint.
 	c.issuerKeyCommit = map[uint64]map[ports.NodeID]ports.Hash{2: {id: ports.Hash{0xAB}}}
+	c.publishKey = map[ports.NodeID]publishKeyEntry{id: {Key: []byte(strings.Repeat("P", 270)), At: 3}}
+	c.publishKeyPrev = map[ports.NodeID]publishKeyEntry{id: {Key: []byte(strings.Repeat("Q", 270)), At: 4}}
+	c.publishKeyOwner = map[ports.Hash]ports.NodeID{{0xCD}: id}
 	c.bondInit = map[ports.NodeID]BondInitRec{id: {Size: 1 << 21, Layer: 2, Root: ports.Hash{0xB1}, Below: ports.Hash{0xB0}, CommitHeight: 7, Proved: true, ProvedHeight: 12}}
 	c.initDue = map[uint64]map[ports.NodeID]struct{}{97: {id: struct{}{}}}
 	c.versionFloor = &versionFloorState{Advisory: advisory.Advisory{Seq: 1, Floor: 2, Tier: advisory.TierNotice}, CommittedAt: 3}

@@ -4832,6 +4832,7 @@ func (c *Chain) apply(b Block) {
 		culprit := b.Slashes[i].CulpritID()
 		c.slashed[culprit] = true    // era-4 site 4: slashed ⟹ never qualified
 		delete(c.bonded, culprit)    // era-4 site 5: evict from bonded
+		c.dropPublishKeys(culprit)   // a culprit's publish keys go with its standing
 		c.qualifiedMaintain(culprit) // covers both 4 and 5: filter now excludes culprit
 	}
 	// commit this block's per-epoch demand-issuer key registrations

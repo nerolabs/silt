@@ -2,6 +2,7 @@ package chain
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 
 	"github.com/nerolabs/silt/core/statehash"
@@ -636,4 +637,31 @@ func v5EraActive(v StateView, h uint64, lockedTag, heightTag string, cfgHeight u
 		return false, out, err
 	}
 	return h >= at, Accept, nil
+}
+
+// v5ValidatePublishKeys mirrors Chain.validatePublishKeys over a StateView.
+func v5ValidatePublishKeys(v StateView, b *Block) (FloorBoxOutcome, error) {
+	if len(b.PublishKeys) == 0 {
+		return Accept, nil
+	}
+	p := v.Params()
+	var stall error
+	err := p.Config.checkPublishKeys(v.Head().ChainID, b, viewPublishKeys{v}, func(id ports.NodeID) (bool, error) {
+		qual := func(x ports.NodeID) bool {
+			ok, out, qErr := v5AttesterQualifiedAt(v, x, b.Height)
+			if out != Accept {
+				stall = qErr
+				return false
+			}
+			return ok
+		}
+		return p.Config.tokenSigners(qual)(id), stall
+	})
+	switch {
+	case err == nil:
+		return Accept, nil
+	case errors.Is(err, ErrViewNoWitness) || stall != nil:
+		return IndeterminateTrustlessly, err
+	}
+	return Reject, err
 }

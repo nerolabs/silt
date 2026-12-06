@@ -13,7 +13,7 @@ import (
 
 // CLASS PK (publish-key registrations and their lapse), the floor box's mirror of applyPublishKeys
 // and dropPublishKeys in apply's order: the cap pass's evictions drop their keys, then the block's
-// registrations write theirs, then the TTL sweep's expiries drop theirs. Every read is a witnessed
+// registrations write theirs, then the TTL sweep's expiries and the block's slash culprits drop theirs. Every read is a witnessed
 // pre-state leaf verified against prevStateRoot; the writes are the net change of each touched leaf.
 
 // ErrRecomputePublishKey: class PK cannot derive its writes from the witnessed pre-state.
@@ -25,7 +25,9 @@ func publishKeyLeafKey(tag string, raw []byte) []byte { return statehash.Key(tag
 // pass and the TTL sweep removed (compose).
 func (c *Chain) publishKeyWrites(prevStateRoot ports.Hash, b Block, witByKey map[string]*StateRootChangedLeafWitness,
 	evicted map[ports.NodeID]struct{}, expired []ports.NodeID) ([]stateRootWrite, error) {
-	if len(b.PublishKeys) == 0 && len(evicted) == 0 && len(expired) == 0 {
+	// Only a network that takes registrations ever holds a key (a registration elsewhere is
+	// refused), so only there does a lapse, eviction or slash have keys to drop.
+	if !c.cfg.publishKeysOnChain() || (len(b.PublishKeys) == 0 && len(evicted) == 0 && len(expired) == 0 && len(b.Slashes) == 0) {
 		return nil, nil
 	}
 	orig := map[string][]byte{}
@@ -37,7 +39,8 @@ func (c *Chain) publishKeyWrites(prevStateRoot ports.Hash, b Block, witByKey map
 		}
 		wit, ok := witByKey[k]
 		if !ok {
-			return nil, fmt.Errorf("%w: no witness for %x", ErrRecomputePublishKey, key)
+			// A missing read is a fold stall: the box never folds a leaf it cannot see.
+			return nil, fmt.Errorf("%w: %w: no witness for %x", ErrRecomputeStateRootFold, ErrRecomputePublishKey, key)
 		}
 		res := statehash.Resolve(prevStateRoot, key, wit.OldValue, wit.Proof)
 		var v []byte
@@ -116,7 +119,7 @@ func (c *Chain) publishKeyWrites(prevStateRoot ports.Hash, b Block, witByKey map
 		}
 	}
 	for _, r := range b.PublishKeys {
-		id := r.ValidatorID()
+		id := r.RegistrantID()
 		if old, has, err := entry(tagPublishKeyPrev, id); err != nil {
 			return nil, err
 		} else if has {
@@ -140,6 +143,11 @@ func (c *Chain) publishKeyWrites(prevStateRoot ports.Hash, b Block, witByKey map
 			return nil, err
 		}
 	}
+	for i := range b.Slashes {
+		if err := drop(b.Slashes[i].CulpritID()); err != nil {
+			return nil, err
+		}
+	}
 
 	keys := make([]string, 0, len(cur))
 	for k := range cur {
@@ -159,20 +167,27 @@ func (c *Chain) publishKeyWrites(prevStateRoot ports.Hash, b Block, witByKey map
 // registrant's and each dropped identity's key leaves and the index entries of every key involved.
 // The provider serves them whether or not they change; the box asks for no others.
 func (p *WitnessProvider) publishKeyReadKeys(b Block, post *Chain) [][]byte {
-	pre := p.snap
+	return publishKeyReadKeysOver(p.snap, post, b)
+}
+
+// publishKeyReadKeysOver derives class PK's read set from the pre- and post-state of b.
+func publishKeyReadKeysOver(pre, post *Chain, b Block) [][]byte {
+	if !pre.cfg.publishKeysOnChain() {
+		return nil
+	}
 	ids := map[ports.NodeID]bool{}
 	for _, r := range b.PublishKeys {
-		ids[r.ValidatorID()] = true
+		ids[r.RegistrantID()] = true
 	}
-	for id := range pre.publishKey {
-		if _, still := post.publishKey[id]; !still {
+	// Every identity that leaves the bonded set (evicted or expired), and every slash culprit: the
+	// box reads their key leaves to drop them, present or proven absent.
+	for id := range pre.bonded {
+		if _, still := post.bonded[id]; !still {
 			ids[id] = true
 		}
 	}
-	for id := range pre.publishKeyPrev {
-		if _, still := post.publishKeyPrev[id]; !still {
-			ids[id] = true
-		}
+	for i := range b.Slashes {
+		ids[b.Slashes[i].CulpritID()] = true
 	}
 	var keys [][]byte
 	owner := func(key []byte) {

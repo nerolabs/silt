@@ -57,8 +57,8 @@ type PublishKeyReg struct {
 	Sig       []byte `cbor:"4,keyasint"`
 }
 
-// ValidatorID is the registrant's NodeID.
-func (r PublishKeyReg) ValidatorID() ports.NodeID { return hybridsig.NodeID(r.Validator) }
+// RegistrantID is the registrant's NodeID.
+func (r PublishKeyReg) RegistrantID() ports.NodeID { return hybridsig.NodeID(r.Validator) }
 
 func publishKeyRegMsg(chainID ports.Hash, key []byte) []byte {
 	h := sha256.Sum256(key)
@@ -147,8 +147,8 @@ func (cfg Config) checkPublishKeys(chainID ports.Hash, b *Block, view publishKey
 		return fmt.Errorf("%w: this network takes none (only a strict network that pins no issuer keys does)", ErrPublishKey)
 	}
 	for i, r := range b.PublishKeys {
-		id := r.ValidatorID()
-		if prevID := b.PublishKeys[max(i-1, 0)].ValidatorID(); i > 0 && bytes.Compare(prevID[:], id[:]) >= 0 {
+		id := r.RegistrantID()
+		if prevID := b.PublishKeys[max(i-1, 0)].RegistrantID(); i > 0 && bytes.Compare(prevID[:], id[:]) >= 0 {
 			return fmt.Errorf("%w: registrations must be sorted by validator, one each", ErrPublishKey)
 		}
 		if len(r.Validator) != hybridsig.PublicKeySize || !hybridsig.Verify(r.Validator, PublishKeySigDomain, publishKeyRegMsg(chainID, r.Key), r.Sig) {
@@ -265,7 +265,7 @@ func (c *Chain) validatePublishKeys(b *Block) error {
 // kept through h + overlap, the index updated. Payload-driven: a block with none writes nothing.
 func (c *Chain) applyPublishKeys(b Block) {
 	for _, r := range b.PublishKeys {
-		id := r.ValidatorID()
+		id := r.RegistrantID()
 		if old, ok := c.publishKeyPrev[id]; ok {
 			c.dropPublishKeyOwner(old.Key, id)
 		}
@@ -333,70 +333,6 @@ func sortedPublishKeyIDs(m map[ports.NodeID]publishKeyEntry) []ports.NodeID {
 	}
 	sort.Slice(out, func(i, j int) bool { return bytes.Compare(out[i][:], out[j][:]) < 0 })
 	return out
-}
-
-// ---- the floor box's view ----
-
-type viewPublishKeys struct{ v StateView }
-
-func (p viewPublishKeys) entry(tag string, id ports.NodeID) (publishKeyEntry, bool, bool) {
-	raw, av := p.v.PublishKeyLeaf(tag, id[:])
-	switch av {
-	case Present:
-		e, ok := decodePublishKeyEntry(raw)
-		return e, ok, ok
-	case ProvenAbsent:
-		return publishKeyEntry{}, false, true
-	}
-	return publishKeyEntry{}, false, false
-}
-func (p viewPublishKeys) cur(id ports.NodeID) (publishKeyEntry, bool, bool) {
-	return p.entry(tagPublishKey, id)
-}
-func (p viewPublishKeys) prev(id ports.NodeID) (publishKeyEntry, bool, bool) {
-	return p.entry(tagPublishKeyPrev, id)
-}
-func (p viewPublishKeys) owner(h ports.Hash) (ports.NodeID, bool, bool) {
-	raw, av := p.v.PublishKeyLeaf(tagPublishKeyOwner, h[:])
-	switch av {
-	case Present:
-		if len(raw) != len(ports.NodeID{}) {
-			return ports.NodeID{}, false, false
-		}
-		var id ports.NodeID
-		copy(id[:], raw)
-		return id, true, true
-	case ProvenAbsent:
-		return ports.NodeID{}, false, true
-	}
-	return ports.NodeID{}, false, false
-}
-
-// v5ValidatePublishKeys mirrors Chain.validatePublishKeys over a StateView.
-func v5ValidatePublishKeys(v StateView, b *Block) (FloorBoxOutcome, error) {
-	if len(b.PublishKeys) == 0 {
-		return Accept, nil
-	}
-	p := v.Params()
-	var stall error
-	err := p.Config.checkPublishKeys(v.Head().ChainID, b, viewPublishKeys{v}, func(id ports.NodeID) (bool, error) {
-		qual := func(x ports.NodeID) bool {
-			ok, out, qErr := v5AttesterQualifiedAt(v, x, b.Height)
-			if out != Accept {
-				stall = qErr
-				return false
-			}
-			return ok
-		}
-		return p.Config.tokenSigners(qual)(id), stall
-	})
-	switch {
-	case err == nil:
-		return Accept, nil
-	case errors.Is(err, ErrViewNoWitness) || stall != nil:
-		return IndeterminateTrustlessly, err
-	}
-	return Reject, err
 }
 
 // publishKeyLeafLive renders the node's state as the leaf a proven view would resolve.
