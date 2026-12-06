@@ -36,7 +36,8 @@ func TestPublishTokensGateAndPreventDoubleSpend(t *testing.T) {
 
 	c := New(Config{MinProposerRep: 100, MinAttesterRep: 100, Quorum: 2},
 		func(n ports.NodeID) int64 { return reps[n] })
-	c.RequireTokens(2, func(n ports.NodeID) *rsa.PublicKey {
+	c.cfg.TokenQuorum = 2
+	c.SetIssuerKeyFetch(func(n ports.NodeID) *rsa.PublicKey {
 		if k, ok := issuers[n]; ok {
 			return &k.PublicKey
 		}

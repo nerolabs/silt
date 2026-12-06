@@ -343,6 +343,11 @@ type Config struct {
 	// validator set a stranger can grow, and with it every all-to-all cost. 0 = no cap.
 	// Genesis-committed (ConsensusParams key 26, omitempty).
 	MaxBonded int
+	// TokenQuorum is how many token signatures every publish entry carries (0: no token required)
+	// and, on a closed-publishing network, how many issuer endorsements. It is committed in the
+	// genesis so every node's validity reads the same number; a node's own -require-tokens is no
+	// validity input. Genesis-committed (ConsensusParams key 31, omitempty).
+	TokenQuorum int
 	// EntryBytesCap is a strict network's ceiling on one block's publish entries: the sum of their
 	// canonical encodings (EntryBytes). It is what bounds the archive's entry history, since nothing
 	// else does short of the block cap; the proposer's own budget is a local choice a Byzantine
@@ -1767,13 +1772,12 @@ type Chain struct {
 	// AFTER the latch is carried by the real-bond super-quorum fallback
 	// (RequiredQuorum), never by re-arming anchors. See.
 	everMature bool
-	// Publisher-privacy publish tokens (F1): when tokenQuorum > 0 every entry
+	// Publisher-privacy publish tokens (F1): when cfg.TokenQuorum > 0 every entry
 	// must carry a PublishToken blind-signed by that many distinct qualified
 	// validators (issuer keys from issuerKey), and spent records each serial so
 	// it can be spent only once (double-spend rejected chain-wide).
-	tokenQuorum int
-	issuerKey   func(ports.NodeID) *rsa.PublicKey
-	spent       pmap[string, struct{}]
+	issuerKey func(ports.NodeID) *rsa.PublicKey
+	spent     pmap[string, struct{}]
 	// bonded is the OBJECTIVE validator set for fork-choice (F6): NodeID → the
 	// bonded size from its latest on-chain BondReg. A pure function of the blocks,
 	// so every replica computes it identically — which is the whole point.
@@ -3247,19 +3251,18 @@ func (cfg Config) IsTokenIssuer(id ports.NodeID) bool {
 // PublishingClosed reports whether this network's genesis names its only token issuers.
 func (c *Chain) PublishingClosed() bool { return len(c.cfg.TokenIssuers) > 0 }
 
-// RequireTokens turns on publisher-privacy publish tokens (F1): every entry
-// must carry a PublishToken blind-signed by `quorum` distinct qualified
-// validators (their issuer keys via issuerKey), and each serial spends exactly
-// once (double-spend rejected across the whole chain). Off by default quorum
-// 0) — existing behavior is unchanged, so a Publisher-NodeID entry still works.
-func (c *Chain) RequireTokens(quorum int, issuerKey func(ports.NodeID) *rsa.PublicKey) {
-	c.tokenQuorum = quorum
+// SetIssuerKeyFetch gives the chain the issuer public keys a token is checked against on a network
+// that pins none in its genesis (a strict closed-publishing network checks only its pinned keys).
+// How many signatures a token needs is not set here: it is the genesis-committed
+// Config.TokenQuorum, so no node's local setting can change what its validity accepts.
+func (c *Chain) SetIssuerKeyFetch(issuerKey func(ports.NodeID) *rsa.PublicKey) {
 	c.issuerKey = issuerKey
 }
 
 // TokenQuorum is how many validator signatures a publish token must carry for an entry to be
-// accepted on this chain; 0 when tokens are not required.
-func (c *Chain) TokenQuorum() int { return c.tokenQuorum }
+// accepted on this chain, as its genesis commits (Config.TokenQuorum); 0 when tokens are not
+// required. On a closed-publishing network it is also how many issuer endorsements an entry carries.
+func (c *Chain) TokenQuorum() int { return c.cfg.TokenQuorum }
 
 // Mature reports whether the network has decentralized enough for the launch-
 // window anchors to no longer be required: its NAKAMOTO COEFFICIENT over the
@@ -3863,7 +3866,7 @@ func (c *Chain) ValidateEntry(e ports.Entry) error {
 	if !c.cfg.AllowPublisher && e.Publisher != (ports.NodeID{}) {
 		return fmt.Errorf("%w: entry %s", ErrPublisherEntry, e.Root)
 	}
-	if c.tokenQuorum > 0 {
+	if c.cfg.TokenQuorum > 0 {
 		if e.Token == nil {
 			return fmt.Errorf("%w: entry %s", ErrTokenRequired, e.Root)
 		}
@@ -3880,13 +3883,13 @@ func (c *Chain) ValidateEntry(e ports.Entry) error {
 			return fmt.Errorf("%w: %x", ErrTokenSpent, e.Token.Serial)
 		}
 		qualified := c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualified(v) })
-		if err := c.cfg.verifyToken(*e.Token, c.tokenQuorum, c.issuerKey, qualified); err != nil {
+		if err := c.cfg.verifyToken(*e.Token, c.cfg.TokenQuorum, c.issuerKey, qualified); err != nil {
 			return fmt.Errorf("chain: entry %s: %w", e.Root, err)
 		}
 	}
 	// The endorsements, LAST: every other rule has passed when this one runs, which is what
 	// ValidateEntryToEndorse relies on.
-	return c.cfg.checkEndorsements(c.ChainID(), e, c.tokenQuorum)
+	return c.cfg.checkEndorsements(c.ChainID(), e, c.cfg.TokenQuorum)
 }
 
 // ValidateEntryToEndorse is what a token issuer checks before it endorses an entry: every entry rule
@@ -3944,7 +3947,7 @@ func (c *Chain) validateTakedowns(b *Block) error {
 		}
 		// The fee: a curated takedown on a network that requires publish tokens pays with one,
 		// checked exactly as a publish's is — the cheap spent check first, then the signatures.
-		if t.Auth == nil || c.tokenQuorum == 0 {
+		if t.Auth == nil || c.cfg.TokenQuorum == 0 {
 			continue
 		}
 		tok := t.Auth.Token
@@ -3956,7 +3959,7 @@ func (c *Chain) validateTakedowns(b *Block) error {
 		}
 		serials[string(tok.Serial)] = true
 		qualified := c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualified(v) })
-		if err := c.cfg.verifyToken(*tok, c.tokenQuorum, c.issuerKey, qualified); err != nil {
+		if err := c.cfg.verifyToken(*tok, c.cfg.TokenQuorum, c.issuerKey, qualified); err != nil {
 			return fmt.Errorf("chain: takedown of %s: %w", t.Root, err)
 		}
 	}
@@ -5437,7 +5440,7 @@ func (c *Chain) Reconcile(fork []Block) (bool, error) {
 	}
 	// Re-validate the candidate history end to end in a fresh replica.
 	tmp := New(c.cfg, c.rep)
-	tmp.tokenQuorum, tmp.issuerKey = c.tokenQuorum, c.issuerKey
+	tmp.issuerKey = c.issuerKey
 	tmp.verifyBond = c.verifyBond // so the fork's bond registrations re-verify (F6)
 	tmp.verifyLayer, tmp.verifyPossession = c.verifyLayer, c.verifyPossession
 	tmp.openNodes = c.openNodes

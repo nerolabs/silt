@@ -24,7 +24,7 @@ func (liveView) sealedStateView() {}
 // ---- class 3: own config / capability ----
 
 func (v liveView) Params() Params {
-	return Params{Config: v.c.cfg, TokenQuorum: v.c.tokenQuorum, IssuerKey: v.c.issuerKey}
+	return Params{Config: v.c.cfg, TokenQuorum: v.c.cfg.TokenQuorum, IssuerKey: v.c.issuerKey}
 }
 
 func (v liveView) Objective() bool { return v.c.objective() }

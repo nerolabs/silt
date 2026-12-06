@@ -41,7 +41,7 @@ func newClosedNet(t *testing.T) closedNet {
 		cn.rsaKeys[id.NodeID()] = k
 		pinned[id.NodeID()] = blindtoken.MarshalPub(&k.PublicKey)
 	}
-	cfg := chain.Config{Quorum: 1, StrictPayloads: true, TokenIssuers: []ports.NodeID{ia.NodeID(), ib.NodeID()}, TokenIssuerKeys: pinned}
+	cfg := chain.Config{Quorum: 1, StrictPayloads: true, TokenQuorum: 2, TokenIssuers: []ports.NodeID{ia.NodeID(), ib.NodeID()}, TokenIssuerKeys: pinned}
 	g := chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{{Root: ports.HashBytes([]byte("g-490"))}}}
 	chain.Sign(&g, ia.Signer())
 	mk := func(id *identity.Identity, withChain bool) *Node {
@@ -52,7 +52,7 @@ func newClosedNet(t *testing.T) closedNet {
 			if err := ch.AppendGenesis(g); err != nil {
 				t.Fatal(err)
 			}
-			ch.RequireTokens(2, func(ports.NodeID) *rsa.PublicKey { return nil })
+			ch.SetIssuerKeyFetch(func(ports.NodeID) *rsa.PublicKey { return nil })
 			nd.EnableChain(ch, id.Signer())
 			cn.chainID = ch.ChainID()
 		}

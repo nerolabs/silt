@@ -122,6 +122,7 @@ var genesisFlags = []genesisFlag{
 		return strings.Join(pairs, ","), true
 	}, sameSet},
 	{"strict-payloads", func(p *chain.ConsensusParams) (string, bool) { return strconv.FormatBool(p.StrictPayloads), true }, sameString},
+	{"require-tokens", func(p *chain.ConsensusParams) (string, bool) { return gitoa(p.TokenQuorum), true }, sameString},
 	{"entry-bytes-cap", func(p *chain.ConsensusParams) (string, bool) {
 		// Only a strict genesis commits the ceiling; one without the field (no strict payloads)
 		// leaves the flag alone, and the daemon commits nothing for it.

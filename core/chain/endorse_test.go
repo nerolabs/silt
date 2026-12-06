@@ -187,7 +187,8 @@ func TestEndorsedEntriesOnBothPaths(t *testing.T) {
 	f := buildStructFixture(t)
 	f.c.cfg = es.closed(f.c.cfg)
 	f.c.cfg.StrictPayloads = true
-	f.c.RequireTokens(k, func(ports.NodeID) *rsa.PublicKey { return nil })
+	f.c.cfg.TokenQuorum = k
+	f.c.SetIssuerKeyFetch(func(ports.NodeID) *rsa.PublicKey { return nil })
 	e := entry(42)
 	e.Token = es.token(t, 3, k)
 
@@ -223,7 +224,8 @@ func TestAnIssuerEndorsesOnlyAnEntryValidButForItsEndorsements(t *testing.T) {
 	f := buildStructFixture(t)
 	f.c.cfg = es.closed(f.c.cfg)
 	f.c.cfg.StrictPayloads = true
-	f.c.RequireTokens(k, func(ports.NodeID) *rsa.PublicKey { return nil })
+	f.c.cfg.TokenQuorum = k
+	f.c.SetIssuerKeyFetch(func(ports.NodeID) *rsa.PublicKey { return nil })
 	e := entry(43)
 	e.Token = es.token(t, 4, k)
 	if err := f.c.ValidateEntryToEndorse(e); err != nil {
@@ -236,5 +238,39 @@ func TestAnIssuerEndorsesOnlyAnEntryValidButForItsEndorsements(t *testing.T) {
 	noToken.Token = nil
 	if err := f.c.ValidateEntryToEndorse(noToken); err == nil {
 		t.Fatal("an issuer must not endorse an entry without a valid token")
+	}
+}
+
+// TestTheTokenQuorumIsTheGenesisOnly: two replicas of one network, one a validator that set its
+// issuer-key fetch and one a follower that set nothing (until 6 Dec 2026 each node set its own quorum,
+// and a follower that never did required none), reach the same verdict on the same block: both refuse
+// an entry with no token and both accept one with its token and endorsements. The quorum is the
+// committed Config.TokenQuorum and nothing else.
+func TestTheTokenQuorumIsTheGenesisOnly(t *testing.T) {
+	const k = 2
+	es := newEndorsers(t, 3, true)
+	validator := buildStructFixture(t)
+	validator.c.cfg = es.closed(validator.c.cfg)
+	validator.c.cfg.StrictPayloads, validator.c.cfg.TokenQuorum = true, k
+	validator.c.SetIssuerKeyFetch(func(ports.NodeID) *rsa.PublicKey { return nil })
+	// The follower holds the same state (the fixture's history predates tokens) and set nothing.
+	follower := validator.c.cloneForDryRun()
+	follower.issuerKey = nil
+	bare := validator.mkBlock(t, func(bl *Block) { bl.Entries = []ports.Entry{entry(61)} })
+	for name, c := range map[string]*Chain{"validator": validator.c, "follower": follower} {
+		if err := c.ValidateCommit(&bare); !errors.Is(err, ErrTokenRequired) {
+			t.Fatalf("%s: an entry without a token must be refused by every replica alike; got %v", name, err)
+		}
+	}
+	e := entry(62)
+	e.Token = es.token(t, 5, k)
+	good := validator.mkBlock(t, func(bl *Block) { bl.Entries = []ports.Entry{es.endorse(validator.c.ChainID(), e, 0, 1)} })
+	for name, c := range map[string]*Chain{"validator": validator.c, "follower": follower} {
+		if err := c.ValidateCommit(&good); err != nil {
+			t.Fatalf("CONTROL, %s: an entry with its token and endorsements is accepted by every replica: %v", name, err)
+		}
+	}
+	if p := ParamsFromConfig(validator.c.cfg, 0, 0); p.TokenQuorum != k {
+		t.Fatalf("the token quorum must be committed in the genesis params, got %d", p.TokenQuorum)
 	}
 }
