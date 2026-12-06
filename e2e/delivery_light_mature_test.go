@@ -87,7 +87,7 @@ func TestChainlessReceiptBanksAfterTheHandOff(t *testing.T) {
 	a.waitFor(t, regexp.MustCompile(`chain: saved .* bonded=3 `), 5*time.Minute)
 	for i := anchorsN; i < N; i++ {
 		ds[i].cmd.Process.Kill()
-		ds[i].cmd.Wait()
+		ds[i].wait()
 		ds[i] = restartDaemon(t, fmt.Sprintf("mature-val%d", i), full[i]...)
 	}
 	genesis := a.waitFor(t, regexp.MustCompile(`genesis: block ([0-9a-f]{64})`), 60*time.Second)[1]

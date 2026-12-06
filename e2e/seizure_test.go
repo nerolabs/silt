@@ -134,7 +134,7 @@ func TestSeizedNetworkYieldsNoPlaintextWhileTheKeyHolderReadsIt(t *testing.T) {
 	// SEIZE: every process stops, every disk is read.
 	for _, d := range all {
 		_ = d.cmd.Process.Kill()
-		_ = d.cmd.Wait()
+		_ = d.wait()
 	}
 	seized := seizeAll(t, stores)
 	var total int

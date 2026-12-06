@@ -1180,6 +1180,10 @@ func buildV5ValidityReadCorpus(t *testing.T) ([]v5ReadSetCorpusBlock, *Chain) {
 	// with the ALREADY-SPENT serial S1. ValidateEntry reads spent[S1] → reject; deleting spent[S1]
 	// → the token verifies → accept. The verdict flip is carried SOLELY by spent[S1], so Source 3
 	// lists spent as a read and dropping it from the producer reddens.
+	// The token is minted for THIS chain's network (its genesis hash), or no signature verifies and
+	// the flip would be vacuous. The genesis spend needs no valid signature: a genesis is not
+	// validated against the network it defines.
+	oi.net = g.Hash()
 	spentProbe := &Block{Version: 1, Height: 2, Prev: b1.Hash(),
 		Entries: []ports.Entry{tokenEntry(21, oi.mint(serialS1))}}
 	Sign(spentProbe, prop)

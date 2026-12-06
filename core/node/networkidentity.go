@@ -40,6 +40,10 @@ var (
 	// ErrNetworkIdentityZero refuses the zero hash. The zero hash is already this node's "I do
 	// not know which network I am on"; accepting it as a declaration would report success and
 	// change nothing, which is exactly the silent shape is about.
+	// ErrNoNetworkIdentity refuses to blind a token or credit on a node that knows no network:
+	// every kind is bound to one, and a chainless client learns it from the genesis it holds, the
+	// network it joined, or its operator's -chain-id. It never blinds under a guess.
+	ErrNoNetworkIdentity   = errors.New("node: no network identity to bind the token to — pass -chain-id (the genesis hash the daemon prints at start-up)")
 	ErrNetworkIdentityZero = errors.New("node: the zero hash is not a network identity — it is this node's \"I do not know which network I am on\"")
 )
 
@@ -67,6 +71,9 @@ func (n *Node) SetNetworkIdentity(id ports.Hash) error {
 func (n *Node) RequesterChainID() ports.Hash {
 	if n.chain != nil {
 		return n.chain.ChainID()
+	}
+	if n.light != nil {
+		return n.light.anchor.ChainID // a light client's trust anchor names its network
 	}
 	return n.declaredChainID
 }

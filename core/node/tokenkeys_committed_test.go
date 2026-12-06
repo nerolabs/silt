@@ -71,9 +71,10 @@ func TestOnACommittedKeyNetworkTheCommittedKeyDecides(t *testing.T) {
 		t.Fatalf("setup: committing b's key: %v", err)
 	}
 	iss := blindtoken.NewIssuer(rand.Reader, served)
-	blinded, secret, _ := blindtoken.Blind(rng, iss.Public(), serial)
-	bs, _ := iss.Issue(func() error { return nil }, blinded)
-	sig, err := blindtoken.Unblind(iss.Public(), serial, bs, secret)
+	cid := blindtoken.ChainID(s.a.chain.ChainID())
+	blinded, secret, _ := blindtoken.Blind(rng, iss.Public(), cid, serial)
+	bs, _ := iss.Issue(cid, func() error { return nil }, blinded)
+	sig, err := blindtoken.Unblind(iss.Public(), cid, serial, bs, secret)
 	if err != nil {
 		t.Fatal(err)
 	}

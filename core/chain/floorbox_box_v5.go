@@ -137,6 +137,9 @@ func NewBox(ch *Chain, parent Block, cfg BoxConfig, src WitnessSource) (*Box, er
 	if !ch.objective() {
 		return nil, ErrBoxLegacyMode
 	}
+	if parent.Height == 0 && len(parent.PublishKeys) > 0 {
+		return nil, ErrGenesisPublishKeys // a box anchored on a genesis takes none that carries them
+	}
 	if ch.cfg.StackedActivationHeight > 0 && !ch.stackedVerifiersWired() {
 		return nil, ErrBoxStackedUnwired
 	}

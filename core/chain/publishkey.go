@@ -45,6 +45,11 @@ const (
 var (
 	// ErrPublishKey: a block's publish-key registrations do not have the one admissible form.
 	ErrPublishKey = errors.New("chain: publish-key registration")
+	// ErrGenesisPublishKeys: a genesis block may not carry publish-key registrations. A genesis is
+	// not validated against a prior state, so a registration there would skip the identity
+	// signature's check against qualification, the proof of possession, the owner index and the
+	// network's kind; registrations land only in validated blocks.
+	ErrGenesisPublishKeys = errors.New("chain: the genesis block may not carry publish-key registrations")
 )
 
 // PublishKeyReg registers Validator's RSA publish key. Key is blindtoken.MarshalPub bytes; PoP is
@@ -193,7 +198,7 @@ func stallErr(what string) error { return fmt.Errorf("%w: %s", ErrViewNoWitness,
 // only, at block height h: exact serial, at most maxSigs signatures, each signer once, each a
 // qualified signer whose committed key at h (current from its height, previous through its overlap)
 // verifies the signature, and at least k of them.
-func committedTokenRule(tok ports.PublishToken, k, maxSigs int, h uint64, view publishKeyView, qualified func(ports.NodeID) bool) error {
+func committedTokenRule(chainID ports.Hash, tok ports.PublishToken, k, maxSigs int, h uint64, view publishKeyView, qualified func(ports.NodeID) bool) error {
 	if len(tok.Serial) != blindtoken.SerialSize {
 		return fmt.Errorf("%w: serial of %d bytes", ErrPublishKey, len(tok.Serial))
 	}
@@ -222,7 +227,7 @@ func committedTokenRule(tok ports.PublishToken, k, maxSigs int, h uint64, view p
 		}
 		verified := false
 		for _, raw := range keys {
-			if pub := pinnedIssuerKey(raw); pub != nil && blindtoken.Verify(pub, tok.Serial, s.Sig) {
+			if pub := pinnedIssuerKey(raw); pub != nil && blindtoken.Verify(pub, chainID, tok.Serial, s.Sig) {
 				verified = true
 				break
 			}

@@ -1516,6 +1516,19 @@ func cmdDaemon(args []string) error {
 			if err := joinedGenesisCheck(ch, joinedID, joinedDisplay, joinedParams, ch.ConsensusParams(cfg.BondLabelSamples)); err != nil {
 				return err
 			}
+		} else if *bootstrap != "" && ch.Len() > 0 {
+			// A node whose own genesis is not the one its peers serve would run alone on a network
+			// of one, silently: its tokens, attestations and blocks bind a network nobody else is on.
+			// Ask the -bootstrap peers for their genesis (as -join does) and refuse a mismatch,
+			// naming both. A peer that serves no genesis (a storage node) is no mismatch, and an
+			// unreachable one is no evidence; a founder with no -bootstrap is never asked.
+			if e, _, jerr := joinSwarm(*bootstrap, 0); jerr == nil {
+				pn, ok := e.network, e.networkOK
+				e.close()
+				if err := peerGenesisCheck(ch.ChainID(), networkNameOf(ch), pn, ok); err != nil {
+					return err
+				}
+			}
 		}
 		// THE REFUSE-TO-START ARM (canon rule 8's first arm, T-REFERENT). Committing the
 		// values above MANUFACTURED the referent a local assertion previously lacked, so
@@ -1535,6 +1548,13 @@ func cmdDaemon(args []string) error {
 		// rather than warns: a warning lets the node start and reach the divergent verdicts
 		// anyway.
 		if err := ch.CheckConsensusParams(cfg.BondLabelSamples); err != nil {
+			return fmt.Errorf("consensus config: REFUSING TO START — %w", err)
+		}
+		// A genesis from before params were committed carries none, so AppendGenesis could not
+		// apply the epochs rule to it and CheckConsensusParams has nothing to compare. Minting and
+		// -join both refuse an anchored network with epochs off; a chain loaded from disk is the
+		// one remaining way to run one, so this node's own config is held to the same rule.
+		if err := paramlessGenesisNeedsEpochs(ch, ch.ConsensusParams(cfg.BondLabelSamples)); err != nil {
 			return fmt.Errorf("consensus config: REFUSING TO START — %w", err)
 		}
 		// THE WEAK-SUBJECTIVITY CHECKPOINT, once the genesis is known: this release's for the
@@ -3708,4 +3728,33 @@ func handOffHeldLine(ch *chain.Chain) string {
 		return ""
 	}
 	return fmt.Sprintf("hand-off held: %d of %d anchors bonded (it needs %d, and the maturity bar)", bonded, anchors, anchors/2+1)
+}
+
+// paramlessGenesisNeedsEpochs refuses a chain whose genesis commits no params when this node's own
+// config would hand off with epochs off (ConsensusParams.HandOffNeedsEpochs). A genesis with params
+// was already held to the rule at AppendGenesis.
+func paramlessGenesisNeedsEpochs(ch *chain.Chain, local chain.ConsensusParams) error {
+	if ch.Len() == 0 || ch.BlockAt(0).Params != nil {
+		return nil
+	}
+	return local.HandOffNeedsEpochs()
+}
+
+// peerGenesisCheck refuses a node whose own genesis differs from the one its -bootstrap peers serve,
+// naming both networks. served=false (no peer served a genesis) is no mismatch.
+func peerGenesisCheck(own ports.Hash, ownName string, peers node.PeerNetwork, served bool) error {
+	if !served || peers.ID == own {
+		return nil
+	}
+	return fmt.Errorf("genesis: REFUSING TO START — this node's chain is %s, but its -bootstrap peers serve %s. "+
+		"It would run alone on a network of one. Start with -join to adopt the peers' network (move this store's chain aside first), "+
+		"or point -bootstrap at peers of %s", chain.NetworkIdentityOf(ownName, own), peers.Display, chain.NetworkIdentityOf(ownName, own))
+}
+
+// networkNameOf is the name ch's genesis commits ("" if none).
+func networkNameOf(ch *chain.Chain) string {
+	if g := ch.BlockAt(0); g.Params != nil {
+		return g.Params.NetworkName
+	}
+	return ""
 }

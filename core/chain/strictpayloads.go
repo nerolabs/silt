@@ -360,14 +360,17 @@ func strictPayload(cfg Config, chainID ports.Hash, b *Block) error {
 // signatures Verify would skip. On a strict closed-publishing network with pinned keys, every
 // signature is checked against its genesis-pinned key and none is skipped (pinnedTokenRule): the
 // verdict then depends only on the chain, never on which keys a node has fetched.
-func (cfg Config) verifyToken(tok ports.PublishToken, k int, issuerKey func(ports.NodeID) *rsa.PublicKey, signers func(ports.NodeID) bool,
+//
+// chainID is this network's identity: every token signature is over chainID ‖ serial, so a token
+// signed for another network verifies nowhere here, whatever key it was signed under.
+func (cfg Config) verifyToken(chainID ports.Hash, tok ports.PublishToken, k int, issuerKey func(ports.NodeID) *rsa.PublicKey, signers func(ports.NodeID) bool,
 	h uint64, committed publishKeyView) error {
 	if !cfg.StrictPayloads {
-		return publishtoken.Verify(tok, k, issuerKey, signers)
+		return publishtoken.Verify(chainID, tok, k, issuerKey, signers)
 	}
 	if cfg.publishKeysOnChain() {
 		// An open-publishing strict network: committed keys only, never a fetched one.
-		return committedTokenRule(tok, k, cfg.strictSignerCap(), h, committed, signers)
+		return committedTokenRule(chainID, tok, k, cfg.strictSignerCap(), h, committed, signers)
 	}
 	if len(cfg.TokenIssuers) > 0 {
 		// A strict closed-publishing network always checks tokens from its genesis. One that names
@@ -376,15 +379,15 @@ func (cfg Config) verifyToken(tok ports.PublishToken, k int, issuerKey func(port
 		if len(cfg.TokenIssuerKeys) == 0 {
 			return fmt.Errorf("%w: this network names token issuers but pins no publish keys", publishtoken.ErrBadSig)
 		}
-		return cfg.pinnedTokenRule(tok, k)
+		return cfg.pinnedTokenRule(chainID, tok, k)
 	}
-	return publishtoken.VerifyStrict(tok, k, cfg.strictSignerCap(), issuerKey, signers)
+	return publishtoken.VerifyStrict(chainID, tok, k, cfg.strictSignerCap(), issuerKey, signers)
 }
 
 // pinnedTokenRule checks a token entirely from the genesis: an exact serial, at least k and at
 // most one signature per issuer, every signer a named issuer with a pinned key, and every
 // signature valid under that key. Nothing is skipped and nothing is fetched.
-func (cfg Config) pinnedTokenRule(tok ports.PublishToken, k int) error {
+func (cfg Config) pinnedTokenRule(chainID ports.Hash, tok ports.PublishToken, k int) error {
 	if len(tok.Serial) != blindtoken.SerialSize {
 		return fmt.Errorf("%w: serial of %d bytes", publishtoken.ErrBadSig, len(tok.Serial))
 	}
@@ -401,7 +404,7 @@ func (cfg Config) pinnedTokenRule(tok ports.PublishToken, k int) error {
 		if pub == nil || !cfg.IsTokenIssuer(s.Validator) {
 			return fmt.Errorf("%w: %s has no publish key pinned in this network's genesis", publishtoken.ErrBadSig, s.Validator)
 		}
-		if !blindtoken.Verify(pub, tok.Serial, s.Sig) {
+		if !blindtoken.Verify(pub, chainID, tok.Serial, s.Sig) {
 			return fmt.Errorf("%w: validator %s", publishtoken.ErrBadSig, s.Validator)
 		}
 	}
