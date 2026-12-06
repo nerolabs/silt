@@ -1846,6 +1846,9 @@ func cmdDaemon(args []string) error {
 				}
 				fmt.Printf("publish tokens: required (%d validator signatures, committed in the genesis), issuing\n", reqTokens)
 			}
+			if ch.PublishKeysOnChain() {
+				fmt.Printf("publish keys: committed on chain; this node registers its own and counts a token signature only under a committed key (rotation every %d blocks at most, overlap %d)\n", ch.PublishKeyRotationBlocks(), ch.PublishKeyOverlapBlocks())
+			}
 		} else {
 			return fmt.Errorf("token issuer key: %w", kerr)
 		}

@@ -393,3 +393,7 @@ func (c *Chain) PublishKeyHolders(max int) []ports.NodeID {
 	}
 	return ids
 }
+
+// PublishKeyRotationBlocks and PublishKeyOverlapBlocks are the windows this network applies.
+func (c *Chain) PublishKeyRotationBlocks() uint64 { return c.cfg.publishKeyRotation() }
+func (c *Chain) PublishKeyOverlapBlocks() uint64  { return c.cfg.publishKeyOverlap() }
