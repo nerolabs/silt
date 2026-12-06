@@ -869,14 +869,20 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		} else if e, err := entryDecode(msg.Data); err != nil {
 			n.logf(ports.LogInfo, "entry submit REFUSED (decode)", "from", from, "bytes", len(msg.Data), "err", err)
 			n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: false, Data: []byte(err.Error())})
-		} else if verr := n.chain.ValidateEntry(e); verr != nil {
-			_, next := n.chain.Head()
-			n.logf(ports.LogInfo, "entry submit REFUSED", "from", from, "root", e.Root, "next_height", next, "err", verr)
-			n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: false, Data: []byte(verr.Error())})
 		} else {
-			n.queuePendingEntry(e)
-			n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: true})
-			n.maybeProposeAtRound() // a designee that already holds its round certificate proposes now
+			// Learn the token's signers' keys before checking it, as the registry does
+			// (PrefetchTokenIssuerKeys): a signature under a key still being fetched would not count.
+			n.PrefetchTokenIssuerKeys(e, func() {
+				if verr := n.chain.ValidateEntry(e); verr != nil {
+					_, next := n.chain.Head()
+					n.logf(ports.LogInfo, "entry submit REFUSED", "from", from, "root", e.Root, "next_height", next, "err", verr)
+					n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: false, Data: []byte(verr.Error())})
+					return
+				}
+				n.queuePendingEntry(e)
+				n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: true})
+				n.maybeProposeAtRound() // a designee that already holds its round certificate proposes now
+			})
 		}
 	default:
 		return false
