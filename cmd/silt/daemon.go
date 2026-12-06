@@ -1495,6 +1495,19 @@ func cmdDaemon(args []string) error {
 			if err := joinedGenesisCheck(ch, joinedID, joinedDisplay, joinedParams, ch.ConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay)); err != nil {
 				return err
 			}
+		} else if *bootstrap != "" && ch.Len() > 0 {
+			// A node whose own genesis is not the one its peers serve would run alone on a network
+			// of one, silently: its tokens, attestations and blocks bind a network nobody else is on.
+			// Ask the -bootstrap peers for their genesis (as -join does) and refuse a mismatch,
+			// naming both. A peer that serves no genesis (a storage node) is no mismatch, and an
+			// unreachable one is no evidence; a founder with no -bootstrap is never asked.
+			if e, _, jerr := joinSwarm(*bootstrap, 0); jerr == nil {
+				pn, ok := e.network, e.networkOK
+				e.close()
+				if err := peerGenesisCheck(ch.ChainID(), networkNameOf(ch), pn, ok); err != nil {
+					return err
+				}
+			}
 		}
 		// THE REFUSE-TO-START ARM (canon rule 8's first arm, T-REFERENT). Committing the
 		// values above MANUFACTURED the referent a local assertion previously lacked, so
@@ -3647,4 +3660,23 @@ func committedTokenQuorum(flag int, set bool, issuers int, objective bool, ancho
 		q = derivedTokenQuorum(anchors)
 	}
 	return q, nil
+}
+
+// peerGenesisCheck refuses a node whose own genesis differs from the one its -bootstrap peers serve,
+// naming both networks. served=false (no peer served a genesis) is no mismatch.
+func peerGenesisCheck(own ports.Hash, ownName string, peers node.PeerNetwork, served bool) error {
+	if !served || peers.ID == own {
+		return nil
+	}
+	return fmt.Errorf("genesis: REFUSING TO START — this node's chain is %s, but its -bootstrap peers serve %s. "+
+		"It would run alone on a network of one. Start with -join to adopt the peers' network (move this store's chain aside first), "+
+		"or point -bootstrap at peers of %s", chain.NetworkIdentityOf(ownName, own), peers.Display, chain.NetworkIdentityOf(ownName, own))
+}
+
+// networkNameOf is the name ch's genesis commits ("" if none).
+func networkNameOf(ch *chain.Chain) string {
+	if g := ch.BlockAt(0); g.Params != nil {
+		return g.Params.NetworkName
+	}
+	return ""
 }
