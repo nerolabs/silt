@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/rand"
 	"crypto/rsa"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -12,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
+	"github.com/nerolabs/silt/core/blindtoken"
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/node"
 	"github.com/nerolabs/silt/ports"
@@ -159,15 +162,16 @@ func validitySetters(t *testing.T) map[string]map[string]bool {
 			})
 		}
 	}
-	if !base["RequireTokens"] && !base["SetBondVerifier"] {
+	if !base["SetIssuerKeyFetch"] && !base["SetBondVerifier"] {
 		t.Fatalf("HARNESS VACUOUS: no known validity setter was derived (%v)", base)
 	}
 	setters := map[string]map[string]bool{}
 	for b := range base {
 		setters[b] = map[string]bool{b: true}
 	}
-	// core/node functions that call a setter, to a fixed point: each maps to the base setters it reaches.
-	nodeFiles := parse(filepath.Join("..", "..", "core", "node"))
+	// core/node functions and cmd/silt helpers that call a setter, to a fixed point: each maps to
+	// the base setters it reaches (applyFullNodeCheckpoint, for one, sets the WS checkpoint).
+	nodeFiles := append(parse(filepath.Join("..", "..", "core", "node")), parse(".")...)
 	for changed := true; changed; {
 		changed = false
 		for _, f := range nodeFiles {
@@ -329,7 +333,7 @@ func TestEveryChainRoleGetsTheSameValidityInputs(t *testing.T) {
 func probeChain(t *testing.T, role chainRole, reach map[string]map[chainRole]bool) *chain.Chain {
 	t.Helper()
 	a1, a2 := identity.FromSeed(51001), identity.FromSeed(51002)
-	cfg := chain.Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true,
+	cfg := chain.Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, TokenQuorum: 1,
 		Anchors: map[ports.NodeID]bool{a1.NodeID(): true, a2.NodeID(): true}, AnchorQuorum: 2, MatureValidators: 3}
 	ch := chain.New(cfg, func(ports.NodeID) int64 { return 0 })
 	ncfg := node.DefaultConfig()
@@ -338,12 +342,25 @@ func probeChain(t *testing.T, role chainRole, reach map[string]map[chainRole]boo
 			continue
 		}
 		switch name {
-		case "RequireTokens":
-			ch.RequireTokens(2, func(ports.NodeID) *rsa.PublicKey { return nil })
+		case "SetIssuerKeyFetch":
+			ch.SetIssuerKeyFetch(func(id ports.NodeID) *rsa.PublicKey {
+				if id == a1.NodeID() {
+					return &probeIssuer.PublicKey
+				}
+				return nil
+			})
+		case "SetWSCheckpoint":
+			// applyFullNodeCheckpoint pins the operator's -ws-checkpoint (or this release's); the
+			// probe pins one far above the genesis, so it moves the replica's trusted anchor.
+			defer func() {
+				if err := ch.SetWSCheckpoint(chain.WSCheckpoint{Height: probeCheckpointHeight, Hash: ports.HashBytes([]byte("probe checkpoint"))}); err != nil {
+					t.Fatal(err)
+				}
+			}()
 		case "SetBondVerifier":
-			ch.SetBondVerifier(node.SpaceTimeBondVerifier(ncfg.BondVDFDelay, ncfg.BondLabelSamples))
+			ch.SetBondVerifier(node.SpaceTimeBondVerifier(ncfg.BondLabelSamples))
 		case "SetStackedVerifiers":
-			ch.SetStackedVerifiers(node.StackedVerifiers(ncfg.BondVDFDelay))
+			ch.SetStackedVerifiers(node.StackedVerifiers())
 		case "SetStateNodeStore":
 			// where the state tree's nodes are kept: storage, not a verdict
 		default:
@@ -356,6 +373,21 @@ func probeChain(t *testing.T, role chainRole, reach map[string]map[chainRole]boo
 		t.Fatal(err)
 	}
 	return ch
+}
+
+// probeIssuer is the anchor a1's publish key, which only an issuer-key fetch supplies (the probe
+// network pins none in its genesis), and probeCheckpointHeight a weak-subjectivity checkpoint.
+var (
+	probeIssuer           = mustRSA()
+	probeCheckpointHeight = chain.WeakSubjectivityBlocks
+)
+
+func mustRSA() *rsa.PrivateKey {
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	return k
 }
 
 // TestRoleParityVerdicts: the three roles' replicas, each wired as cmdDaemon wires it, give the same
@@ -383,6 +415,15 @@ func TestRoleParityVerdicts(t *testing.T) {
 		{"an entry without a publish token", func(c *chain.Chain) error {
 			return c.ValidateEntry(ports.Entry{Root: ports.HashBytes([]byte("no token")), ManifestChunks: man})
 		}},
+		{"an entry with a valid token from an issuer whose key is fetched", func(c *chain.Chain) error {
+			return c.ValidateEntry(ports.Entry{Root: ports.HashBytes([]byte("tokened")), ManifestChunks: man, Token: probeToken(t)})
+		}},
+		{"a fork reaching one period past the genesis (the weak-subjectivity anchor)", func(c *chain.Chain) error {
+			if c.PastWeakSubjectivity(chain.WeakSubjectivityBlocks + 2) {
+				return errors.New("past the period from this replica's anchor")
+			}
+			return nil
+		}},
 		{"a bond registration with a junk possession answer", func(c *chain.Chain) error {
 			return c.ValidateBondRegErr(chain.NewBondReg(bondKey.Signer(), ports.HashBytes([]byte("plot")), 2<<20, []byte("junk"), head, 0))
 		}},
@@ -402,4 +443,28 @@ func TestRoleParityVerdicts(t *testing.T) {
 	if len(splits) > 0 {
 		t.Fatalf("the chain roles disagree on a block's contents:\n  %s", strings.Join(splits, "\n  "))
 	}
+}
+
+// probeToken is a one-signature publish token from the anchor a1 (a launch anchor is a qualified
+// signer on a young network), its serial fresh for each call.
+func probeToken(t *testing.T) *ports.PublishToken {
+	t.Helper()
+	serial, err := blindtoken.NewSerial(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	iss := blindtoken.NewIssuer(rand.Reader, probeIssuer)
+	blinded, secret, err := blindtoken.Blind(rand.Reader, iss.Public(), serial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bs, err := iss.Issue(func() error { return nil }, blinded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := blindtoken.Unblind(iss.Public(), serial, bs, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &ports.PublishToken{Serial: serial, Sigs: []ports.TokenSig{{Validator: identity.FromSeed(51001).NodeID(), Sig: sig}}}
 }
