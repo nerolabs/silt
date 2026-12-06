@@ -32,6 +32,14 @@ That starts a small silt network on your own machine — three validators and a 
 loopback only — and prints the address of the web UI and the commands to publish and fetch. Ctrl-C
 stops it. You need Go 1.26.5 or newer to build it from source; there are no binary releases.
 
+## Watch it, or join it
+
+[flixz.com](https://flixz.com) streams its films from a silt test network that AE Laboratories
+runs. You can see that network live at [flixz.com/network](https://flixz.com/network/): its nodes,
+its chain and the outside nodes that have joined. Anyone can join it to fetch and serve the films;
+only AE Laboratories publishes to it. The command is in the
+[operator guide](docs/OPERATING.md#joining-the-test-network).
+
 ## Break it
 
 silt makes three claims, stated so you can attack them in [`ADVERSARY.md`](ADVERSARY.md): a publish
