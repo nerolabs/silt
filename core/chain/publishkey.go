@@ -359,3 +359,26 @@ func (c *Chain) publishKeyLeafLive(tag string, rawKey []byte) ([]byte, Availabil
 	}
 	return nil, NoWitness
 }
+
+// PublishKeysOnChain reports whether this network checks publish tokens against keys committed on
+// chain (a strict network that pins no issuer keys), so a validator must register its key and a
+// publisher must blind only against committed keys.
+func (c *Chain) PublishKeysOnChain() bool { return c.cfg.publishKeysOnChain() }
+
+// PublishKeyRegAdmissible is the admission a block at height h would apply to r alone: what a
+// proposer checks before carrying a registration and a receiver checks before queuing one. Policy
+// only; the block's own validity decides.
+func (c *Chain) PublishKeyRegAdmissible(r PublishKeyReg, h uint64) error {
+	v := c.MintVersion(h)
+	if v < BlockVersionWitnessable {
+		return fmt.Errorf("%w: height %d mints v%d (v5 only)", ErrPublishKey, h, v)
+	}
+	b := Block{Version: v, Height: h, PublishKeys: []PublishKeyReg{r}}
+	return c.validatePublishKeys(&b)
+}
+
+// PublishKeyRegCommitted reports whether r's key is id's committed current key already.
+func (c *Chain) PublishKeyRegCommitted(r PublishKeyReg) bool {
+	e, ok := c.publishKey[r.RegistrantID()]
+	return ok && bytes.Equal(e.Key, r.Key)
+}

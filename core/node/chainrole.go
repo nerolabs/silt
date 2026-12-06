@@ -6,6 +6,7 @@ package node
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -188,7 +189,21 @@ func (n *Node) answerCanonicalIssuers() ports.Message {
 	}
 	// Height carries the publish-token quorum this validator requires, so a publisher learns
 	// from the same answer which signers to ask and how many tokens' signatures it needs.
-	return ports.Message{Kind: ports.MsgCanonicalIssuersReply, OK: true, Data: data, Height: uint64(n.chain.TokenQuorum())}
+	reply := ports.Message{Kind: ports.MsgCanonicalIssuersReply, OK: true, Data: data, Height: uint64(n.chain.TokenQuorum())}
+	// On a network that commits publish keys, each issuer's committed key rides beside its ID
+	// (empty where none is committed), so a chainless publisher blinds only against those.
+	if n.chain.PublishKeysOnChain() {
+		reply.IssuerKeys = make([][]byte, len(ids))
+		for i, id := range ids {
+			if k, ok := n.chain.CommittedPublishKey(id); ok {
+				reply.IssuerKeys[i] = k
+			}
+		}
+		if len(reply.IssuerKeys) == 0 {
+			reply.IssuerKeys = [][]byte{} // still says "this network commits keys"
+		}
+	}
+	return reply
 }
 
 // FetchCanonicalIssuers asks a chain-holding validator v for the deterministic
@@ -197,23 +212,24 @@ func (n *Node) answerCanonicalIssuers() ports.Message {
 // arbitrary subset of its own peer list, closing the signer-subset deanonymization
 // channel. done fires with the ids (heaviest bond first) or an error.
 func (n *Node) FetchCanonicalIssuers(v ports.NodeID, done func([]ports.NodeID, error)) {
-	n.fetchIssuersAndQuorum(v, func(ids []ports.NodeID, _ int, err error) { done(ids, err) })
+	n.fetchIssuersAndQuorum(v, func(ids []ports.NodeID, _ int, _ [][]byte, err error) { done(ids, err) })
 }
 
 // fetchIssuersAndQuorum is FetchCanonicalIssuers that also returns the publish-token quorum the
-// answering validator requires (0 = tokens not required there).
-func (n *Node) fetchIssuersAndQuorum(v ports.NodeID, done func([]ports.NodeID, int, error)) {
+// answering validator requires (0 = tokens not required there) and, on a network that commits
+// publish keys, each issuer's committed key (nil keys: the network commits none).
+func (n *Node) fetchIssuersAndQuorum(v ports.NodeID, done func([]ports.NodeID, int, [][]byte, error)) {
 	n.request(v, ports.Message{Kind: ports.MsgGetCanonicalIssuers}, func(resp ports.Message, err error) {
 		const idLen = len(ports.Hash{})
 		switch {
 		case err != nil:
-			done(nil, 0, err)
+			done(nil, 0, nil, err)
 		case resp.OK && len(resp.Data) == 0:
 			// A chain-holder answered: its chain ranks no issuers. The quorum it states is still its
 			// answer — on a network that requires no token, it is the whole answer.
-			done(nil, int(resp.Height), errEmptyIssuerSet)
-		case !resp.OK || len(resp.Data)%idLen != 0:
-			done(nil, 0, errNoCanonicalIssuers)
+			done(nil, int(resp.Height), nil, errEmptyIssuerSet)
+		case !resp.OK || len(resp.Data)%idLen != 0 || (resp.IssuerKeys != nil && len(resp.IssuerKeys) != len(resp.Data)/idLen):
+			done(nil, 0, nil, errNoCanonicalIssuers)
 		default:
 			ids := make([]ports.NodeID, 0, len(resp.Data)/idLen)
 			for i := 0; i+idLen <= len(resp.Data); i += idLen {
@@ -221,7 +237,12 @@ func (n *Node) fetchIssuersAndQuorum(v ports.NodeID, done func([]ports.NodeID, i
 				copy(id[:], resp.Data[i:i+idLen])
 				ids = append(ids, id)
 			}
-			done(ids, int(resp.Height), nil)
+			var keys [][]byte
+			if resp.IssuerKeys != nil {
+				keys = make([][]byte, len(resp.IssuerKeys))
+				copy(keys, resp.IssuerKeys)
+			}
+			done(ids, int(resp.Height), keys, nil)
 		}
 	})
 }
@@ -284,13 +305,26 @@ func (n *Node) agreedIssuers(vs []ports.NodeID, done func([]ports.NodeID, int, e
 	type answer struct {
 		ids   []ports.NodeID
 		q     int
+		keys  [][]byte
 		count int
+	}
+	// settle takes an answer, and with it the committed publish keys it carried: two validators
+	// agreeing on the list agree on the keys too, since the keys are part of what they agree on.
+	settle := func(a *answer) {
+		n.learnedPublishKeys = nil
+		if a.keys != nil {
+			n.learnedPublishKeys = make(map[ports.NodeID][]byte, len(a.ids))
+			for i, id := range a.ids {
+				n.learnedPublishKeys[id] = a.keys[i]
+			}
+		}
+		done(a.ids, a.q, nil)
 	}
 	answers := map[string]*answer{}
 	pending, finished := len(uniq), false
 	lastErr := errNoCanonicalIssuers
 	for _, v := range uniq {
-		n.fetchIssuersAndQuorum(v, func(ids []ports.NodeID, q int, err error) {
+		n.fetchIssuersAndQuorum(v, func(ids []ports.NodeID, q int, keys [][]byte, err error) {
 			pending--
 			if finished {
 				return
@@ -301,15 +335,22 @@ func (n *Node) agreedIssuers(vs []ports.NodeID, done func([]ports.NodeID, int, e
 				for _, id := range ids {
 					key = append(key, id[:]...)
 				}
+				if keys != nil {
+					key = append(key, 1) // "commits keys", then each key's hash
+					for _, k := range keys {
+						h := sha256.Sum256(k)
+						key = append(key, h[:]...)
+					}
+				}
 				a := answers[string(key)]
 				if a == nil {
-					a = &answer{ids: ids, q: q}
+					a = &answer{ids: ids, q: q, keys: keys}
 					answers[string(key)] = a
 				}
 				a.count++
 				if a.count >= need {
 					finished = true
-					done(a.ids, a.q, nil)
+					settle(a)
 					return
 				}
 			} else if err != nil {
@@ -324,7 +365,7 @@ func (n *Node) agreedIssuers(vs []ports.NodeID, done func([]ports.NodeID, int, e
 				done(nil, 0, lastErr)
 			case 1:
 				for _, a := range answers {
-					done(a.ids, a.q, nil) // the only chain-holder that answered; nothing contradicts it
+					settle(a) // the only chain-holder that answered; nothing contradicts it
 				}
 			default:
 				done(nil, 0, errIssuersDisagree)
@@ -806,6 +847,20 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		}
 		n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitBondRegAck, OK: held})
 	case ports.MsgSubmitIssuerKeyReg:
+		// A publish-key registration rides the same one-registration wrapper (publishkeys.go).
+		if reg, ok := publishKeyRegDecode(msg.Data); ok {
+			switch {
+			case n.chain == nil:
+			case !n.allowIssuerKeySubmit(from):
+				n.logf(ports.LogInfo, "publish-key submit REFUSED (rate)", "from", from, "budget", issuerKeySubmitBurst)
+			case n.chain.IsSlashed(from):
+				n.logf(ports.LogInfo, "publish-key submit REFUSED (evicted)", "from", from)
+			default:
+				n.queuePeerPublishKey(from, reg)
+			}
+			n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitIssuerKeyRegAck, OK: true})
+			return true
+		}
 		// A peer submitted its per-epoch demand-issuer key registration for
 		// us to fold when we next propose — the non-proposer path for the
 		// keyspace committed (an attest-only validator's key was
@@ -1414,6 +1469,8 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 		}
 		n.pendingPeerIssuerKeys = kept
 	}
+	// Publish-key registrations: our own and peers', each admissible at this height (publishkeys.go).
+	b.PublishKeys = n.publishKeysForBlock(b.Height)
 	// Mint-flip (era-3 build step 2c, extended for era-4 step 4d): at/above the era-4
 	// activation boundary the chain mints v5 with populated committed roots (the era-3
 	// leaves PLUS the maintenance-spine keyspaces); at/above the era-3 boundary, v4; below
@@ -1429,7 +1486,7 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 	// SMT path) and the signature — makes a workless attempt cost nothing; the as-built
 	// first cut paid PopulateEra4Roots + Sign ~40 times in one round on a designee whose
 	// forward had not landed. Same predicate as chain.go "chain: empty block".
-	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
+	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && len(b.PublishKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
 		done(fmt.Errorf("propose: nothing to carry (empty block — waiting for forwarded or submitted work)"))
 		return
 	}
@@ -2581,6 +2638,7 @@ func (n *Node) chainSyncTick() {
 		// key is committed by whoever proposes next. Retried every sweep until
 		// committed.
 		n.SubmitIssuerKeyRegs(peers)
+		n.submitOwnPublishKey(peers) // this validator's publish key, until committed
 	}
 	// count non-progress sweeps and fire a round-change when the working
 	// height is stuck with pending work (the deterministic,
@@ -2642,7 +2700,7 @@ func (n *Node) proposeDrain(early bool) {
 	// over). Keyed on FOLDABLE, never on queue length: a queue whose contents all drop
 	// at fold would arm a proposal with no content, which fails the proposer's own
 	// empty-block check and spins on the sign slot.
-	issuerKeysDue := n.issuerKeysFoldable()
+	issuerKeysDue := n.issuerKeysFoldable() || n.publishKeysFoldable()
 	// A QUEUED EQUIVOCATION PROOF IS DESIGNEE WORK, and leaving it out of this rule
 	// made the replicated eviction wait on traffic that has nothing to do with it.
 	// slashEquivocators queues the proof so "the OBJECTIVE set evicts the culprit in
