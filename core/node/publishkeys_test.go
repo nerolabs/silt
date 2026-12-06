@@ -220,3 +220,39 @@ func TestAPublisherBlindsOnlyAgainstTheCommittedKey(t *testing.T) {
 		}
 	}
 }
+
+// TestAYoungNetworksPublisherLearnsTheKeyHolders: before anyone bonds, the canonical list is the
+// validators that committed a publish key, with their keys. Before any key is committed, the answer
+// still says the network commits keys, so the publisher blinds against no served key.
+func TestAYoungNetworksPublisherLearnsTheKeyHolders(t *testing.T) {
+	s := newPKSwarm(t)
+	learn := func() []ports.NodeID {
+		t.Helper()
+		var issuers []ports.NodeID
+		s.p.FetchPublishRequirementsFromAny(s.all, func(ids []ports.NodeID, _ int, _ error) { issuers = ids })
+		drainHeld(t, s.net, fifo)
+		return issuers
+	}
+	if ids := learn(); len(ids) != 0 {
+		t.Fatalf("setup: no key committed yet, so no signer to list; got %v", ids)
+	}
+	k := pkRSA(t)
+	if _, _, on := s.p.committedPublishKey(s.b.id); !on {
+		t.Fatal("an empty answer from a network that commits keys must still say so")
+	}
+	if s.p.blindKey(s.b.id, func(ports.NodeID) *rsa.PublicKey { return &k.PublicKey }) != nil {
+		t.Fatal("with no committed key, the publisher must not blind against a served one")
+	}
+	s.b.EnableTokenIssuer(rand.Reader, k)
+	s.b.submitOwnPublishKey([]ports.NodeID{s.a.id})
+	drainHeld(t, s.net, fifo)
+	if err := s.proposeKeysOnly(t); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	if ids := learn(); len(ids) != 1 || ids[0] != s.b.id {
+		t.Fatalf("the young network's signer list must be the key holders: %v", ids)
+	}
+	if pub := s.p.blindKey(s.b.id, func(ports.NodeID) *rsa.PublicKey { return nil }); pub == nil || string(blindtoken.MarshalPub(pub)) != string(blindtoken.MarshalPub(&k.PublicKey)) {
+		t.Fatal("the publisher must blind against b's committed key")
+	}
+}

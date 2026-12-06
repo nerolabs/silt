@@ -183,6 +183,11 @@ func (n *Node) answerCanonicalIssuers() ports.Message {
 		return ports.Message{Kind: ports.MsgCanonicalIssuersReply, OK: false}
 	}
 	ids := n.chain.CanonicalIssuers(canonicalIssuerCap)
+	if len(ids) == 0 && n.chain.PublishKeysOnChain() {
+		// Nobody is bonded yet (a young network): the validators that committed a publish key, in
+		// ID order, are the signers a token can count under, and the same list for every publisher.
+		ids = n.chain.PublishKeyHolders(canonicalIssuerCap)
+	}
 	data := make([]byte, 0, len(ids)*len(ports.Hash{}))
 	for _, id := range ids {
 		data = append(data, id[:]...)
@@ -226,8 +231,13 @@ func (n *Node) fetchIssuersAndQuorum(v ports.NodeID, done func([]ports.NodeID, i
 			done(nil, 0, nil, err)
 		case resp.OK && len(resp.Data) == 0:
 			// A chain-holder answered: its chain ranks no issuers. The quorum it states is still its
-			// answer — on a network that requires no token, it is the whole answer.
-			done(nil, int(resp.Height), nil, errEmptyIssuerSet)
+			// answer — on a network that requires no token, it is the whole answer. On a network that
+			// commits publish keys it also says so, so the publisher blinds against no served key.
+			var keys [][]byte
+			if resp.IssuerKeys != nil {
+				keys = [][]byte{}
+			}
+			done(nil, int(resp.Height), keys, errEmptyIssuerSet)
 		case !resp.OK || len(resp.Data)%idLen != 0 || (resp.IssuerKeys != nil && len(resp.IssuerKeys) != len(resp.Data)/idLen):
 			done(nil, 0, nil, errNoCanonicalIssuers)
 		default:

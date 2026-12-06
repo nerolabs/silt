@@ -382,3 +382,14 @@ func (c *Chain) PublishKeyRegCommitted(r PublishKeyReg) bool {
 	e, ok := c.publishKey[r.RegistrantID()]
 	return ok && bytes.Equal(e.Key, r.Key)
 }
+
+// PublishKeyHolders is the identities with a committed current publish key, sorted by ID, at most
+// max (0: all). On a young network nobody is bonded yet, so this is the signer set a publisher can
+// use: only a qualified signer can register.
+func (c *Chain) PublishKeyHolders(max int) []ports.NodeID {
+	ids := sortedPublishKeyIDs(c.publishKey)
+	if max > 0 && len(ids) > max {
+		ids = ids[:max]
+	}
+	return ids
+}
