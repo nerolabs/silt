@@ -15,8 +15,9 @@ import (
 // TestFloorBoxAcceptsTheNetworksNextBlockOverTCP: a floor box — no replica, no registry, no
 // state tree — anchored on an operator checkpoint judges the block the network commits above it
 // against witnesses fetched over TCP from the validators, and reports ACCEPTED: the verdict a
-// tree-holding node reaches for the same block. A box started without a checkpoint refuses to
-// start, because an accepting box never anchors on a provider's reported head.
+// tree-holding node reaches for the same block. A box started without a checkpoint, on a network
+// this release ships none for, refuses to start with the weak-subjectivity remedy, because an
+// accepting box never anchors on a provider's reported head.
 func TestFloorBoxAcceptsTheNetworksNextBlockOverTCP(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e spawns processes; skipped under -short")
@@ -92,12 +93,12 @@ func TestFloorBoxAcceptsTheNetworksNextBlockOverTCP(t *testing.T) {
 			"-capacity", "1G", "-mdns=false"}, consensus...), extra...)
 	}
 
-	// The anchor rule: no checkpoint, no box.
+	// The anchor rule: no checkpoint (the flag's or this release's), no box.
 	unanchored := startDaemon(t, "box-unanchored", boxArgs("9790")...)
-	unanchored.waitFor(t, regexp.MustCompile(`-floor-box needs -ws-checkpoint`), 20*time.Second)
+	unanchored.waitFor(t, regexp.MustCompile(`a floor box anchors on a checkpoint, and this release ships none for this network`), 20*time.Second)
 
 	box := startDaemon(t, "box", boxArgs("9791", "-ws-checkpoint", checkpoint)...)
-	box.waitFor(t, regexp.MustCompile(`anchored on the operator's checkpoint `+hm[1]+`:`), 30*time.Second)
+	box.waitFor(t, regexp.MustCompile(`weak-subjectivity checkpoint `+hm[1]+`:\S+ from -ws-checkpoint`), 30*time.Second)
 	publish("above-the-checkpoint") // the block the box judges
 	var above int
 	fmt.Sscanf(hm[1], "%d", &above)

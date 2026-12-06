@@ -107,7 +107,7 @@ func cmdDaemon(args []string) error {
 	revokeRoot := fs.String("revoke", "", "as a validator, list this root hash for takedown on chain once it is committed, signed by the curator key (-curator-key, default this node) and paid with a publish token where publishing needs one; honoured only by nodes that follow that curator (-honor-curators)")
 	curatorKey := fs.String("curator-key", "", "identity file (PEM, as `silt id` mints) whose key signs -revoke takedowns as their curator; default this node's own identity")
 	validator := fs.Bool("validator", false, "keep a chain replica and take part in consensus")
-	floorBox := fs.Bool("floor-box", false, "FLOOR BOX: validate by PROOF instead of by replica — keep no chain, no registry and no state tree, and judge a block against witnesses pulled from nodes that do hold one (-witness-from). This is the posture VISION calls settled for the smallest box: a semi-stateless witness-validating full validator, the same security as a tree-holding node with a narrower self-sufficiency. Its liveness rests on at least ONE reachable honest witness provider from an open, un-permissioned tier — any archival or pruning node may serve — and never on a particular one; its SAFETY rests on nothing above it, because every witness is checked against a root the box already holds, so a provider that lies, omits or vanishes produces a STALL and never an acceptance. WHAT IT DOES TODAY, stated narrowly: anchored on the operator's -ws-checkpoint (required), it judges the block above its pin and reports the verdict — ACCEPTED or REFUSED exactly as a tree-holding node would decide it, or a STALL where it cannot see — and follows the chain from its own verdicts: each block it accepts becomes its pin, and it never moves on a block it did not accept. It does NOT attest. Refused together with -validator: this node keeps a replica or it does not")
+	floorBox := fs.Bool("floor-box", false, "FLOOR BOX: validate by PROOF instead of by replica — keep no chain, no registry and no state tree, and judge a block against witnesses pulled from nodes that do hold one (-witness-from). This is the posture VISION calls settled for the smallest box: a semi-stateless witness-validating full validator, the same security as a tree-holding node with a narrower self-sufficiency. Its liveness rests on at least ONE reachable honest witness provider from an open, un-permissioned tier — any archival or pruning node may serve — and never on a particular one; its SAFETY rests on nothing above it, because every witness is checked against a root the box already holds, so a provider that lies, omits or vanishes produces a STALL and never an acceptance. WHAT IT DOES TODAY, stated narrowly: anchored on this release's checkpoint for the network or the operator's newer -ws-checkpoint (required on a network the release does not know), it judges the block above its pin and reports the verdict — ACCEPTED or REFUSED exactly as a tree-holding node would decide it, or a STALL where it cannot see — and follows the chain from its own verdicts: each block it accepts becomes its pin, and it never moves on a block it did not accept. It does NOT attest. Refused together with -validator: this node keeps a replica or it does not")
 	floorBoxInterval := fs.Duration("floor-box-interval", 10*time.Second, "FLOOR BOX: how often to re-anchor and audit the block above the anchor. A liveness cadence, not a security parameter — the box's verdict is the same at any setting, because nothing it reads is trusted on a clock. Lower it on a fast local swarm so a verdict appears in seconds")
 	witnessFrom := fs.String("witness-from", "", "FLOOR BOX: comma-separated node IDs to pull witnesses from. PLURAL and un-permissioned by design: safety never rests on these nodes, but LIVENESS does, and a box pinned to one has handed that node a switch over its ability to audit at all — so list several and the box walks past whichever is unreachable. They need no relationship with this node beyond reachability, and mixing them inside one judgement is safe because every answer is checked against a root this box already holds. Empty with -floor-box is refused")
 	uiAddr := fs.String("ui", "", "serve the web UI at this address (e.g. 127.0.0.1:8081)")
@@ -491,11 +491,13 @@ func cmdDaemon(args []string) error {
 		// says yes to. Anchored on a provider's reported head, it would inherit that provider's
 		// choice; anchored on a block the operator chose, it inherits nothing. Same idiom as the
 		// cold-start refusal: the safe configuration is the only one that starts.
-		if strings.TrimSpace(*wsCheckpoint) == "" {
-			return errors.New("-floor-box needs -ws-checkpoint HEIGHT:HASH: an accepting box anchors on a committed block the operator chose, never on a witness provider's reported head (that would inherit the provider's choice of history). Take the checkpoint from a node you trust: silt chain-status prints its head")
-		}
-		if _, _, cpErr := parseCheckpoint(*wsCheckpoint); cpErr != nil {
-			return fmt.Errorf("-floor-box -ws-checkpoint: %w", cpErr)
+		// The anchor is this release's checkpoint for the network or the operator's newer
+		// -ws-checkpoint, decided once the box knows the network's identity (floorBoxAnchor);
+		// a network the release does not know needs the flag.
+		if strings.TrimSpace(*wsCheckpoint) != "" {
+			if _, _, cpErr := parseCheckpoint(*wsCheckpoint); cpErr != nil {
+				return fmt.Errorf("-floor-box -ws-checkpoint: %w", cpErr)
+			}
 		}
 	} else if strings.TrimSpace(*witnessFrom) != "" {
 		return errors.New("-witness-from is only meaningful with -floor-box: a node that keeps its own replica reads committed state from it, never from a provider")
@@ -1180,6 +1182,7 @@ func cmdDaemon(args []string) error {
 	// would be two rules for one network.
 	var ch *chain.Chain
 	var boxChainID ports.Hash
+	var boxAnchor chain.WSCheckpoint
 	var minBondBytes int64
 	anchorSet := map[ports.NodeID]bool{}
 	useObjective := false
@@ -1385,6 +1388,17 @@ func cmdDaemon(args []string) error {
 		// exist, and the only place that is visible is here.
 		fmt.Printf("floor box: validating by PROOF — no replica, no registry, no state tree\n")
 		fmt.Println("network: " + chain.NetworkIdentityOf(*networkName, boxChainID))
+		// THE ANCHOR, as a full node takes its checkpoint: this release's for the network (usable
+		// one period from the release date), the operator's -ws-checkpoint, or the newer of the two.
+		// A network the release does not know, with no flag, gets the weak-subjectivity remedy.
+		var source string
+		if boxAnchor, source, err = floorBoxAnchor(ch, boxChainID, *wsCheckpoint, time.Now()); err != nil {
+			if errors.Is(err, chain.ErrWeakSubjectivityGap) {
+				weakSubjectivityExit(err)
+			}
+			return err
+		}
+		fmt.Printf("floor box: weak-subjectivity checkpoint %d:%s from %s\n", boxAnchor.Height, boxAnchor.Hash, source)
 	}
 	if *validator || follow {
 		// / this lane (scope call S3): a replay that would discard
@@ -2400,7 +2414,7 @@ func cmdDaemon(args []string) error {
 				if len(sources) == 0 {
 					sources = floorProviders
 				}
-				startFloorBox(nd, clk, ch, boxChainID, sources, floorProviders, *wsCheckpoint, *floorBoxInterval, boxState)
+				startFloorBox(nd, clk, ch, boxChainID, sources, floorProviders, boxAnchor, *floorBoxInterval, boxState)
 			}
 			if *validator {
 				nd.StartBondAudit()
@@ -3372,13 +3386,13 @@ func networkIdentityLines(ch *chain.Chain) []string {
 // an anchor from a provider. While it is behind it judges block after block without waiting; at the
 // head it waits -floor-box-interval between looks.
 func startFloorBox(nd *node.Node, clk ports.Clock, cold *chain.Chain, chainID ports.Hash,
-	sources, providers []ports.NodeID, wsCheckpoint string, interval time.Duration, state *floorBoxState) {
-	// The checkpoint was required and parsed at start-up (the anchor rule), so it is present here.
+	sources, providers []ports.NodeID, anchor chain.WSCheckpoint, interval time.Duration, state *floorBoxState) {
+	// The anchor was decided at start-up (floorBoxAnchor), so it is present here.
 	pin := node.FloorBoxPin{ChainID: chainID}
-	h, hash, _ := parseCheckpoint(wsCheckpoint)
+	h, hash := anchor.Height, anchor.Hash
 	pin.Height, pin.Hash = h, hash
 	state.start(h)
-	fmt.Printf("floor box: anchored on the operator's checkpoint %d:%s — every witness is checked against this block's committed roots, so nothing else needs trusting\n", h, hash)
+	fmt.Printf("floor box: anchored on the checkpoint %d:%s — every witness is checked against this block's committed roots, so nothing else needs trusting\n", h, hash)
 	var cycle func()
 	cycle = func() {
 		again := func(wait time.Duration) { clk.AfterFunc(ports.Duration(wait), cycle) }
