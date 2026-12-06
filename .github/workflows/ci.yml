@@ -181,10 +181,14 @@ jobs:
         # -short skips e2e: its subprocesses aren't race-instrumented, so
         # the coverage isn't worth the minutes; the dedicated e2e job runs
         # the full form.
-        # -timeout 20m: core/node alone took about 454 s under -race on main, and the
+        # -timeout 40m: core/node alone took about 454 s under -race on main, and the
         # model-check arrangement sweeps (every seeded proposer order, every placement)
-        # took it past go test's default 10 minutes (5 Dec 2026).
-        run: go test -race -short -timeout 20m ./...
+        # took it past go test's default 10 minutes (5 Dec 2026). Hybrid signatures
+        # (Ed25519 + ML-DSA-44) cost about 2.6x under -race: core/node took 1187.9 s
+        # of the old 20m at 97a254fb and timed out at 3a02c929 with a test progressing
+        # normally (6 Dec 2026). 40m doubles the measured need. The job sets no
+        # timeout-minutes, so GitHub's 360-minute default cannot cut in first.
+        run: go test -race -short -timeout 40m ./...
 
   bbootstrap:
     name: Go — the `bbootstrap` build tag
