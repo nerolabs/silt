@@ -174,6 +174,11 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	//	6dd898e6…d044 -> 08745b56…ced6, 2026-12-06: the token quorum, committed so validity reads no
 	//	 node-local value: ConsensusParams gained TokenQuorum at cbor key 31 (omitempty);
 	//	 representativeParams a value for it. Paramless and production genesis unchanged.
+	//	08745b56…ced6 -> 68b5fa7f…17c4, 2026-12-06: publish keys on chain: ConsensusParams gained
+	//	 PublishKeyRotationBlocks and PublishKeyOverlapBlocks at cbor keys 32 and 33 (omitempty);
+	//	 representativeParams values for them. Paramless and production genesis unchanged (no params,
+	//	 or not a strict network without issuers). This move also adds a block field (PublishKeys,
+	//	 key 28) and three SMT tags, priced by the freeze gates, not here.
 	//
 	// WHY IT IS PAID ONCE PER MOVE. Block.Hash covers Params and (*Chain).ChainID is
 	// blocks[0].Hash, so every field added here — and every byte of every Entry — re-mints
@@ -187,7 +192,7 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	// and a block-format change have different prices; all three of these are the first kind.
 	const (
 		wantParamless  = "c4d38e6d35a294c0f11479a6b02ecb0d6cd4c4ce65f34d2a611b045784789dc6"
-		wantWithParams = "08745b56a81d7d511c5d116af9f87fd30ba1c7c4e01b8f06b757a6449ec3ced6"
+		wantWithParams = "68b5fa7ffab801f3cc39993809d323ea64a3601d4882655d229a82f1b52617c4"
 	)
 	p := representativeParams()
 	withParams, _, _, err := genesis.Build(memstore.New(), &p)
@@ -237,18 +242,20 @@ func representativeParams() chain.ConsensusParams {
 		// fixture would have moved if it were left at "" — which is precisely why the zero-value
 		// sweep above refuses a zero here. A value-equality pin is blind to any field its fixture
 		// leaves at zero, and a committed field nothing exercises is how an inert half ships green.
-		NetworkName:             "the fixture network",
-		Maintainers:             [][]byte{bytes.Repeat([]byte{0xa1}, 32), bytes.Repeat([]byte{0xb2}, 32)},
-		MaintainerThreshold:     2,
-		MatureBondedBytes:       16 << 40,
-		MatureWindowBlocks:      128,
-		StackedActivationHeight: 4242,
-		StackInitVDFDelay:       31337,
-		TokenIssuers:            []ports.NodeID{{0xc3}, {0xd4}},
-		MaxBonded:               32,
-		EntryBytesCap:           24 << 10,
-		TokenQuorum:             3,
-		StrictPayloads:          true,
-		TokenIssuerKeys:         []chain.TokenIssuerKey{{ID: ports.NodeID{0xc3}, Pub: []byte{0x30, 0x01}}},
+		NetworkName:              "the fixture network",
+		Maintainers:              [][]byte{bytes.Repeat([]byte{0xa1}, 32), bytes.Repeat([]byte{0xb2}, 32)},
+		MaintainerThreshold:      2,
+		MatureBondedBytes:        16 << 40,
+		MatureWindowBlocks:       128,
+		StackedActivationHeight:  4242,
+		StackInitVDFDelay:        31337,
+		TokenIssuers:             []ports.NodeID{{0xc3}, {0xd4}},
+		MaxBonded:                32,
+		EntryBytesCap:            24 << 10,
+		TokenQuorum:              3,
+		PublishKeyRotationBlocks: 1777,
+		PublishKeyOverlapBlocks:  55,
+		StrictPayloads:           true,
+		TokenIssuerKeys:          []chain.TokenIssuerKey{{ID: ports.NodeID{0xc3}, Pub: []byte{0x30, 0x01}}},
 	}
 }

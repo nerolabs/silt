@@ -38,8 +38,8 @@ const (
 
 // Defaults for the genesis-committed rotation window and overlap.
 const (
-	DefaultPublishKeyRotationBlocks = 1882 // about a day at 45.9 s
-	publishKeyOverlapEpochsOff      = 64
+	DefaultPublishKeyRotationBlocks   = 1882 // about a day at 45.9 s
+	DefaultPublishKeyOverlapEpochsOff = 64   // the overlap with epochs off; with epochs on, one epoch
 )
 
 var (
@@ -121,7 +121,7 @@ func (cfg Config) publishKeyOverlap() uint64 {
 	case cfg.EpochBlocks > 0:
 		return cfg.EpochBlocks
 	default:
-		return publishKeyOverlapEpochsOff
+		return DefaultPublishKeyOverlapEpochsOff
 	}
 }
 

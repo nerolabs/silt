@@ -271,6 +271,18 @@ var configDecls = map[string]configDecl{
 		binding: genesisBind,
 		readIn:  []string{regimeLegacy, regimeTrustedOptOut, regimeObjective, regimeEpochs, regimeYoungAnchors},
 	},
+	"PublishKeyRotationBlocks": {
+		class:   classConsensusCritical,
+		why:     "How often a validator may replace its publish key on a strict network that pins no issuer keys. Replicas that disagree refuse different registrations. Read only on such a network, which none of these regimes is; TestARegistrationHasOneAdmissibleForm drives it on both validation paths.",
+		binding: genesisBind,
+		readIn:  nil,
+	},
+	"PublishKeyOverlapBlocks": {
+		class:   classConsensusCritical,
+		why:     "How long a replaced publish key still counts for token signatures. Replicas that disagree accept a token at different inclusion heights. Read only on a strict network that pins no issuer keys; TestARotatedKeyCountsThroughItsOverlapOnly drives it on both validation paths.",
+		binding: genesisBind,
+		readIn:  nil,
+	},
 	"EntryBytesCap": {
 		class:   classConsensusCritical,
 		why:     "A strict network's ceiling on one block's encoded entry bytes. Replicas that disagree accept different blocks: one refuses a block the other commits. It is read only on a strict network, which none of these regimes is, so no regime here drives it; TestStrictEntryCeilingOnBothPaths drives it on both validation paths.",
@@ -489,31 +501,33 @@ type configMembership struct {
 }
 
 var configMemberships = map[string]configMembership{
-	"Quorum":                  {carriedAs: "Quorum"},
-	"ByzantineQuorum":         {carriedAs: "ByzantineQuorum"},
-	"Anchors":                 {carriedAs: "Anchors"},
-	"AnchorQuorum":            {carriedAs: "AnchorQuorum"},
-	"MatureValidators":        {carriedAs: "MatureValidators"},
-	"MatureBondedBytes":       {carriedAs: "MatureBondedBytes"},
-	"MatureWindowBlocks":      {carriedAs: "MatureWindowBlocks"},
-	"StackedActivationHeight": {carriedAs: "StackedActivationHeight"},
-	"StackInitVDFDelay":       {carriedAs: "StackInitVDFDelay"},
-	"TokenIssuers":            {carriedAs: "TokenIssuers"},
-	"MaxBonded":               {carriedAs: "MaxBonded"},
-	"EntryBytesCap":           {carriedAs: "EntryBytesCap"},
-	"TokenQuorum":             {carriedAs: "TokenQuorum"},
-	"StrictPayloads":          {carriedAs: "StrictPayloads"},
-	"TokenIssuerKeys":         {carriedAs: "TokenIssuerKeys"},
-	"OperatorMargin":          {carriedAs: "OperatorMargin"},
-	"MinBond":                 {carriedAs: "MinBond"},
-	"MinBondBytes":            {carriedAs: "MinBondBytes"},
-	"BondTTLBlocks":           {carriedAs: "BondTTLBlocks"},
-	"BondRegHeadWindow":       {carriedAs: "BondRegHeadWindow"},
-	"EpochBlocks":             {carriedAs: "EpochBlocks"},
-	"RegGateActivationHeight": {carriedAs: "RegGateActivationHeight"},
-	"Era3ActivationHeight":    {carriedAs: "Era3ActivationHeight"},
-	"Era4ActivationHeight":    {carriedAs: "Era4ActivationHeight"},
-	"AllowPublisher":          {carriedAs: "AllowPublisher"},
+	"Quorum":                   {carriedAs: "Quorum"},
+	"ByzantineQuorum":          {carriedAs: "ByzantineQuorum"},
+	"Anchors":                  {carriedAs: "Anchors"},
+	"AnchorQuorum":             {carriedAs: "AnchorQuorum"},
+	"MatureValidators":         {carriedAs: "MatureValidators"},
+	"MatureBondedBytes":        {carriedAs: "MatureBondedBytes"},
+	"MatureWindowBlocks":       {carriedAs: "MatureWindowBlocks"},
+	"StackedActivationHeight":  {carriedAs: "StackedActivationHeight"},
+	"StackInitVDFDelay":        {carriedAs: "StackInitVDFDelay"},
+	"TokenIssuers":             {carriedAs: "TokenIssuers"},
+	"MaxBonded":                {carriedAs: "MaxBonded"},
+	"EntryBytesCap":            {carriedAs: "EntryBytesCap"},
+	"PublishKeyRotationBlocks": {carriedAs: "PublishKeyRotationBlocks"},
+	"PublishKeyOverlapBlocks":  {carriedAs: "PublishKeyOverlapBlocks"},
+	"TokenQuorum":              {carriedAs: "TokenQuorum"},
+	"StrictPayloads":           {carriedAs: "StrictPayloads"},
+	"TokenIssuerKeys":          {carriedAs: "TokenIssuerKeys"},
+	"OperatorMargin":           {carriedAs: "OperatorMargin"},
+	"MinBond":                  {carriedAs: "MinBond"},
+	"MinBondBytes":             {carriedAs: "MinBondBytes"},
+	"BondTTLBlocks":            {carriedAs: "BondTTLBlocks"},
+	"BondRegHeadWindow":        {carriedAs: "BondRegHeadWindow"},
+	"EpochBlocks":              {carriedAs: "EpochBlocks"},
+	"RegGateActivationHeight":  {carriedAs: "RegGateActivationHeight"},
+	"Era3ActivationHeight":     {carriedAs: "Era3ActivationHeight"},
+	"Era4ActivationHeight":     {carriedAs: "Era4ActivationHeight"},
+	"AllowPublisher":           {carriedAs: "AllowPublisher"},
 
 	// ---- CATEGORY (b): AN IDENTITY PROPERTY OF THE NETWORK. Carried, and it moves no verdict. ----
 	"NetworkName": {carriedAs: "NetworkName"},
@@ -612,6 +626,10 @@ func perturbConfig(cfg Config, field string) (Config, bool) {
 		cfg.TokenQuorum = 1 // the fixture's entry carries no token
 	case "EntryBytesCap":
 		cfg.EntryBytesCap = 1 // read only with StrictPayloads, which no regime sets
+	case "PublishKeyRotationBlocks":
+		cfg.PublishKeyRotationBlocks = 1 << 40 // read only on a strict network, which no regime is
+	case "PublishKeyOverlapBlocks":
+		cfg.PublishKeyOverlapBlocks = 1 << 40
 	case "TokenIssuers":
 		cfg.TokenIssuers = []ports.NodeID{ports.HashBytes([]byte("not-an-issuer"))} // no fixture signer is named
 	case "StackedActivationHeight":
