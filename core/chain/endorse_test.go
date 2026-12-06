@@ -157,7 +157,7 @@ func TestEndorsementsHaveOneCanonicalForm(t *testing.T) {
 	otherToken := e
 	otherToken.Token = es.token(t, 2, k)
 	moved := es.endorse(chainID, otherToken, 0, 1) // endorsed over another token...
-	moved.Token = e.Token                         // ...presented with this one
+	moved.Token = e.Token                          // ...presented with this one
 	refuse("endorsements made over another entry's token", cfg, moved)
 
 	open := Config{StrictPayloads: true}
