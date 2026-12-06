@@ -72,7 +72,9 @@ func TestChainlessReceiptBanksByLightVerification(t *testing.T) {
 	}
 
 	// The binding lands a block or more after the issuer stages it; retry until it is committed.
-	deadline := time.Now().Add(90 * time.Second)
+	// Polls for the banked receipt, which needs the validators bonded: three anchors bond in about
+	// 91 s at a 5 s draw window (Try silt, 6 Dec 2026, after the drain fix); 5 min for margin.
+	deadline := time.Now().Add(5 * time.Minute)
 	for {
 		out, err = runClientAllowErr(t, "swarm", "receipt", root, "-peers", server, "-chain-id", genesis,
 			"-light-state", state, "-increments", "4")

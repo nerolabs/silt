@@ -875,14 +875,20 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		} else if e, err := entryDecode(msg.Data); err != nil {
 			n.logf(ports.LogInfo, "entry submit REFUSED (decode)", "from", from, "bytes", len(msg.Data), "err", err)
 			n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: false, Data: []byte(err.Error())})
-		} else if verr := n.chain.ValidateEntry(e); verr != nil {
-			_, next := n.chain.Head()
-			n.logf(ports.LogInfo, "entry submit REFUSED", "from", from, "root", e.Root, "next_height", next, "err", verr)
-			n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: false, Data: []byte(verr.Error())})
 		} else {
-			n.queuePendingEntry(e)
-			n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: true})
-			n.maybeProposeAtRound() // a designee that already holds its round certificate proposes now
+			// Learn the token's signers' keys before checking it, as the registry does
+			// (PrefetchTokenIssuerKeys): a signature under a key still being fetched would not count.
+			n.PrefetchTokenIssuerKeys(e, func() {
+				if verr := n.chain.ValidateEntry(e); verr != nil {
+					_, next := n.chain.Head()
+					n.logf(ports.LogInfo, "entry submit REFUSED", "from", from, "root", e.Root, "next_height", next, "err", verr)
+					n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: false, Data: []byte(verr.Error())})
+					return
+				}
+				n.queuePendingEntry(e)
+				n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: true})
+				n.maybeProposeAtRound() // a designee that already holds its round certificate proposes now
+			})
 		}
 	default:
 		return false
@@ -1201,7 +1207,11 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 	}
 	// A stacked plot's next initialization step (stackedbond.go): proposing carries it, as
 	// proposing carries the node's own registration.
-	if step, ok := n.ownBondInitStep(b.Height); ok {
+	// It is checked as it is folded, as the mempool checks entries: a step this node's own chain
+	// refuses would refuse the whole proposal at its local pre-check, every time this node is the
+	// designee, so it is left out (ownStepCarried says why and what happens to it) and the block
+	// goes out without it.
+	if step, ok := n.ownBondInitStep(b.Height); ok && n.ownStepCarried(step, b) {
 		b.BondInits = append(b.BondInits, step)
 	}
 	// And peers' steps: a validator that does not propose yet submits its own (stackedsubmit.go).

@@ -3121,9 +3121,9 @@ func (c *Chain) IsSlashed(id ports.NodeID) bool { return c.slashed[id] }
 // colluding issuer minority correlating who-asked-whom. Because it reads the
 // on-chain bond (not the local reputation view), every replica computes the
 // identical set — the same objectivity that heals fork-choice (F6). Returns at
-// most max entries (all if max <= 0). Empty when no on-chain bonds are recorded
-// (objective mode off, or an immature chain): the caller then falls back to its
-// own peer list, which is the pre-D3 behavior.
+// most max entries (all if max <= 0). Before the hand-off the launch anchors follow the bonded
+// validators. Empty only off the objective path, or after the hand-off with nobody bonded: the
+// caller then falls back to its own peer list, which is the pre-D3 behavior.
 //
 // The set is the one whose signatures a token is checked against (attesterQualified): during a
 // mature epoch the members of the set frozen at the last boundary, ranked by their frozen weight,
@@ -3163,12 +3163,26 @@ func (c *Chain) CanonicalIssuers(max int) []ports.NodeID {
 		}
 		return bytesLess(list[i].id[:], list[j].id[:]) // deterministic tiebreak
 	})
-	if max > 0 && len(list) > max {
-		list = list[:max]
+	out := make([]ports.NodeID, 0, len(list)+len(c.cfg.Anchors))
+	listed := make(map[ports.NodeID]bool, len(list))
+	for _, e := range list {
+		out = append(out, e.id)
+		listed[e.id] = true
 	}
-	out := make([]ports.NodeID, len(list))
-	for i, e := range list {
-		out[i] = e.id
+	// Before the hand-off a launch anchor signs tokens on its anchor standing (attesterQualified),
+	// bonded or not, so it is listed too: after the bonded validators, in ID order. Without this
+	// a new network's set is empty until its anchors' stacked bonds complete (a day or more at
+	// the default draw window), and a publisher that names fewer peers than the token quorum
+	// cannot publish. After the hand-off an anchor is listed only on its bond, as it signs.
+	if c.objective() {
+		for _, id := range SortedAnchors(c.cfg.Anchors) {
+			if !listed[id] && c.launchAnchor(id) && !c.slashed[id] { // launchAnchor is false once handed off
+				out = append(out, id)
+			}
+		}
+	}
+	if max > 0 && len(out) > max {
+		out = out[:max]
 	}
 	return out
 }
@@ -3180,6 +3194,14 @@ func (cfg Config) tokenSigners(qualified func(ports.NodeID) bool) func(ports.Nod
 		return qualified
 	}
 	return cfg.IsTokenIssuer
+}
+
+// TokenSignerMayCount reports whether a signature by id could count toward a token's quorum at the
+// head: a genesis issuer on a closed-publishing network, otherwise a qualified attester (the
+// tokenSigners rule the check applies). The node fetches an unknown signer's issuer key only for
+// such an id, so a token naming arbitrary IDs cannot make it fetch keys for them.
+func (c *Chain) TokenSignerMayCount(id ports.NodeID) bool {
+	return c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualified(v) })(id)
 }
 
 // IsTokenIssuer reports whether id is one of the genesis TokenIssuers.
@@ -4438,6 +4460,9 @@ func (c *Chain) AppendGenesis(b Block) error {
 	}
 	if beaconFinalityRefused(c.cfg) {
 		return fmt.Errorf("%w (stacked activation %d, MinBond %d)", ErrBeaconNeedsFinality, c.cfg.StackedActivationHeight, c.cfg.MinBond)
+	}
+	if singleLayerGenesis(b.Params) {
+		return fmt.Errorf("%w (stacked activation %d, MinBond %d)", ErrSingleLayerBonds, b.Params.StackedActivationHeight, b.Params.MinBond)
 	}
 	if len(b.Proposer) != ed25519.PublicKeySize {
 		return ErrBadSignature

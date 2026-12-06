@@ -116,17 +116,18 @@ def main():
     regref = f'{nodes[boot]["nodeid"]}@https://{nodes[boot]["ip"]}:{REGISTRY_PORT}'
 
     if BOND_MODE == "faithful":
-        bond, min_bond, min_floor = "2G", "1G", "1G"
+        # The stacked floor, as the GCP topology: a 2G stacked plot cannot be sealed on the small
+        # fleet machines, and 256M is the economically real size there.
+        bond, min_bond, min_floor = "256M", "256M", "256M"
     else:
         bond, min_bond, min_floor = "64M", "1M", "0"
 
     # -request-timeout 8s belt for the multi-node run (the product size-scales the
     # deadline for the one-time ~1.5MB bond-registration block, this leaves extra margin).
-    # Stacked bonds (R3-7) are the daemon's default for a new network. The field sheets were derived
-    # for single-layer bonds that bond in seconds, so they opt out (STACKED=0) until they are
-    # re-derived for a stacked initialization; the release run sets STACKED=1.
-    stacked = os.environ.get("STACKED", "0")
-    common = f"-listen 0.0.0.0:{SWARM_PORT} -store {STORE} -mdns=false -log info -request-timeout 8s -stacked-activation-height {'1' if stacked == '1' else '0'}"
+    # Every network bonds through stacked initialization (single-layer bonds were removed from the
+    # launch era). -draw-window 5: the init-challenge draws open every 5 seconds instead of every 12
+    # hours, so a validator bonds in minutes. It is genesis config, uniform across every role.
+    common = f"-listen 0.0.0.0:{SWARM_PORT} -store {STORE} -mdns=false -log info -request-timeout 8s -draw-window 5"
 
     # ── argv: IDENTICAL to the GCP topology.py (the silt command line is the same on
     #  any substrate). Kept in lock-step deliberately — if it diverges, the two clouds

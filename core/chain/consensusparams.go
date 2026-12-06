@@ -1,6 +1,7 @@
 package chain
 
 import (
+	"errors"
 	"fmt"
 	"github.com/nerolabs/silt/core/advisory"
 	"sort"
@@ -300,6 +301,23 @@ func validateParamsPlacement(b *Block) error {
 		return fmt.Errorf("%w: height %d", ErrParamsNotOnGenesis, b.Height)
 	}
 	return nil
+}
+
+// ErrSingleLayerBonds is a committed genesis for an objective network whose bonds are not stacked
+// from height 1.
+var ErrSingleLayerBonds = errors.New("chain: an objective network's bonds are stacked plots from height 1; single-layer (v5) bonds were removed from the launch era")
+
+// singleLayerGenesis reports whether a committed genesis founds an objective network (MinBond > 0)
+// on single-layer bonds: stacked bonds off (activation 0) or deferred (activation > 1, which
+// would open a single-layer window). The MFL Council removed that path from the launch era
+// (5 Dec 2026): every network this binary mints or joins is stacked from height 1. A genesis
+// without committed params (in-process fixtures) is not a network anyone can join, and is not
+// checked here.
+func singleLayerGenesis(p *ConsensusParams) bool { return SingleLayerGenesis(p) }
+
+// SingleLayerGenesis is singleLayerGenesis, for -join to refuse before it adopts a genesis.
+func SingleLayerGenesis(p *ConsensusParams) bool {
+	return p != nil && p.MinBond > 0 && p.StackedActivationHeight != 1
 }
 
 // ErrParamsDiverge is a local configuration that contradicts the chain's committed params.

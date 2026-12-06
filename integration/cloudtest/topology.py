@@ -455,13 +455,11 @@ def main():
     regrefs = ",".join(f'{nodes[v]["nodeid"]}@https://{nodes[v]["ip"]}:{REGISTRY_PORT}' for v in reg_hosts)
 
     # Bond economics: FAST proves the mechanism cheaply; FAITHFUL is economically real.
-    if BOND_MODE == "faithful" and os.environ.get("STACKED", "0") == "1":
+    if BOND_MODE == "faithful":
         # A stacked network's floor is 256 MiB (cmd/silt DerivedStackedBondFloor): a 2G stacked
         # plot cannot be sealed on the e2-small fleet (measured 2 Dec 2026), and 256M is the
         # economically real size there.
         bond, min_bond, min_floor = "256M", "256M", "256M"
-    elif BOND_MODE == "faithful":
-        bond, min_bond, min_floor = "2G", "1G", "1G"
     else:
         bond, min_bond, min_floor = "64M", "1M", "0"
 
@@ -490,17 +488,16 @@ def main():
     # automatically), but a generous base leaves margin on a truly bad transcontinental
     # path. Uniform across all roles so a config mismatch can't perturb objective quorum
     # math on a fresh network. holder-fetch keeps its own tighter deadline.
-    # Stacked bonds (R3-7) are the daemon's default for a new network. The field sheets were derived
-    # for single-layer bonds that bond in seconds, so they opt out (STACKED=0) until they are
-    # re-derived for a stacked initialization; the release run sets STACKED=1.
-    stacked = os.environ.get("STACKED", "0")
-    common = f"-listen 0.0.0.0:{SWARM_PORT} -store {STORE} -mdns=false -log {LOG_LEVEL} -request-timeout 8s{LOOP_BUDGET}{DIAG} -stacked-activation-height {'1' if stacked == '1' else '0'}"
+    # Every network bonds through stacked initialization (single-layer bonds were removed from the
+    # launch era). -draw-window 5: the init-challenge draws open every 5 seconds instead of every 12
+    # hours, so a validator bonds in minutes. It is genesis config, uniform across every role.
+    common = f"-listen 0.0.0.0:{SWARM_PORT} -store {STORE} -mdns=false -log {LOG_LEVEL} -request-timeout 8s{LOOP_BUDGET}{DIAG} -draw-window 5"
     # Validators log at VALIDATOR_LOG_LEVEL (debug by default — see the constant above).
     common_validator = common.replace(f"-log {LOG_LEVEL}", f"-log {VALIDATOR_LOG_LEVEL}", 1)
 
     # ── CAP SHEET genesis and fleet (CAPSHEET=1; empty strings otherwise) ──────────
     # capgen is GENESIS CONFIG, so every main-swarm role that holds or mints the chain
-    # carries it, exactly as STACKED rides `common`; the island is a separate universe and
+    # carries it, exactly as -draw-window rides `common`; the island is a separate universe and
     # does not. Strict payloads are passed explicitly when this build has them (a build
     # with -max-bonded and -token-issuers but no -strict-payloads runs the sheet without).
     capgen, cap_writers = "", ""
@@ -762,8 +759,8 @@ def main():
 
     meta = {
         "swarm_port": SWARM_PORT, "relay_port": RELAY_PORT, "registry_port": REGISTRY_PORT,
-        # The sheet's header prints this: a stacked run (STACKED=1) says so beside the bond size.
-        "bond_mode": BOND_MODE + (" + stacked (10M init VDF)" if stacked == "1" else ""), "n_val": n_val, "quorum": quorum, "bootstrap": bootstrap,
+        # The sheet's header prints this: every run is stacked, and says so beside the bond size.
+        "bond_mode": BOND_MODE + " + stacked (5 s draw window)", "n_val": n_val, "quorum": quorum, "bootstrap": bootstrap,
         "sybils": sybils, "n_syb": n_syb, "syb_quorum": syb_quorum, "syb_domain": "sybilnet",
         "maturers": maturers, "n_mat": n_mat,
         "island": island, "island_anchors": island_anchors, "island_boot": island_boot,

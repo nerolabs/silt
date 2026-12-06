@@ -8,6 +8,7 @@ package node
 
 import (
 	"crypto/ed25519"
+	"fmt"
 
 	"github.com/nerolabs/silt/core/bond"
 	"github.com/nerolabs/silt/core/chain"
@@ -186,6 +187,9 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 	if n.stacked == nil || n.chain == nil || n.signer == nil || !n.chain.StackedActiveAt(h) || n.chain.IsSlashed(n.id) {
 		return chain.BondInit{}, false
 	}
+	if n.ownStepParked() {
+		return chain.BondInit{}, false // refused as not yet valid at its last fold, and the head has not moved
+	}
 	sp := n.stacked
 	if n.stackedBound() {
 		if build {
@@ -219,6 +223,9 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 			n.startStackReseal(want)
 			return chain.BondInit{}, false
 		}
+		if n.ownStepSuppressedAs(0, false) {
+			return chain.BondInit{}, false
+		}
 		return commit(0)
 	}
 	if !ok || rec.Done() {
@@ -240,6 +247,9 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 	}
 	if rec.Proved {
 		if j+1 < chain.StackLayers {
+			if n.ownStepSuppressedAs(uint32(j+1), false) {
+				return chain.BondInit{}, false
+			}
 			return commit(j + 1)
 		}
 		return chain.BondInit{}, false
@@ -247,7 +257,7 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 	// The challenge: the closing value of the beacon draw the Commit fixed (chain beacon.go).
 	// Until that draw closes the step is not due; proposers move the beacon meanwhile.
 	ms, closed := n.chain.DrawOf(rec.ChalDraw)
-	if !closed {
+	if !closed || n.ownStepSuppressedAs(uint32(j), true) {
 		return chain.BondInit{}, false
 	}
 	if !build {
@@ -255,7 +265,11 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 	}
 	p, err := sp.ProveLayer(j, chain.InitChallenge(ms.R, n.id, rec.Attempt, rec.Layer, rec.Root), chain.StackInitK)
 	if err != nil {
-		n.logf(ports.LogWarn, "stacked bond: cannot prove layer", "layer", j, "err", err)
+		// The plot no longer matches its seal (a damaged layer file, say): the step is due and can
+		// never be built from it, so the node re-derives the plot. Sealing is deterministic, so a
+		// reseal for the recorded attempt brings back the roots the chain recorded.
+		n.logf(ports.LogWarn, "stacked bond: cannot prove layer; resealing the plot for the recorded attempt", "layer", j, "attempt", rec.Attempt, "err", err)
+		n.startStackReseal(rec.Attempt)
 		return chain.BondInit{}, false
 	}
 	raw, err := bond.EncodeLayerProof(p)
@@ -450,4 +464,81 @@ func (n *Node) armDrawBoundary(h uint64) {
 		n.drawBoundaryArmed = false
 		n.offerBeaconWork()
 	})
+}
+
+// ownStepKey is the state this node's own initialization step is derived from: its committed
+// record and the plot it holds (a reseal installs a new plot, so it changes the key).
+func (n *Node) ownStepKey() string {
+	rec, ok := n.chain.BondInitOf(n.id)
+	return fmt.Sprintf("%v %d %v %x %d %d %x %p", ok, rec.Layer, rec.Proved, rec.Root, rec.CommitHeight, rec.CooldownUntil, rec.Final, n.stacked)
+}
+
+// ownStepParked reports whether this node's own step was refused as not yet valid at a fold and
+// the head has not moved since. It clears a park the chain has moved past.
+func (n *Node) ownStepParked() bool {
+	if n.ownStepParkedAt == (ports.Hash{}) {
+		return false
+	}
+	if head, _ := n.chain.Head(); head == n.ownStepParkedAt {
+		return true
+	}
+	n.ownStepParkedAt = ports.Hash{}
+	return false
+}
+
+// ownStepSuppressedAs reports whether the own step (layer, prove) is the one refused as stale or
+// permanent under the record and plot this node holds now. It clears a suppression whose state has
+// changed.
+func (n *Node) ownStepSuppressedAs(layer uint32, prove bool) bool {
+	if n.ownStepSuppressed == "" {
+		return false
+	}
+	if n.ownStepKey() != n.ownStepSuppressed {
+		n.ownStepSuppressed = ""
+		return false
+	}
+	return n.ownStepSuppressedStep.layer == layer && n.ownStepSuppressedStep.prove == prove
+}
+
+// suppressOwnStep records step as refused under the current record and plot.
+func (n *Node) suppressOwnStep(step chain.BondInit) {
+	n.ownStepSuppressed = n.ownStepKey()
+	n.ownStepSuppressedStep.layer, n.ownStepSuppressedStep.prove = step.Layer, step.IsProve()
+}
+
+// ownStepCarried checks this node's own initialization step for block b, as the mempool checks an
+// entry at its fold, and reports whether b may carry it. A refused step is left out, so the block
+// still goes out, and handled by its class (chain.BondInitRefusalClass):
+//   - transient (its draw not closed, its own commit block, a cooldown): parked until the head moves;
+//   - stale (out of order, expired, or a proof that does not answer its challenge): dropped and
+//     re-derived from the current record; a proof that fails in order means the plot no longer
+//     matches its seal, so the plot is resealed for the recorded attempt (sealing is deterministic,
+//     so the roots the chain recorded come back);
+//   - permanent (below the floor, malformed, slashed): dropped, logged once, and not built again
+//     while the record and plot stay as they are.
+func (n *Node) ownStepCarried(step chain.BondInit, b *chain.Block) bool {
+	err := n.chain.ValidateBondInitStep(step, b.Height, b.Prev)
+	if err == nil {
+		return true
+	}
+	switch chain.BondInitRefusalClass(err) {
+	case chain.BondInitTransient:
+		n.ownStepParkedAt = b.Prev
+		n.logf(ports.LogDebug, "stacked bond: own step parked until the chain moves", "layer", step.Layer, "prove", step.IsProve(), "err", err)
+	case chain.BondInitStale:
+		n.suppressOwnStep(step)
+		n.ownInitSubmitRaw = nil // peers get the re-derived step, not this one
+		rec, ok := n.chain.BondInitOf(n.id)
+		reseal := ok && step.IsProve() && !rec.Proved && rec.Layer == step.Layer
+		n.logf(ports.LogInfo, "stacked bond: own step is stale; re-deriving it", "layer", step.Layer, "prove", step.IsProve(), "reseal", reseal, "err", err)
+		if reseal {
+			n.startStackReseal(rec.Attempt)
+		}
+	default:
+		if !n.ownStepSuppressedAs(step.Layer, step.IsProve()) {
+			n.logf(ports.LogInfo, "stacked bond: own step can never be valid; not carried", "layer", step.Layer, "prove", step.IsProve(), "err", err)
+		}
+		n.suppressOwnStep(step)
+	}
+	return false
 }

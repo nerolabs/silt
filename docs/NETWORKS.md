@@ -79,11 +79,14 @@ The genesis cannot be edited. Changing a network's rules means creating a new ne
    identity claiming more storage than it holds by more than about 4%. On first start, each anchor
    seals its bond before blocks commit (about 11 minutes on a small shared-core cloud machine with
    2 GB and half a core), then proves it on chain in four layers. Each layer's challenge comes from
-   the validators' own proposals in a draw that opens at most once per draw window, so **a new
-   validator's bond takes up to about 2 days to initialize** with the default 12-hour window
-   (`-draw-window`, a genesis setting). The window is what keeps the chain's archive inside a
-   volunteer's budget, however many identities initialize at once. A retry after a failed
-   initialization reseals the plot.
+   the validators' own proposals in a draw that opens at most once per draw window (`-draw-window`,
+   a genesis setting, 12 hours by default). A retry after a failed initialization reseals the plot.
+
+   **Becoming a validator takes up to about 2 days. Storing, serving, publishing and fetching start
+   immediately.** The anchors propose, attest and sign publish tokens from the first block, before
+   their own bonds complete (within a day and a half of genesis). The window bounds how much bond
+   setup can add to the chain, however many validators are setting up at once, and every new
+   validator holds its storage for that time before it counts.
 
 5. **Publish the joining command and the tag.** Give people this, with your values filled in:
 
@@ -99,7 +102,8 @@ The genesis cannot be edited. Changing a network's rules means creating a new ne
    not propose blocks yet, so it hands each initialization step to the validators it syncs with,
    and whichever proposes next carries it. They accept its first step once their bond audit (every
    minute by default) has seen it hold a plot of that size. After that, each of the four layers
-   waits a few blocks for its challenge.
+   waits for the next draw window's challenge draw: up to about 2 days in all at the default
+   window.
 
 ## How joining works
 

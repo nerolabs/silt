@@ -211,6 +211,45 @@ var (
 	ErrBondInitTooSoon = errors.New("chain: bond initialization step before its challenge exists")
 )
 
+// BondInitClass says what a refused initialization step's own validator can do about it. It is
+// node policy's reading of a refusal (which own step to carry, park or drop), never a validity
+// rule: every refusal is a refusal whatever its class.
+type BondInitClass int
+
+const (
+	// BondInitUnclassified is an error that carries no class (not a refusal of this kind).
+	BondInitUnclassified BondInitClass = iota
+	// BondInitTransient: the step may become valid as the chain moves (its draw has not closed, it
+	// is in its own commit block, a cooldown is running, stacked bonds are not active yet).
+	BondInitTransient
+	// BondInitStale: the step no longer matches what the chain records, or its proof does not
+	// answer its challenge; the validator re-derives it from the current record and its plot.
+	BondInitStale
+	// BondInitPermanent: no step of this shape can ever be valid (below the floor, malformed, a bad
+	// signature, a slashed validator).
+	BondInitPermanent
+)
+
+// bondInitRefusal is a refusal with its class. Its text and its Is chain are the wrapped error's.
+type bondInitRefusal struct {
+	class BondInitClass
+	err   error
+}
+
+func (e *bondInitRefusal) Error() string { return e.err.Error() }
+func (e *bondInitRefusal) Unwrap() error { return e.err }
+
+func refusedAs(c BondInitClass, err error) error { return &bondInitRefusal{class: c, err: err} }
+
+// BondInitRefusalClass reports the class of a refused initialization step, or BondInitUnclassified.
+func BondInitRefusalClass(err error) BondInitClass {
+	var r *bondInitRefusal
+	if errors.As(err, &r) {
+		return r.class
+	}
+	return BondInitUnclassified
+}
+
 // bondInitEnv is what bondInitNext needs from a chain or a floor-box state view.
 type bondInitEnv struct {
 	chainID      ports.Hash
@@ -237,62 +276,62 @@ type bondInitEnv struct {
 // the transition.
 func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h uint64, prev ports.Hash) (BondInitRec, error) {
 	if len(e.Validator) != ed25519.PublicKeySize {
-		return rec, fmt.Errorf("%w: no valid validator key", ErrBondInit)
+		return rec, refusedAs(BondInitPermanent, fmt.Errorf("%w: no valid validator key", ErrBondInit))
 	}
 	id := e.ValidatorID()
 	if !env.shed && !ed25519.Verify(ed25519.PublicKey(e.Validator), e.signingBytes(env.chainID), e.Sig) {
-		return rec, fmt.Errorf("%w: validator %s signature", ErrBondInit, id)
+		return rec, refusedAs(BondInitPermanent, fmt.Errorf("%w: validator %s signature", ErrBondInit, id))
 	}
 	if e.Layer >= StackLayers {
-		return rec, fmt.Errorf("%w: validator %s layer %d of %d", ErrBondInit, id, e.Layer, StackLayers)
+		return rec, refusedAs(BondInitPermanent, fmt.Errorf("%w: validator %s layer %d of %d", ErrBondInit, id, e.Layer, StackLayers))
 	}
 	if !e.IsProve() { // Commit
 		if e.Layer == 0 {
 			if exists && !rec.Done() {
 				expired, until := rec.expiredAt(h)
 				if !expired {
-					return rec, fmt.Errorf("%w: validator %s already initializing", ErrBondInit, id)
+					return rec, refusedAs(BondInitStale, fmt.Errorf("%w: validator %s already initializing", ErrBondInit, id))
 				}
 				if h < until {
-					return rec, fmt.Errorf("%w: validator %s in cooldown until %d", ErrBondInit, id, until)
+					return rec, refusedAs(BondInitTransient, fmt.Errorf("%w: validator %s in cooldown until %d", ErrBondInit, id, until))
 				}
 			}
 			if e.Size < env.minBond || e.Size < env.minBondBytes {
-				return rec, fmt.Errorf("%w: validator %s size %d below the bond floor", ErrBondInit, id, e.Size)
+				return rec, refusedAs(BondInitPermanent, fmt.Errorf("%w: validator %s size %d below the bond floor", ErrBondInit, id, e.Size))
 			}
 			if env.strict && (e.Size%stackSizeUnit != 0 || e.Size > stackSizeMax) {
-				return rec, fmt.Errorf("%w: validator %s size %d is not a whole number of MiB up to 1 TiB", ErrBondInit, id, e.Size)
+				return rec, refusedAs(BondInitPermanent, fmt.Errorf("%w: validator %s size %d is not a whole number of MiB up to 1 TiB", ErrBondInit, id, e.Size))
 			}
 			return BondInitRec{Size: e.Size, Layer: 0, Root: e.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize, ChalDraw: env.beaconDraw, Attempt: NextAttempt(rec, exists)}, nil
 		}
 		if !exists || rec.Layer != e.Layer-1 || !rec.Proved || rec.Size != e.Size || rec.Done() {
-			return rec, fmt.Errorf("%w: validator %s commit of layer %d out of order", ErrBondInit, id, e.Layer)
+			return rec, refusedAs(BondInitStale, fmt.Errorf("%w: validator %s commit of layer %d out of order", ErrBondInit, id, e.Layer))
 		}
 		if expired, _ := rec.expiredAt(h); expired {
-			return rec, fmt.Errorf("%w: validator %s initialization expired", ErrBondInit, id)
+			return rec, refusedAs(BondInitStale, fmt.Errorf("%w: validator %s initialization expired", ErrBondInit, id))
 		}
 		return BondInitRec{Size: e.Size, Layer: e.Layer, Root: e.Root, Below: rec.Root, CommitHeight: h, Final: rec.Final, FinalSize: rec.FinalSize, ChalDraw: env.beaconDraw, Attempt: rec.Attempt}, nil
 	}
 	// Prove
 	if !exists || rec.Layer != e.Layer || rec.Proved || rec.Size != e.Size {
-		return rec, fmt.Errorf("%w: validator %s proof of layer %d out of order", ErrBondInit, id, e.Layer)
+		return rec, refusedAs(BondInitStale, fmt.Errorf("%w: validator %s proof of layer %d out of order", ErrBondInit, id, e.Layer))
 	}
 	if h <= rec.CommitHeight {
-		return rec, fmt.Errorf("%w: validator %s layer %d proved in its own commit block", ErrBondInitTooSoon, id, e.Layer)
+		return rec, refusedAs(BondInitTransient, fmt.Errorf("%w: validator %s layer %d proved in its own commit block", ErrBondInitTooSoon, id, e.Layer))
 	}
 	if expired, _ := rec.expiredAt(h); expired {
-		return rec, fmt.Errorf("%w: validator %s initialization expired", ErrBondInit, id)
+		return rec, refusedAs(BondInitStale, fmt.Errorf("%w: validator %s initialization expired", ErrBondInit, id))
 	}
 	// The layer root: on a strict network the Commit holds only its commitment, and the Prove
 	// reveals it; elsewhere the Commit holds the root and a Prove reveals nothing.
 	root := rec.Root
 	if env.strict {
 		if e.RevealRoot == (ports.Hash{}) || StackRootCommitment(e.RevealRoot, e.Validator) != rec.Root {
-			return rec, fmt.Errorf("%w: validator %s layer %d reveals no root matching its commitment", ErrBondInit, id, e.Layer)
+			return rec, refusedAs(BondInitStale, fmt.Errorf("%w: validator %s layer %d reveals no root matching its commitment", ErrBondInit, id, e.Layer))
 		}
 		root = e.RevealRoot
 	} else if e.RevealRoot != (ports.Hash{}) {
-		return rec, fmt.Errorf("%w: validator %s reveals a root on a network that commits roots in the clear", ErrBondInit, id)
+		return rec, refusedAs(BondInitPermanent, fmt.Errorf("%w: validator %s reveals a root on a network that commits roots in the clear", ErrBondInit, id))
 	}
 	// The challenge draw must have closed in an earlier block. Its value binds what the Commit
 	// fixed (the commitment on a strict network), so it was unknowable when the root was chosen.
@@ -302,12 +341,12 @@ func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h u
 		ms, ok = env.draw(rec.ChalDraw)
 	}
 	if !ok {
-		return rec, fmt.Errorf("%w: validator %s layer %d's challenge draw %d has not closed", ErrBondInitTooSoon, id, e.Layer, rec.ChalDraw)
+		return rec, refusedAs(BondInitTransient, fmt.Errorf("%w: validator %s layer %d's challenge draw %d has not closed", ErrBondInitTooSoon, id, e.Layer, rec.ChalDraw))
 	}
 	if !env.shed {
 		chal := InitChallenge(ms.R, id, rec.Attempt, e.Layer, rec.Root)
 		if env.verifyLayer == nil || !env.verifyLayer(e.Validator, e.Size, StackLayers, rec.Attempt, int(e.Layer), root, rec.Below, chal, StackInitK, e.Proof) {
-			return rec, fmt.Errorf("%w: validator %s layer %d proof", ErrBondInit, id, e.Layer)
+			return rec, refusedAs(BondInitStale, fmt.Errorf("%w: validator %s layer %d proof", ErrBondInit, id, e.Layer))
 		}
 	}
 	next := rec
@@ -344,7 +383,7 @@ func v5PreimageBondInits(in []BondInit) []BondInit {
 // wiring and an activation height land together.
 func validateBondInitsInactive(b *Block) error {
 	if len(b.BondInits) > 0 {
-		return fmt.Errorf("%w: stacked-plot initialization is not active", ErrBondInit)
+		return refusedAs(BondInitTransient, fmt.Errorf("%w: stacked-plot initialization is not active", ErrBondInit))
 	}
 	return nil
 }
@@ -415,11 +454,11 @@ func (c *Chain) validateBondInits(b *Block) error {
 	for _, e := range b.BondInits {
 		id := e.ValidatorID()
 		if seen[id] {
-			return fmt.Errorf("%w: validator %s has two steps in one block", ErrBondInit, id)
+			return refusedAs(BondInitTransient, fmt.Errorf("%w: validator %s has two steps in one block", ErrBondInit, id))
 		}
 		seen[id] = true
 		if c.slashed[id] {
-			return fmt.Errorf("%w: validator %s is slashed", ErrBondInit, id)
+			return refusedAs(BondInitPermanent, fmt.Errorf("%w: validator %s is slashed", ErrBondInit, id))
 		}
 		rec, ok := c.bondInit[id]
 		if _, err := bondInitNext(env, rec, ok, e, b.Height, b.Prev); err != nil {
@@ -478,11 +517,11 @@ func (c *Chain) validateStackedBondReg(r BondReg, nonce uint64) error {
 // so a step the chain has moved past (or a forged one) never enters a proposal.
 func (c *Chain) ValidateBondInitStep(e BondInit, h uint64, prev ports.Hash) error {
 	if !c.stackedActive(h) {
-		return fmt.Errorf("%w: stacked bonds are not active at height %d", ErrBondInit, h)
+		return refusedAs(BondInitTransient, fmt.Errorf("%w: stacked bonds are not active at height %d", ErrBondInit, h))
 	}
 	id := e.ValidatorID()
 	if c.slashed[id] {
-		return fmt.Errorf("%w: validator %s is slashed", ErrBondInit, id)
+		return refusedAs(BondInitPermanent, fmt.Errorf("%w: validator %s is slashed", ErrBondInit, id))
 	}
 	rec, ok := c.bondInit[id]
 	_, err := bondInitNext(c.bondInitEnvAt(h), rec, ok, e, h, prev)

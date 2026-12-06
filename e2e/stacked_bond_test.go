@@ -24,7 +24,6 @@ func TestStackedBondsInitializeOverTCP(t *testing.T) {
 			"-listen", "127.0.0.1:0", "-store", store, "-validator",
 			"-min-bond", "256K", "-min-bond-floor", "0", "-mature-validators", "2",
 			"-anchors", idA + "," + idB, "-quorum", "1",
-			"-stacked-activation-height", "1", "-draw-window", "5",
 			"-bond", "1M", "-bond-audit", "1s",
 			"-capacity", "1G", "-mdns=false", "-id-seed", seed,
 		}, extra...)
@@ -59,7 +58,6 @@ func TestANonProposingValidatorInitializesItsStackedBond(t *testing.T) {
 			"-listen", "127.0.0.1:0", "-store", store, "-validator",
 			"-min-bond", "256K", "-min-bond-floor", "0", "-mature-validators", "2",
 			"-anchors", idA + "," + idB, "-quorum", "1",
-			"-stacked-activation-height", "1", "-draw-window", "5",
 			"-bond", "1M", "-bond-audit", "1s",
 			"-capacity", "1G", "-mdns=false", "-id-seed", seed,
 		}, extra...)
@@ -75,7 +73,6 @@ func TestANonProposingValidatorInitializesItsStackedBond(t *testing.T) {
 	c := startDaemon(t, "C(joiner)",
 		"-listen", "127.0.0.1:0", "-store", t.TempDir(), "-validator",
 		"-join", "-bootstrap", boot, "-bond", "1M", "-bond-audit", "1s",
-		"-stacked-activation-height", "1", // startDaemon prepends the opt-out; -join accepts these, which agree
 		"-capacity", "1G", "-mdns=false", "-id-seed", "8313")
 	c.waitFor(t, reBootstrap, 120*time.Second)
 	a.waitFor(t, regexp.MustCompile(`chain: saved .* bonded=3 `), 240*time.Second)
