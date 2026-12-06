@@ -52,8 +52,7 @@ func TestARelayRefusesAControlFrameWithoutASessionProof(t *testing.T) {
 }
 
 // TestARelayClientRefusesARelayThatProvesNothing: a listener holding the relay's certificate that
-// completes the handshake but answers the client's proof with a frame instead of its own proof is
-// not the relay: the dial fails. Positive control: the real relay is reached.
+// completes the handshake but answers with a frame instead of its own proof is not the relay: the dial fails. Positive control: the real relay is reached.
 func TestARelayClientRefusesARelayThatProvesNothing(t *testing.T) {
 	identR, identS, identB := identity.FromSeed(41), identity.FromSeed(42), identity.FromSeed(43)
 	cert, _ := identR.Certificate()
@@ -73,8 +72,11 @@ func TestARelayClientRefusesARelayThatProvesNothing(t *testing.T) {
 		if tc.Handshake() != nil {
 			return
 		}
-		io.ReadFull(tc, make([]byte, identity.SessionProofSize))
+		// It answers as a relay would, without proving anything over the session, then
+		// drains what the client sends and hangs up.
 		writeCtrl(tc, ctrl{Op: "ok"})
+		tc.SetReadDeadline(time.Now().Add(2 * time.Second))
+		io.Copy(io.Discard, tc)
 	}()
 	if conn, err := DialThrough(identS, identR.NodeID(), ln.Addr().String(), identB.NodeID()); err == nil {
 		conn.Close()

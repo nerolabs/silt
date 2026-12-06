@@ -205,8 +205,7 @@ func TestAcceptIdentityEnforced(t *testing.T) {
 	defer srv.Close()
 
 	// Register B by hand so the test controls when the accept happens.
-	certB, _ := identB.Certificate()
-	bctl, err := dialRelay(certB, identR.NodeID(), srv.Addr())
+	bctl, err := dialRelay(identB, identR.NodeID(), srv.Addr())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,8 +232,7 @@ func TestAcceptIdentityEnforced(t *testing.T) {
 	}
 
 	// The impostor claims the stream first.
-	certX, _ := identX.Certificate()
-	xconn, err := dialRelay(certX, identR.NodeID(), srv.Addr())
+	xconn, err := dialRelay(identX, identR.NodeID(), srv.Addr())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +245,7 @@ func TestAcceptIdentityEnforced(t *testing.T) {
 	}
 
 	// The rightful target still can.
-	bacc, err := dialRelay(certB, identR.NodeID(), srv.Addr())
+	bacc, err := dialRelay(identB, identR.NodeID(), srv.Addr())
 	if err != nil {
 		t.Fatal(err)
 	}

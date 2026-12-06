@@ -321,8 +321,7 @@ func TestPaidRelaySessionEndToEnd(t *testing.T) {
 	}
 
 	// ---- Dial the paid byte leg through the relay Server (the marker connect).
-	certF, _ := fID.Certificate()
-	pipe, err := relay.DialThroughPaid(certF, identity.FromSeed(9102).NodeID(), relaySrv.Addr(), identity.FromSeed(9103).NodeID(), handle)
+	pipe, err := relay.DialThroughPaid(fID, identity.FromSeed(9102).NodeID(), relaySrv.Addr(), identity.FromSeed(9103).NodeID(), handle)
 	if err != nil {
 		t.Fatalf("paid connect refused: %v", err)
 	}

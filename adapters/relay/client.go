@@ -72,6 +72,17 @@ func dialRelay(ident *identity.Identity, relayID ports.NodeID, relayAddr string)
 	if err != nil {
 		return nil, fmt.Errorf("relay dial %s: %w", relayAddr, err)
 	}
+	// The relay proves its hybrid identity over this session, and this client its own, before
+	// any frame: the certificate pinned relayID, and the proof must carry the same key.
+	id, err := identity.ExchangeSessionProof(conn, ident, opTimeout)
+	if err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("relay %s: session proof: %w", relayAddr, err)
+	}
+	if id != relayID {
+		conn.Close()
+		return nil, fmt.Errorf("relay %s: proved %s, want %s", relayAddr, id, relayID)
+	}
 	return conn, nil
 }
 

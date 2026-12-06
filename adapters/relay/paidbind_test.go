@@ -79,8 +79,7 @@ func (a *gateAuthorizer) wake() {
 // test can drive the accept step deterministically.
 func registerByHand(t *testing.T, srv *Server, relayID ports.NodeID, ident *identity.Identity) *tls.Conn {
 	t.Helper()
-	cert, _ := ident.Certificate()
-	ctl, err := dialRelay(cert, relayID, srv.Addr())
+	ctl, err := dialRelay(ident, relayID, srv.Addr())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,8 +191,7 @@ func TestPaidConnectRefusedWhenUnresolved(t *testing.T) {
 		if err != nil || fr.Op != "incoming" {
 			t.Fatalf("incoming: %v %+v", err, fr)
 		}
-		certB, _ := identB.Certificate()
-		bacc, err := dialRelay(certB, identR.NodeID(), srv.Addr())
+		bacc, err := dialRelay(identB, identR.NodeID(), srv.Addr())
 		if err != nil {
 			t.Fatal(err)
 		}
