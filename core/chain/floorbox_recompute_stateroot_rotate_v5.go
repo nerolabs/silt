@@ -170,6 +170,7 @@ func (c *Chain) rotateOps(
 	qualWrites map[ports.NodeID][]byte,
 	regVerWrites map[ports.NodeID]uint8,
 	everMature bool,
+	handOffAllowed bool,
 ) ([]statehash.FoldOp, error) {
 	rw := w.Rotate
 	if rw == nil {
@@ -207,6 +208,13 @@ func (c *Chain) rotateOps(
 	if !everMature {
 		// Pre-latch boundary: ONLY epochStart is written. No freeze, no tallies. (The tagEverMature write
 		// is class M's, not P's — and on a pre-latch boundary there is no crossing, so M emits nothing.)
+		return ops, nil
+	}
+	if !handOffAllowed {
+		// rotateEpoch's hand-off check: latched, not yet handed off, and a strict majority of the
+		// genesis anchors is not in the set this boundary would freeze. The hand-off waits; only
+		// epochStart is written. handOffAllowed is the entry's anchored pre-matureEpoch OR its
+		// anchor-majority check over the anchored post-qualified set.
 		return ops, nil
 	}
 

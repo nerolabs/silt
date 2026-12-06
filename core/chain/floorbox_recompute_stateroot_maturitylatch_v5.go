@@ -97,6 +97,7 @@ func (c *Chain) maturityLatchOps(
 	w StateRootWitness,
 	pre stateRootHandoffPre,
 	h uint64,
+	anchorsOK bool,
 ) (ops []statehash.FoldOp, postEverMature bool, reason error) {
 	// The class-M witness and BOTH handoff scalars were already anchored against prevStateRoot
 	// by handoffPreState, which the entry runs UNCONDITIONALLY before any class dispatches.
@@ -114,6 +115,9 @@ func (c *Chain) maturityLatchOps(
 	if mErr != nil {
 		return nil, false, fmt.Errorf("%w: maturity recompute for the latch decision: %v", ErrRecomputeStateRootMaturity, mErr)
 	}
+	// applyMaturityLatchAt: a block without a strict majority of the genesis anchors bonded is,
+	// for the latch, a block that is not mature (the run ends).
+	matureNow = matureNow && anchorsOK
 	// The maturity window (applyMaturityLatch): a block that is not mature ends the run; a mature
 	// block starts one if none is open and trips the latch once the run spans the window. The
 	// run's start is the anchored pre-state matureSince, never a live read.
