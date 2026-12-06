@@ -261,7 +261,7 @@ type eraDaemon struct {
 func startEraDaemon(t *testing.T, bin, name string, args ...string) *eraDaemon {
 	t.Helper()
 	out := &lineBuffer{}
-	pre := []string{"daemon", "-stacked-activation-height=0", "-stack-init-vdf-delay=1000"}
+	pre := []string{"daemon", "-stacked-activation-height=0"}
 	cmd := exec.Command(bin, append(pre, args...)...)
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {

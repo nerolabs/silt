@@ -69,7 +69,6 @@ services:
       - silt
       - daemon
       - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
-      - -stack-init-vdf-delay=1000
       - -id-seed=1
       - -listen=0.0.0.0:4001
       - -advertise=10.110.0.11:4001
@@ -95,7 +94,6 @@ services:
       - silt
       - daemon
       - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
-      - -stack-init-vdf-delay=1000
       - -id-seed=2
       - -listen=0.0.0.0:4001
       - -advertise=10.110.0.12:4001
@@ -141,7 +139,6 @@ services:
       - silt
       - daemon
       - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
-      - -stack-init-vdf-delay=1000
       - -id-seed=6001
       - -listen=0.0.0.0:4001
       - -advertise=10.110.0.21:4001
@@ -168,7 +165,6 @@ services:
       - silt
       - daemon
       - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
-      - -stack-init-vdf-delay=1000
       - -id-seed=6002
       - -listen=0.0.0.0:4001
       - -advertise=10.110.0.22:4001
@@ -199,7 +195,6 @@ services:
       - silt
       - daemon
       - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
-      - -stack-init-vdf-delay=1000
       - -id-seed=6003
       - -listen=0.0.0.0:4001
       - -advertise=10.110.0.23:4001
@@ -233,7 +228,6 @@ services:
       - silt
       - daemon
       - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
-      - -stack-init-vdf-delay=1000
       - -id-seed=6101
       - -listen=0.0.0.0:4001
       - -advertise=10.110.0.41:4001
@@ -263,7 +257,6 @@ services:
       - silt
       - daemon
       - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
-      - -stack-init-vdf-delay=1000
       - -id-seed=6102
       - -listen=0.0.0.0:4001
       - -advertise=10.110.0.42:4001
@@ -295,7 +288,6 @@ services:
       - silt
       - daemon
       - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
-      - -stack-init-vdf-delay=1000
       - -id-seed=6103
       - -listen=0.0.0.0:4001
       - -advertise=10.110.0.43:4001
@@ -326,7 +318,6 @@ services:
       - silt
       - daemon
       - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
-      - -stack-init-vdf-delay=1000
       - -id-seed=6104
       - -listen=0.0.0.0:4001
       - -advertise=10.110.0.44:4001
@@ -363,7 +354,6 @@ services:
       - silt
       - daemon
       - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
-      - -stack-init-vdf-delay=1000
       - -id-seed=8001
       - -listen=0.0.0.0:4001
       - -advertise=10.110.0.31:4001
@@ -392,7 +382,6 @@ services:
       - silt
       - daemon
       - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
-      - -stack-init-vdf-delay=1000
       - -id-seed=8002
       - -listen=0.0.0.0:4001
       - -advertise=10.110.0.32:4001
@@ -419,7 +408,6 @@ services:
       - silt
       - daemon
       - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
-      - -stack-init-vdf-delay=1000
       - -id-seed=8004
       - -listen=0.0.0.0:4001
       - -advertise=10.110.0.33:4001
@@ -456,7 +444,6 @@ services:
       - silt
       - daemon
       - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
-      - -stack-init-vdf-delay=1000
       - -id-seed=8006
       - -listen=0.0.0.0:4001
       - -advertise=10.110.0.34:4001

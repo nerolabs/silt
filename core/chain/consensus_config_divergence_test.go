@@ -247,12 +247,6 @@ var configDecls = map[string]configDecl{
 		binding: genesisBind,
 		readIn:  []string{regimeObjective},
 	},
-	"StackInitVDFDelay": {
-		class:   classConsensusCritical,
-		why:     "The squarings a stacked-plot layer's challenge VDF must attest (bondinit.go). Divergence means replicas disagree about whether a layer proof's VDF is valid, a fork of the validity rule.",
-		binding: genesisBind,
-		readIn:  []string{regimeObjective},
-	},
 	"TokenIssuerKeys": {
 		class:   classConsensusCritical,
 		why:     "Pins each token issuer's publish key; on a strict closed-publishing network every token signature is checked against it. Replicas that pin different keys accept different entries.",
@@ -264,6 +258,15 @@ var configDecls = map[string]configDecl{
 		why:     "Turns on the strict-payload validity rules (compact slash evidence against a qualified culprit, canonical attestation lists, strict encodings, a block-size ceiling). Replicas that disagree accept different blocks.",
 		binding: genesisBind,
 		readIn:  []string{regimeObjective},
+	},
+	"DrawWindowSeconds": {
+		class:   classConsensusCritical,
+		why:     "T, the init-challenge draw window (beacon.go beaconClock): which block opens a draw, and so which work-free blocks are admitted and which draw a Commit is challenged by. Replicas that disagree accept different blocks.",
+		binding: genesisBind,
+		// readIn STAYS nil: none of the five regimes runs the beacon (stacked bonds are off in
+		// every one), so none reads this field and the gate reports it UNPROVEN rather than fake
+		// a probe. Its driven cover is TestADrawOpensAtMostOncePerWindow.
+		readIn: nil,
 	},
 	"MaxBonded": {
 		class:   classConsensusCritical,
@@ -476,10 +479,10 @@ var configMemberships = map[string]configMembership{
 	"MatureBondedBytes":       {carriedAs: "MatureBondedBytes"},
 	"MatureWindowBlocks":      {carriedAs: "MatureWindowBlocks"},
 	"StackedActivationHeight": {carriedAs: "StackedActivationHeight"},
-	"StackInitVDFDelay":       {carriedAs: "StackInitVDFDelay"},
 	"TokenIssuers":            {carriedAs: "TokenIssuers"},
 	"MaxBonded":               {carriedAs: "MaxBonded"},
 	"StrictPayloads":          {carriedAs: "StrictPayloads"},
+	"DrawWindowSeconds":       {carriedAs: "DrawWindowSeconds"},
 	"TokenIssuerKeys":         {carriedAs: "TokenIssuerKeys"},
 	"OperatorMargin":          {carriedAs: "OperatorMargin"},
 	"MinBond":                 {carriedAs: "MinBond"},
@@ -574,12 +577,12 @@ func perturbConfig(cfg Config, field string) (Config, bool) {
 		cfg.MatureValidators += 9
 	case "MatureWindowBlocks":
 		cfg.MatureWindowBlocks = 1 << 40 // a window no fixture outlasts
-	case "StackInitVDFDelay":
-		cfg.StackInitVDFDelay = 7 // a delay no honest fixture proof uses
 	case "TokenIssuerKeys":
 		cfg.TokenIssuerKeys = map[ports.NodeID][]byte{ports.HashBytes([]byte("pinned")): {0x01}}
 	case "StrictPayloads":
 		cfg.StrictPayloads = !cfg.StrictPayloads
+	case "DrawWindowSeconds":
+		cfg.DrawWindowSeconds = 7 // a window no fixture's (beacon-free) blocks read
 	case "MaxBonded":
 		cfg.MaxBonded = 1 // the fixture seats more than one non-anchor bond
 	case "TokenIssuers":
@@ -769,7 +772,7 @@ func TestConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 	// at baseline: a regime whose baseline is REJECT cannot detect divergence, because every
 	// perturbation rejects too (this gate's young-anchors regime failed exactly that way first).
 	rep := func(ports.NodeID) int64 { return 1_000_000 }
-	mk := func(cfg Config) *Chain {
+	mkErr := func(cfg Config) (*Chain, error) {
 		c := New(cfg, rep)
 		if cfg.MinBond > 0 {
 			c.SetBondVerifier(objectiveVerify)
@@ -780,7 +783,11 @@ func TestConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 			g.BondRegs = append(g.BondRegs, bondReg(v, twoMiB, ports.Hash{}))
 		}
 		Sign(g, prop)
-		if err := c.AppendGenesis(*g); err != nil {
+		return c, c.AppendGenesis(*g)
+	}
+	mk := func(cfg Config) *Chain {
+		c, err := mkErr(cfg)
+		if err != nil {
 			t.Fatalf("genesis: %v", err)
 		}
 		return c
@@ -813,7 +820,14 @@ func TestConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 	blk := attestedFork(prop, vals, head, entry(1), 3)
 
 	verdict := func(cfg Config) string {
-		if err := mk(cfg).ValidateCommit(blk); err != nil {
+		// A perturbed Config the chain refuses at its genesis (an objective, stacked chain without
+		// the Byzantine quorum: ErrBeaconNeedsFinality) never reaches a block, which is a verdict:
+		// the replica rejects everything.
+		c, err := mkErr(cfg)
+		if err != nil {
+			return "REJECT at genesis: " + err.Error()
+		}
+		if err := c.ValidateCommit(blk); err != nil {
 			return "REJECT: " + err.Error()
 		}
 		return "ACCEPT"
@@ -1031,9 +1045,13 @@ func TestConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 		"MinBondBytes": {regimeEpochs, regimeObjective, regimeTrustedOptOut},
 		// Genesis-committed like MinBond (ConsensusParams key 26): a node that differs computes a
 		// different genesis and cannot join.
-		"MaxBonded":            {regimeEpochs, regimeObjective, regimeTrustedOptOut},
-		"Era3ActivationHeight": {regimeEpochs, regimeLegacy, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
-		"Era4ActivationHeight": {regimeEpochs, regimeLegacy, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
+		"MaxBonded": {regimeEpochs, regimeObjective, regimeTrustedOptOut},
+		// Genesis-committed (ConsensusParams key 23). With stacked bonds active the init-challenge
+		// beacon governs every block (each proposer's first block carries its onion tip), so a node
+		// that differs refuses every honest block, in every objective regime.
+		"StackedActivationHeight": {regimeEpochs, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
+		"Era3ActivationHeight":    {regimeEpochs, regimeLegacy, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
+		"Era4ActivationHeight":    {regimeEpochs, regimeLegacy, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
 	}
 	if !reflect.DeepEqual(got, wantDivergence) {
 		t.Fatalf("the CONFIG DIVERGENCE MAP changed.\n  got:  %v\n  want: %v\n"+

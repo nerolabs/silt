@@ -1221,8 +1221,8 @@ func allV5GuardCorpora(t *testing.T) []v5GuardCorpus {
 // guard exists to kill.
 func TestWitnessReadSetV5AllKeyspacesRedOnDrop(t *testing.T) {
 	tags := v5CommittedKeyspaceTags()
-	if len(tags) != 30 {
-		t.Fatalf("expected 30 committed keyspaces, got %d — the completeness proof must cover the full set", len(tags))
+	if len(tags) != 33 {
+		t.Fatalf("expected 33 committed keyspaces, got %d — the completeness proof must cover the full set", len(tags))
 	}
 	for _, tag := range tags {
 		tag := tag
@@ -1399,7 +1399,8 @@ func keyspaceReddensOnDrop(t *testing.T, tag string) bool {
 // allDigestRootLeafKeys covers). tagRevLogSize joined with freeze-manifest item 1; tagIssuerKey
 // and tagIssuerKeyEpochs when the box began reproducing issuer-key registrations (class I);
 // tagVersionFloor with the version-floor advisory; tagMatureSince with the maturity window;
-// tagBondInit with stacked-plot initialization (class BI).
+// tagBondInit with stacked-plot initialization (class BI); tagBeacon, tagOnion and tagBeaconDraw
+// with the init-challenge beacon (class BC).
 func v5CommittedKeyspaceTags() []string {
 	return []string{
 		tagByRoot, tagSpent, tagRevoked, tagSlashed, tagValidatorsSeen, tagBonded, tagEpochSet,
@@ -1407,6 +1408,7 @@ func v5CommittedKeyspaceTags() []string {
 		tagQualified, tagDueBucket, tagEverMature, tagMatureEpoch, tagGateLockedIn, tagGateHeight,
 		tagEra3LockedIn, tagEra3Height, tagEpochStart, tagEra4LockedIn, tagEra4Height, tagRevLogSize,
 		tagIssuerKey, tagIssuerKeyEpochs, tagVersionFloor, tagMatureSince, tagBondInit, tagInitDue,
+		tagBeacon, tagOnion, tagBeaconDraw,
 	}
 }
 
@@ -1424,17 +1426,25 @@ func buildStrictInitCorpus(t *testing.T) ([]v5ReadSetCorpusBlock, *Chain) {
 	t.Helper()
 	a := key(90101)
 	cfg := withMaintainers(Config{Quorum: 1, MinBond: era4MinBond, ByzantineQuorum: true,
-		EpochBlocks: 4, MatureValidators: 2, BondTTLBlocks: 4, StrictPayloads: true})
+		EpochBlocks: 4, MatureValidators: 2, BondTTLBlocks: 4, StrictPayloads: true, StackedActivationHeight: 1})
 	snap := New(cfg, func(ports.NodeID) int64 { return 0 })
 	snap.SetBondVerifier(objectiveVerify)
 	g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
 	g.BondRegs = []BondReg{bondRegFull(a, ports.HashBytes(pubOf(a)), 4<<20, ports.Hash{}, 5, 1)}
 	Sign(g, a)
+	// The init-challenge beacon (stacked bonds active from height 1): the sole validator's first
+	// block starts its onion (tagOnion) and its Commit asks for a draw (tagBeacon); its next
+	// block, as the height's designee, reveals and closes the draw (tagBeaconDraw).
+	onion := sharedBeaconKeys(a).onionChainOf(idOfKey(a), 0)
+	tip, reveal := onion[OnionDepth], onion[OnionDepth-1]
 	b1 := &Block{Version: 1, Height: 1, Prev: g.Hash(), Entries: []ports.Entry{entry(1)},
-		BondInits: []BondInit{NewBondInitCommit(a, snap.ChainID(), 4<<20, 0, ports.Hash{0x42})}}
+		BondInits: []BondInit{NewBondInitCommit(a, snap.ChainID(), 4<<20, 0, ports.Hash{0x42})}, OnionTip: &tip}
 	Sign(b1, a)
+	b2 := &Block{Version: 1, Height: 2, Prev: b1.Hash(), Entries: []ports.Entry{entry(2)}, Reveal: &reveal}
+	Sign(b2, a)
 	return []v5ReadSetCorpusBlock{
 		{block: *g, label: "strict genesis", class: "boundary"},
-		{block: *b1, label: "strict bond-init (reap index)", class: "bond-init"},
+		{block: *b1, label: "strict bond-init (reap index, onion tip)", class: "bond-init"},
+		{block: *b2, label: "beacon reveal closing a draw", class: "bond-init"},
 	}, snap
 }

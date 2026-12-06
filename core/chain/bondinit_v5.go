@@ -34,10 +34,17 @@ func v5ValidateBondInits(v StateView, b *Block) (FloorBoxOutcome, error) {
 		return Reject, validateBondInitsInactive(b)
 	}
 	p := v.Params()
+	beacon, bav := v.Beacon()
+	if bav == NoWitness {
+		return IndeterminateTrustlessly, stall("beacon (stacked init)")
+	}
+	// A Prove reads its challenge draw; an unwitnessed one stalls, and the transition sees only
+	// draws the view proved present or absent.
+	draws := map[uint64]BeaconDraw{}
 	env := bondInitEnv{
 		chainID: v.Head().ChainID, minBond: p.MinBond, minBondBytes: p.MinBondBytes,
-		verifyLayer: v.VerifyLayer, initDelay: StackInitVDFDelayOf(p.StackInitVDFDelay),
-		strict: p.StrictPayloads,
+		verifyLayer: v.VerifyLayer, strict: p.StrictPayloads, beaconDraw: beacon.NextDrawable(),
+		draw: func(ms uint64) (BeaconDraw, bool) { m, ok := draws[ms]; return m, ok },
 	}
 	// Shed layer proofs: the same pruned-tolerance rule as v5ValidateBondRegs (the node's
 	// trustFloor rule, read through the view; NoWitness stalls rather than inventing a floor).
@@ -68,6 +75,15 @@ func v5ValidateBondInits(v StateView, b *Block) (FloorBoxOutcome, error) {
 		rec, av := v.BondInitOf(id)
 		if av == NoWitness {
 			return IndeterminateTrustlessly, stall("bondInit[" + id.String() + "]")
+		}
+		if e.IsProve() && av == Present {
+			m, ok, mav := v.DrawOf(rec.ChalDraw)
+			if mav == NoWitness {
+				return IndeterminateTrustlessly, stall("draw[" + fmt.Sprint(rec.ChalDraw) + "] (stacked init)")
+			}
+			if ok {
+				draws[rec.ChalDraw] = m
+			}
 		}
 		if _, err := bondInitNext(env, rec, av == Present, e, b.Height, b.Prev); err != nil {
 			return Reject, err

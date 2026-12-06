@@ -409,6 +409,11 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 			n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
 			return true
 		}
+		if ts, now, ahead := n.timestampAhead(b); ahead {
+			n.logf(ports.LogInfo, "gather/prepare: REFUSED (timestamp ahead of this node's clock)", "from", from, "height", b.Height, "timestamp", ts, "now", now)
+			n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
+			return true
+		}
 		rs := n.roundsFor()
 		if b.Height == rs.Height {
 			rs.Armed = true // a verified proposal for the working height arms the round clock
@@ -630,6 +635,7 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		ok := err == nil && n.chain.Append(*b) == nil
 		if ok {
 			n.Stats.BlocksCommitted++
+			n.releaseDrainAt(b.Height)
 			n.logf(ports.LogInfo, "block committed", "height", b.Height, "entries", len(b.Entries), "regs", len(b.BondRegs), "attestations", len(b.Atts), "via", "broadcast")
 			if n.onCommit != nil {
 				n.onCommit(*b)
@@ -1419,7 +1425,13 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 	// SMT path) and the signature — makes a workless attempt cost nothing; the as-built
 	// first cut paid PopulateEra4Roots + Sign ~40 times in one round on a designee whose
 	// forward had not landed. Same predicate as chain.go "chain: empty block".
-	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
+	// The init-challenge beacon's fields, after every other fold: whether a block with nothing
+	// else is work depends on them (chain beacon.go).
+	n.foldBeacon(b)
+	// The committed roots read who proposes (the beacon writes the proposer's onion), so the
+	// proposer is set before they are populated; Sign sets the same key again.
+	b.Proposer = append([]byte(nil), n.signer.Public().(ed25519.PublicKey)...)
+	if n.chain.EmptyBlockRefused(b) {
 		done(fmt.Errorf("propose: nothing to carry (empty block — waiting for forwarded or submitted work)"))
 		return
 	}
@@ -1716,6 +1728,7 @@ func (n *Node) gatherTwoPhase(b *chain.Block, attesters, broadcast []ports.NodeI
 					return
 				}
 				n.Stats.BlocksCommitted++
+				n.releaseDrainAt(b.Height)
 				n.logf(ports.LogInfo, "block committed", "height", b.Height, "round", round, "entries", len(b.Entries), "regs", len(b.BondRegs), "attestations", len(b.Atts), "via", "proposal")
 				if n.onCommit != nil {
 					n.onCommit(*b)
@@ -1954,9 +1967,9 @@ func (n *Node) proposeAtNewView(rs *heightRounds, round uint64, newView [][]byte
 	if len(attesters) == 0 {
 		return false
 	}
-	n.bondDrainInFlight = true
+	seq := n.startDrain(rs.Height)
 	fin := func(err error) {
-		n.bondDrainInFlight = false
+		n.endDrain(seq)
 		if err != nil {
 			n.logf(ports.LogDebug, "new-view proposal not committed", "height", rs.Height, "round", round, "err", err)
 		}
@@ -2507,6 +2520,10 @@ func (n *Node) StartChainSync(seed []ports.NodeID, onCatchUp func(added int)) {
 	n.chainSyncSeed = seed
 	n.chainSyncOnCatchUp = onCatchUp
 	n.chainSyncTick()
+	// The prompt offers run after each commit, and at start-up there has been none: offer now, so a
+	// node with work (its own initialization step, a waiting draw) does not wait for the first
+	// sweep's reconcile, which waits out the request budget on any validator that is offline.
+	n.offerStackedStep()
 }
 
 func (n *Node) chainSyncTick() {
@@ -2629,7 +2646,10 @@ func (n *Node) proposeDrain(early bool) {
 	// never carry it, and the initialization would expire.
 	_, nextH := n.chain.Head()
 	initDue := n.ownBondInitDue(nextH)
-	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !ownDue && !issuerKeysDue && !n.advisoryPending() && !initDue && !n.peerBondInitsDue() {
+	// A committed layer waiting for its challenge draw is designee work too (chain beacon.go):
+	// on an idle chain nothing else would move the beacon, and the initialization would expire.
+	beaconDue := n.beaconWorkDue(nextH)
+	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !ownDue && !issuerKeysDue && !n.advisoryPending() && !initDue && !n.peerBondInitsDue() && !beaconDue {
 		n.drainWaitSweeps = 0
 		return // nothing pending — stay quiet (B6)
 	}
@@ -2682,7 +2702,14 @@ func (n *Node) proposeDrain(early bool) {
 	// proposer is itself silent for a full sweep, and the never-sign-twice
 	// watermark still bounds that residue.
 	dist := 0
-	if props := n.chain.EligibleProposers(); len(props) > 0 {
+	props := n.chain.EligibleProposers()
+	beacon := n.chain.BeaconActiveAt(height)
+	if beacon {
+		// On a beacon network the rotation is the per-height beacon ranking, the same one
+		// designatedProposer and the chain's reveal rule use (chain beacon.go).
+		props = n.chain.DesigneeOrder(height)
+	}
+	if len(props) > 0 {
 		self := -1
 		for i, p := range props {
 			if p == n.id {
@@ -2700,9 +2727,7 @@ func (n *Node) proposeDrain(early bool) {
 			// at the published ≤ f+1 rounds). The accumulated wait is NOT
 			// reset on round entry (see advanceToRound): the walk stays
 			// monotone.
-			rs := n.roundsFor()
-			d := int((height + rs.Round) % uint64(len(props)))
-			dist = (self - d + len(props)) % len(props)
+			dist = drainDistance(len(props), self, height, n.roundsFor().Round, beacon)
 		}
 	}
 	if dist > 0 && early {
@@ -2714,7 +2739,7 @@ func (n *Node) proposeDrain(early bool) {
 		// head, and the eviction has nowhere else to ride. Omitting it here would arm
 		// the sweep above and then hand the proof back to a designee that is not
 		// proposing.
-		if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !issuerKeysDue && !n.advisoryPending() {
+		if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !issuerKeysDue && !n.advisoryPending() && !beaconDue {
 			// Own renewal only, and we are not the designated proposer:
 			// submit, never propose (Q2b-2). The reg reaches the chain via
 			// the designated proposer's queue; nothing to take over for.
@@ -2752,9 +2777,9 @@ func (n *Node) proposeDrain(early bool) {
 	}
 	b := &chain.Block{Version: chain.BlockVersion, Height: height, Prev: prevHead}
 	n.Stats.DrainProposalsArmed++
-	n.bondDrainInFlight = true
+	seq := n.startDrain(height)
 	n.proposeBlock(b, attesters, peers, 0, func(err error) {
-		n.bondDrainInFlight = false
+		n.endDrain(seq)
 		if err != nil {
 			// A lost race or a not-yet-warm quorum — peers resubmit and the next
 			// sweep retries; debug-level because this is the normal retry path.
@@ -2996,4 +3021,45 @@ func encSlash(e chain.Equivocation) ([]byte, error) {
 		return nil, err
 	}
 	return enc.Marshal(e)
+}
+
+// drainDistance is how many seats self sits after the round's designee in props. Without the
+// beacon, props is the height-independent proposer list and the designee of (height, round) is
+// props[(height+round) mod N]. With it, props is already the per-height designee order
+// (chain.DesigneeOrder), whose round-r designee is props[r mod N], exactly as
+// chain.DesignatedProposer reads it; offsetting it by the height again named a different node
+// than the chain, so the real round-0 designee never proposed between sync sweeps and draws
+// advanced only at the sweep's cadence.
+func drainDistance(n, self int, height, round uint64, beacon bool) int {
+	d := int((height + round) % uint64(n))
+	if beacon {
+		d = int(round % uint64(n))
+	}
+	return (self - d + n) % n
+}
+
+// startDrain marks a drain proposal for height in flight and returns its sequence number.
+func (n *Node) startDrain(height uint64) uint64 {
+	n.drainSeq++
+	n.bondDrainInFlight, n.drainHeight = true, height
+	return n.drainSeq
+}
+
+// endDrain clears the in-flight mark when the drain seq finishes, unless a later drain has
+// taken it over since.
+func (n *Node) endDrain(seq uint64) {
+	if n.drainSeq == seq {
+		n.bondDrainInFlight = false
+	}
+}
+
+// releaseDrainAt clears the in-flight mark once the drained height has committed locally. The
+// proposal's callback fires only after the commit has been sent to every validator, and a send to
+// one that is offline runs its whole request budget (about 22 s on a daemon): holding the next
+// proposal for that long kept a network with one validator down at one block per 22 s and made
+// paced beacon offers find the drain busy. The broadcast still finishes in the background.
+func (n *Node) releaseDrainAt(height uint64) {
+	if n.bondDrainInFlight && height >= n.drainHeight {
+		n.bondDrainInFlight = false
+	}
 }

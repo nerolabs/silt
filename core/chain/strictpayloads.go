@@ -270,9 +270,6 @@ func strictPayload(cfg Config, chainID ports.Hash, b *Block) error {
 			if commits++; commits > strictBondInitCommitsMax {
 				return fmt.Errorf("%w: more than %d stacked-plot commits", ErrStrictPayload, strictBondInitCommitsMax)
 			}
-			if len(e.VDFY) != 0 || len(e.VDFPi) != 0 {
-				return fmt.Errorf("%w: stacked-plot commit %d carries proof fields", ErrStrictPayload, i)
-			}
 			continue
 		}
 		if len(e.Proof) == 0 {

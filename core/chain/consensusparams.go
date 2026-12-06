@@ -137,8 +137,9 @@ type ConsensusParams struct {
 	// StackedActivationHeight is the stacked-plot (bond v6) activation height (Config). omitempty:
 	// a genesis that does not set it encodes exactly as before, so no existing chain id changes.
 	StackedActivationHeight uint64 `cbor:"23,keyasint,omitempty"`
-	// StackInitVDFDelay is the stacked-plot init challenge VDF delay (Config). omitempty, as key 23.
-	StackInitVDFDelay uint64 `cbor:"24,keyasint,omitempty"`
+	// Key 24 is retired: it carried StackInitVDFDelay, the squarings of the RSA-2048 VDF a stacked
+	// layer's challenge came from. The challenge now comes from the init-challenge beacon
+	// (beacon.go), which has no delay parameter. Never reuse the number.
 	// TokenIssuers closes publishing to these identities, sorted (Config). omitempty, as key 23.
 	TokenIssuers []ports.NodeID `cbor:"25,keyasint,omitempty"`
 	// MaxBonded caps the non-anchor bonded set (Config). omitempty, as key 23.
@@ -147,6 +148,9 @@ type ConsensusParams struct {
 	StrictPayloads bool `cbor:"27,keyasint,omitempty"`
 	// TokenIssuerKeys pins the issuers' publish keys, sorted by ID (Config). omitempty, as key 23.
 	TokenIssuerKeys []TokenIssuerKey `cbor:"28,keyasint,omitempty"`
+	// DrawWindowSeconds is the init-challenge draw window T (Config). omitempty: 0 means the
+	// default, so a genesis that does not set it keeps its encoding and chain id.
+	DrawWindowSeconds uint64 `cbor:"29,keyasint,omitempty"`
 }
 
 // TokenIssuerKey is one pinned publish key: the issuer and its blindtoken.MarshalPub bytes.
@@ -230,11 +234,11 @@ func ParamsFromConfig(cfg Config, bondLabelSamples int) ConsensusParams {
 		MatureBondedBytes:       cfg.MatureBondedBytes,
 		MatureWindowBlocks:      cfg.MatureWindowBlocks,
 		StackedActivationHeight: cfg.StackedActivationHeight,
-		StackInitVDFDelay:       cfg.StackInitVDFDelay,
 		TokenIssuers:            SortedIDs(cfg.TokenIssuers),
 		MaxBonded:               cfg.MaxBonded,
 		StrictPayloads:          cfg.StrictPayloads,
 		TokenIssuerKeys:         SortedIssuerKeys(cfg.TokenIssuerKeys),
+		DrawWindowSeconds:       cfg.DrawWindowSeconds,
 	}
 }
 
@@ -262,10 +266,10 @@ func (p ConsensusParams) Diff(q ConsensusParams) []string {
 	add("era3-activation-height", p.Era3ActivationHeight, q.Era3ActivationHeight)
 	add("era4-activation-height", p.Era4ActivationHeight, q.Era4ActivationHeight)
 	add("stacked-activation-height", p.StackedActivationHeight, q.StackedActivationHeight)
-	add("stack-init-vdf-delay", p.StackInitVDFDelay, q.StackInitVDFDelay)
 	add("-token-issuers", p.TokenIssuers, q.TokenIssuers)
 	add("-max-bonded", p.MaxBonded, q.MaxBonded)
 	add("-strict-payloads", p.StrictPayloads, q.StrictPayloads)
+	add("-draw-window", p.DrawWindowSeconds, q.DrawWindowSeconds)
 	add("-token-issuer-keys", fmt.Sprintf("%x", p.TokenIssuerKeys), fmt.Sprintf("%x", q.TokenIssuerKeys))
 	add("-allow-publisher", p.AllowPublisher, q.AllowPublisher)
 	add("-bond-label-k", p.BondLabelSamples, q.BondLabelSamples)

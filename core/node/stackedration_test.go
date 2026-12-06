@@ -34,7 +34,7 @@ func TestOneStartingCommitPerAddress(t *testing.T) {
 			t.Fatalf("%s: got %v, want %v", tc.name, got, tc.want)
 		}
 	}
-	n.pendingBondInits = []chain.BondInit{chain.NewBondInitProve(a.Signer(), ports.Hash{1}, 4<<20, 0, []byte("p"), nil, nil)}
+	n.pendingBondInits = []chain.BondInit{chain.NewBondInitProve(a.Signer(), ports.Hash{1}, 4<<20, 0, []byte("p"))}
 	if n.startingCommitFromSameAddress(b.NodeID()) {
 		t.Fatal("a queued proof step does not hold the address's starting slot")
 	}

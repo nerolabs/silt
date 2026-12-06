@@ -840,9 +840,11 @@ type Node struct {
 	ownInitSubmitKey  string
 	ownInitSubmitRaw  []byte
 	ownInitSubmitAcks map[ports.NodeID]bool
-	ownInitSubmitGen  uint64 // bumped per new step, so a pending retry of an old one stops
-	peerStepArmed     bool   // a prompt proposal is armed for a queued peer step
-	stackVDF          *stackVDFJob
+	ownInitSubmitGen  uint64          // bumped per new step, so a pending retry of an old one stops
+	peerStepArmed     bool            // a prompt proposal is armed for a queued peer step
+	beaconArmed       bool            // a paced beacon-only proposal is armed (offerBeaconWork)
+	drawBoundaryArmed bool            // a wake-up at the next draw-window boundary is armed (armDrawBoundary)
+	onion             *onionChain     // this node's beacon onion, for the generation it last used
 	stackReseal       *stackResealJob // a reseal for a new initialization attempt, sealing in the background
 	peerBonds         map[ports.NodeID]bondInfo
 	// evictionLogged latches the one-time "permanently evicted" warning: once
@@ -1221,7 +1223,10 @@ type Node struct {
 	// counts sweeps spent deferring to the designated drain proposer before the
 	// liveness fallback lets this node take over (see maybeProposeBondDrain).
 	bondDrainInFlight bool
-	drainWaitSweeps   int
+	// drainSeq numbers drain proposals and drainHeight is the height the latest one proposed
+	// (startDrain, releaseDrainAt).
+	drainSeq, drainHeight uint64
+	drainWaitSweeps       int
 	// rounds is the per-height round/lock/view-change state (see
 	// core/node/rounds.go). Lazily (re)created for the current working height
 	// by roundsFor; carries the lock (highest witnessed prepare-QC) and the
