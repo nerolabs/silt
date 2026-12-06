@@ -1267,7 +1267,6 @@ func cmdDaemon(args []string) error {
 				return cperr
 			}
 			wsCP = chain.WSCheckpoint{Height: h, Hash: hash}
-			fmt.Printf("chain: weak-subjectivity checkpoint pinned at %d:%s — a reorg at or before it is refused (F-1)\n", h, hash)
 		}
 		// The recovery directive is consensus-coordination config: refuse a
 		// value that can never fire (a non-boundary height) instead of silently
@@ -1494,6 +1493,12 @@ func cmdDaemon(args []string) error {
 		// anyway.
 		if err := ch.CheckConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay); err != nil {
 			return fmt.Errorf("consensus config: REFUSING TO START — %w", err)
+		}
+		// THE WEAK-SUBJECTIVITY CHECKPOINT, once the genesis is known: this release's for the
+		// network (usable one period from the release date), the operator's -ws-checkpoint, or
+		// the newer of the two. Logged with its source either way.
+		if err := applyFullNodeCheckpoint(ch, time.Now()); err != nil {
+			return err
 		}
 		// THE ERA PAIR (freeze manifest item 19). Printed HERE — after the replay and after the
 		// genesis seed — because both halves must describe the chain this daemon will actually

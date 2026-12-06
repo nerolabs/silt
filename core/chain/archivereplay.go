@@ -219,3 +219,24 @@ func validateCommitArchivedV5(v StateView, b *Block) (FloorBoxOutcome, error) {
 func (c *Chain) PastWeakSubjectivity(head uint64) bool {
 	return head > c.trustedAnchor()+c.wsPeriodBlocks()
 }
+
+// SetWSCheckpoint pins a weak-subjectivity checkpoint learned after construction: the daemon knows
+// which release checkpoint applies only once it knows the network's genesis. It replaces the
+// configured checkpoint, so the caller passes the newer of the two. A checkpoint naming a different
+// block at a height this node already holds is refused: the node's own history and its trusted
+// anchor would disagree.
+func (c *Chain) SetWSCheckpoint(cp WSCheckpoint) error {
+	if cp.Height == 0 {
+		return errors.New("chain: a weak-subjectivity checkpoint must be above the genesis")
+	}
+	if cp.Height < uint64(c.blocks.Len()) {
+		if got := c.blocks.At(int(cp.Height)).Hash(); got != cp.Hash {
+			return fmt.Errorf("chain: the checkpoint names block %s at %d, but this node's history holds %s there", cp.Hash, cp.Height, got)
+		}
+	}
+	c.cfg.WSCheckpoint = cp
+	return nil
+}
+
+// WSCheckpointPinned is the weak-subjectivity checkpoint this chain trusts (zero: none).
+func (c *Chain) WSCheckpointPinned() WSCheckpoint { return c.cfg.WSCheckpoint }

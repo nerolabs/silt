@@ -57,14 +57,17 @@ A release is a tag `v…` on `main`. The release commit does three things:
 1. **Set `releaseDate`** in `cmd/silt/lightrelease.go` to the commit's date.
    A light client of the release stops trusting a network's launch
    validators 30 days after it.
-2. **Checkpoint every shipped network that has handed off.** If a network the
-   release ships for (the demo network included) has handed off from its
-   launch validators, add or move forward its entry in `releaseCheckpoints`:
-   a recent epoch boundary's height and block hash, read from a node you run.
-   Without it, light clients of the release cannot start on that network
-   once its launch trust expires.
-3. **Ship at least every three weeks** while light clients depend on launch
-   trust, or lengthen `launchTrustWindow` to about twice the release interval.
+2. **Checkpoint every shipped network that has handed off or is older than 30
+   days.** Add or move forward its entry in `releaseCheckpoints`: a recent
+   epoch boundary's height and block hash, read from a node you run. Light
+   clients and full nodes of the release both use it for one weak-subjectivity
+   period (30 days) from `releaseDate`, so the network's published join
+   command works without a hand-made `-ws-checkpoint`. Without it, a new node
+   on that network needs `-ws-checkpoint`, and a light client cannot start once
+   its launch trust expires.
+3. **Ship at least every three weeks** while nodes depend on release
+   checkpoints. The period is `chain.WeakSubjectivityPeriodSeconds`, a safety
+   bound; do not lengthen it to cover a slower release cadence.
 
 ## Commits & PRs
 
