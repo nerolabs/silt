@@ -2158,19 +2158,22 @@ func (s *uiServer) apiAdvisory(w http.ResponseWriter, r *http.Request) {
 // canonical signers from it; one that does not asks the validators behind its registry.
 func (s *uiServer) publishToken(e *ephemeral, run func(fn func(done func())) error) (*ports.PublishToken, error) {
 	k := 0
+	follower := false
 	var signers []ports.NodeID
 	s.onLoop(func() {
 		if ch := s.nd.Chain(); ch != nil {
-			if k = ch.TokenQuorum(); k > 0 {
+			k, follower = ch.TokenQuorum(), s.nd.ChainFollower()
+			if k > 0 && !follower {
 				signers = ch.CanonicalIssuers(canonicalIssuers)
 			}
 		}
 	})
-	// A chain replica that is not a validator's (an -economy follower, which judges repair
-	// claims) reports quorum 0: only a validator sets the token requirement on its chain. That 0
-	// is "this replica was not told", not "the network requires none", so it asks the network,
-	// as a node with no chain does. Trusting it published token-less and the validators refused.
-	if k == 0 && len(s.registryValidators) > 0 {
+	// The quorum is committed in the genesis, so every chain replica knows it, an -economy follower
+	// included. A follower still asks the network for the signers: it votes in no round, so it
+	// holds no route to the validators it would name, and the validators behind its registry are
+	// the ones its publish client can reach. A node with no chain asks for the quorum too.
+	if (k == 0 || follower) && len(s.registryValidators) > 0 {
+		own := k
 		if err := run(func(done func()) {
 			e.nd.FetchPublishRequirementsFromAny(s.registryValidators, func(canon []ports.NodeID, q int, ferr error) {
 				if ferr == nil {
@@ -2180,6 +2183,9 @@ func (s *uiServer) publishToken(e *ephemeral, run func(fn func(done func())) err
 			})
 		}); err != nil {
 			return nil, err
+		}
+		if follower {
+			k = own // this node's own committed quorum, never a peer's claim
 		}
 		// On a closed-publishing network this node's own chain names the signers, from its genesis;
 		// a peer's list never replaces it.
