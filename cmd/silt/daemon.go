@@ -1466,6 +1466,11 @@ func cmdDaemon(args []string) error {
 		// block.
 		if ch.Len() == 0 {
 			gp := ch.ConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay)
+			// Minting: refuse a network that could hand off with epochs off, before a genesis
+			// exists to refuse (AppendGenesis would refuse it too, but silently here).
+			if err := gp.HandOffNeedsEpochs(); err != nil {
+				return fmt.Errorf("genesis: refusing to mint this network — %w. Set -epoch-blocks (the default for an untrusted network is 8), or run without -anchors", err)
+			}
 			if gb, gh, _, gerr := genesis.Build(store, &gp); gerr == nil {
 				if err := ch.AppendGenesis(gb); err == nil {
 					gbh := gb.Hash()
@@ -1506,6 +1511,13 @@ func cmdDaemon(args []string) error {
 		// rather than warns: a warning lets the node start and reach the divergent verdicts
 		// anyway.
 		if err := ch.CheckConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay); err != nil {
+			return fmt.Errorf("consensus config: REFUSING TO START — %w", err)
+		}
+		// A genesis from before params were committed carries none, so AppendGenesis could not
+		// apply the epochs rule to it and CheckConsensusParams has nothing to compare. Minting and
+		// -join both refuse an anchored network with epochs off; a chain loaded from disk is the
+		// one remaining way to run one, so this node's own config is held to the same rule.
+		if err := paramlessGenesisNeedsEpochs(ch, ch.ConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay)); err != nil {
 			return fmt.Errorf("consensus config: REFUSING TO START — %w", err)
 		}
 		// THE WEAK-SUBJECTIVITY CHECKPOINT, once the genesis is known: this release's for the
@@ -1952,6 +1964,9 @@ func cmdDaemon(args []string) error {
 				// checkpoint: a fresh/long-offline node pins one via -ws-checkpoint
 				// to refuse a long-range reorg. Publish it / cross-check across nodes.
 				fmt.Printf("  checkpoint: %d:%s\n", b.Height, b.Hash())
+				if line := handOffHeldLine(ch); line != "" {
+					fmt.Println("  " + line)
+				}
 				// λ_H — the honest-arrival RATE the maturity-before-capture
 				// conditional theorem needs (§6). A(t) is the SAME
 				// operator/domain-distinct distinctness the shed gates on
@@ -3580,4 +3595,25 @@ func orNone(s string) string {
 var weakSubjectivityExit = func(err error) {
 	fmt.Fprintf(os.Stderr, "silt: refusing to sync: %v\n", err)
 	os.Exit(3)
+}
+
+// handOffHeldLine is the on-chain answer to "why hasn't this network handed off?" while its genesis
+// anchors govern: how many of them hold a qualified bond, of the strict majority the hand-off needs.
+// Empty once the network has handed off, or when it has no anchors.
+func handOffHeldLine(ch *chain.Chain) string {
+	bonded, anchors := ch.AnchorsBonded()
+	if anchors == 0 || ch.HandedOff() {
+		return ""
+	}
+	return fmt.Sprintf("hand-off held: %d of %d anchors bonded (it needs %d, and the maturity bar)", bonded, anchors, anchors/2+1)
+}
+
+// paramlessGenesisNeedsEpochs refuses a chain whose genesis commits no params when this node's own
+// config would hand off with epochs off (ConsensusParams.HandOffNeedsEpochs). A genesis with params
+// was already held to the rule at AppendGenesis.
+func paramlessGenesisNeedsEpochs(ch *chain.Chain, local chain.ConsensusParams) error {
+	if ch.Len() == 0 || ch.BlockAt(0).Params != nil {
+		return nil
+	}
+	return local.HandOffNeedsEpochs()
 }

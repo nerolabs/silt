@@ -417,7 +417,7 @@ func TestRecomputeStateRootRotateEpochSetRootByteExact(t *testing.T) {
 		t.Fatalf("composeIDSetTransition: %v", err)
 	}
 	// Mature-from-genesis fixture ⇒ post-latch everMature is true (class M threads it in).
-	ops, err := f.c.rotateOps(f.prevRoot, b, w, idSets.Qualified(), idSets.qualWrites, idSets.regVerWrites, true)
+	ops, err := f.c.rotateOps(f.prevRoot, b, w, idSets.Qualified(), idSets.qualWrites, idSets.regVerWrites, true, true)
 	if err != nil {
 		t.Fatalf("rotateOps: %v", err)
 	}
@@ -664,7 +664,7 @@ func TestRecomputeStateRootRotateAblationRecoveryStalls(t *testing.T) {
 	Sign(&rb, prop)
 
 	// rotateOps must stall at the recovery boundary regardless of witness.
-	_, err := c.rotateOps(ports.Hash{}, rb, StateRootWitness{Rotate: &StateRootRotateWitness{}}, map[ports.NodeID]struct{}{}, nil, nil, true)
+	_, err := c.rotateOps(ports.Hash{}, rb, StateRootWitness{Rotate: &StateRootRotateWitness{}}, map[ports.NodeID]struct{}{}, nil, nil, true, true)
 	if !errors.Is(err, ErrRecomputeStateRootScopeStall) {
 		t.Fatalf("ABLATION FAILED: the recovery boundary must stall, got %v", err)
 	}

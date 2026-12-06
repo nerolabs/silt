@@ -2357,6 +2357,11 @@ func (c *Chain) BoundaryLivenessFloorLost(h uint64) bool {
 func (c *Chain) effectiveEpochSet(h uint64) map[ports.NodeID]int64 {
 	if c.cfg.LivenessRecoveryHeight != 0 && h == c.cfg.LivenessRecoveryHeight &&
 		c.epochsEnabled() && h%c.cfg.EpochBlocks == 0 {
+		// The recovery re-base validates against the live set, counted like a frozen one
+		// (countedWeights), so the anchors are capped exactly when an operator re-bases.
+		if c.era4Active(h) {
+			return c.countedWeights(c.liveQualifiedSet())
+		}
 		return c.liveQualifiedSet()
 	}
 	return c.epochSet
@@ -3277,11 +3282,17 @@ func (c *Chain) Mature() bool {
 // applyMaturityLatch advances the maturity window for block h and trips the one-way latch once
 // the network has been mature at every block of a run at least MatureWindowBlocks long.
 // matureSince records the run's first height plus one; a block that is not mature ends the run.
-func (c *Chain) applyMaturityLatch(h uint64) {
+func (c *Chain) applyMaturityLatch(h uint64) { c.applyMaturityLatchAt(h, BlockVersionWitnessable) }
+
+// applyMaturityLatchAt is applyMaturityLatch for a block of version v. From v5 on, the latch also
+// requires a strict majority of the genesis anchors bonded (anchorMajorityIn): the hand-off must not
+// fire into a set the founders' anchors are missing from. A block of an earlier era keeps its
+// frozen rule.
+func (c *Chain) applyMaturityLatchAt(h, v uint64) {
 	if c.everMature {
 		return
 	}
-	if !c.Mature() {
+	if !c.Mature() || (v >= BlockVersionWitnessable && !c.anchorMajorityIn(c.qualified)) {
 		c.matureSince = 0
 		return
 	}
@@ -3291,6 +3302,48 @@ func (c *Chain) applyMaturityLatch(h uint64) {
 	if maturityRunComplete(c.matureSince, h, c.cfg.MatureWindowBlocks) {
 		c.everMature = true
 	}
+}
+
+// THE HAND-OFF NEEDS THE FOUNDERS' ANCHORS (6 Dec 2026, rule (i), Andrew's approval). A network
+// hands off only once a strict majority of its genesis anchors, ⌊A/2⌋+1, hold a qualified bond (at or
+// above MinBond, not slashed). With stacked bonds an anchor can take a day or more to bond; without
+// this a network could freeze a set of strangers alone, and they could then leave a late anchor's
+// steps out of every block. The latch requires it, and so does the freeze that hands off
+// (rotateEpoch), since a bond can lapse between the two. Until the hand-off the founders' anchors
+// decide what enters the chain; a network hands off when its founders let it, and silt makes that
+// visible on chain. A network with no anchors has no such clause.
+func (c *Chain) anchorMajorityIn(set map[ports.NodeID]int64) bool {
+	ids := make(map[ports.NodeID]struct{}, len(set))
+	for id := range set {
+		ids[id] = struct{}{}
+	}
+	return anchorMajorityOf(c.cfg.Anchors, ids)
+}
+
+// anchorMajorityOf is the shared predicate: whether at least ⌊A/2⌋+1 of anchors are in set. The node
+// passes its qualified map, the floor box its reconstructed post-qualified id-set.
+func anchorMajorityOf(anchors map[ports.NodeID]bool, set map[ports.NodeID]struct{}) bool {
+	if len(anchors) == 0 {
+		return true
+	}
+	n := 0
+	for id, isAnchor := range anchors {
+		if _, ok := set[id]; isAnchor && ok {
+			n++
+		}
+	}
+	return n >= len(anchors)/2+1
+}
+
+// AnchorsBonded reports how many of the genesis anchors hold a qualified bond, and how many there
+// are: the "hand-off held: n of A anchors bonded" line.
+func (c *Chain) AnchorsBonded() (bonded, anchors int) {
+	for id, isAnchor := range c.cfg.Anchors {
+		if _, ok := c.qualified[id]; isAnchor && ok {
+			bonded++
+		}
+	}
+	return bonded, len(c.cfg.Anchors)
 }
 
 // maturityRunComplete reports whether a run of maturity that began at height since-1 has, at
@@ -4257,16 +4310,22 @@ func (c *Chain) SupportMeetsQuorum(proposer ports.NodeID, attesters []ports.Node
 // window launchAnchor is false, so `seen` is bonded validators only). A pure function
 // of the committed bonded set, so every replica agrees.
 func (c *Chain) requireDeMatureSuperQuorum(b *Block, seen map[ports.NodeID]bool) error {
+	// From v5 the live bonded weight is counted like a frozen set's (countedWeights): the network is
+	// weakest here, so the anchors' cap holds here too.
+	weights := c.bonded
+	if b.Version >= BlockVersionWitnessable {
+		weights = c.countedWeights(c.bonded)
+	}
 	var total int64
-	for _, w := range c.bonded {
+	for _, w := range weights {
 		total += w
 	}
 	if total <= 0 {
 		return nil // no bonded weight to measure against (nothing to protect)
 	}
-	committed := c.bonded[b.ProposerID()]
+	committed := weights[b.ProposerID()]
 	for id := range seen {
-		committed += c.bonded[id]
+		committed += weights[id]
 	}
 	need := (2*total + 2) / 3 // ⌈2·total/3⌉
 	if committed < need {
@@ -4540,6 +4599,13 @@ func (c *Chain) AppendGenesis(b Block) error {
 	if b.Advisory != nil {
 		return ErrAdvisoryAtGenesis
 	}
+	// A genesis that commits an objective network with launch anchors and epochs off is refused:
+	// it could hand off into a head-count quorum the anchors' cap cannot bound (HandOffNeedsEpochs).
+	if b.Params != nil {
+		if err := b.Params.HandOffNeedsEpochs(); err != nil {
+			return err
+		}
+	}
 	// The same door, for the STRONGER lever. AppendGenesis skips
 	// validateSlashes, and apply unconditionally evicts every Slashes culprit
 	// (slashed[id]=true, deleted from bonded, barred from re-earning, carried
@@ -4811,7 +4877,7 @@ func (c *Chain) apply(b Block) {
 	// permanently, so the launch anchors never re-arm. Checked AFTER this
 	// block's bonds/slashes/TTL are applied, so it reflects the post-block
 	// bonded set. Monotonic — only ever set, never cleared.
-	c.applyMaturityLatch(b.Height)
+	c.applyMaturityLatchAt(b.Height, b.Version)
 	// Epoch rotation, LAST — after this block's bonds, TTL
 	// expiries, slashes, and the maturity latch — so a boundary block that also
 	// trips maturity hands off in the same commit. The boundary block itself was
@@ -4822,7 +4888,7 @@ func (c *Chain) apply(b Block) {
 	// checkpoint. Deterministic (a function of height and committed state), so
 	// every replica rotates in lockstep.
 	if c.epochsEnabled() && b.Height%c.cfg.EpochBlocks == 0 {
-		c.rotateEpoch(b.Height)
+		c.rotateEpoch(b.Height, b.Version)
 	}
 }
 
@@ -5037,7 +5103,7 @@ func bondRegLess(a, b BondReg) bool {
 // everMature latch is the HANDOFF: matureEpoch sets one-way,
 // and from then on every rotation freezes the qualified committed bonded set —
 // membership and size — as the epoch's consensus set.
-func (c *Chain) rotateEpoch(h uint64) {
+func (c *Chain) rotateEpoch(h, v uint64) {
 	c.epochStart = h
 	// The key freeze runs at EVERY boundary, before the pre-maturity return: the frozen key set
 	// must exist while the anchors govern, not only after the hand-off. It runs rotate-LAST like
@@ -5046,7 +5112,7 @@ func (c *Chain) rotateEpoch(h uint64) {
 	if !c.everMature {
 		return
 	}
-	c.matureEpoch = true
+	// The freeze source, read first so the hand-off can check it.
 	// era-4 E-2: the boundary FREEZES the qualified committed bonded set into epochSet. The
 	// freeze runs LAST (rotate-LAST, gated in apply), AFTER this block's bonds/TTL/slashes,
 	// so it captures this block's POST-APPLY set — reading it before this block's
@@ -5076,6 +5142,19 @@ func (c *Chain) rotateEpoch(h uint64) {
 	} else {
 		set = cloneInt64MapID(c.qualified) // normal: freeze the materialized accelerator
 	}
+	// THE HAND-OFF FREEZE checks the anchors again (the council's Must): the latch is one-way, and a
+	// bond can lapse between the latch and this boundary. If a strict majority of the genesis anchors
+	// is not in the set this boundary would freeze, the hand-off waits for the next boundary and the
+	// anchors keep governing. Only the first freeze; afterwards anchors are ordinary validators.
+	if !c.matureEpoch && v >= BlockVersionWitnessable && !c.anchorMajorityIn(set) {
+		return
+	}
+	// From v5 the frozen set holds COUNTED weight (countedWeights): the anchors under a third.
+	// Every reader of the frozen weight, the tallies below included, then counts the same way.
+	if v >= BlockVersionWitnessable {
+		set = c.countedWeights(set)
+	}
+	c.matureEpoch = true
 	c.epochSet = set
 
 	// lock-in detection (post-latch path; the pre-latch genesis override

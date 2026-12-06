@@ -81,12 +81,11 @@ services:
       - -bond=${BOND_SIZE:-8M}
       - -bond-audit=1s
       - -bond-ttl=${BOND_TTL:-4}
-      - -epoch-blocks=0           # epochs OFF: a frozen validator set would let a
-                                  # lapsed member keep its VOTE until the next
-                                  # rotation, which is a separate rule with its own
-                                  # bounded slop. This suite measures the bonded set
-                                  # the TTL prunes, so the fewer moving parts the
-                                  # better.
+      - -epoch-blocks=8           # epochs ON: a network with anchors must run them
+                                  # (chain.ErrHandOffWithoutEpochs). This network
+                                  # never hands off (-mature-validators=99), and
+                                  # before a hand-off a boundary freezes keys only,
+                                  # so the bonded set the TTL prunes is unaffected.
       - -capacity=1G
       - -mdns=false
       - -log=info
@@ -120,7 +119,7 @@ services:
       - -bond=${BOND_SIZE:-8M}
       - -bond-audit=1s
       - -bond-ttl=${BOND_TTL:-4}
-      - -epoch-blocks=0
+      - -epoch-blocks=8           # epochs on: a network with anchors must run them
       - -capacity=1G
       - -mdns=false
       - -log=info
@@ -154,7 +153,7 @@ services:
       - -bond=${BOND_SIZE:-8M}
       - -bond-audit=1s
       - -bond-ttl=${BOND_TTL:-4}
-      - -epoch-blocks=0
+      - -epoch-blocks=8           # epochs on: a network with anchors must run them
       - -capacity=1G
       - -mdns=false
       - -log=info
@@ -191,7 +190,7 @@ services:
       - -bond=${BOND_SIZE:-8M}
       - -bond-audit=1s
       - -bond-ttl=${BOND_TTL:-4}
-      - -epoch-blocks=0
+      - -epoch-blocks=8           # epochs on: a network with anchors must run them
       - -capacity=1G
       - -mdns=false
       - -log=info
