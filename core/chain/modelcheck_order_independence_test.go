@@ -49,6 +49,8 @@ import (
 // a false order-dependence. Minting each serial ONCE and committing the identical
 // token in both orderings keeps byRoot genuinely order-independent.
 type orderIssuers struct {
+	// net is the network the issuers mint for: orderWorld sets it to the chain it builds.
+	net    ports.Hash
 	keys   []*hybridsig.PrivateKey
 	issuer func(ports.NodeID) *rsa.PublicKey
 	mint   func(serial []byte) *ports.PublishToken
@@ -78,12 +80,12 @@ func newOrderIssuers(t *testing.T) *orderIssuers {
 		tok := &ports.PublishToken{Serial: serial}
 		for _, v := range keys[:2] { // 2-of-4 quorum; both anchors qualify as issuers
 			iss := blindtoken.NewIssuer(rand.Reader, priv[idOf(v)])
-			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), serial)
+			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), oi.net, serial)
 			if err != nil {
 				t.Fatalf("blind: %v", err)
 			}
-			blindSig, _ := iss.Issue(func() error { return nil }, blinded)
-			sig, uerr := blindtoken.Unblind(iss.Public(), serial, blindSig, secret)
+			blindSig, _ := iss.Issue(oi.net, func() error { return nil }, blinded)
+			sig, uerr := blindtoken.Unblind(iss.Public(), oi.net, serial, blindSig, secret)
 			if uerr != nil {
 				t.Fatalf("unblind: %v", uerr)
 			}
@@ -91,6 +93,9 @@ func newOrderIssuers(t *testing.T) *orderIssuers {
 		}
 		return tok
 	}
+	// The issuers mint for the default ordering world's network; a test that builds a different
+	// genesis builds it first (orderWorld sets net) and mints after.
+	orderWorld(t, oi, ports.Hash{}, nil)
 	return oi
 }
 
@@ -128,6 +133,7 @@ func orderWorld(t *testing.T, oi *orderIssuers, squatRoot ports.Hash, squatKey *
 	if err := c.AppendGenesis(*g); err != nil {
 		t.Fatalf("genesis: %v", err)
 	}
+	oi.net = c.ChainID()
 	return c, g
 }
 
@@ -239,6 +245,7 @@ func twoOrderings(t *testing.T) (*Chain, *Chain) {
 	// Mint each serial's token ONCE, up front, so the identical token bytes are
 	// committed in both orderings — byRoot[root] is then order-independent for a
 	// real reason, not made to differ by re-randomized blind signatures.
+	orderWorld(t, oi, rootShared, squatKey) // this test's genesis, so the tokens bind its network
 	tok31 := oi.mint([]byte("order-serial-31"))
 	tok32 := oi.mint([]byte("order-serial-32"))
 
