@@ -31,7 +31,8 @@ func TestReputationModeIsRefused(t *testing.T) {
 
 // TestEveryChainRoleStartIsHeldToTheRefusal is a source gate: the refusal comes before -join reads
 // the network's genesis and before the chain is built, so it covers a mint, a -join and a restart
-// on an existing store alike. The e2e test drives the three.
+// on an existing store alike. It sees only text and order.
+// RUNTIME GATE: TestReputationModeIsRefusedAtMintJoinAndRestart (e2e) drives the three starts.
 func TestEveryChainRoleStartIsHeldToTheRefusal(t *testing.T) {
 	src, err := os.ReadFile("daemon.go")
 	if err != nil {
@@ -42,6 +43,6 @@ func TestEveryChainRoleStartIsHeldToTheRefusal(t *testing.T) {
 	join := strings.Index(s, "joinNetwork(fs, *storeDir, *bootstrap, *expectNetwork)")
 	build := strings.Index(s, "ch = chain.New(chain.Config{")
 	if guard < 0 || join < 0 || build < 0 || !(guard < join && guard < build) {
-		t.Fatalf("SOURCE GATE: the reputation-mode refusal must come before -join's genesis read and the chain's construction (guard %d, join %d, build %d)", guard, join, build)
+		t.Fatalf("SOURCE GATE: in daemon.go's text, the reputation-mode refusal call must precede -join's genesis read and chain.New (offsets: guard %d, join %d, build %d); RUNTIME GATE: TestReputationModeIsRefusedAtMintJoinAndRestart", guard, join, build)
 	}
 }
