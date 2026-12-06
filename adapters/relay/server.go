@@ -203,7 +203,11 @@ func (s *Server) handle(conn *tls.Conn) {
 		conn.Close()
 		return
 	}
-	from, err := identity.PeerID(conn.ConnectionState())
+	// Each side proves its hybrid identity over this session before any frame. The certificate's
+	// binding alone is static, so without the proof a dialer able to forge the handshake's
+	// Ed25519 signature could register, connect or accept as any node it had seen. The deadline
+	// set above bounds the exchange.
+	from, err := identity.ExchangeSessionProof(conn, s.ident, 0)
 	if err != nil {
 		conn.Close()
 		return
