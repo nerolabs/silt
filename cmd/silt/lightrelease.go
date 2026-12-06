@@ -137,3 +137,33 @@ func applyFullNodeCheckpoint(ch *chain.Chain, now time.Time) error {
 	fmt.Printf("chain: weak-subjectivity checkpoint %d:%s from %s — a reorg at or before it is refused, and the node syncs at most one 30-day period past it\n", cp.Height, cp.Hash, source)
 	return nil
 }
+
+// floorBoxAnchor is the block a floor box anchors on: this release's checkpoint for its network, the
+// operator's -ws-checkpoint, or the newer of the two, chosen exactly as a full node's
+// (fullNodeCheckpoint, with the same clash refusal). It also pins it on the box's chain, so the box
+// holds the same trust input a full node does. With neither, the box has nothing it chose to trust:
+// the weak-subjectivity remedy, which the daemon turns into exit 3.
+func floorBoxAnchor(ch *chain.Chain, chainID ports.Hash, flag string, now time.Time) (chain.WSCheckpoint, string, error) {
+	var flagCP chain.WSCheckpoint
+	if strings.TrimSpace(flag) != "" {
+		h, hash, err := parseCheckpoint(flag)
+		if err != nil {
+			return chain.WSCheckpoint{}, "", fmt.Errorf("-floor-box -ws-checkpoint: %w", err)
+		}
+		flagCP = chain.WSCheckpoint{Height: h, Hash: hash}
+	}
+	cp, source, note, err := fullNodeCheckpoint(chainID, flagCP, now)
+	if note != "" {
+		fmt.Printf("floor box: %s\n", note)
+	}
+	if err != nil {
+		return chain.WSCheckpoint{}, "", fmt.Errorf("floor box: weak-subjectivity checkpoint: %w", err)
+	}
+	if cp.Height == 0 {
+		return chain.WSCheckpoint{}, "", fmt.Errorf("%w (a floor box anchors on a checkpoint, and this release ships none for this network)", chain.ErrWeakSubjectivityGap)
+	}
+	if err := ch.SetWSCheckpoint(cp); err != nil {
+		return chain.WSCheckpoint{}, "", fmt.Errorf("floor box: %w", err)
+	}
+	return cp, source, nil
+}
