@@ -457,6 +457,12 @@ func (c *Chain) assembleStateRootRecomputeOps(
 		return nil, iErr
 	}
 	writeSet = append(writeSet, iWrites...)
+	// Class PK (publish-key registrations, and the keys an eviction or expiry drops).
+	pkWrites, pkErr := c.publishKeyWrites(prevStateRoot, b, witByKey, idSets.evicted, idSets.expired)
+	if pkErr != nil {
+		return nil, pkErr
+	}
+	writeSet = append(writeSet, pkWrites...)
 	// Class BI (stacked-plot initialization): one bondInit write per identity with a step, each
 	// derived from its witnessed pre-state record (floorbox_recompute_stateroot_bondinit_v5.go).
 	biWrites, biTrans, biErr := c.bondInitTransitions(prevStateRoot, b, witByKey)

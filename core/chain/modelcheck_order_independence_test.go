@@ -696,6 +696,15 @@ var orderVacuous = map[string]string{
 		"TestIssuerKeyFirstWriteWinsIsOrderIndependent (issuerkey_test.go). A covering fixture " +
 		"here would have to mint a v5 block and flip its IssuerKeys slice order.",
 
+	"publishKey": "a validator's committed publish key (publishkey.go). Populated only by a block carrying " +
+		"PublishKeys on a strict network that pins no issuer keys, v5 only; neither ordering world is one, so both " +
+		"leave it empty. Order cannot matter within a block: validity requires the registrations sorted by " +
+		"registrant, one each, so a block has exactly one admissible order, and each write touches only its own " +
+		"registrant's leaves and its own key's index entry (the index refuses a key committed to another " +
+		"identity, so no two registrants share an entry). Drops on lapse, eviction and slash are per identity " +
+		"for the same reason.",
+	"publishKeyPrev":  "the key a registration replaced; written with publishKey by the same registration (see publishKey).",
+	"publishKeyOwner": "the owner index of committed publish keys; one entry per key, owned by one identity (see publishKey).",
 	"versionFloor": "the version-floor advisory in force. Populated only by a block carrying an " +
 		"Advisory, which is v5-ONLY, so both orderings leave it empty. There is no within-block order " +
 		"to flip: a block carries at most one advisory. Across blocks, validity admits an advisory " +

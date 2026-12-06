@@ -154,3 +154,22 @@ which lets a closed group run registry nodes that only its members can publish t
 
 Every node checks its rules against its chain's genesis at start-up. A node whose flags no longer
 match refuses to start, rather than quietly applying different rules to the history it holds.
+
+### Publish keys on an open network
+
+On a network with `-strict-payloads` and no `-token-issuers`, any qualified validator may sign
+publish tokens. Each validator registers its token-signing key on chain, and a token signature
+counts only under a key its signer committed there. No node fetches a key to judge a token, so a
+validator, a follower and a floor box always reach the same verdict. Publishers blind only against
+committed keys, and refuse a validator that serves a different one.
+
+Two genesis rules set how keys change:
+
+- `-publish-key-rotation-blocks` (default 1,882, about a day): the fewest blocks between two
+  registrations by one validator.
+- `-publish-key-overlap-blocks` (default one epoch, or 64 blocks with epochs off): how long a
+  replaced key still counts.
+
+A token's validity depends on the height of the block that includes it. After a validator rotates
+its key, signatures under the old key stop counting once the overlap ends. Publish within an epoch
+of collecting a token, or collect fresh signatures.
