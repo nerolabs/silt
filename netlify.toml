@@ -4,12 +4,16 @@
 # those generators and their sources are gone, and the new changelog and roadmap are ordinary
 # pages in website/, updated with every site update or tagged version.)
 #
-# Netlify's Git integration reads this file: a push to main deploys silthq.com, and a pull
-# request gets a deploy preview.
+# Netlify's Git integration reads this file: a push to main that changes website/ or this file
+# deploys silthq.com, and a pull request that changes them gets a deploy preview.
 
 [build]
   command = "echo 'static site: nothing to build'"
   publish = "website"
+  # Deploy only when the site itself changed. Most pushes to main touch Go code, not website/,
+  # and every production deploy spends the team's Netlify credits (the free plan pauses the site
+  # when they run out). Exit 0 skips the build; a missing or unreadable base ref builds.
+  ignore = "git diff --quiet ${CACHED_COMMIT_REF:-HEAD~1} ${COMMIT_REF:-HEAD} -- website/ netlify.toml"
 
 # Canonical host is the bare apex. Send www there.
 [[redirects]]
