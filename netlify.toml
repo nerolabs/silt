@@ -12,8 +12,10 @@
   publish = "website"
   # Deploy only when the site itself changed. Most pushes to main touch Go code, not website/,
   # and every production deploy spends the team's Netlify credits (the free plan pauses the site
-  # when they run out). Exit 0 skips the build; a missing or unreadable base ref builds.
-  ignore = "git diff --quiet ${CACHED_COMMIT_REF:-HEAD~1} ${COMMIT_REF:-HEAD} -- website/ netlify.toml"
+  # when they run out). Exit 0 skips the build. When Netlify has no earlier build to compare
+  # with, it sets CACHED_COMMIT_REF to COMMIT_REF, so an empty diff there means "unknown", not
+  # "unchanged": build. A missing or unreadable base ref also builds.
+  ignore = "[ \"$CACHED_COMMIT_REF\" != \"$COMMIT_REF\" ] && git diff --quiet \"$CACHED_COMMIT_REF\" \"$COMMIT_REF\" -- website/ netlify.toml"
 
 # Canonical host is the bare apex. Send www there.
 [[redirects]]
