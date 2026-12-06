@@ -22,7 +22,7 @@ func TestJoinAdoptsTheNetworksRulesFromItsGenesis(t *testing.T) {
 	const name = "Aslan: The Silt Demo Network"
 	a := startDaemon(t, "founder",
 		"-listen", "127.0.0.1:0", "-store", t.TempDir(), "-validator",
-		"-objective=false", "-min-rep", "100", "-quorum", "1",
+		"-min-rep", "0", "-quorum", "0",
 		"-bond-label-k", "32", "-epoch-blocks", "64", "-network-name", name,
 		"-capacity", "1G", "-mdns=false", "-id-seed", "8501")
 	reGenesis := regexp.MustCompile(`genesis: block ([0-9a-f]{64})`)
@@ -33,7 +33,7 @@ func TestJoinAdoptsTheNetworksRulesFromItsGenesis(t *testing.T) {
 
 	store := t.TempDir()
 	j := startDaemon(t, "joiner",
-		"-listen", "127.0.0.1:0", "-store", store, "-validator", "-min-rep", "100",
+		"-listen", "127.0.0.1:0", "-store", store, "-validator", "-min-rep", "0", // trusted, as the founder (node-local)
 		"-join", "-bootstrap", boot, "-expect-network", tag,
 		"-capacity", "1G", "-mdns=false", "-id-seed", "8502")
 	j.waitFor(t, regexp.MustCompile(`join: adopting the rules committed in the genesis of `+regexp.QuoteMeta(name)+` \[`+tag+`\]`), 30*time.Second)

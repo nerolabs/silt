@@ -399,7 +399,7 @@ func waitForInLog(t *testing.T, path string, re *regexp.Regexp, timeout time.Dur
 // decide: whether the one-shot client should carry a chain at all.
 //
 // THE OLDER REASON, AND WHY IT NO LONGER GOVERNS. This note used to say the era-4 READINESS
-// TALLY is what keeps the fixture below v5: -objective=false makes chain.objective false, so
+// TALLY is what keeps the fixture below v5: a non-objective (trusted) validator has chain.objective false, so
 // epochsEnabled is false, so apply never calls rotateEpoch, and the tally lives inside
 // rotateEpoch. That trace is still correct and still pinned by core/chain
 // TestNonObjectiveTopologyCanNeverLatchEra4. It is no longer the operative gate, because
@@ -444,7 +444,7 @@ func TestPaidDeliveryLaneRefusesWithoutACommittedKeyBinding(t *testing.T) {
 		"-serve-registry", "127.0.0.1:0", "-validator",
 		"-accept-delivery-receipts", "-delivery-idle-window", "10m", "-epoch-blocks", "8", // a paid lane needs an epoch clock
 		"-grant-capacity", "256", "-grant-per-hour", "256", // and a configured faucet
-		"-objective=false", "-min-rep", "100", "-quorum", "1",
+		"-min-rep", "0", "-quorum", "0",
 		"-bond", "8M", "-min-bond-floor", "0",
 		"-capacity", "1G", "-mdns=false", "-id-seed", "4801")
 	a.waitFor(t, regexp.MustCompile(`delivery receipts: ACCEPTING`), 20*time.Second)
@@ -502,7 +502,7 @@ func TestDeliveryReceiptRefusedWhenLaneOff(t *testing.T) {
 	a := startDaemon(t, "no-receipts",
 		"-listen", "127.0.0.1:0", "-store", t.TempDir(),
 		"-serve-registry", "127.0.0.1:0", "-validator",
-		"-objective=false", "-min-rep", "100", "-quorum", "1",
+		"-min-rep", "0", "-quorum", "0",
 		"-bond", "8M", "-min-bond-floor", "0",
 		"-capacity", "1G", "-mdns=false", "-id-seed", "4802")
 	peer := a.waitFor(t, rePeer, 20*time.Second)

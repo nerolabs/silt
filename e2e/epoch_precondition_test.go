@@ -4,8 +4,8 @@ package e2e
 // start with either paid-lane flag, naming both the flag and -epoch-blocks."
 //
 // Positive arms: the legacy receipt-banker fixture e2e_test.go
-// TestPaidDeliveryLaneRefusesWithoutACommittedKeyBinding's argument list — an
-// -objective=false posture, so effectiveEpochBlocks returns the explicit 0) minus
+// TestPaidDeliveryLaneRefusesWithoutACommittedKeyBinding's argument list — a trusted
+// (-min-rep 0) posture, so effectiveEpochBlocks returns the explicit 0) minus
 // any -epoch-blocks, once per paid-lane flag, must print the refusal, EXIT non-zero,
 // and never become a peer. Controls: the same fixture with -epoch-blocks 8 reaches
 // the lane's ACCEPTING line.
@@ -32,7 +32,7 @@ func TestPaidLanesRefuseToStartWithoutAnEpochClock(t *testing.T) {
 	base := []string{
 		"-listen", "127.0.0.1:0",
 		"-serve-registry", "127.0.0.1:0", "-validator",
-		"-objective=false", "-min-rep", "100", "-quorum", "1",
+		"-min-rep", "0", "-quorum", "0",
 		"-bond", "8M", "-min-bond-floor", "0",
 		"-capacity", "1G", "-mdns=false",
 		// A priced lane refuses to start with the faucet unconfigured, so every

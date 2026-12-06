@@ -38,7 +38,7 @@ import (
 func cfgBindArgs(store, seed string, extra ...string) []string {
 	args := []string{
 		"-listen", "127.0.0.1:0", "-store", store,
-		"-validator", "-objective=false", "-min-rep", "100", "-quorum", "1",
+		"-validator", "-min-rep", "0", "-quorum", "0",
 		"-bond", "8M", "-min-bond-floor", "0",
 		"-capacity", "1G", "-mdns=false", "-id-seed", seed, // seeds 4841-4844: unique across e2e
 	}
