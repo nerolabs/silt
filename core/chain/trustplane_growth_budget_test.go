@@ -1,8 +1,11 @@
 package chain
 
 import (
+	"crypto/rsa"
+	"math/big"
 	"testing"
 
+	"github.com/nerolabs/silt/core/blindtoken"
 	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
@@ -73,13 +76,18 @@ const beaconTypicalBlocksPerWindow = 16
 //   - BEACON: Track B's adversarial ceiling on work-free (beacon-only) blocks: B = max(64, 2n)
 //     per draw window T, at the largest such block. Reached only under attack; ordinary use is
 //     about 16 per window.
+//   - PUBLISH KEYS: on a network that commits publish keys on chain, every signer re-registering
+//     as often as the rotation window allows (DefaultPublishKeyRotationBlocks), each record at the
+//     largest key a registrant may choose (blindtoken.MaxModulusBits), its proof of possession
+//     included. Measured on the shipped encoding.
 //
 // THE CLAIM AND ITS ASSUMPTIONS. "Full history fits a 600 GiB volunteer archive for 5 years up to
 // N signers", assuming a block every 45.9 s, archives that shed the PrepareQC past 60 days, entries
 // at most the strict genesis ceiling of 32 KiB a block (priced full in every block),
 // EpochBlocks > 0 (keys freeze only at boundaries; with
 // no epochs every attestation is inline), honest attesters' clocks within ±30 s of each other
-// (Track B's beacon), and a network that caps its signer count. It is priced at the capped count,
+// (Track B's beacon), publish keys re-registered at most once per rotation window, and a network
+// that caps its signer count. It is priced at the capped count,
 // 37 on Aslan, and the margin there is stated. N is derived, not asserted: the largest signer count
 // whose total fits. Beyond N, a larger archive or the council's shed tier.
 func TestTrustPlaneGrowthFitsAVolunteerArchivalTier(t *testing.T) {
@@ -141,7 +149,24 @@ func TestTrustPlaneGrowthFitsAVolunteerArchivalTier(t *testing.T) {
 	// the beacon's work-free ones included, is priced carrying a full ceiling of entries: the most a
 	// Byzantine proposer holding valid tokens can add, not the rate an honest network expects.
 	entryCeiling := float64(DefaultEntryBytesCap)
-	type terms struct{ light, lightUnshed, heavy, heavyUnbounded, beacon, beaconTypical, total float64 }
+	// publishKeyRecordBytes is one publish-key registration's encoded size at its largest: an
+	// 8192-bit key, so a 1 KiB proof of possession beside the hybrid identity and signature. The
+	// bytes need not verify; only their length is priced.
+	publishKeyRecordBytes := func(bits int) int {
+		n := new(big.Int).Lsh(big.NewInt(1), uint(bits-1))
+		n.SetBit(n, 0, 1)
+		pub := blindtoken.MarshalPub(&rsa.PublicKey{N: n, E: 65537})
+		r := PublishKeyReg{Validator: append([]byte(nil), keys[1].Public()...), Key: pub,
+			PoP: make([]byte, bits/8), Sig: keys[1].Sign(PublishKeySigDomain, publishKeyRegMsg(chainID, pub))}
+		with := &Block{Version: BlockVersionWitnessable, Height: 2, Prev: prev, PublishKeys: []PublishKeyReg{r}}
+		without := &Block{Version: BlockVersionWitnessable, Height: 2, Prev: prev}
+		return len(EncodeBlocks([]Block{*with})) - len(EncodeBlocks([]Block{*without}))
+	}
+	pkRecord := publishKeyRecordBytes(blindtoken.MaxModulusBits)
+	if pkSmall := publishKeyRecordBytes(blindtoken.MinModulusBits); pkRecord <= pkSmall || pkRecord-pkSmall < blindtoken.MaxModulusBits/8 {
+		t.Fatal("GATE VACUOUS: the publish-key record does not grow with its key and proof — the measurement is not observing the encoding")
+	}
+	type terms struct{ light, lightUnshed, heavy, heavyUnbounded, beacon, beaconTypical, publishKeys, total float64 }
 	price := func(n int) terms {
 		w, sh := lightBlockBytes(n)
 		lb := stored(w, sh) + entryCeiling
@@ -153,7 +178,8 @@ func TestTrustPlaneGrowthFitsAVolunteerArchivalTier(t *testing.T) {
 		tm.heavyUnbounded = heavyPerBlock * blocksPerYear * archivalHorizonYears
 		tm.beacon = windows * float64(beaconWorkFreeBlocks(n)) * lb
 		tm.beaconTypical = windows * beaconTypicalBlocksPerWindow * lb
-		tm.total = tm.light + tm.heavy + tm.beacon
+		tm.publishKeys = float64(n) / float64(DefaultPublishKeyRotationBlocks) * float64(pkRecord) * horizonBlocks
+		tm.total = tm.light + tm.heavy + tm.beacon + tm.publishKeys
 		return tm
 	}
 
@@ -181,6 +207,8 @@ func TestTrustPlaneGrowthFitsAVolunteerArchivalTier(t *testing.T) {
 		cappedSigners, secondsPerBlock, PrepareQCShedDepth, gib(at.light), gib(at.lightUnshed), gib(at.heavy), DefaultArchiveProofHeavyWindow,
 		gib(at.beacon), gib(at.beaconTypical), gib(at.total), archivalHorizonYears,
 		gib(margin), 100*margin/enthusiastArchivalBudgetBytes, enthusiastArchivalBudgetBytes>>30, maxFit)
+	t.Logf("publish keys on chain: %d bytes a record at %d-bit keys (%d at %d-bit), every signer rotating every %d blocks: %.2f GiB of the total",
+		pkRecord, blindtoken.MaxModulusBits, publishKeyRecordBytes(blindtoken.MinModulusBits), blindtoken.MinModulusBits, DefaultPublishKeyRotationBlocks, gib(at.publishKeys))
 	t.Logf("for scale, at 100 signers the total would be %.1f GiB", gib(price(100).total))
 
 	if at.total > enthusiastArchivalBudgetBytes {
