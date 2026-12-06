@@ -482,7 +482,7 @@ func drawWindow(cfg Config) uint64 {
 // emptyOfWork reports whether b carries no work at all, beacon fields aside.
 func emptyOfWork(b *Block) bool {
 	return len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 &&
-		len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0
+		len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && len(b.PublishKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0
 }
 
 // emptyBlockRefused is the non-empty rule: a block must carry work. While the beacon is active and

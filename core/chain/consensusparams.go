@@ -158,6 +158,10 @@ type ConsensusParams struct {
 	// TokenQuorum is how many token signatures (and, closed, endorsements) an entry carries
 	// (Config). omitempty, as key 23.
 	TokenQuorum int `cbor:"31,keyasint,omitempty"`
+	// PublishKeyRotationBlocks / PublishKeyOverlapBlocks bound publish-key registrations on a strict
+	// open network (Config). omitempty, as key 23.
+	PublishKeyRotationBlocks uint64 `cbor:"32,keyasint,omitempty"`
+	PublishKeyOverlapBlocks  uint64 `cbor:"33,keyasint,omitempty"`
 }
 
 // TokenIssuerKey is one pinned publish key: the issuer and its blindtoken.MarshalPub bytes.
@@ -219,35 +223,37 @@ func SortedAnchors(m map[ports.NodeID]bool) []ports.NodeID {
 // over Config and fails on any field that is neither carried nor explicitly excluded.
 func ParamsFromConfig(cfg Config, bondLabelSamples int) ConsensusParams {
 	return ConsensusParams{
-		Quorum:                  cfg.Quorum,
-		ByzantineQuorum:         cfg.ByzantineQuorum,
-		Anchors:                 SortedAnchors(cfg.Anchors),
-		AnchorQuorum:            cfg.AnchorQuorum,
-		MatureValidators:        cfg.MatureValidators,
-		OperatorMargin:          cfg.OperatorMargin,
-		MinBond:                 cfg.MinBond,
-		MinBondBytes:            cfg.MinBondBytes,
-		BondTTLBlocks:           cfg.BondTTLBlocks,
-		BondRegHeadWindow:       cfg.BondRegHeadWindow,
-		EpochBlocks:             cfg.EpochBlocks,
-		RegGateActivationHeight: cfg.RegGateActivationHeight,
-		Era3ActivationHeight:    cfg.Era3ActivationHeight,
-		Era4ActivationHeight:    cfg.Era4ActivationHeight,
-		AllowPublisher:          cfg.AllowPublisher,
-		BondLabelSamples:        bondLabelSamples,
-		NetworkName:             cfg.NetworkName,
-		Maintainers:             advisory.SortKeys(cfg.Maintainers),
-		MaintainerThreshold:     cfg.MaintainerThreshold,
-		MatureBondedBytes:       cfg.MatureBondedBytes,
-		MatureWindowBlocks:      cfg.MatureWindowBlocks,
-		StackedActivationHeight: cfg.StackedActivationHeight,
-		TokenIssuers:            SortedIDs(cfg.TokenIssuers),
-		MaxBonded:               cfg.MaxBonded,
-		StrictPayloads:          cfg.StrictPayloads,
-		TokenIssuerKeys:         SortedIssuerKeys(cfg.TokenIssuerKeys),
-		DrawWindowSeconds:       cfg.DrawWindowSeconds,
-		EntryBytesCap:           cfg.EntryBytesCap,
-		TokenQuorum:             cfg.TokenQuorum,
+		Quorum:                   cfg.Quorum,
+		ByzantineQuorum:          cfg.ByzantineQuorum,
+		Anchors:                  SortedAnchors(cfg.Anchors),
+		AnchorQuorum:             cfg.AnchorQuorum,
+		MatureValidators:         cfg.MatureValidators,
+		OperatorMargin:           cfg.OperatorMargin,
+		MinBond:                  cfg.MinBond,
+		MinBondBytes:             cfg.MinBondBytes,
+		BondTTLBlocks:            cfg.BondTTLBlocks,
+		BondRegHeadWindow:        cfg.BondRegHeadWindow,
+		EpochBlocks:              cfg.EpochBlocks,
+		RegGateActivationHeight:  cfg.RegGateActivationHeight,
+		Era3ActivationHeight:     cfg.Era3ActivationHeight,
+		Era4ActivationHeight:     cfg.Era4ActivationHeight,
+		AllowPublisher:           cfg.AllowPublisher,
+		BondLabelSamples:         bondLabelSamples,
+		NetworkName:              cfg.NetworkName,
+		Maintainers:              advisory.SortKeys(cfg.Maintainers),
+		MaintainerThreshold:      cfg.MaintainerThreshold,
+		MatureBondedBytes:        cfg.MatureBondedBytes,
+		MatureWindowBlocks:       cfg.MatureWindowBlocks,
+		StackedActivationHeight:  cfg.StackedActivationHeight,
+		TokenIssuers:             SortedIDs(cfg.TokenIssuers),
+		MaxBonded:                cfg.MaxBonded,
+		StrictPayloads:           cfg.StrictPayloads,
+		TokenIssuerKeys:          SortedIssuerKeys(cfg.TokenIssuerKeys),
+		DrawWindowSeconds:        cfg.DrawWindowSeconds,
+		EntryBytesCap:            cfg.EntryBytesCap,
+		TokenQuorum:              cfg.TokenQuorum,
+		PublishKeyRotationBlocks: cfg.PublishKeyRotationBlocks,
+		PublishKeyOverlapBlocks:  cfg.PublishKeyOverlapBlocks,
 	}
 }
 
@@ -282,6 +288,8 @@ func (p ConsensusParams) Diff(q ConsensusParams) []string {
 	add("-token-issuer-keys", fmt.Sprintf("%x", p.TokenIssuerKeys), fmt.Sprintf("%x", q.TokenIssuerKeys))
 	add("-entry-bytes-cap", p.EntryBytesCap, q.EntryBytesCap)
 	add("-require-tokens", p.TokenQuorum, q.TokenQuorum)
+	add("-publish-key-rotation-blocks", p.PublishKeyRotationBlocks, q.PublishKeyRotationBlocks)
+	add("-publish-key-overlap-blocks", p.PublishKeyOverlapBlocks, q.PublishKeyOverlapBlocks)
 	add("-allow-publisher", p.AllowPublisher, q.AllowPublisher)
 	add("-bond-label-k", p.BondLabelSamples, q.BondLabelSamples)
 	// The name reaches no validity verdict, but it IS committed, so a node whose -network-name

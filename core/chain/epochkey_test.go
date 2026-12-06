@@ -476,6 +476,7 @@ func withKeyLeaves(t *testing.T, pre *Chain, prover *statehash.Prover, b Block, 
 		id := b.BondRegs[i].ValidatorID()
 		keys = append(keys, statehash.Key(tagValidatorKey, id[:]))
 	}
+	keys = append(keys, publishKeyReadKeysOver(pre, post, b)...) // class PK's reads, as the provider serves them
 	preValues := leafValueMap(pre.stateRootLeavesV5())
 	for _, k := range keys {
 		if have[string(k)] {

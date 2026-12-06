@@ -129,6 +129,7 @@ var (
 func (n *Node) EnableTokenIssuer(rng io.Reader, key *rsa.PrivateKey) {
 	n.tokenIssuer = blindtoken.NewIssuer(rng, key)
 	n.issuerKeyDER = blindtoken.MarshalPub(&key.PublicKey)
+	n.tokenIssuerKey, n.ownPublishKeyReg = key, nil
 }
 
 func (n *Node) answerIssuerKey() ports.Message {
@@ -521,7 +522,7 @@ func (n *Node) LoadCreditSpent() error {
 func (n *Node) AcquireCredits(rng io.Reader, v ports.NodeID, count int,
 	issuerPub func(ports.NodeID) *rsa.PublicKey, done func([]ports.PublishCredit, error)) {
 
-	pub := issuerPub(v)
+	pub := n.blindKey(v, issuerPub) // the committed key only, where the network commits them
 	// The two refusals are SPLIT because they are different diagnoses. No cached issuer key is
 	// the operator-visible one — it is what a client that never fetched the canonical issuer set
 	// hits, and it is the cause cmd/silt reports when a publish is refused. Self-issuer and a
@@ -661,7 +662,7 @@ func (n *Node) acquireToken(rng io.Reader, serial []byte, validators []ports.Nod
 			i := nextIdx
 			nextIdx++
 			v := validators[i]
-			pub := issuerPub(v)
+			pub := n.blindKey(v, issuerPub) // the committed key only, where the network commits them
 			if pub == nil || v == n.id {
 				continue
 			}

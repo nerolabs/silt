@@ -266,6 +266,37 @@ func generateLeafDiffScenarios(t *testing.T) []leafDiffScenario {
 		out = append(out, first, reveal)
 	}
 
+	// (2h) Class PK — a publish-key rotation on a strict network that pins no issuer keys: the
+	// block writes the registrant's current and previous key leaves and the new key's index entry.
+	{
+		f := buildStateRootFixtureWith(t, func(cfg Config) Config { cfg.StrictPayloads = true; return cfg })
+		prop := key(51001)
+		reg := func(seed int64) PublishKeyReg {
+			r, err := SignPublishKeyReg(prop, testRSAKey(t, seed), f.c.ChainID())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return r
+		}
+		prev, h := f.c.Head()
+		first := Block{Version: BlockVersionWitnessable, Height: h, Prev: prev, Entries: []ports.Entry{entry(30)},
+			PublishKeys: []PublishKeyReg{reg(11)}}
+		f.c.apply(first)
+		f = rebaseStateRootFixture(t, f)
+		prev, h = f.c.Head()
+		b := Block{Version: BlockVersionWitnessable, Height: h, Prev: prev, Entries: []ports.Entry{entry(31)},
+			PublishKeys: []PublishKeyReg{reg(12)}}
+		prov, ok := NewWitnessProvider(f.c)
+		if !ok {
+			t.Fatal("provider over the strict fixture")
+		}
+		w, err := prov.Bundle(b)
+		if err != nil {
+			t.Fatalf("bundle: %v", err)
+		}
+		out = append(out, leafDiffScenario{"publish-key-rotation", f.c, f.prevRoot, b, w})
+	}
+
 	// (3) Steady-state E/R block (no maturity change; already-latched chain).
 	{
 		f := buildStateRootFixture(t)

@@ -656,7 +656,7 @@ func (n *Node) fireDesignee(rs *heightRounds, round uint64, c *roundCert) {
 // must widen with it.
 func (n *Node) mempoolSig() uint64 {
 	sig := uint64(len(n.pendingEntries))<<40 | uint64(len(n.pendingBondRegs))<<20 | uint64(len(n.pendingSlashes))<<8
-	if n.issuerKeysFoldable() {
+	if n.issuerKeysFoldable() || n.publishKeysFoldable() {
 		sig |= 1
 	}
 	if n.advisoryPending() {

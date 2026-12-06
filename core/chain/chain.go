@@ -350,6 +350,13 @@ type Config struct {
 	// genesis so every node's validity reads the same number; a node's own -require-tokens is no
 	// validity input. Genesis-committed (ConsensusParams key 31, omitempty).
 	TokenQuorum int
+	// PublishKeyRotationBlocks is how many blocks must pass between two publish-key registrations
+	// by one validator on a strict open network (PublishKeyReg); PublishKeyOverlapBlocks is how
+	// long a replaced key still counts for token signatures. 0 = the defaults (1,882 blocks, about
+	// a day; one epoch, or 64 blocks with epochs off). Genesis-committed (ConsensusParams keys 32
+	// and 33, omitempty): a release-changeable consensus number would be a silent fork.
+	PublishKeyRotationBlocks uint64
+	PublishKeyOverlapBlocks  uint64
 	// EntryBytesCap is a strict network's ceiling on one block's publish entries: the sum of their
 	// canonical encodings (EntryBytes). It is what bounds the archive's entry history, since nothing
 	// else does short of the block cap; the proposer's own budget is a local choice a Byzantine
@@ -800,6 +807,9 @@ type Block struct {
 	// Slashes ship). VALID ONLY IN A v5 BLOCK — the era-3 leaf set does not commit
 	// this keyspace, so a v4 block carrying one is rejected (validateIssuerKeys).
 	IssuerKeys []IssuerKeyReg `cbor:"17,keyasint,omitempty"`
+	// PublishKeys are publish-token issuer keys registered on chain, on a strict network that pins
+	// none in its genesis (publishkey.go). v5 only. cbor key 28 (27 is Track B's).
+	PublishKeys []PublishKeyReg `cbor:"28,keyasint,omitempty"`
 
 	// LastCommit republishes the PARENT block's precommit attestations. It is the era-4
 	// (v5) ATTESTATION CARRIER and it
@@ -1187,13 +1197,13 @@ func (b *Block) bodyHash() ports.Hash {
 		// sha256 of its content — so coverage of Answer/Slashes on v5 is TRANSITIVE through that
 		// rule, not direct. Mutating either makes the block INVALID rather than differently
 		// hashed, which is the property the era-aware runtime pin encodes.
-		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: v5PreimageBondRegs(b.BondRegs), Slashes: nil, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: lc, LastCommitSigsDigest: lcDigest, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: v5PreimageBondInits(b.BondInits), Reveal: b.Reveal, OnionTip: b.OnionTip, Timestamp: b.Timestamp}
+		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: v5PreimageBondRegs(b.BondRegs), Slashes: nil, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: lc, LastCommitSigsDigest: lcDigest, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: v5PreimageBondInits(b.BondInits), Reveal: b.Reveal, OnionTip: b.OnionTip, Timestamp: b.Timestamp, PublishKeys: b.PublishKeys}
 	} else {
 		// pre-v5: BYTE-IDENTICAL to before the digests landed. AnswerDigest and SlashesDigest are POINTERS and
 		// are nil on every pre-v5 block (validity refuses a pre-v5 block that carries either), so
 		// omitempty omits them and no committed v2/v4 hash moves. That is the frozen-format
 		// immutable, and TestCarrierHashDriftGuard's WITH-a-bond-reg cases are what hold it.
-		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: b.BondRegs, Slashes: b.Slashes, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, LastCommitSigsDigest: b.LastCommitSigsDigest, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: b.BondInits, Reveal: b.Reveal, OnionTip: b.OnionTip, Timestamp: b.Timestamp}
+		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: b.BondRegs, Slashes: b.Slashes, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, LastCommitSigsDigest: b.LastCommitSigsDigest, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: b.BondInits, Reveal: b.Reveal, OnionTip: b.OnionTip, Timestamp: b.Timestamp, PublishKeys: b.PublishKeys}
 	}
 	buf := hashBufPool.Get().(*bytes.Buffer)
 	buf.Reset()
@@ -2018,6 +2028,13 @@ type Chain struct {
 	// consensus — no validity predicate, quorum, fork-choice rule, or floor-box
 	// recompute reads it. See issuerkey.go.
 	issuerKeyCommit map[uint64]map[ports.NodeID]ports.Hash
+	// publishKey / publishKeyPrev / publishKeyOwner are the committed publish-token issuer keys of
+	// an open-publishing strict network (publishkey.go): each identity's current key (counting from
+	// its height), the key it replaced (counting through its overlap), and the owner of each
+	// committed key's hash. v5 leaves.
+	publishKey      map[ports.NodeID]publishKeyEntry
+	publishKeyPrev  map[ports.NodeID]publishKeyEntry
+	publishKeyOwner map[ports.Hash]ports.NodeID
 	// versionFloor is the version-floor advisory in force and the height that committed it, nil
 	// until one is (versionfloor.go). Committed as the v5-only leaf tagVersionFloor, emitted only
 	// when set, so no root of a chain without an advisory moves.
@@ -2091,7 +2108,10 @@ func New(cfg Config, rep func(ports.NodeID) int64) *Chain {
 		// Per-epoch demand-issuer key binding. Always initialised so apply
 		// and the dry-run clone operate on a real map even on a chain that never
 		// sees one.
-		issuerKeyCommit: make(map[uint64]map[ports.NodeID]ports.Hash)}
+		issuerKeyCommit: make(map[uint64]map[ports.NodeID]ports.Hash),
+		publishKey:      map[ports.NodeID]publishKeyEntry{},
+		publishKeyPrev:  map[ports.NodeID]publishKeyEntry{},
+		publishKeyOwner: map[ports.Hash]ports.NodeID{}}
 }
 
 // SetBondVerifier wires the objective-fork-choice bond check (F6): given a
@@ -3880,6 +3900,9 @@ func (c *Chain) ValidateProposal(b *Block) error {
 	if err := c.validateIssuerKeys(b); err != nil {
 		return err
 	}
+	if err := c.validatePublishKeys(b); err != nil {
+		return err
+	}
 	if err := c.validateVersionFloor(b); err != nil {
 		return err
 	}
@@ -3986,7 +4009,8 @@ func (c *Chain) ValidateEntry(e ports.Entry) error {
 			return fmt.Errorf("%w: %x", ErrTokenSpent, e.Token.Serial)
 		}
 		qualified := c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualified(v) })
-		if err := c.cfg.verifyToken(*e.Token, c.cfg.TokenQuorum, c.issuerKey, qualified); err != nil {
+		_, next := c.Head()
+		if err := c.cfg.verifyToken(*e.Token, c.cfg.TokenQuorum, c.issuerKey, qualified, next, chainPublishKeys{c}); err != nil {
 			return fmt.Errorf("chain: entry %s: %w", e.Root, err)
 		}
 	}
@@ -4062,7 +4086,7 @@ func (c *Chain) validateTakedowns(b *Block) error {
 		}
 		serials[string(tok.Serial)] = true
 		qualified := c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualified(v) })
-		if err := c.cfg.verifyToken(*tok, c.cfg.TokenQuorum, c.issuerKey, qualified); err != nil {
+		if err := c.cfg.verifyToken(*tok, c.cfg.TokenQuorum, c.issuerKey, qualified, b.Height, chainPublishKeys{c}); err != nil {
 			return fmt.Errorf("chain: takedown of %s: %w", t.Root, err)
 		}
 	}
@@ -4585,6 +4609,9 @@ func (c *Chain) validateStructural(b *Block) error {
 	if err := c.validateIssuerKeys(b); err != nil {
 		return err
 	}
+	if err := c.validatePublishKeys(b); err != nil {
+		return err
+	}
 	if err := c.validateVersionFloor(b); err != nil {
 		return err
 	}
@@ -4907,6 +4934,9 @@ func (c *Chain) apply(b Block) {
 		seat(r, id)
 	}
 	c.seatCapped(deferred, seat, b.Height)
+	// Publish-key registrations, after the bonds they ride on and BEFORE the TTL sweep, so a
+	// registrant whose bond lapses in this block leaves no key behind (publishkey.go).
+	c.applyPublishKeys(b)
 	// OBJECTIVE RE-CHALLENGE: standing lapses if not renewed with a
 	// fresh proof within BondTTLBlocks. A validator that registers once and then
 	// releases its plot cannot answer the fresh challenge to renew, so its vote
@@ -4922,6 +4952,8 @@ func (c *Chain) apply(b Block) {
 				c.qualifiedMaintain(id)  // era-4 site 3: an expired bond leaves qualified
 				// The live key lapses with the bond; a frozen copy holds to the next boundary.
 				delete(c.validatorKey, id)
+				c.dropPublishKeys(id) // its publish keys lapse with it
+
 			}
 		}
 	}
@@ -4932,6 +4964,7 @@ func (c *Chain) apply(b Block) {
 		culprit := b.Slashes[i].CulpritID()
 		c.slashed[culprit] = true    // era-4 site 4: slashed ⟹ never qualified
 		delete(c.bonded, culprit)    // era-4 site 5: evict from bonded
+		c.dropPublishKeys(culprit)   // a culprit's publish keys go with its standing
 		c.qualifiedMaintain(culprit) // covers both 4 and 5: filter now excludes culprit
 	}
 	// commit this block's per-epoch demand-issuer key registrations
@@ -5134,6 +5167,7 @@ func (c *Chain) evictBonded(id ports.NodeID) {
 	delete(c.bonded, id)
 	delete(c.bondRegHeight, id)
 	delete(c.validatorKey, id)
+	c.dropPublishKeys(id)
 	delete(c.regVersion, id)
 	c.qualifiedMaintain(id)
 }
@@ -5725,6 +5759,7 @@ func (c *Chain) adopt(t *Chain) {
 	// adopted truth. A forgotten swap here reddens
 	// TestAdoptCopiesEveryCommittedField.
 	c.issuerKeyCommit = t.issuerKeyCommit
+	c.publishKey, c.publishKeyPrev, c.publishKeyOwner = t.publishKey, t.publishKeyPrev, t.publishKeyOwner
 	// The advisory in force is derived state like everything above.
 	c.versionFloor = t.versionFloor
 }
