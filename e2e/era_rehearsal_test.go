@@ -267,8 +267,11 @@ func startEraDaemon(t *testing.T, bin, name string, args ...string) *eraDaemon {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start daemon %s: %v", name, err)
 	}
-	d := &eraDaemon{daemon: &daemon{name: name, cmd: cmd, out: out}, exited: make(chan struct{})}
-	go func() { d.err = cmd.Wait(); close(d.exited) }()
+	exited := make(chan struct{})
+	// The embedded daemon shares the exit signal, so its waitFor fails fast on an early exit.
+	// It has no args, so waitFor never relaunches an era daemon: the rehearsal owns its lifecycle.
+	d := &eraDaemon{daemon: &daemon{name: name, cmd: cmd, out: out, exited: exited}, exited: exited}
+	go func() { d.err = cmd.Wait(); d.daemon.exitErr = d.err; close(exited) }()
 	t.Cleanup(func() { d.stop() })
 	return d
 }
