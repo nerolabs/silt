@@ -172,16 +172,73 @@ func TestAFloorBoxStillRefusesABadTokenWithEveryKeyHeld(t *testing.T) {
 		tc.tamper(&tok)
 		e.Token = &tok
 		b := mintUncheckedCandidate(t, s.server.Chain(), s.ids, e)
-		var got FloorBoxVerdict
-		fired := 0
-		s.box.judgeAbovePin(s.mkBox(s.server.Chain().ChainID()), &b, peers, s.head, func(v FloorBoxVerdict) { fired++; got = v })
-		s.sched.Run()
-		if fired != 1 {
-			t.Fatalf("%s: the verdict fired %d times", tc.name, fired)
+		judge := func() FloorBoxVerdict {
+			var got FloorBoxVerdict
+			fired := 0
+			s.box.judgeAbovePin(s.mkBox(s.server.Chain().ChainID()), &b, peers, s.head, func(v FloorBoxVerdict) { fired++; got = v })
+			s.sched.Run()
+			if fired != 1 {
+				t.Fatalf("%s: the verdict fired %d times", tc.name, fired)
+			}
+			return got
+		}
+		got := judge()
+		if errors.Is(got.Err, ErrFloorBoxIssuerKeysPending) && errors.Is(tc.want, publishtoken.ErrBadSig) {
+			// The box's keys are fetched ones, so a failed signature first re-asks the signer
+			// (it may have replaced its key). The signer serves the same key: the forgery stands.
+			got = judge()
 		}
 		if got.Outcome != chain.Reject || !errors.Is(got.Err, tc.want) {
 			t.Fatalf("%s: with every key held the box must REFUSE for %v; got %s / %v", tc.name, tc.want, got.Outcome, got.Err)
 		}
+		// Judged again inside the re-check interval: the same refusal, and the signer is not
+		// re-asked.
+		asked := s.box.floorBoxKeyRechecked[s.tok.signer]
+		if again := judge(); again.Outcome != chain.Reject || !errors.Is(again.Err, tc.want) {
+			t.Fatalf("%s: judged again, want the same refusal; got %s / %v", tc.name, again.Outcome, again.Err)
+		}
+		if s.box.floorBoxKeyRechecked[s.tok.signer] != asked || s.box.floorBoxKeyFetching[s.tok.signer] {
+			t.Fatalf("%s: the signer was re-asked inside the re-check interval", tc.name)
+		}
+	}
+}
+
+// TestAFloorBoxRechecksAReplacedIssuerKeyAndNeverRefuses: a validator that replaces its issuer key
+// (a restored store, say) signs tokens the network accepts under its new key, while a box that
+// fetched the old one sees the signature fail. The box re-asks the signer and reports the block as
+// one it cannot judge yet (WAITING, naming the signer), never REFUSED, and accepts it once it holds
+// the new key. CONTROL: TestAFloorBoxStillRefusesABadTokenWithEveryKeyHeld, where a forgery under
+// the current key is refused after its one re-check.
+//
+// Ablation: drop the SigError arm in judgeAbovePin; the first audit is REFUSED.
+func TestAFloorBoxRechecksAReplacedIssuerKeyAndNeverRefuses(t *testing.T) {
+	s := witnessableValidatorsWith(t, &swarmTokens{})
+	peers := []ports.NodeID{s.server.ID()}
+	pin := FloorBoxPin{Height: s.parent.Height, Hash: s.head, ChainID: s.server.Chain().ChainID()}
+	signer := s.signerNode(t)
+	s.box.FetchIssuerKey(signer.ID(), func(error) {})
+	s.sched.Run()
+	if s.box.IssuerKeyOf(signer.ID()) == nil {
+		t.Fatal("FIXTURE: the box did not learn the signer's key")
+	}
+	// The signer replaces its key; the network checks tokens against the new one.
+	newKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer.EnableTokenIssuer(rand.Reader, newKey)
+	s.tok.keys[signer.ID()] = newKey
+	s.commitOneMore(t, "after-the-key-change")
+
+	v := s.audit(t, pin, peers)
+	if v.Outcome == chain.Reject {
+		t.Fatalf("the box REFUSED the committed block for a signature under the signer's new key: %v", v.Err)
+	}
+	if !errors.Is(v.Err, ErrFloorBoxIssuerKeysPending) || len(v.MissingKeys) != 1 || v.MissingKeys[0] != signer.ID() {
+		t.Fatalf("want a pending verdict naming the signer while its key is re-checked; got %s / %v, missing %v", v.Outcome, v.Err, v.MissingKeys)
+	}
+	if v = s.audit(t, pin, peers); v.Outcome != chain.Accept {
+		t.Fatalf("after the re-check the box must accept; got %s / %v", v.Outcome, v.Err)
 	}
 }
 
