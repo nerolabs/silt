@@ -18,7 +18,6 @@ import (
 // TestAWeakSubjectivityGapExitsWithTheRemedy: the daemon's answer to a proven gap is fatal and clear:
 // it prints the weak-subjectivity remedy on stderr and exits non-zero, for both situations (nothing
 // past genesis, history offline longer than the period). Run in a child process so the exit is real.
-// Positive control: the daemon wires exactly this handler into the node.
 func TestAWeakSubjectivityGapExitsWithTheRemedy(t *testing.T) {
 	if which := os.Getenv("SILT_WS_EXIT_CHILD"); which != "" {
 		weakSubjectivityExit(fmt.Errorf("%w (%s)", chain.ErrWeakSubjectivityGap, which))
@@ -38,12 +37,21 @@ func TestAWeakSubjectivityGapExitsWithTheRemedy(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestTheDaemonInstallsTheWeakSubjectivityExit is a SOURCE GATE: it checks only that daemon.go
+// contains the string that installs weakSubjectivityExit as the node's handler.
+// RUNTIME GATE: TestAWeakSubjectivityGapExitsWithTheRemedy runs the handler in a child process, and
+// core/node TestANodeTooFarBehindStopsWithTheRemedy observes the node calling its handler once.
+// UNGATED: no test runs a whole daemon past the period, so the wiring between the two is seen only
+// as text here.
+func TestTheDaemonInstallsTheWeakSubjectivityExit(t *testing.T) {
 	src, err := os.ReadFile("daemon.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(src), "nd.SetOnWeakSubjectivity(weakSubjectivityExit)") {
-		t.Fatal("control: the daemon must install weakSubjectivityExit as the node's weak-subjectivity handler")
+		t.Fatal("SOURCE GATE: daemon.go does not contain the string nd.SetOnWeakSubjectivity(weakSubjectivityExit)")
 	}
 }
 
