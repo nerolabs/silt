@@ -1223,7 +1223,10 @@ type Node struct {
 	// counts sweeps spent deferring to the designated drain proposer before the
 	// liveness fallback lets this node take over (see maybeProposeBondDrain).
 	bondDrainInFlight bool
-	drainWaitSweeps   int
+	// drainSeq numbers drain proposals and drainHeight is the height the latest one proposed
+	// (startDrain, releaseDrainAt).
+	drainSeq, drainHeight uint64
+	drainWaitSweeps       int
 	// rounds is the per-height round/lock/view-change state (see
 	// core/node/rounds.go). Lazily (re)created for the current working height
 	// by roundsFor; carries the lock (highest witnessed prepare-QC) and the
