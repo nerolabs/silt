@@ -77,6 +77,11 @@ func newSeamEra(t *testing.T, nAnchors, nBonded int, era3, era4 uint64, epochBlo
 	for i, k := range vk {
 		g.BondRegs = append(g.BondRegs, bondRegDom(k, bond, ports.Hash{}, uint64(i+1)))
 	}
+	// The anchors bond too: from v5 the hand-off needs a strict majority of them bonded (rule (i),
+	// anchorMajorityIn). Anchors are skipped by the maturity metric, so this moves no coefficient.
+	for i, k := range ak {
+		g.BondRegs = append(g.BondRegs, bondRegDom(k, bond, ports.Hash{}, uint64(100+i)))
+	}
 	Sign(g, ak[0])
 	if err := c.AppendGenesis(*g); err != nil {
 		t.Fatalf("genesis: %v", err)
@@ -359,7 +364,9 @@ func assertShedHolds(t *testing.T, era3, era4, epochBlocks uint64) {
 	// Reconcile saying no to everything.
 	ext := w.c.blocks.Slice(0)
 	for i := 0; i < 2; i++ {
-		b := w.mint(t, w.vk, w.vk, byte(0xE0+i))
+		// Every bonded signer, the anchors included (they bond: rule (i)), so the extension carries
+		// the post-hand-off weight quorum.
+		b := w.mint(t, append(append([]*hybridsig.PrivateKey(nil), w.ak...), w.vk...), w.vk, byte(0xE0+i))
 		if err := appendCanon(w.c, b); err != nil {
 			t.Fatalf("extending our own history at height %d (v%d): %v", b.Height, b.Version, err)
 		}
