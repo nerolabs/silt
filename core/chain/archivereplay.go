@@ -36,7 +36,7 @@ const (
 	// WeakSubjectivityBlocks is the period in blocks: how far past its trusted anchor (its finalized
 	// head or its checkpoint) a node may sync. Further than that, it refuses and asks for a recent
 	// checkpoint.
-	WeakSubjectivityBlocks = uint64(WeakSubjectivityPeriodSeconds*10/459) // 56,470: the period at TargetSecondsPerBlock (45.9 s = 459/10)
+	WeakSubjectivityBlocks = uint64(WeakSubjectivityPeriodSeconds * 10 / 459) // 56,470: the period at TargetSecondsPerBlock (45.9 s = 459/10)
 	// ArchiveWholeMarginBlocks is how much more than the period an archive keeps whole: another 30
 	// days. A node accepts a checkpoint up to one period behind the head it syncs to, so every block
 	// above an acceptable checkpoint must be whole; the margin covers blocks arriving up to twice as
