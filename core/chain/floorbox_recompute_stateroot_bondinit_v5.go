@@ -74,7 +74,7 @@ func (c *Chain) bondInitTransitions(prevStateRoot ports.Hash, b Block, witByKey 
 		if err != nil {
 			return nil, nil, err
 		}
-		env.beaconDraw = st.Draw
+		env.beaconDraw = st.NextDrawable()
 		env.draw = func(ms uint64) (BeaconDraw, bool) {
 			m, ok, err := witnessedDraw(prevStateRoot, witByKey, ms)
 			return m, ok && err == nil
