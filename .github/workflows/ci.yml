@@ -294,6 +294,21 @@ jobs:
       - name: Lint — a lane the release checklist claims must be reachable in ./cmd/silt
         run: python3 scripts/check_reachability.py
 
+  e2e-long:
+    name: Go — multi-process e2e, long drills (real TCP)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+      - name: go test ./e2e (long drills)
+        # The e2e job's four longest drills, split out by measured duration (6 Dec 2026, local:
+        # version floor 542 s, crash drill 255 s, repair bounty 239 s, false repair claim 218 s)
+        # so neither job nears 45 minutes. The e2e job skips exactly these four.
+        run: go test ./e2e/ -count=1 -v -timeout 45m -run '^(TestVersionFloorOverTCP|TestValidatorKilledMidConsensusRestartsWithoutContradictingItself|TestRepairBountyPaysOnTheWire|TestFalseRepairClaimIsSlashedOverTCP)$'
+
   e2e-eras:
     name: Go — era rehearsals (multi-process, real TCP)
     runs-on: ubuntu-latest
@@ -330,7 +345,10 @@ jobs:
         # 45m: the crash drill's aim window is 240 s per attempt (30 Nov 2026).
         # The two era rehearsals run in their own job (e2e-eras below): together they
         # take 7-8 minutes and pushed this package past 45 minutes on a loaded runner.
-        run: go test ./e2e/ -count=1 -v -timeout 45m -skip '^(TestAValidatorActivatedEraKeepsTheCatalog|TestAnEraActivatesBeforeTheHandOffAndKeepsTheCatalog)$'
+        # The four longest drills run in e2e-long below: with every validator bonding through
+        # stacked initialization, the package took 45 minutes locally without the era
+        # rehearsals (6 Dec 2026), and those four were 21 of them.
+        run: go test ./e2e/ -count=1 -v -timeout 45m -skip '^(TestAValidatorActivatedEraKeepsTheCatalog|TestAnEraActivatesBeforeTheHandOffAndKeepsTheCatalog|TestVersionFloorOverTCP|TestValidatorKilledMidConsensusRestartsWithoutContradictingItself|TestRepairBountyPaysOnTheWire|TestFalseRepairClaimIsSlashedOverTCP)$'
       - name: go test -race ./e2e (in-process paid-relay seam)
         # The paid-relay e2e (TestPaidRelaySessionEndToEnd) is IN-PROCESS: it
         # runs real event loops + goroutines in this test binary, not spawned
