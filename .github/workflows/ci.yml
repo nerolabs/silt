@@ -484,7 +484,21 @@ jobs:
         # minutes — one of them through a storage node. Every fetch must come back bit-perfect and
         # every floor box must accept the blocks it judges.
         timeout-minutes: 12
+        env:
+          # Kept in the runner's temp directory so the step below can upload it on failure.
+          SILT_LIVE_DIR: ${{ runner.temp }}/silt-live
         run: ./examples/live-network.sh --check 180
+      - name: Keep every node's and every floor box's logs when the live network fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: try-silt-live-network-logs
+          path: |
+            ${{ runner.temp }}/silt-live/*.out
+            ${{ runner.temp }}/silt-live/*/debug.log
+            ${{ runner.temp }}/silt-live/people.log
+          retention-days: 14
+          if-no-files-found: warn
 
   security:
     name: Security — govulncheck and a full-history secrets scan
