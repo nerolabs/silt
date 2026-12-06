@@ -239,6 +239,34 @@ func generateLeafDiffScenarios(t *testing.T) []leafDiffScenario {
 		out = append(out, first, beaconRevealScenario(t, first))
 	}
 
+	// (2g) Class BC on a network with a short draw window (a genesis -draw-window): the Commit opens
+	// a draw in one window and the designee's work-free reveal lands in the next, so the draw's
+	// window budget refills. The box must read the window from its own config, or it computes a
+	// different beacon leaf (the e2e floor box refused such a block).
+	{
+		f := buildStateRootFixtureWith(t, func(cfg Config) Config {
+			cfg.StackedActivationHeight, cfg.DrawWindowSeconds = 1, 5
+			return cfg
+		})
+		b := f.nextERBlock()
+		b.Timestamp = 7
+		b.BondInits = []BondInit{NewBondInitCommit(key(55005), f.c.ChainID(), 4<<20, 0, ports.Hash{0x79})}
+		first := beaconLeafDiffScenario(t, f, "beacon-commit-opens-a-short-window", b)
+		reveal := beaconRevealScenario(t, first)
+		reveal.name = "beacon-work-free-reveal-in-the-next-short-window"
+		reveal.b.Entries, reveal.b.Timestamp = nil, 12
+		prov, ok := NewWitnessProvider(reveal.pre)
+		if !ok {
+			t.Fatal("provider over the short-window fixture")
+		}
+		w, err := prov.Bundle(reveal.b)
+		if err != nil {
+			t.Fatalf("bundle: %v", err)
+		}
+		reveal.w = w
+		out = append(out, first, reveal)
+	}
+
 	// (3) Steady-state E/R block (no maturity change; already-latched chain).
 	{
 		f := buildStateRootFixture(t)
