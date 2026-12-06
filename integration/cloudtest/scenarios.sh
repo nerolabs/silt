@@ -429,7 +429,7 @@ flow_floor_box() {
   anchors="$(python3 -c "import json;print(json.load(open('$FT_TOPO'))['meta']['anchors'])")"
   local t0; t0="$(date +%s)"
   relaunch_with "$box" "-floor-box -witness-from $anchors -ws-checkpoint $h:$x -floor-box-interval 5s $follow_args"
-  if ! waitfor_since "$box" "anchored on the operator's checkpoint $h:" "$t0" 60 >/dev/null; then
+  if ! waitfor_since "$box" "anchored on the checkpoint $h:" "$t0" 60 >/dev/null; then
     record "20-floor-box" gap major "the floor box on $box never anchored on $h:${x:0:16}… — $(jlog "$box" 40 | tail -5 | tr '\n' ' ' | head -c 400)"
     restore_argv "$box"; return
   fi
