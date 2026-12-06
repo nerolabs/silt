@@ -163,6 +163,11 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	//	 TokenIssuerKeys at cbor key 28 (omitempty); representativeParams a value for it. The
 	//	 production genesis did NOT move.
 	//
+	//	0ec0002b…0ad5 -> 814ce3bd…ec13, 2026-12-05: post-quantum bond proofs: ConsensusParams key 17
+	//	 (BondVDFDelay, the RSA-2048 VDF inside a bond answer) is RETIRED, not reused; the answer's
+	//	 samples come from one hash of the seed label. Key 17 was not omitempty, so the production
+	//	 genesis DID move: every network minted by this binary is a new network.
+	//
 	// WHY IT IS PAID ONCE PER MOVE. Block.Hash covers Params and (*Chain).ChainID is
 	// blocks[0].Hash, so every field added here — and every byte of every Entry — re-mints
 	// every genesis and re-runs the graded set. Era 4 is open, no live network exists, and the
@@ -175,7 +180,7 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	// and a block-format change have different prices; all three of these are the first kind.
 	const (
 		wantParamless  = "c445f7e05700cd330c7b4936cb6d017c6f586049c80cc56790f0908e3b9037e5"
-		wantWithParams = "0ec0002bd7a0087f1c639ea764f823642962602519a1552f3700533e34290ad5"
+		wantWithParams = "814ce3bdb5487bc1639b357ef5cf2eff7c0d952b6bf67cf2e62114928757ec13"
 	)
 	p := representativeParams()
 	withParams, _, _, err := genesis.Build(memstore.New(), &p)
@@ -220,7 +225,6 @@ func representativeParams() chain.ConsensusParams {
 		Era4ActivationHeight:    300,
 		AllowPublisher:          true,
 		BondLabelSamples:        64,
-		BondVDFDelay:            1000,
 		// The name is the first member that reaches no validity verdict, so nothing else in this
 		// fixture would have moved if it were left at "" — which is precisely why the zero-value
 		// sweep above refuses a zero here. A value-equality pin is blind to any field its fixture

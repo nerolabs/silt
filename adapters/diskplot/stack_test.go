@@ -41,11 +41,11 @@ func TestStackStoreSealsTheSamePlotAsMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	disk, err := bond.SealStacked(pk, size, L, st, 64<<10)
+	disk, err := bond.SealStacked(pk, size, L, 0, st, 64<<10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mem, err := bond.SealStacked(pk, size, L, memLayers{nb: bond.NumBlocks(size)}, 64<<10)
+	mem, err := bond.SealStacked(pk, size, L, 0, memLayers{nb: bond.NumBlocks(size)}, 64<<10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestStackStoreSealTimeMeasure(t *testing.T) {
 	const size = 64 << 20
 	st, _ := OpenStack(t.TempDir(), ports.NodeID{8}, bond.NumBlocks(size))
 	defer st.Close()
-	sp := bond.NewStackedPlot(pk, size, 4)
+	sp := bond.NewStackedPlot(pk, size, 4, 0)
 	d0, _ := st.Layer(0)
 	start := time.Now()
 	if err := sp.SealLayerInto(0, d0, 256<<20); err != nil {
@@ -114,7 +114,7 @@ func TestStackedFloorBondMeasure(t *testing.T) {
 			peak = m.HeapInuse
 		}
 	}
-	sp := bond.NewStackedPlot(pk, size, 4)
+	sp := bond.NewStackedPlot(pk, size, 4, 0)
 	total := time.Now()
 	for j := 0; j < 4; j++ {
 		dst, _ := st.Layer(j)

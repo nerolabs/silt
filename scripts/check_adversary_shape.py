@@ -328,9 +328,12 @@ def claim_key(rel, cap, sentence):
 # ---------------------------------------------------------------------------
 RATCHET = (
     ('core/bond/bond.go', 'SybilPlotSharing', 'af8d68461194'),
-    ('core/bond/bond.go', 'VDFOutputPrediction', '8c8b5c830a91'),
-    ('core/bond/bond.go', 'SeedBlockWithoutPlot', 'ba79407c323c'),
-    ('core/bond/bond.go', 'OnDemandPlotRecompute', '413773340c6a'),
+    # MOVED 2026-12-05, not added: the bond's VDF was replaced by one hash of the seed label
+    # (post-quantum build, MFL Council). Three claims were reworded to stop naming the VDF;
+    # VDFOutputPrediction is the same capability renamed SampleSetPrediction. Same count.
+    ('core/bond/bond.go', 'SampleSetPrediction', '4dc710df5ed1'),
+    ('core/bond/bond.go', 'SeedBlockWithoutPlot', '59108c0fb71b'),
+    ('core/bond/bond.go', 'OnDemandPlotRecompute', 'dc280ff2355c'),
     ('core/bond/bond.go', 'SeedBlockInclusionProof', '077ab5989a12'),
     ('core/bond/bond.go', 'ForeignPlotLabels', '79646f125ed2'),
     ('core/bond/bond.go', 'CrossEpochProofReplay', 'e997cda10586'),

@@ -118,7 +118,7 @@ func TestTheNameIsReadFromTheChainNotTheConfig(t *testing.T) {
 	// The chain COMMITS one name; its live Config carries a DIFFERENT one. Only a read off
 	// blocks[0].Params can tell them apart.
 	c := New(Config{Quorum: 1, NetworkName: local}, func(ports.NodeID) int64 { return 0 })
-	p := ParamsFromConfig(Config{Quorum: 1, NetworkName: committed}, 64, 100)
+	p := ParamsFromConfig(Config{Quorum: 1, NetworkName: committed}, 64)
 	g := Block{Version: BlockVersionRounds, Height: 0, Entries: []ports.Entry{entry(1)}, Params: &p}
 	Sign(&g, key(88001))
 	if err := c.AppendGenesis(g); err != nil {
@@ -159,7 +159,7 @@ func TestAnEmptyChainHasNoIdentity(t *testing.T) {
 		t.Fatalf("an empty chain must report ONE line, got %d: %v", len(lines), lines)
 	}
 	// NON-VACUITY: a chain WITH a genesis reports the full pair.
-	p := ParamsFromConfig(Config{Quorum: 1, NetworkName: "named"}, 64, 100)
+	p := ParamsFromConfig(Config{Quorum: 1, NetworkName: "named"}, 64)
 	g := Block{Version: BlockVersionRounds, Height: 0, Entries: []ports.Entry{entry(1)}, Params: &p}
 	Sign(&g, key(88002))
 	if err := c.AppendGenesis(g); err != nil {
@@ -176,7 +176,7 @@ func TestAnEmptyChainHasNoIdentity(t *testing.T) {
 // about what to call it.
 func TestTheNameMovesTheGenesisHash(t *testing.T) {
 	mk := func(name string) ports.Hash {
-		p := ParamsFromConfig(Config{Quorum: 3, MinBond: 1 << 20, NetworkName: name}, 64, 100)
+		p := ParamsFromConfig(Config{Quorum: 3, MinBond: 1 << 20, NetworkName: name}, 64)
 		b := Block{Version: BlockVersionRounds, Height: 0, Entries: []ports.Entry{entry(1)}, Params: &p}
 		return b.Hash()
 	}

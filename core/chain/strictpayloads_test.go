@@ -225,7 +225,7 @@ func TestStrictReapRemovesAnAbandonedInit(t *testing.T) {
 	}), func(ports.NodeID) int64 { return 0 })
 	ch.SetBondVerifier(objectiveVerify)
 	ch.SetStackedVerifiers(
-		func([]byte, int64, int, int, ports.Hash, ports.Hash, []byte, []byte, []byte, uint64, int, []byte) bool {
+		func([]byte, int64, int, uint64, int, ports.Hash, ports.Hash, []byte, []byte, []byte, uint64, int, []byte) bool {
 			return true
 		},
 		func(ports.Hash, int64, uint64, []byte) bool { return true },

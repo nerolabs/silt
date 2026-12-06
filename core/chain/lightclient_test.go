@@ -43,7 +43,7 @@ func buildLightFixture(t *testing.T) lightFixture {
 	for _, k := range keys {
 		g.BondRegs = append(g.BondRegs, bondReg(k, twoMiB, ports.Hash{}))
 	}
-	p := ParamsFromConfig(cfg, 0, 0)
+	p := ParamsFromConfig(cfg, 0)
 	g.Params = &p
 	Sign(g, keys[0])
 	if err := c.AppendGenesis(*g); err != nil {

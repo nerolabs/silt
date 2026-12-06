@@ -36,18 +36,16 @@ func (m *memPlotBlocks) BlockRef(i int) []byte {
 	return m.b[i]
 }
 
-const stackedTestDelay = 50 // VDF squarings: small, the test is about the protocol
-
 // wireStackedVerifiers injects the REAL core/bond verifiers, as the node does.
 func wireStackedVerifiers(c *Chain) {
 	c.SetStackedVerifiers(
-		func(pk []byte, size int64, layers, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool {
+		func(pk []byte, size int64, layers int, attempt uint64, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool {
 			p, err := bond.DecodeLayerProof(proof)
-			return err == nil && bond.VerifyLayerWithVDF(pk, size, layers, layer, root, below, chalInput, vdfY, vdfPi, k, p, vdf.Default(), delay)
+			return err == nil && bond.VerifyLayerWithVDF(pk, size, layers, attempt, layer, root, below, chalInput, vdfY, vdfPi, k, p, vdf.Default(), delay)
 		},
 		func(root ports.Hash, size int64, nonce uint64, answer []byte) bool {
 			a, err := bond.DecodeAnswer(answer)
-			return err == nil && bond.VerifyPossession(root, size, nonce, a, vdf.Default(), stackedTestDelay)
+			return err == nil && bond.VerifyPossession(root, size, nonce, a)
 		})
 }
 
@@ -92,7 +90,7 @@ func TestStackedInitializationEndToEnd(t *testing.T) {
 
 	staker := key(77)
 	id := ports.NodeID(stakerID(staker))
-	sp := bond.NewStackedPlot(staker.Public().(ed25519.PublicKey), size, StackLayers)
+	sp := bond.NewStackedPlot(staker.Public().(ed25519.PublicKey), size, StackLayers, 0)
 	chainID := c.ChainID()
 	for j := 0; j < StackLayers; j++ {
 		if err := sp.SealLayerInto(j, &memPlotBlocks{b: make([][]byte, bond.NumBlocks(size))}, 64<<10); err != nil {
@@ -138,7 +136,7 @@ func TestStackedInitializationEndToEnd(t *testing.T) {
 	}
 	// The real v6 registration: final root, possession proof for this position's nonce.
 	prev, _ := c.Head()
-	ans, ok := sp.Final().AnswerPossession(BondRegNonce(prev), vdf.Default(), stackedTestDelay)
+	ans, ok := sp.Final().AnswerPossession(BondRegNonce(prev))
 	if !ok {
 		t.Fatal("the staker could not answer for its own final layer")
 	}
@@ -183,5 +181,119 @@ func TestStackedLayerProofSheds(t *testing.T) {
 	bad.BondInits[0].ProofHash = ports.Hash{0xBA, 0xD}
 	if err := validateBlockDigests(&bad); err == nil {
 		t.Fatal("a proof carried beside a disagreeing digest was accepted")
+	}
+}
+
+// TestARetriedInitializationNeedsAResealedPlot (MFL Council, 5 Dec 2026, Must 1): the chain counts
+// an identity's initializations, and the plot seed folds the count in, so a retry after an expired
+// initialization cannot reuse the plot it already sealed: drawing another challenge costs a full
+// reseal. CONTROL: the same plot proves its layer on the first attempt, so the refusal on the retry
+// is the attempt binding and not a broken proof.
+func TestARetriedInitializationNeedsAResealedPlot(t *testing.T) {
+	defer func(w, g, cd uint64) { stackProveWindow, stackSealGrace, stackCooldown = w, g, cd }(stackProveWindow, stackSealGrace, stackCooldown)
+	stackProveWindow, stackSealGrace, stackCooldown = 3, 3, 2
+
+	prop := key(1)
+	vals := []ed25519.PrivateKey{key(2), key(3), key(4)}
+	const size = 256 << 10
+	c := New(Config{Quorum: 3, MinBond: 128 << 10, StackedActivationHeight: 1}, func(ports.NodeID) int64 { return 0 })
+	c.SetBondVerifier(objectiveVerify)
+	wireStackedVerifiers(c)
+	g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
+	for _, k := range append([]ed25519.PrivateKey{prop}, vals...) {
+		g.BondRegs = append(g.BondRegs, bondReg(k, twoMiB, ports.Hash{}))
+	}
+	Sign(g, prop)
+	if err := c.AppendGenesis(*g); err != nil {
+		t.Fatal(err)
+	}
+	next := func(mod func(b *Block)) error {
+		prev, h := c.Head()
+		b := &Block{Version: 1, Height: h, Prev: prev, Entries: []ports.Entry{entry(byte(h))}}
+		if mod != nil {
+			mod(b)
+		}
+		Sign(b, prop)
+		for _, v := range vals {
+			b.Atts = append(b.Atts, Attest(b, v))
+		}
+		return c.Append(*b)
+	}
+	staker := key(79)
+	id := ports.NodeID(stakerID(staker))
+	chainID := c.ChainID()
+	pub := staker.Public().(ed25519.PublicKey)
+	seal := func(attempt uint64) *bond.StackedPlot {
+		sp := bond.NewStackedPlot(pub, size, StackLayers, attempt)
+		if err := sp.SealLayerInto(0, &memPlotBlocks{b: make([][]byte, bond.NumBlocks(size))}, 64<<10); err != nil {
+			t.Fatal(err)
+		}
+		return sp
+	}
+	prove := func(sp *bond.StackedPlot) BondInit {
+		rec := c.bondInit[id]
+		vo, err := vdf.Eval(vdf.Default(), StackChallengeInput(rec.ChalSeed, id, 0, rec.Root), c.StackInitVDFDelay())
+		if err != nil {
+			t.Fatal(err)
+		}
+		lp, err := sp.ProveLayer(0, bond.LayerChallenge(vdf.Default(), vo.Y), StackInitK)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := bond.EncodeLayerProof(lp)
+		return NewBondInitProve(staker, chainID, size, 0, raw, vo.Y, vo.Pi)
+	}
+	commit := func(sp *bond.StackedPlot) {
+		t.Helper()
+		if err := next(func(b *Block) { b.BondInits = []BondInit{NewBondInitCommit(staker, chainID, size, 0, sp.Roots[0])} }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Let the record expire and its cooldown pass.
+	expire := func() {
+		t.Helper()
+		for {
+			_, h := c.Head()
+			rec := c.bondInit[id]
+			if expired, until := rec.expiredAt(h); expired && h >= until {
+				return
+			}
+			if err := next(nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	first := seal(0)
+	commit(first)
+	if got := c.bondInit[id].Attempt; got != 0 {
+		t.Fatalf("the first initialization is attempt %d, want 0", got)
+	}
+	// CONTROL: the first attempt's plot proves its layer. Proving is checked, not applied, so the
+	// record stays unproven and expires below.
+	headPrev, h := c.Head()
+	if _, err := bondInitNext(c.bondInitEnvAt(h), c.bondInit[id], true, prove(first), h, headPrev); err != nil {
+		t.Fatalf("CONTROL FAILED: the attempt-0 plot cannot prove attempt 0's layer: %v", err)
+	}
+	expire()
+
+	// THE ATTACK: re-commit the same plot and draw a fresh challenge without resealing.
+	commit(first)
+	if got := c.bondInit[id].Attempt; got != 1 {
+		t.Fatalf("the retry is attempt %d, want 1", got)
+	}
+	if err := next(func(b *Block) { b.BondInits = []BondInit{prove(first)} }); err == nil {
+		t.Fatal("a retry proved its layer with the plot sealed for the previous attempt: a fresh challenge cost no reseal")
+	}
+	expire()
+
+	// The honest retry: reseal for the attempt the chain will record (NextAttempt), commit, prove.
+	if want := NextAttempt(c.bondInit[id], true); want != 2 {
+		t.Fatalf("NextAttempt is %d, want 2", want)
+	}
+	resealed := seal(2)
+	commit(resealed)
+	if err := next(func(b *Block) { b.BondInits = []BondInit{prove(resealed)} }); err != nil {
+		t.Fatalf("the resealed plot could not prove its attempt: %v", err)
 	}
 }
