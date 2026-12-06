@@ -254,6 +254,10 @@ type Config struct {
 	// analogue). Zero Height = no checkpoint (genesis-trusting; safe only at launch,
 	// on a trusted swarm, or before the network has matured).
 	WSCheckpoint WSCheckpoint
+	// WSPeriodBlocks overrides WeakSubjectivityBlocks, how far past its trusted anchor a node may
+	// sync (0 = the default, 30 days of blocks). A node's own safety policy, not consensus: tests
+	// shrink it so a period fits in a fixture.
+	WSPeriodBlocks uint64
 	// LivenessRecoveryHeight is the fix (3) OPERATOR-DIRECTED liveness-floor
 	// escape: an epoch-boundary height at which mature-epoch validation re-bases
 	// proposer/attester qualification and the >⅔ weight quorum against the LIVE
@@ -5441,6 +5445,14 @@ func (c *Chain) Reconcile(fork []Block) (bool, error) {
 		if err := tmp.Append(fork[i]); err != nil {
 			return false, fmt.Errorf("reconcile: fork block %d (height %d): %w", i, fork[i].Height, err)
 		}
+	}
+	// THE WEAK-SUBJECTIVITY PERIOD. A fork whose head lies more than the period past this node's
+	// trusted anchor is refused before adoption, even though every block replayed: past the period,
+	// keys that have left the bonded set can sign a long-range history as validly as the real one,
+	// so a node must not follow it on chain data alone. It asks for a recent checkpoint instead. The
+	// check runs after the replay, so a peer cannot trigger it with a fork it could not sign.
+	if head := uint64(len(fork) - 1); head > anchor+c.wsPeriodBlocks() {
+		return false, c.wsGap(head, anchor)
 	}
 	if !heavier(tmp, c) {
 		return false, nil

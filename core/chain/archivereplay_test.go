@@ -8,13 +8,15 @@ import (
 	"github.com/nerolabs/silt/ports"
 )
 
-// The archive-replay path (archivereplay.go), driven on a struct-fixture chain of 30 v5 blocks. The
-// archive sheds below its head minus archiveTestDepth; a joiner is pinned to a checkpoint and syncs
-// the archive's fork through Reconcile. In 30-day terms: a checkpoint 20 days old is 2/3 of the
-// depth behind the head, one 40 days old is 4/3 of it.
+// The archive-replay path (archivereplay.go), driven on a struct-fixture chain of 30 v5 blocks. In
+// the fixture the weak-subjectivity period is archiveTestPeriod blocks (30 days) and the archive keeps
+// archiveTestDepth whole (the period plus a margin), shedding below that; a joiner is pinned to a
+// checkpoint and syncs the archive's fork through Reconcile. A checkpoint 20 days old is 2/3 of the
+// period behind the head, one 40 days old is 4/3 of it.
 const (
-	archiveTestHead  = 30
-	archiveTestDepth = 12
+	archiveTestHead   = 30
+	archiveTestPeriod = 9
+	archiveTestDepth  = archiveTestPeriod + 3
 )
 
 func buildArchiveSource(t *testing.T) structFixture {
@@ -57,6 +59,7 @@ func archiveFork(t *testing.T, f structFixture) []Block {
 func joiner(t *testing.T, f structFixture, cp uint64) *Chain {
 	t.Helper()
 	cfg := f.c.cfg
+	cfg.WSPeriodBlocks = archiveTestPeriod
 	cfg.WSCheckpoint = WSCheckpoint{}
 	if cp > 0 {
 		cfg.WSCheckpoint = WSCheckpoint{Height: cp, Hash: f.c.Blocks(cp)[0].Hash()}
@@ -75,7 +78,7 @@ func joiner(t *testing.T, f structFixture, cp uint64) *Chain {
 func TestAJoinerWithARecentCheckpointSyncsFromAShedArchive(t *testing.T) {
 	f := buildArchiveSource(t)
 	fork := archiveFork(t, f)
-	j := joiner(t, f, archiveTestHead-archiveTestDepth*2/3)
+	j := joiner(t, f, archiveTestHead-archiveTestPeriod*2/3)
 	ok, err := j.Reconcile(fork)
 	if !ok || err != nil {
 		t.Fatalf("a joiner with a recent checkpoint must sync from a shed archive: adopted=%v %v", ok, err)
@@ -85,38 +88,50 @@ func TestAJoinerWithARecentCheckpointSyncsFromAShedArchive(t *testing.T) {
 	}
 }
 
-// TestAJoinerWithACheckpointOlderThanTheShedWindowIsRefused: a checkpoint 40 days old leaves shed
-// blocks above the joiner's anchor, which it must check whole. It is refused with a weak-subjectivity
-// error that names the remedy, and nothing is adopted. Positive control: the same checkpoint syncs
-// from an archive that kept every block whole.
-func TestAJoinerWithACheckpointOlderThanTheShedWindowIsRefused(t *testing.T) {
+// TestAJoinerWithACheckpointOlderThanThePeriodIsRefused: a checkpoint 40 days old is past the
+// weak-subjectivity period, so the sync is refused everywhere with the weak-subjectivity error that
+// names the remedy, whether the archive shed the history or kept it whole, and nothing is adopted.
+// The positive control, a checkpoint inside the period, is TestAJoinerWithARecentCheckpointSyncs....
+func TestAJoinerWithACheckpointOlderThanThePeriodIsRefused(t *testing.T) {
 	f := buildArchiveSource(t)
-	old := uint64(archiveTestHead - archiveTestDepth*4/3)
-	j := joiner(t, f, old)
-	ok, err := j.Reconcile(archiveFork(t, f))
-	if ok || !errors.Is(err, ErrPrepareQCShedAboveAnchor) {
-		t.Fatalf("a checkpoint older than the shedding window must be refused: adopted=%v %v", ok, err)
-	}
-	if !strings.Contains(err.Error(), "weak subjectivity") || !strings.Contains(err.Error(), "-ws-checkpoint") {
-		t.Fatalf("the refusal must say it is weak subjectivity and name the remedy: %v", err)
-	}
-	if _, next := j.Head(); next != 1 {
-		t.Fatal("a refused sync must adopt nothing")
-	}
-	whole := joiner(t, f, old)
-	if ok, err := whole.Reconcile(f.c.Blocks(0)); !ok || err != nil {
-		t.Fatalf("control: whole blocks sync at any depth: adopted=%v %v", ok, err)
+	old := uint64(archiveTestHead - archiveTestPeriod*4/3)
+	for name, fork := range map[string][]Block{"shed archive": archiveFork(t, f), "whole archive": f.c.Blocks(0)} {
+		j := joiner(t, f, old)
+		ok, err := j.Reconcile(fork)
+		if ok || !errors.Is(err, ErrWeakSubjectivityGap) {
+			t.Fatalf("%s: a checkpoint older than the period must be refused: adopted=%v %v", name, ok, err)
+		}
+		if !strings.Contains(err.Error(), "weak subjectivity") || !strings.Contains(err.Error(), "-ws-checkpoint") ||
+			!strings.Contains(err.Error(), "the checkpoint at") {
+			t.Fatalf("%s: the refusal must say it is weak subjectivity, why, and name the remedy: %v", name, err)
+		}
+		if _, next := j.Head(); next != 1 {
+			t.Fatalf("%s: a refused sync must adopt nothing", name)
+		}
 	}
 }
 
-// TestAJoinerWithNoCheckpointRefusesShedHistory: with no checkpoint the anchor is the genesis, so
-// every shed block is above it. The sync fails at once with the weak-subjectivity error rather than
-// stalling.
-func TestAJoinerWithNoCheckpointRefusesShedHistory(t *testing.T) {
+// TestANodeOfflineLongerThanThePeriodIsRefused: a node whose own history ends more than the period
+// behind the network refuses to follow it, with the offline wording; one that was away for less than
+// the period syncs (the positive control).
+func TestANodeOfflineLongerThanThePeriodIsRefused(t *testing.T) {
 	f := buildArchiveSource(t)
-	j := joiner(t, f, 0)
-	if ok, err := j.Reconcile(archiveFork(t, f)); ok || !errors.Is(err, ErrPrepareQCShedAboveAnchor) {
-		t.Fatalf("a joiner with no checkpoint must refuse shed history with the weak-subjectivity error: adopted=%v %v", ok, err)
+	at := func(h uint64) *Chain {
+		j := joiner(t, f, 0)
+		for _, b := range f.c.Blocks(1)[:h] {
+			if err := j.Append(b); err != nil {
+				t.Fatalf("rig: replaying to %d: %v", h, err)
+			}
+		}
+		return j
+	}
+	long := at(archiveTestHead - archiveTestPeriod - 2)
+	if ok, err := long.Reconcile(f.c.Blocks(0)); ok || !errors.Is(err, ErrWeakSubjectivityGap) || !strings.Contains(err.Error(), "offline longer") {
+		t.Fatalf("a node offline longer than the period must be refused with the offline wording: adopted=%v %v", ok, err)
+	}
+	short := at(archiveTestHead - archiveTestPeriod + 2)
+	if ok, err := short.Reconcile(f.c.Blocks(0)); !ok || err != nil {
+		t.Fatalf("control: a node away for less than the period syncs: adopted=%v %v", ok, err)
 	}
 }
 
@@ -129,7 +144,7 @@ func TestAServerWithholdingTheQCOnARecentBlockIsRefused(t *testing.T) {
 	if err := f.c.Append(next.ShedPrepareQC()); !errors.Is(err, ErrPrepareQCShedAboveAnchor) {
 		t.Fatalf("catch-up: a recent block with its QC withheld must be refused, got %v", err)
 	}
-	j := joiner(t, f, archiveTestHead-archiveTestDepth*2/3)
+	j := joiner(t, f, archiveTestHead-archiveTestPeriod*2/3)
 	fork := archiveFork(t, f)
 	fork[len(fork)-1] = fork[len(fork)-1].ShedPrepareQC() // the head, above the joiner's checkpoint
 	if ok, err := j.Reconcile(fork); ok || !errors.Is(err, ErrPrepareQCShedAboveAnchor) {
@@ -145,7 +160,7 @@ func TestAServerWithholdingTheQCOnARecentBlockIsRefused(t *testing.T) {
 // whose kept author's prepare does not verify is refused on the replay path.
 func TestAShedBlockMissingItsAuthorsPrepareIsRefused(t *testing.T) {
 	f := buildArchiveSource(t)
-	cp := uint64(archiveTestHead - archiveTestDepth*2/3)
+	cp := uint64(archiveTestHead - archiveTestPeriod*2/3)
 
 	fork := archiveFork(t, f)
 	victim := 5
@@ -176,7 +191,7 @@ func TestAShedBlockMissingItsAuthorsPrepareIsRefused(t *testing.T) {
 // does not carry the checkpoint's hash is refused before any block applies.
 func TestAForgedDepthDoesNotMoveTheAnchor(t *testing.T) {
 	f := buildArchiveSource(t)
-	cp := uint64(archiveTestHead - archiveTestDepth*2/3)
+	cp := uint64(archiveTestHead - archiveTestPeriod*2/3)
 	fork := archiveFork(t, f)
 
 	// A server that says its head is far ahead and sheds everything older than the joiner's
@@ -200,5 +215,23 @@ func TestAForgedDepthDoesNotMoveTheAnchor(t *testing.T) {
 	other.cfg.WSCheckpoint.Hash = ports.Hash{0xee}
 	if ok, err := other.Reconcile(fork); ok || !errors.Is(err, ErrPreCheckpointReorg) {
 		t.Fatalf("a fork that does not carry the checkpoint's hash must be refused first: adopted=%v %v", ok, err)
+	}
+}
+
+// TestAJoinerWithNoCheckpointRefusesShedHistory: with no checkpoint the anchor is the genesis, so on
+// a network older than the period the sync fails at once with the weak-subjectivity error, from a
+// shed archive or a whole one, rather than stalling. Positive control: a network younger than the
+// period syncs with no checkpoint.
+func TestAJoinerWithNoCheckpointRefusesShedHistory(t *testing.T) {
+	f := buildArchiveSource(t)
+	if ok, err := joiner(t, f, 0).Reconcile(archiveFork(t, f)); ok || !errors.Is(err, ErrWeakSubjectivityGap) {
+		t.Fatalf("a joiner with no checkpoint must refuse shed history with the weak-subjectivity error: adopted=%v %v", ok, err)
+	}
+	if ok, err := joiner(t, f, 0).Reconcile(f.c.Blocks(0)); ok || !errors.Is(err, ErrWeakSubjectivityGap) || !strings.Contains(err.Error(), "nothing past its genesis") {
+		t.Fatalf("a joiner with no checkpoint on a network older than the period must be refused: adopted=%v %v", ok, err)
+	}
+	young := f.c.Blocks(0)[:archiveTestPeriod]
+	if ok, err := joiner(t, f, 0).Reconcile(young); !ok || err != nil {
+		t.Fatalf("control: a network younger than the period syncs with no checkpoint: adopted=%v %v", ok, err)
 	}
 }

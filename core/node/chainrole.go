@@ -2303,6 +2303,10 @@ func (n *Node) SyncChain(peers []ports.NodeID, done func(added int, err error)) 
 				n.logf(ports.LogInfo, "chain reconciled from peer", "peer", p, "len", n.chain.Len())
 				n.honourTakedowns()
 				n.retainWitnessHead()
+			} else if errors.Is(rerr, chain.ErrWeakSubjectivityGap) {
+				// Proven, not claimed: the fork replayed and still lies past the period, or an
+				// archive's genuinely committed block was shed above our anchor. Not a retry: stop.
+				n.weakSubjectivityFatal(rerr)
 			} else if errors.Is(rerr, chain.ErrPrunedAboveHorizon) {
 				// Deep-cold (behind > safetyDepth): the peer pruned the gap and we
 				// cannot re-verify it — refuse to trust it from a peer (C1 guard).
@@ -2376,7 +2380,16 @@ func (n *Node) SyncChain(peers []ports.NodeID, done func(added int, err error)) 
 					// the window byte budget, and control returns to the loop
 					// between windows.
 					if finActive && len(served) == 0 {
-						k, ext, aerr := n.appendExtension(window)
+						var k int
+						var ext bool
+						var aerr error
+						// A peer whose head is more than the weak-subjectivity period past our anchor
+						// is not appended block by block: its whole fork goes through Reconcile, which
+						// checks the gap after a full replay, so a peer that lies about its head can
+						// only fail to be followed, never stop this node.
+						if !(peerHeadKnown && n.chain.PastWeakSubjectivity(peerHead)) {
+							k, ext, aerr = n.appendExtension(window)
+						}
 						if errors.Is(aerr, chain.ErrPrepareQCShedNeedsReplay) {
 							// The peer is an archive serving shed history at or below this node's
 							// checkpoint: fall through to the slow path, whose Reconcile takes the whole
@@ -2398,7 +2411,9 @@ func (n *Node) SyncChain(peers []ports.NodeID, done func(added int, err error)) 
 								// synced one sweep earlier) — keep them; drop the peer
 								// for this sweep. A pruned gap keeps the slice-5 deep-cold
 								// signal: refuse-to-trust + name the remedy (I4/S5).
-								if errors.Is(aerr, chain.ErrPrunedAboveHorizon) || errors.Is(aerr, chain.ErrPrepareQCShedAboveAnchor) {
+								if errors.Is(aerr, chain.ErrWeakSubjectivityGap) {
+									n.weakSubjectivityFatal(aerr)
+								} else if errors.Is(aerr, chain.ErrPrunedAboveHorizon) {
 									n.Stats.ChainSyncNeedCheckpoint++
 									n.logf(ports.LogWarn, "cannot catch up from peer: behind the weak-subjectivity window and the peer pruned the gap — obtain a recent -ws-checkpoint out-of-band or sync from an archive node", "peer", p, "err", ErrNeedCheckpoint)
 								} else {
@@ -3069,4 +3084,23 @@ func encSlash(e chain.Equivocation) ([]byte, error) {
 		return nil, err
 	}
 	return enc.Marshal(e)
+}
+
+// SetOnWeakSubjectivity installs the handler for a proven weak-subjectivity gap: the daemon prints
+// the remedy and exits non-zero, because no amount of retrying can make an unanchored sync safe.
+func (n *Node) SetOnWeakSubjectivity(fn func(error)) { n.onWeakSubjectivity = fn }
+
+// weakSubjectivityFatal reports a proven weak-subjectivity gap once, loudly, and hands it to the
+// installed handler. It is not a retry: the node has no recent block it trusts, and following the
+// network from here would be trusting chain data a long-range attacker can forge.
+func (n *Node) weakSubjectivityFatal(err error) {
+	if n.wsFatal {
+		return
+	}
+	n.wsFatal = true
+	n.Stats.ChainSyncNeedCheckpoint++
+	n.logf(ports.LogError, "cannot sync: weak-subjectivity period exceeded", "err", err)
+	if n.onWeakSubjectivity != nil {
+		n.onWeakSubjectivity(err)
+	}
 }

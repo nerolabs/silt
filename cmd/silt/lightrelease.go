@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/node"
 	"github.com/nerolabs/silt/ports"
 )
@@ -20,12 +21,12 @@ var releaseDate = time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
 // validators can sign a forged history at any height; only the client's clock can end their trust.
 // After it, the client continues only from a verified set or a checkpoint, and otherwise asks to be
 // updated. About twice the release interval.
-const launchTrustWindow = 30 * 24 * time.Hour
+const launchTrustWindow = time.Duration(chain.WeakSubjectivityPeriodSeconds) * time.Second
 
 // lightSetStaleAfter is how long a verified validator set, or a checkpoint, stays usable after the
 // light client's walk last advanced from it. Its members can leave the bonded set, after which
 // signing a forged walk costs them nothing.
-const lightSetStaleAfter = 30 * 24 * time.Hour
+const lightSetStaleAfter = time.Duration(chain.WeakSubjectivityPeriodSeconds) * time.Second
 
 // releaseCheckpoints is this release's trusted boundary past the hand-off for each network it ships
 // for, keyed by the network's full genesis hash. The first release after a network hands off adds
