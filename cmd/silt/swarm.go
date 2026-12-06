@@ -361,6 +361,13 @@ func parseDeclaredChainID(s string) (ports.Hash, bool, error) {
 // no test on this branch: swarmAdd builds its client internally and exposes it to nobody, so a
 // dead guard there is invisible (measured — blind-review ablation A9, recorded on the source gate
 // below).
+// adoptPeerNetworkIdentity installs the identity of the genesis the peers serve, when no -chain-id
+// was declared (declareNetworkIdentity's flag path). It is the same install; the separate name
+// keeps the declared path's source gate about the operator's value alone.
+func adoptPeerNetworkIdentity(run func(fn func(done func())) error, nd *node.Node, id ports.Hash, adopt bool) error {
+	return declareNetworkIdentity(run, nd, id, adopt)
+}
+
 func declareNetworkIdentity(run func(fn func(done func())) error, nd *node.Node, id ports.Hash, declared bool) error {
 	if !declared {
 		return nil
@@ -424,6 +431,13 @@ func swarmAdd(args []string) error {
 		return fmt.Errorf("-chain-id %s is not the network these peers serve: %s", declaredChainID, e.network.Display)
 	}
 	if serr := declareNetworkIdentity(run, e.nd, declaredChainID, chainIDDeclared); serr != nil {
+		return serr
+	}
+	// Every token and credit is bound to its network. Undeclared, the client takes the identity
+	// of the genesis these peers serve (its hash); with neither it blinds nothing and the publish
+	// is refused with the remedy (node.ErrNoNetworkIdentity), never signed under a guess. A wrong
+	// genesis can only deny this client its own token: every verifier checks under its own chain.
+	if serr := adoptPeerNetworkIdentity(run, e.nd, e.network.ID, !chainIDDeclared && e.networkOK); serr != nil {
 		return serr
 	}
 	reg, err := openRegistries(*regURL)

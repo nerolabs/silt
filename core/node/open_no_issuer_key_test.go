@@ -70,11 +70,12 @@ func TestOpenWithNoResolvedIssuerKeyRefuses(t *testing.T) {
 	if _, rerr := rand.Read(serial); rerr != nil {
 		t.Fatal(rerr)
 	}
-	blinded, secret, werr := demand.Withdraw(rand.Reader, &issuerPriv.PublicKey, 0, serial)
+	openNet := build(true).chainID() // both arms run the same genesis, so one network
+	blinded, secret, werr := demand.Withdraw(rand.Reader, &issuerPriv.PublicKey, openNet, 0, serial)
 	if werr != nil {
 		t.Fatal(werr)
 	}
-	token, uerr := demand.Unblind(&issuerPriv.PublicKey, 0, serial, demand.SignWithdrawal(rand.Reader, issuerPriv, blinded), secret)
+	token, uerr := demand.Unblind(&issuerPriv.PublicKey, openNet, 0, serial, demand.SignWithdrawal(rand.Reader, issuerPriv, openNet, blinded), secret)
 	if uerr != nil {
 		t.Fatal(uerr)
 	}

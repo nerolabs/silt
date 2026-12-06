@@ -35,8 +35,12 @@ func TestEveryTokenKindIsBoundToItsNetwork(t *testing.T) {
 			func(c ChainID, s, bs, sec []byte) ([]byte, error) { return UnblindDemand(pub, c, epoch, s, bs, sec) },
 			func(c ChainID, s, sig []byte) bool { return VerifyDemand(pub, c, epoch, s, sig) }},
 		{"relay anchor",
-			func(c ChainID, s []byte) ([]byte, []byte, error) { return BlindRelayAnchor(rand.Reader, pub, c, epoch, s) },
-			func(c ChainID, s, bs, sec []byte) ([]byte, error) { return UnblindRelayAnchor(pub, c, epoch, s, bs, sec) },
+			func(c ChainID, s []byte) ([]byte, []byte, error) {
+				return BlindRelayAnchor(rand.Reader, pub, c, epoch, s)
+			},
+			func(c ChainID, s, bs, sec []byte) ([]byte, error) {
+				return UnblindRelayAnchor(pub, c, epoch, s, bs, sec)
+			},
 			func(c ChainID, s, sig []byte) bool { return VerifyRelayAnchor(pub, c, epoch, s, sig) }},
 	}
 	for _, kd := range kinds {
