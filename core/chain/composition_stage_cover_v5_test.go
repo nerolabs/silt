@@ -536,7 +536,7 @@ var nodeBodyDigests = map[string]string{
 	"ValidateProposal":           "6f9542e8b37dde9034dac49efda126b9a9bd46b9af806316699a573314baaac0",
 	"attesterQualifiedAt":        "fd5de208dcecba70d1fcaf32172ef185c20b12020413ba7fff0ddd04fef3723f",
 	"collectQuorumSigs":          "b2c47034354382e9e07510c316fb9d3620945044e74272398c111f534e13843e", // 2026-12-05 hybrid: keyWidthOK(v5) = hybrid width, as v5CollectQuorumSigs
-	"effectiveEpochSet":          "8da6023fc1b8b0e5482b8f8c275ad9d93a7db8edf304750fdd15e6bfca4d292a",
+	"effectiveEpochSet":          "3146481d4f796a2d11f491112c5e7abe25cb4617020a000ca9c66d568de4b958", // 2026-12-06 the 4 Dec rule: the recovery re-base is counted (countedWeights), as v5EffectiveEpochSet
 	"epochsEnabled":              "d60a5734d37abe1722fcc7f4dc6f42a510eaa6bd04d56b0ab4975fa48ed50f18",
 	"era3Active":                 "883666c754351a281949e98123de50205e93d7114e02ea4226e56448cc8206d2",
 	"handedOff":                  "07e38df939a4eadebcb2decd5d90589fe3b8d409502125fb677a17aea77a53b1",
@@ -545,7 +545,7 @@ var nodeBodyDigests = map[string]string{
 	"postApplyRoots":             "cf7fec5d6d0ec420f664095e1352cf3b1700998284b23b3cae8137874ba2d531",
 	"recentBondRegNonces":        "ba7a00623b0f6c0d94b95b73921a0e91f66b983d2f4d42e29cd779a46d42454d",
 	"regGateActive":              "4d369be6273149966e31991f923749eef5d1b2162b0d865f78a10ed4a0a5ee72",
-	"requireDeMatureSuperQuorum": "0470237c9c4760af6a9059e9da5fdd526855d7dc0ad1fa658c4789bb22a001e1",
+	"requireDeMatureSuperQuorum": "2bba32adb174f2b73baf7499273e84ca964ce0e688b5888a9cd0281196e1bd26", // 2026-12-06 the 4 Dec rule: the live bonded weight is counted (countedWeights) on v5, as v5RequireDeMatureSuperQuorum
 	"requireEpochWeightQuorum":   "11ea038dd07b4b1a3bf05f9b744b6e4dbddebdf199d2617f552abcb5bb5c7982",
 	"requireProposerPrepare":     "bac6ab02cdbaf5dda5b8af8f68d251c9e31e1c870b4210d002dab9d64bb8313b",
 	"requireQuorumStack":         "b5553c3f61494bdd91506782f56bd25ddb778a7bf522eee10dd6af7932633138",

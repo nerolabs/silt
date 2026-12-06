@@ -444,6 +444,15 @@ func withKeyLeaves(t *testing.T, pre *Chain, prover *statehash.Prover, b Block, 
 		}
 		w.DigestPreSets = append(w.DigestPreSets, StateRootDigestWitness{Tag: d.tag, PreIDs: sortIDs(keyIDs(d.m)), Proof: pf})
 	}
+	// The hand-off's anchor-majority check (anchorMajorityOf) reads the committed qualified set on
+	// an anchored network, as the production bundle serves every digest pre-set unconditionally.
+	if len(pre.cfg.Anchors) > 0 && !have["digest:"+tagQualifiedRoot] {
+		pf, err := prover.Prove(statehash.Key(tagQualifiedRoot, nil))
+		if err != nil {
+			t.Fatalf("Prove(%s): %v", tagQualifiedRoot, err)
+		}
+		w.DigestPreSets = append(w.DigestPreSets, StateRootDigestWitness{Tag: tagQualifiedRoot, PreIDs: sortIDs(weightedIDs(pre.qualified)), Proof: pf})
+	}
 	for _, cl := range w.ChangedLeaves {
 		have[string(cl.Key)] = true
 	}

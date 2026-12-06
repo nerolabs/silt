@@ -68,8 +68,10 @@ type StateRootRotateScalar struct {
 type StateRootRotateMember struct {
 	// ID is the frozen member's id.
 	ID ports.NodeID
-	// Weight is the member's qualified weight (bonded size) = the epochSet[id] leaf value. It must
-	// equal the box's reconstructed post-qualified weight for this id (the freeze copies qualified).
+	// Weight is the member's RAW qualified weight (bonded size). It must equal the box's
+	// reconstructed post-qualified weight for this id (the freeze copies qualified). The epochSet
+	// leaf the freeze writes is the COUNTED weight, which the box derives from these with
+	// countedWeights; for a frozen member leaving the set (PriorEpochSet) it is the prior leaf value.
 	Weight int64
 	// RegVersion is the committed regVersion[id] (the tally readiness signal). Absent (RegVersionKnown
 	// false) ⇒ counts as 0 toward every tally.
@@ -256,6 +258,9 @@ func (c *Chain) rotateOps(
 		return nil, fmt.Errorf("%w: rotate member set does not match the reconstructed post-qualified set (freeze source mismatch)",
 			ErrRecomputeStateRootDigest)
 	}
+	// The frozen leaf holds COUNTED weight, as rotateEpoch freezes it: the anchored raw weights
+	// through the node's own countedWeights, own-cfg anchors.
+	weightByID = countedWeights(c.cfg.Anchors, weightByID)
 
 	// epochSetRoot digest: reconstruct over the frozen id-set.
 	byTag := make(map[string]*StateRootDigestWitness, len(w.DigestPreSets))
