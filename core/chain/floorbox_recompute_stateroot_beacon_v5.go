@@ -134,7 +134,9 @@ func (c *Chain) beaconWrites(prevStateRoot ports.Hash, b Block, w StateRootWitne
 		return nil, err
 	}
 	pid := b.ProposerID()
-	in := beaconInputs{state: st, proposer: pid}
+	// The draw window is own config, as for the node (beaconInputsFor): a box that fell back to the
+	// default would open and refill draws at other blocks than the network does.
+	in := beaconInputs{state: st, proposer: pid, window: drawWindow(c.cfg)}
 	raw, has, err := resolveWitnessed(prevStateRoot, witByKey, onionKey(pid))
 	if err != nil {
 		return nil, err
@@ -151,6 +153,10 @@ func (c *Chain) beaconWrites(prevStateRoot ports.Hash, b Block, w StateRootWitne
 	}
 	if b.Reveal != nil {
 		in.designee = pid // validity already required that only the round-0 designee reveals
+	}
+	// The governing set: its weights decide whether a reveal closes the draw, and its size sets the
+	// window's work-free budget B, which a block with no other work spends.
+	if b.Reveal != nil || emptyOfWork(&b) {
 		if in.governing, err = c.beaconRecomputeGoverning(prevStateRoot, b, w, pre); err != nil {
 			return nil, err
 		}

@@ -204,9 +204,10 @@ func (p *WitnessProvider) Bundle(b Block) (StateRootWitness, error) {
 		}
 	}
 
-	// (6d) The beacon's governing weights, when the block counts a reveal after the hand-off: every
-	// member of the governing set (complete per its digest root, served in (2)).
-	if b.Reveal != nil && p.snap.beaconActive(b.Height) {
+	// (6d) The beacon's governing weights, when the block counts a reveal or spends the window's
+	// work-free budget (whose size B follows the set's size) after the hand-off: every member of the
+	// governing set (complete per its digest root, served in (2)).
+	if (b.Reveal != nil || emptyOfWork(&b)) && p.snap.beaconActive(b.Height) {
 		s := p.snap
 		mature := s.epochsEnabled() && s.matureEpoch
 		if mature || !(len(s.cfg.Anchors) > 0 && !s.handedOff()) {
