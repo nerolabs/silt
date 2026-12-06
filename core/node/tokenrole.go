@@ -736,3 +736,43 @@ func (n *Node) logCreditGuardRefusal(err error) {
 // IsNoChainAnswer reports whether err is a peer's answer that it holds no chain (and so no
 // publish requirements), as opposed to a failure to reach it.
 func IsNoChainAnswer(err error) bool { return errors.Is(err, errNoCanonicalIssuers) }
+
+// maxPrefetchSigners bounds the issuer keys one submission may make this node fetch: a token
+// carries at most a few signatures, and a forged one must not fan out into many requests.
+const maxPrefetchSigners = 16
+
+// PrefetchTokenIssuerKeys fetches the issuer key of every signer of e's token this node has not
+// learned yet, then calls done. The chain's token check (IssuerKeyOrFetch) cannot count a
+// signature whose key is still being fetched, and a consensus round simply verifies it next
+// round; a publish has one try, so its submission waits for the fetch instead of being refused
+// "1 of 2" while it is in flight. A signer that does not answer costs one request budget.
+func (n *Node) PrefetchTokenIssuerKeys(e ports.Entry, done func()) {
+	if e.Token == nil {
+		done()
+		return
+	}
+	var missing []ports.NodeID
+	seen := map[ports.NodeID]bool{}
+	for _, s := range e.Token.Sigs {
+		if len(missing) >= maxPrefetchSigners {
+			break
+		}
+		if seen[s.Validator] || n.IssuerKeyOf(s.Validator) != nil {
+			continue
+		}
+		seen[s.Validator] = true
+		missing = append(missing, s.Validator)
+	}
+	if len(missing) == 0 {
+		done()
+		return
+	}
+	pending := len(missing)
+	for _, v := range missing {
+		n.FetchIssuerKey(v, func(error) {
+			if pending--; pending == 0 {
+				done()
+			}
+		})
+	}
+}
