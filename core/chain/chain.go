@@ -4591,6 +4591,9 @@ func (c *Chain) AppendGenesis(b Block) error {
 	if b.Advisory != nil {
 		return ErrAdvisoryAtGenesis
 	}
+	if len(b.PublishKeys) > 0 {
+		return ErrGenesisPublishKeys
+	}
 	// The same door, for the STRONGER lever. AppendGenesis skips
 	// validateSlashes, and apply unconditionally evicts every Slashes culprit
 	// (slashed[id]=true, deleted from bonded, barred from re-earning, carried
