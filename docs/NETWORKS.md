@@ -40,6 +40,9 @@ The genesis cannot be edited. Changing a network's rules means creating a new ne
   and a strict majority of its anchors (3 of 5) hold a bond at or above the network's minimum. An
   anchor that has not finished bonding holds the hand-off back, so the set it hands to always
   includes the founders. A running node's status prints `hand-off held: N of A anchors bonded` until then.
+- After the hand-off, both 2/3 rules bite on a small validator set. A validator holding a third of
+  the counted weight can veto an era activation, and in a five-validator set, restarting one
+  validator can pause commits until it is back. Size your set accordingly.
 
 ## Create the network
 
