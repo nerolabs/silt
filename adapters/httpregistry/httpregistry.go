@@ -45,6 +45,14 @@ type entryJSON struct {
 	FileSize       int64      `json:"file_size"`
 	Publisher      string     `json:"publisher,omitempty"`
 	Token          *tokenJSON `json:"token,omitempty"`
+	// Endorsements are a closed-publishing network's issuer endorsements, in the entry's order.
+	Endorsements []endorsementJSON `json:"endorsements,omitempty"`
+}
+
+type endorsementJSON struct {
+	Issuer    string `json:"issuer"`
+	HybridPub string `json:"hybrid_pub"`
+	Sig       string `json:"sig"`
 }
 
 func toJSON(e ports.Entry) entryJSON {
@@ -64,6 +72,10 @@ func toJSON(e ports.Entry) entryJSON {
 			})
 		}
 		ej.Token = tj
+	}
+	for _, en := range e.Endorsements {
+		ej.Endorsements = append(ej.Endorsements, endorsementJSON{Issuer: ports.Hash(en.IssuerID).String(),
+			HybridPub: base64.StdEncoding.EncodeToString(en.HybridPub), Sig: base64.StdEncoding.EncodeToString(en.Sig)})
 	}
 	return ej
 }
@@ -104,6 +116,21 @@ func fromJSON(ej entryJSON) (ports.Entry, error) {
 			tok.Sigs = append(tok.Sigs, ports.TokenSig{Validator: v, Sig: sig})
 		}
 		e.Token = tok
+	}
+	for _, ejn := range ej.Endorsements {
+		id, err := ports.ParseHash(ejn.Issuer)
+		if err != nil {
+			return ports.Entry{}, err
+		}
+		pub, err := base64.StdEncoding.DecodeString(ejn.HybridPub)
+		if err != nil {
+			return ports.Entry{}, err
+		}
+		sig, err := base64.StdEncoding.DecodeString(ejn.Sig)
+		if err != nil {
+			return ports.Entry{}, err
+		}
+		e.Endorsements = append(e.Endorsements, ports.Endorsement{IssuerID: ports.NodeID(id), HybridPub: pub, Sig: sig})
 	}
 	return e, nil
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
@@ -97,4 +98,22 @@ func (cfg Config) checkEndorsements(chainID ports.Hash, e ports.Entry, k int) er
 		}
 	}
 	return nil
+}
+
+// IsPinnedIssuer reports whether id is one of this network's token issuers with a pinned key: an
+// identity whose endorsements count.
+func (c *Chain) IsPinnedIssuer(id ports.NodeID) bool {
+	return c.cfg.IsTokenIssuer(id) && len(c.cfg.TokenIssuerKeys[id]) > 0
+}
+
+// PinnedIssuers is this network's endorsing issuers, sorted by ID (nil on an open network).
+func (c *Chain) PinnedIssuers() []ports.NodeID {
+	var out []ports.NodeID
+	for _, id := range c.cfg.TokenIssuers {
+		if c.IsPinnedIssuer(id) {
+			out = append(out, id)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return bytes.Compare(out[i][:], out[j][:]) < 0 })
+	return out
 }

@@ -2454,6 +2454,8 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 		n.reply(from, msg, n.answerBondChallenge(from, msg))
 	case ports.MsgTokenRequest:
 		n.reply(from, msg, n.answerTokenRequest(from, msg))
+	case ports.MsgEndorseRequest:
+		n.reply(from, msg, n.answerEndorseRequest(from, msg))
 	case ports.MsgGetIssuerKey:
 		n.reply(from, msg, n.answerIssuerKey())
 	case ports.MsgGetDemandIssuerKeys:
