@@ -3,6 +3,7 @@ package node
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/fxamacker/cbor/v2"
@@ -12,19 +13,22 @@ import (
 	"github.com/nerolabs/silt/adapters/memstore"
 	"github.com/nerolabs/silt/adapters/simclock"
 	"github.com/nerolabs/silt/adapters/simnet"
+	"github.com/nerolabs/silt/core/bond"
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/ports"
 )
 
-// THE NODE LIGHT CLIENT ON AN EPOCHS-ON, PRE-HAND-OFF NETWORK (Aslan's shape). With epochs on,
+// THE NODE LIGHT CLIENT ON AN EPOCHS-ON, PRE-HAND-OFF NETWORK (Aslan's shape), on the launch line:
+// stacked bonds and the init-challenge beacon from height 1. With epochs on,
 // keys freeze at every boundary, so every certificate names its anchors by id. The client reads
 // them from a provider's served state, keeps a key only if it hashes to its signer's id
 // (lightVerifyHead), and certifies the head under the launch rule. These tests drive that path
 // end to end: a real served chain, real wire requests, and a provider that lies about keys.
 
-// lightEpochsNet is four bonded anchors (keys therefore frozen at every boundary), epochs of 2,
-// era 4 from height 3, never handed off, committed to a head several boundaries in.
+// lightEpochsNet is four anchors, each bonded with a stacked plot (keys therefore frozen at every
+// boundary), epochs of 2, stacked bonds and the init-challenge beacon from height 1, never handed
+// off, committed to a head several boundaries in.
 type lightEpochsNet struct {
 	sched   *simclock.Scheduler
 	net     *simnet.Network
@@ -34,33 +38,45 @@ type lightEpochsNet struct {
 	params  chain.ConsensusParams
 }
 
+// newLightEpochsNet builds the network the way a launch network runs: a params-carrying genesis
+// stacked from height 1 (the launch line refuses any other, chain.ErrSingleLayerBonds), each
+// anchor sealing a stacked plot and initializing it on chain through the proposals the beacon's
+// designees make, every node syncing with the others under the clock. It runs until all four are
+// bonded and at least two more boundaries have frozen their keys, so the head's certificate names
+// the anchors by id, then switches the network to held delivery for the verifications.
 func newLightEpochsNet(t *testing.T, top uint64) lightEpochsNet {
 	t.Helper()
 	sched := simclock.New()
 	net := simnet.New(sched, 1, simnet.DefaultConfig())
-	net.EnableHeldDelivery()
 	ids := make([]*identity.Identity, 4)
 	anchors := map[ports.NodeID]bool{}
 	for i := range ids {
 		ids[i] = identity.FromSeed(int64(7900 + i))
 		anchors[ids[i].NodeID()] = true
 	}
-	cfg := chain.Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, Anchors: anchors,
-		MatureValidators: 99, Era3ActivationHeight: 3, Era4ActivationHeight: 3, EpochBlocks: 2}
+	const epoch = 2
+	cfg := chain.Config{Quorum: 1, MinBond: 128 << 10, ByzantineQuorum: true, Anchors: anchors,
+		MatureValidators: 99, Era3ActivationHeight: 1, Era4ActivationHeight: 1, EpochBlocks: epoch,
+		StackedActivationHeight: 1, DrawWindowSeconds: 5}
 	g := &chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{mkEntry("g-light-epochs")}}
 	p := chain.ParamsFromConfig(cfg, 0)
 	g.Params = &p
 	chain.Sign(g, ids[0].Signer())
+	const bondSize = int64(256) << 10
 	nodes := make([]*Node, len(ids))
 	for i, id := range ids {
 		nd := New(id.NodeID(), DefaultConfig(), sched, net.Endpoint(id.NodeID()), memstore.New())
 		nd.SetLedger(credit.New(50_000, 0))
+		stores := &memLayerStores{nb: bond.NumBlocks(bondSize), dropped: map[int]bool{}}
+		if _, err := nd.EnableStackedBond(id.Signer(), bondSize, stores); err != nil {
+			t.Fatal(err)
+		}
 		ch := chain.New(cfg, func(ports.NodeID) int64 { return 0 })
-		ch.SetBondVerifier(mcStubVerify)
 		if err := ch.AppendGenesis(*g); err != nil {
 			t.Fatalf("genesis: %v", err)
 		}
 		nd.EnableChain(ch, id.Signer())
+		nd.EnableObjectiveChain()
 		if err := nd.SetSignMarkStore(markstore.NewMem()); err != nil {
 			t.Fatal(err)
 		}
@@ -70,36 +86,58 @@ func newLightEpochsNet(t *testing.T, top uint64) lightEpochsNet {
 	for i, id := range ids {
 		all[i] = id.NodeID()
 	}
+	for i, nd := range nodes {
+		var peers []ports.NodeID
+		for j, id := range all {
+			if j != i {
+				peers = append(peers, id)
+			}
+		}
+		if i > 0 {
+			nd.Bootstrap([]ports.NodeID{all[0]}, func() {})
+		}
+		nd.StartChainSync(peers, nil)
+	}
 	ln := lightEpochsNet{sched: sched, net: net, nodes: nodes, ids: ids, chainID: nodes[0].chain.ChainID()}
 	params, err := chain.LightGenesisParams(ln.chainID, *g)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ln.params = params
-	proposer := nodes[0]
-	// Every anchor bonds, so its key is in the registry the boundary freezes.
-	for i, nd := range nodes {
-		nd.EnableBond(ids[i].Signer(), 2<<20) // the proposer folds its own bond when it proposes
-		if i == 0 {
+	// Run until every anchor is bonded, then until the head is two boundaries past that and past
+	// top: the boundary after the last bond freezes every key, and the next certificate names them.
+	ch := nodes[0].chain
+	bondedAt := uint64(0)
+	end := sched.Now().Add(nodes[0].cfg.ChainSyncInterval * 200)
+	for sched.Now() < end {
+		sched.RunUntil(sched.Now().Add(ports.Second))
+		_, next := ch.Head()
+		if bondedAt == 0 {
+			done := true
+			for _, nd := range nodes {
+				if !ch.IsBonded(nd.id) {
+					done = false
+				}
+			}
+			if done {
+				bondedAt = next - 1
+			}
 			continue
 		}
-		head, _ := nd.chain.Head()
-		reg, ok := nd.RegisterBondReg(head)
-		if !ok {
-			t.Fatalf("setup: anchor %d could not build its bond reg", i)
+		if next-1 >= bondedAt+2*epoch+1 && next-1 >= top {
+			break
 		}
-		proposer.handleChain(nd.id, ports.Message{Kind: ports.MsgSubmitBondReg, Data: bondRegEncode(reg)})
-	}
-	for h := headHeight(proposer); h <= top; h = headHeight(proposer) {
-		if err := proposeOnce(t, proposer, net, all, "light-epochs-"+string(rune('a'+h))); err != nil {
-			t.Fatalf("setup: block %d must commit: %v", h, err)
+		// An idle chain commits nothing once the bonds are done: keep work arriving, as publishes do.
+		for _, nd := range nodes {
+			nd.queuePendingEntry(mkEntry(fmt.Sprintf("light-epochs-%d", next)))
 		}
 	}
-	for _, nd := range nodes {
-		if !nd.chain.IsBonded(nd.id) {
-			t.Fatalf("setup: anchor %s is not bonded", nd.id)
-		}
+	_, next := ch.Head()
+	if bondedAt == 0 || next-1 < bondedAt+2*epoch+1 {
+		t.Fatalf("setup: the anchors did not all bond and freeze their keys (bonded at %d, head %d)", bondedAt, next-1)
 	}
+	// Quiesce: from here messages move only when a verification drains them.
+	net.EnableHeldDelivery()
 	return ln
 }
 
