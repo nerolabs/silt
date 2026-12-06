@@ -1,6 +1,7 @@
 package node
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"sort"
@@ -66,9 +67,18 @@ type witnessableSwarm struct {
 	head   ports.Hash
 	net    *simnet.Network
 	sched  *simclock.Scheduler
+	ids    []*identity.Identity
+	tok    *swarmTokens // nil: the network requires no publish tokens
 }
 
 func witnessableValidators(t *testing.T) witnessableSwarm {
+	t.Helper()
+	return witnessableValidatorsWith(t, nil)
+}
+
+// witnessableValidatorsWith is witnessableValidators on a network that requires publish tokens when
+// tok is set: every entry, the fixture's own included, carries a token signed by tok's signer.
+func witnessableValidatorsWith(t *testing.T, tok *swarmTokens) witnessableSwarm {
 	t.Helper()
 	sched := simclock.New()
 	net := simnet.New(sched, 1, simnet.DefaultConfig())
@@ -90,6 +100,10 @@ func witnessableValidators(t *testing.T) witnessableSwarm {
 		MatureValidators: 99, EpochBlocks: 0, BondTTLBlocks: 0,
 		Era3ActivationHeight: 1, Era4ActivationHeight: 1,
 	}
+	if tok != nil {
+		cfg.TokenQuorum = 1
+		tok.issue(t, ids)
+	}
 	if cfg.MatureValidators == 0 || cfg.EpochBlocks != 0 || cfg.BondTTLBlocks != 0 {
 		t.Fatal("FIXTURE: the three stated configuration values decide which transition classes the " +
 			"witness bundle has to carry; a drift here fails these gates for a reason that is not the transport")
@@ -101,6 +115,10 @@ func witnessableValidators(t *testing.T) witnessableSwarm {
 		nd.SetLedger(credit.New(50_000, 0))
 		ch := chain.New(cfg, func(ports.NodeID) int64 { return 0 })
 		ch.SetBondVerifier(mcStubVerify)
+		if tok != nil {
+			nd.EnableTokenIssuer(rand.Reader, tok.keys[id.NodeID()])
+			ch.SetIssuerKeyFetch(tok.lookup)
+		}
 		if err := ch.AppendGenesis(*g); err != nil {
 			t.Fatalf("genesis: %v", err)
 		}
@@ -128,7 +146,7 @@ func witnessableValidators(t *testing.T) witnessableSwarm {
 		if next != h {
 			t.Fatalf("FIXTURE: the chain wants height %d, the driver is at %d", next, h)
 		}
-		b := &chain.Block{Height: h, Prev: prev, Entries: []ports.Entry{mkEntry(fmt.Sprintf("floorbox-%d", h))}}
+		b := &chain.Block{Height: h, Prev: prev, Entries: []ports.Entry{tok.entry(t, fmt.Sprintf("floorbox-%d", h))}}
 		var done bool
 		var commitErr error
 		nodes[0].proposeBlock(b, all[1:], all, 1, func(err error) { done, commitErr = true, err })
@@ -171,14 +189,18 @@ func witnessableValidators(t *testing.T) witnessableSwarm {
 	boxNode.SetLedger(credit.New(50_000, 0))
 	cold := chain.New(cfg, func(ports.NodeID) int64 { return 0 })
 	cold.SetBondVerifier(mcStubVerify)
+	if tok != nil {
+		// As the daemon wires a box: its token check asks the box node, which fetches on a miss.
+		cold.SetIssuerKeyFetch(boxNode.IssuerKeyOrFetch)
+	}
 	if n := len(cold.Blocks(0)) + len(cold.Blocks(1)) + len(cold.Blocks(2)); n != 0 {
 		t.Fatalf("FIXTURE: the box's chain must hold NO blocks — that IS the deployment shape; it holds %d", n)
 	}
 
 	return witnessableSwarm{
 		server: nodes[0], second: nodes[1], vals: all, box: boxNode, cold: cold,
-		parent: parent, cand: mintCandidate(t, c, ids, "the-candidate"),
-		head: head, net: net, sched: sched,
+		parent: parent, cand: mintCandidate(t, c, ids, tok.entry(t, "the-candidate")),
+		head: head, net: net, sched: sched, ids: ids, tok: tok,
 	}
 }
 
@@ -186,10 +208,10 @@ func witnessableValidators(t *testing.T) witnessableSwarm {
 // attached, roots populated over the post-apply state, proposer-signed, with a full prepare and
 // precommit certificate — and does NOT commit it. The block the box judges has to be one the full
 // node would accept, or a stall proves nothing about the box.
-func mintCandidate(t *testing.T, c *chain.Chain, ids []*identity.Identity, label string) chain.Block {
+func mintCandidate(t *testing.T, c *chain.Chain, ids []*identity.Identity, e ports.Entry) chain.Block {
 	t.Helper()
 	prev, h := c.Head()
-	b := &chain.Block{Height: h, Prev: prev, Entries: []ports.Entry{mkEntry(label)}}
+	b := &chain.Block{Height: h, Prev: prev, Entries: []ports.Entry{e}}
 	b.LastCommit = c.HeadCarrier()
 	if err := c.PopulateEra4Roots(b); err != nil {
 		t.Fatalf("populate the candidate's roots: %v", err)
@@ -372,7 +394,7 @@ func TestFloorBoxFinishesAtTheHeadItAnchoredOn(t *testing.T) {
 func (s witnessableSwarm) commitOneMore(t *testing.T, label string) {
 	t.Helper()
 	prev, h := s.server.Chain().Head()
-	b := &chain.Block{Height: h, Prev: prev, Entries: []ports.Entry{mkEntry(label)}}
+	b := &chain.Block{Height: h, Prev: prev, Entries: []ports.Entry{s.tok.entry(t, label)}}
 	var done bool
 	var cErr error
 	s.server.proposeBlock(b, s.vals[1:], s.vals, 1, func(err error) { done, cErr = true, err })
