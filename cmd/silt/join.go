@@ -178,6 +178,11 @@ func joinNetwork(fs *flag.FlagSet, storeDir, bootstrap, expect string) (ports.Ha
 		return none, "", nil, fmt.Errorf("-join: %s: %w. This release joins networks whose bonds are stacked from height 1; "+
 			"a network founded on single-layer bonds is joined with the release its operators name", display, chain.ErrSingleLayerBonds)
 	}
+	// A genesis that could hand off with epochs off is refused here as AppendGenesis refuses it,
+	// before any flag is adopted from it.
+	if err := g.Params.HandOffNeedsEpochs(); err != nil {
+		return none, "", nil, fmt.Errorf("-join: refusing %s: %w", display, err)
+	}
 
 	// An operator may still type a genesis flag, but only one that agrees with the network.
 	typed := map[string]string{}

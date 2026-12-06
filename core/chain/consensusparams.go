@@ -377,3 +377,22 @@ func (c *Chain) CheckConsensusParams(bondLabelSamples int) error {
 func (c *Chain) ConsensusParams(bondLabelSamples int) ConsensusParams {
 	return ParamsFromConfig(c.cfg, bondLabelSamples)
 }
+
+// ErrHandOffWithoutEpochs refuses a network that could hand off from its launch anchors with epochs
+// off (EpochBlocks 0). After such a hand-off the count quorum is sized over the live qualified set,
+// heads not weight, and the anchors' cap cannot be expressed there without breaking quorum
+// intersection: with a capped pool of anchor heads one equivocating proposer can gather two disjoint
+// quorums (the council, 6 Dec 2026). So the combination is refused outright, where a network is
+// minted and wherever a genesis is adopted. Epochs on, or no anchors (nothing to hand off from), is
+// fine.
+var ErrHandOffWithoutEpochs = errors.New("chain: an objective network with launch anchors must run epochs (-epoch-blocks > 0): " +
+	"after its hand-off the quorum is the frozen epoch set's counted weight, and with epochs off it would fall back to a head count the anchors' cap cannot bound")
+
+// HandOffNeedsEpochs reports ErrHandOffWithoutEpochs for committed params that name launch
+// anchors on an objective network (a hand-off to come) with epochs off.
+func (p ConsensusParams) HandOffNeedsEpochs() error {
+	if len(p.Anchors) > 0 && p.MinBond > 0 && p.EpochBlocks == 0 {
+		return fmt.Errorf("%w (%d anchors, min-bond %d)", ErrHandOffWithoutEpochs, len(p.Anchors), p.MinBond)
+	}
+	return nil
+}

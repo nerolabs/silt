@@ -4679,6 +4679,13 @@ func (c *Chain) AppendGenesis(b Block) error {
 	if b.Advisory != nil {
 		return ErrAdvisoryAtGenesis
 	}
+	// A genesis that commits an objective network with launch anchors and epochs off is refused:
+	// it could hand off into a head-count quorum the anchors' cap cannot bound (HandOffNeedsEpochs).
+	if b.Params != nil {
+		if err := b.Params.HandOffNeedsEpochs(); err != nil {
+			return err
+		}
+	}
 	// The same door, for the STRONGER lever. AppendGenesis skips
 	// validateSlashes, and apply unconditionally evicts every Slashes culprit
 	// (slashed[id]=true, deleted from bonded, barred from re-earning, carried

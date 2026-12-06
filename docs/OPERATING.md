@@ -49,7 +49,9 @@ silt daemon -floor-box -ws-checkpoint HEIGHT:HASH \
 ```
 
 The checkpoint is the block your box starts trusting from. Take it from a node you trust:
-`silt chain-status` prints its head height and hash. A box refuses to start without one.
+`silt chain-status` prints its head height and hash. On a network this release ships a checkpoint
+for, the box uses that one unless you pass a newer one; on any other network it refuses to start
+without one and names the remedy.
 
 Name several witness providers. Your box's safety never depends on them: it checks every proof
 against block roots it already trusts. Its liveness does, so a box with one unreachable provider
