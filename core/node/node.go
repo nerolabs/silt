@@ -859,7 +859,18 @@ type Node struct {
 	stackedStepArmed   bool
 	// pendingBondInits: peers' verified initialization steps for this node's next proposals;
 	// ownInitSubmit*: this node's own due step as submitted to peers (stackedsubmit.go).
-	pendingBondInits  []chain.BondInit
+	pendingBondInits []chain.BondInit
+	// ownStepParkedAt is the head at which this node's own initialization step was refused for a
+	// transient reason; the step is not built again until the head moves (ownStepHeld).
+	ownStepParkedAt ports.Hash
+	// ownStepSuppressed is the record-and-plot state (ownStepKey) under which this node's own step
+	// ownStepSuppressedStep was refused as stale or permanent; that step is not built again until
+	// the state changes (a different step derived from the same state is).
+	ownStepSuppressed     string
+	ownStepSuppressedStep struct {
+		layer uint32
+		prove bool
+	}
 	ownInitSubmitKey  string
 	ownInitSubmitRaw  []byte
 	ownInitSubmitAcks map[ports.NodeID]bool
