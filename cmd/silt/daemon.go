@@ -127,7 +127,7 @@ func cmdDaemon(args []string) error {
 	operatorMargin := fs.Int("operator-margin", 1, "operator margin M (M0 C2 / D-C2): the maturity shed discounts the bond-distinct Nakamoto coefficient by M (⌊k̂/M⌋) — since on-chain data carries no operator label, one operator may split a stake across ~M keys, so a splitter must clear mature-validators×M distinct bonds to shed the wheels. LEFT UNSET it defaults to a conservative M>1 for an untrusted objective swarm (safe-by-default, like -min-bond-floor); an explicit 1 = no split margin (single-operator/trusted). M stays a heuristic — unverifiable on-chain")
 	quorum := fs.Int("quorum", 3, "proposer-side GATHER TARGET (DERIVED when unset on an untrusted objective launch: the Byzantine bar over the launch set, e.g. 2 at four anchors — the shipped 3 asked every peer to attest and tolerated f=0): the attestations (excluding the proposer) this node collects before committing a block it proposes. In objective mode with -byzantine-quorum (the untrusted default) it is NOT a validity floor — ValidateCommit demands the DERIVED Byzantine bar (bftThreshold over the validator set; the >⅔ frozen-weight rule in a mature epoch) and the gather rises to at least that ((20)); with -byzantine-quorum=false or in legacy mode it is also the commit floor. Lower only for a trusted/one-box swarm")
 	byzantineQuorum := fs.Bool("byzantine-quorum", false, "size the commit quorum at the Byzantine threshold (M0 H4): the support set becomes a supermajority n−f of the qualified bonded set, so two quorums always share an honest validator (safety as the set grows). LEFT UNSET it defaults ON for an untrusted objective validator; an explicit =false opts out (trusted swarm). With it on, the local -quorum is no longer a validity term: the bar is the derived one, which may sit BELOW -quorum (3 → 2 at four anchors; 0 in a mature epoch, where weight is the bar), and -quorum stays the proposer-side gather target")
-	objective := fs.Bool("objective", true, "DEFAULT-ON for an untrusted validator: consensus by OBJECTIVE on-chain bond (F6), so eligibility and quorum are a function of verifiable on-chain bond registrations — identical on every replica — and honest replicas can't diverge under a partition (the M0 consensus denial). Bootstrap a multi-validator quorum with -anchors (the launch set); validators register their real bonds live as they propose. Auto-off for a trusted swarm (-min-rep 0). Pass -objective=false to run the legacy subjective path, which does NOT hold the M0 denial under an adversarial partition")
+	objective := fs.Bool("objective", true, "DEFAULT-ON for an untrusted validator: consensus by OBJECTIVE on-chain bond (F6), so eligibility and quorum are a function of verifiable on-chain bond registrations — identical on every replica — and honest replicas can't diverge under a partition (the M0 consensus denial). Bootstrap a multi-validator quorum with -anchors (the launch set); validators register their real bonds live as they propose. Auto-off for a trusted swarm (-min-rep 0). -objective=false is accepted only with -min-rep 0: the reputation mode it once selected is removed")
 	minBond := fs.String("min-bond", "1M", "objective mode: the minimum bonded size a validator must prove on-chain to qualify (its -bond must clear this)")
 	minRep := fs.Int64("min-rep", 100, "reputation a proposer/attester must have EARNED (bonds+audits) to write — safe default; 0 = trusted deployment (self-commit, unsafe on an open network)")
 	bondSize := fs.String("bond", "64M", "storage bond a validator seals to earn consensus standing, proven to peers over time (persisted to disk; a restart reloads it) — a bigger bond earns more standing")
@@ -209,6 +209,13 @@ func cmdDaemon(args []string) error {
 	var joinedID ports.Hash
 	var joinedDisplay string
 	var joinedParams *chain.ConsensusParams
+	// The removed reputation mode is refused before anything else a chain role does, -join's
+	// genesis read included: the mode was never in the genesis, so only the flags carry it.
+	if *validator || *floorBox || *economy {
+		if err := reputationModeRemoved(*objective, *minRep); err != nil {
+			return err
+		}
+	}
 	if *joinFlag {
 		var jerr error
 		if joinedID, joinedDisplay, joinedParams, jerr = joinNetwork(fs, *storeDir, *bootstrap, *expectNetwork); jerr != nil {
@@ -1189,6 +1196,9 @@ func cmdDaemon(args []string) error {
 	anchorSet := map[ports.NodeID]bool{}
 	useObjective := false
 	if *validator || *floorBox || follow {
+		if err := reputationModeRemoved(*objective, *minRep); err != nil {
+			return err
+		}
 		for _, s := range strings.Split(*anchorList, ",") {
 			if strings.TrimSpace(s) == "" {
 				continue
@@ -1258,7 +1268,7 @@ func cmdDaemon(args []string) error {
 				if follow {
 					return errors.New("consensus: refusing to start — -economy keeps a NON-VOTING chain replica so this node can read who is bonded when it judges repair claims, and a replica must be built under the network's own consensus flags. Pass the validators' -anchors, -min-bond, -min-bond-floor, -mature-validators and -quorum (or -min-rep 0 to follow a trusted swarm's chain), with -attesters naming validators to sync from")
 				}
-				return fmt.Errorf("consensus: refusing to start — an untrusted objective validator with no cold-start scaffolding would treat itself as mature from genesis (no anchor co-sign), letting a young or Sybil quorum self-certify and capture. Launch a fresh network with -anchors ID,... and -mature-validators N (the training-wheels launch set), OR join an already-mature network with -ws-checkpoint HEIGHT:HASH; alternatively -min-rep 0 for a trusted swarm, or -objective=false for the legacy (non-M0) path (a launch set needs at least 2 anchors: at 1 the Byzantine threshold is 0, the anchor majority is self-satisfied by the proposer, and finality engages at 0 — the sole anchor commits alone and those blocks read as final)")
+				return fmt.Errorf("consensus: refusing to start — an untrusted objective validator with no cold-start scaffolding would treat itself as mature from genesis (no anchor co-sign), letting a young or Sybil quorum self-certify and capture. Launch a fresh network with -anchors ID,... and -mature-validators N (the training-wheels launch set), OR join an already-mature network with -ws-checkpoint HEIGHT:HASH; alternatively -min-rep 0 for a trusted swarm (a launch set needs at least 2 anchors: at 1 the Byzantine threshold is 0, the anchor majority is self-satisfied by the proposer, and finality engages at 0 — the sole anchor commits alone and those blocks read as final)")
 			}
 		}
 		// The objective anti-release floor and re-challenge cadence
@@ -1682,10 +1692,8 @@ func cmdDaemon(args []string) error {
 			nd.EnableObjectiveChain()
 			fmt.Printf("consensus: OBJECTIVE fork-choice (default; on-chain bond ≥ %s); %d anchor(s) bootstrap the launch set, shed at maturity\n",
 				*minBond, len(anchorSet))
-		} else if *minRep == 0 {
-			fmt.Println("consensus: legacy self-commit (trusted deployment, -min-rep 0) — objective fork-choice off")
 		} else {
-			fmt.Println("consensus: legacy subjective fork-choice (-objective=false) — does NOT hold the M0 denial under an adversarial partition")
+			fmt.Println("consensus: trusted self-commit (-min-rep 0) — objective fork-choice off")
 		}
 		// Publisher privacy (T3): this validator issues blind-signed publish
 		// tokens, and (when -require-tokens) the chain accepts only entries that
@@ -3757,4 +3765,19 @@ func networkNameOf(ch *chain.Chain) string {
 		return g.Params.NetworkName
 	}
 	return ""
+}
+
+// errReputationModeRemoved refuses the removed reputation mode.
+var errReputationModeRemoved = errors.New("consensus: REFUSING TO START — reputation mode (-objective=false with -min-rep > 0) is removed. " +
+	"Two of its validators publishing at the same height each signed its own block and refused the other's, and the mode never " +
+	"changed round, so the chain stopped for good. Run the default objective mode (drop -objective=false; launch with -anchors), " +
+	"or a trusted self-commit deployment with -min-rep 0")
+
+// reputationModeRemoved refuses -objective=false with -min-rep > 0 on a chain role, at every start:
+// minting, -join (the mode was node-local, so the flags decide) and a restart on an existing store.
+func reputationModeRemoved(objective bool, minRep int64) error {
+	if !objective && minRep > 0 {
+		return errReputationModeRemoved
+	}
+	return nil
 }
