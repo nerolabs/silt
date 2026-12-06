@@ -162,11 +162,12 @@ func (h *Host) PublishAsync(_ context.Context, e ports.Entry) error {
 			done()
 			return
 		}
-		// LEGACY (subjective, -objective=false) keeps the direct
-		// propose path: there is no designee sweep and no round
-		// machinery to drive the mempool there — and no drain
-		// contention either, so the starvation cannot arise. The
-		// submit path is objective-mode-scoped by its own premise.
+		// A non-objective chain (the daemon runs one only as a trusted
+		// -min-rep 0 deployment; the reputation mode is removed) keeps the
+		// direct propose path: there is no designee sweep and no round
+		// machinery to drive the mempool there — and no drain contention
+		// either, so the starvation cannot arise. The submit path is
+		// objective-mode-scoped by its own premise.
 		h.Node.ProposeEntry(e, h.Attesters, h.Broadcast, h.Quorum, func(err error) {
 			if err != nil {
 				h.outcomes.Store(e.Root, err)
