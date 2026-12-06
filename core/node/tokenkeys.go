@@ -21,6 +21,10 @@ import (
 //
 // A network that pins its issuers' keys in the genesis never fetches one and never refreshes one:
 // its check reads the genesis only (chain pinnedTokenRule), and its errors are never SigErrors.
+// Nor does a network that commits its publish keys on chain (chain.PublishKeysOnChain): there a
+// signature counts only under the key its signer committed, which no fetch can change, so the
+// committed key is the authority. Nothing here prefetches, re-asks or reclassifies on such a
+// network (keysCommitted).
 
 // ErrTokenSignerKeysUnavailable means a token could not be checked yet: a signer's issuer key is
 // not held, or the one held is being re-checked. It is a not-yet, never a refusal of the token; a
@@ -86,6 +90,9 @@ func (n *Node) tokenCheckOutcome(err error, toks ...*ports.PublishToken) error {
 	if err == nil {
 		return nil
 	}
+	if n.keysCommitted() {
+		return err // the committed key is the authority: a failure under it is a refusal
+	}
 	var se *publishtoken.SigError
 	if errors.As(err, &se) && n.refreshIssuerKey(se.Validator) {
 		return fmt.Errorf("%w: re-checking %s's issuer key (%v)", ErrTokenSignerKeysUnavailable, se.Validator, err)
@@ -105,7 +112,7 @@ func (n *Node) tokenCheckOutcome(err error, toks ...*ports.PublishToken) error {
 // it; a closed network pins it in the genesis and never comes here). It reports whether a re-check
 // is in flight: started now or still running. At most one per v per issuerKeyRefreshEvery.
 func (n *Node) refreshIssuerKey(v ports.NodeID) bool {
-	if v == n.id || n.peerIssuerKeys[v] == nil {
+	if n.keysCommitted() || v == n.id || n.peerIssuerKeys[v] == nil {
 		return false // this node's own key, or one it never fetched: nothing cached to be stale
 	}
 	if n.issuerKeyRefreshing[v] {
@@ -139,3 +146,7 @@ func (n *Node) refreshIssuerKey(v ports.NodeID) bool {
 	})
 	return true
 }
+
+// keysCommitted reports whether this node's chain checks tokens against publish keys committed on
+// chain, where a fetched or cached key never decides anything.
+func (n *Node) keysCommitted() bool { return n.chain != nil && n.chain.PublishKeysOnChain() }

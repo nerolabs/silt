@@ -766,7 +766,7 @@ func (n *Node) PrefetchBlockTokenIssuerKeys(b *chain.Block, done func()) {
 }
 
 func (n *Node) prefetchTokenSigners(toks []*ports.PublishToken, done func()) {
-	if n.chain == nil {
+	if n.chain == nil || n.keysCommitted() { // committed keys decide; a fetched one never would
 		done()
 		return
 	}
