@@ -17,6 +17,7 @@ import (
 	"github.com/nerolabs/silt/core/blindtoken"
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/node"
+	"github.com/nerolabs/silt/core/publishtoken"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -465,7 +466,7 @@ func TestRoleParityVerdicts(t *testing.T) {
 			return c.ValidateEntry(ports.Entry{Root: ports.HashBytes([]byte("no token")), ManifestChunks: man})
 		}},
 		{"an entry with a valid token from an issuer whose key is fetched", func(c *chain.Chain) error {
-			return c.ValidateEntry(ports.Entry{Root: ports.HashBytes([]byte("tokened")), ManifestChunks: man, Token: probeToken(t)})
+			return c.ValidateEntry(ports.Entry{Root: ports.HashBytes([]byte("tokened")), ManifestChunks: man, Token: probeToken(t, c.ChainID())})
 		}},
 		{"a fork reaching one period past the genesis (the weak-subjectivity anchor)", func(c *chain.Chain) error {
 			if c.PastWeakSubjectivity(chain.WeakSubjectivityBlocks + 2) {
@@ -513,7 +514,7 @@ func TestRoleParityOnCommittedPublishKeys(t *testing.T) {
 		"a token under a key the fetch serves, uncommitted": probeStray,
 	}
 	for name, k := range keys {
-		tok := probeTokenUnder(t, k)
+		tok := probeTokenUnder(t, chains[roleValidator].ChainID(), k)
 		for _, r := range chainRoles {
 			err := chains[r].ValidateEntry(ports.Entry{Root: ports.HashBytes([]byte(name)), ManifestChunks: man, Token: tok})
 			got := "accept"
@@ -527,30 +528,76 @@ func TestRoleParityOnCommittedPublishKeys(t *testing.T) {
 	}
 }
 
-// probeToken is a one-signature publish token from the anchor a1 (a launch anchor is a qualified
-// signer on a young network), its serial fresh for each call.
-func probeToken(t *testing.T) *ports.PublishToken {
-	t.Helper()
-	return probeTokenUnder(t, probeIssuer)
+// TestRoleParityOnCrossNetworkTokens: every publish token is bound to its network. The three
+// roles, each wired as cmdDaemon wires it, accept a1's token minted for their network and refuse
+// a1's token minted for another network under the same key, under both rules a token meets:
+//   - keys fetched from the signer (the plain probe network): the refusal is the typed
+//     publishtoken.SigError naming a1, on every role;
+//   - keys committed on chain (a strict network that pins no issuer keys).
+func TestRoleParityOnCrossNetworkTokens(t *testing.T) {
+	reach := roleReach(t, validitySetters(t))
+	a1 := identity.FromSeed(51001).NodeID()
+	foreignNet := ports.HashBytes([]byte("another network, same keys"))
+	man := []ports.ChunkID{ports.HashBytes([]byte("m"))}
+	for _, rule := range []struct {
+		name        string
+		publishKeys bool
+	}{{"keys fetched from the signer", false}, {"keys committed on chain", true}} {
+		chains := map[chainRole]*chain.Chain{}
+		for _, r := range chainRoles {
+			chains[r] = probeChainOn(t, r, reach, rule.publishKeys)
+		}
+		own := chains[roleValidator].ChainID()
+		for _, r := range chainRoles {
+			if chains[r].ChainID() != own {
+				t.Fatalf("%s: rig: the roles' replicas must share one genesis", rule.name)
+			}
+		}
+		ownTok := probeTokenUnder(t, own, probeIssuer)
+		foreignTok := probeTokenUnder(t, foreignNet, probeIssuer)
+		for _, r := range chainRoles {
+			if err := chains[r].ValidateEntry(ports.Entry{Root: ports.HashBytes([]byte(rule.name + " own")), ManifestChunks: man, Token: ownTok}); err != nil {
+				t.Errorf("%s: %s must accept a token minted for its own network (control): %v", rule.name, r, err)
+			}
+			err := chains[r].ValidateEntry(ports.Entry{Root: ports.HashBytes([]byte(rule.name + " foreign")), ManifestChunks: man, Token: foreignTok})
+			if err == nil {
+				t.Errorf("%s: %s accepted a token minted for another network under the same key", rule.name, r)
+				continue
+			}
+			if !rule.publishKeys {
+				var se *publishtoken.SigError
+				if !errors.As(err, &se) || se.Validator != a1 {
+					t.Errorf("%s: %s must refuse with publishtoken.SigError naming a1, got %v", rule.name, r, err)
+				}
+			}
+		}
+	}
 }
 
-// probeTokenUnder is a one-signature token from a1 signed under key k.
-func probeTokenUnder(t *testing.T, k *rsa.PrivateKey) *ports.PublishToken {
+// probeToken is a one-signature publish token from the anchor a1 (a launch anchor is a qualified
+// signer on a young network), its serial fresh for each call.
+func probeToken(t *testing.T, net ports.Hash) *ports.PublishToken {
+	t.Helper()
+	return probeTokenUnder(t, net, probeIssuer)
+}
+
+// probeTokenUnder is a one-signature token from a1 signed under key k for network net.
+func probeTokenUnder(t *testing.T, net ports.Hash, k *rsa.PrivateKey) *ports.PublishToken {
 	t.Helper()
 	serial, err := blindtoken.NewSerial(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	iss := blindtoken.NewIssuer(rand.Reader, k)
-	blinded, secret, err := blindtoken.Blind(rand.Reader, iss.Public(), serial)
+	blinded, secret, err := blindtoken.Blind(rand.Reader, iss.Public(), net, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bs, err := iss.Issue(func() error { return nil }, blinded)
+	bs, err := iss.Issue(net, func() error { return nil }, blinded)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig, err := blindtoken.Unblind(iss.Public(), serial, bs, secret)
+	sig, err := blindtoken.Unblind(iss.Public(), net, serial, bs, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
