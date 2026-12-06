@@ -635,6 +635,7 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		ok := err == nil && n.chain.Append(*b) == nil
 		if ok {
 			n.Stats.BlocksCommitted++
+			n.releaseDrainAt(b.Height)
 			n.logf(ports.LogInfo, "block committed", "height", b.Height, "entries", len(b.Entries), "regs", len(b.BondRegs), "attestations", len(b.Atts), "via", "broadcast")
 			if n.onCommit != nil {
 				n.onCommit(*b)
@@ -1727,6 +1728,7 @@ func (n *Node) gatherTwoPhase(b *chain.Block, attesters, broadcast []ports.NodeI
 					return
 				}
 				n.Stats.BlocksCommitted++
+				n.releaseDrainAt(b.Height)
 				n.logf(ports.LogInfo, "block committed", "height", b.Height, "round", round, "entries", len(b.Entries), "regs", len(b.BondRegs), "attestations", len(b.Atts), "via", "proposal")
 				if n.onCommit != nil {
 					n.onCommit(*b)
@@ -1965,9 +1967,9 @@ func (n *Node) proposeAtNewView(rs *heightRounds, round uint64, newView [][]byte
 	if len(attesters) == 0 {
 		return false
 	}
-	n.bondDrainInFlight = true
+	seq := n.startDrain(rs.Height)
 	fin := func(err error) {
-		n.bondDrainInFlight = false
+		n.endDrain(seq)
 		if err != nil {
 			n.logf(ports.LogDebug, "new-view proposal not committed", "height", rs.Height, "round", round, "err", err)
 		}
@@ -2518,6 +2520,10 @@ func (n *Node) StartChainSync(seed []ports.NodeID, onCatchUp func(added int)) {
 	n.chainSyncSeed = seed
 	n.chainSyncOnCatchUp = onCatchUp
 	n.chainSyncTick()
+	// The prompt offers run after each commit, and at start-up there has been none: offer now, so a
+	// node with work (its own initialization step, a waiting draw) does not wait for the first
+	// sweep's reconcile, which waits out the request budget on any validator that is offline.
+	n.offerStackedStep()
 }
 
 func (n *Node) chainSyncTick() {
@@ -2771,9 +2777,9 @@ func (n *Node) proposeDrain(early bool) {
 	}
 	b := &chain.Block{Version: chain.BlockVersion, Height: height, Prev: prevHead}
 	n.Stats.DrainProposalsArmed++
-	n.bondDrainInFlight = true
+	seq := n.startDrain(height)
 	n.proposeBlock(b, attesters, peers, 0, func(err error) {
-		n.bondDrainInFlight = false
+		n.endDrain(seq)
 		if err != nil {
 			// A lost race or a not-yet-warm quorum — peers resubmit and the next
 			// sweep retries; debug-level because this is the normal retry path.
@@ -3030,4 +3036,30 @@ func drainDistance(n, self int, height, round uint64, beacon bool) int {
 		d = int(round % uint64(n))
 	}
 	return (self - d + n) % n
+}
+
+// startDrain marks a drain proposal for height in flight and returns its sequence number.
+func (n *Node) startDrain(height uint64) uint64 {
+	n.drainSeq++
+	n.bondDrainInFlight, n.drainHeight = true, height
+	return n.drainSeq
+}
+
+// endDrain clears the in-flight mark when the drain seq finishes, unless a later drain has
+// taken it over since.
+func (n *Node) endDrain(seq uint64) {
+	if n.drainSeq == seq {
+		n.bondDrainInFlight = false
+	}
+}
+
+// releaseDrainAt clears the in-flight mark once the drained height has committed locally. The
+// proposal's callback fires only after the commit has been sent to every validator, and a send to
+// one that is offline runs its whole request budget (about 22 s on a daemon): holding the next
+// proposal for that long kept a network with one validator down at one block per 22 s and made
+// paced beacon offers find the drain busy. The broadcast still finishes in the background.
+func (n *Node) releaseDrainAt(height uint64) {
+	if n.bondDrainInFlight && height >= n.drainHeight {
+		n.bondDrainInFlight = false
+	}
 }

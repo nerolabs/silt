@@ -378,6 +378,12 @@ func (n *Node) offerBeaconWork() {
 	n.beaconArmed = true
 	n.clock.AfterFunc(beaconPace, func() {
 		n.beaconArmed = false
+		if n.bondDrainInFlight {
+			// A drain is still in flight: offer again after another pace instead of dropping the
+			// offer, which left the height to the next sync sweep.
+			n.offerBeaconWork()
+			return
+		}
 		if _, now := n.chain.Head(); now != h {
 			// A block landed while the offer was armed, and that commit's own offer was absorbed
 			// by the armed flag: offer again for the new height rather than wait for a sweep.
