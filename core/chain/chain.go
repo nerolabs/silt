@@ -3907,7 +3907,7 @@ func (c *Chain) ValidateEntry(e ports.Entry) error {
 		}
 		qualified := c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualified(v) })
 		_, next := c.Head()
-		if err := c.cfg.verifyToken(*e.Token, c.cfg.TokenQuorum, c.issuerKey, qualified, next, chainPublishKeys{c}); err != nil {
+		if err := c.cfg.verifyToken(c.ChainID(), *e.Token, c.cfg.TokenQuorum, c.issuerKey, qualified, next, chainPublishKeys{c}); err != nil {
 			return fmt.Errorf("chain: entry %s: %w", e.Root, err)
 		}
 	}
@@ -3983,7 +3983,7 @@ func (c *Chain) validateTakedowns(b *Block) error {
 		}
 		serials[string(tok.Serial)] = true
 		qualified := c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualified(v) })
-		if err := c.cfg.verifyToken(*tok, c.cfg.TokenQuorum, c.issuerKey, qualified, b.Height, chainPublishKeys{c}); err != nil {
+		if err := c.cfg.verifyToken(c.ChainID(), *tok, c.cfg.TokenQuorum, c.issuerKey, qualified, b.Height, chainPublishKeys{c}); err != nil {
 			return fmt.Errorf("chain: takedown of %s: %w", t.Root, err)
 		}
 	}

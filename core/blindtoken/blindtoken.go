@@ -31,7 +31,12 @@ import (
 	"sync/atomic"
 )
 
-const fdhDomain = "silt/blindtoken/fdh/v1"
+// v2 BINDS THE NETWORK: the signed message is chainID ‖ serial (chainBoundMsg). A v1 token named
+// no network, so under one issuer key a token bought on one network spent on another. The chain ID
+// is a required parameter at every blind, unblind and verify site and never a field of the token:
+// a verifier supplies its own network's ID, so a token signed for another network does not verify.
+// v1 is retired, not extended.
+const fdhDomain = "silt/blindtoken/fdh/v2"
 
 // creditDomain is the FDH domain for PREPAID PUBLISH CREDITS (M0 privacy D3). A
 // credit is a blind signature under the SAME issuer key as a publish token, but
@@ -52,7 +57,9 @@ const fdhDomain = "silt/blindtoken/fdh/v1"
 // credit minted for a far epoch simply cannot be spent until that epoch comes round.
 // Credits never reach the chain (only the issuer that minted one verifies it), so
 // retiring v1 changes no committed history.
-const creditDomain = "silt/blindcredit/fdh/v2"
+//
+// v3 BINDS THE NETWORK as well: chainID ‖ uint64BE(epoch) ‖ serial (chainBoundMsg over demandMsg).
+const creditDomain = "silt/blindcredit/fdh/v3"
 
 // demandDomain is the FDH domain for BLIND-SAMPLING RETRIEVAL TOKENS P1, issue. A
 // retrieval token is a blind signature under an issuer key, domain-separated from
@@ -88,7 +95,10 @@ const creditDomain = "silt/blindcredit/fdh/v2"
 // This adds NO field to the token and NO field to the wire: the epoch is chosen by
 // the requester, blinded into the message, and named in the request the issuer
 // already answers with an epoch. See core/demand/keyset.go.
-const demandDomain = "silt/blinddemand/fdh/v2"
+//
+// v3 BINDS THE NETWORK: chainID ‖ uint64BE(epoch) ‖ serial (chainBoundMsg over demandMsg), so a
+// token bought from an issuer on one network does not redeem on another that holds the same key.
+const demandDomain = "silt/blinddemand/fdh/v3"
 
 // relayAnchorDomain is the FDH domain for RELAY-LANE PREPAYMENT ANCHORS step
 // 1). An anchor is a blind signature under the RELAY's own per-epoch demand key_E
@@ -111,7 +121,9 @@ const demandDomain = "silt/blinddemand/fdh/v2"
 // A FORMAT CONSTANT the proof depends on: pinned byte-exact by
 // TestRelayAnchorDomainIsPinnedByteExactly. A change is a token-format version, never
 // an edit.
-const relayAnchorDomain = "silt/blindrelay/fdh/v1"
+//
+// v2 BINDS THE NETWORK: chainID ‖ uint64BE(epoch) ‖ serial, as the demand domain.
+const relayAnchorDomain = "silt/blindrelay/fdh/v2"
 
 // SerialSize is the length of a token's random serial.
 const SerialSize = 32
@@ -127,7 +139,29 @@ var (
 	// ErrSignFault is the verify-after-sign refusal: the signature the
 	// modexp produced does not verify under the issuer's own public key.
 	ErrSignFault = errors.New("blindtoken: signature failed verify-after-sign")
+	// ErrZeroChainID: every token kind is bound to its network, and a zero chain ID names none.
+	// Nothing blinds, unblinds or verifies under it.
+	ErrZeroChainID = errors.New("blindtoken: zero chain id is not a network")
 )
+
+// ChainIDSize is the length of a network identity (its genesis hash).
+const ChainIDSize = 32
+
+// ChainID is a network identity, the hash of its genesis block.
+type ChainID = [ChainIDSize]byte
+
+// chainBoundMsg is the signed message of every token kind: the network's identity, then the
+// kind's own message. Binding the network in the message, not in the domain constant, keeps the
+// domains fixed strings (and so the byte-exact and prefix-free pins) and names the network the
+// way the epoch is named: as part of what is signed.
+func chainBoundMsg(chainID ChainID, rest []byte) ([]byte, error) {
+	if chainID == (ChainID{}) {
+		return nil, ErrZeroChainID
+	}
+	m := make([]byte, ChainIDSize, ChainIDSize+len(rest))
+	copy(m, chainID[:])
+	return append(m, rest...), nil
+}
 
 var bigOne = big.NewInt(1)
 
@@ -150,8 +184,12 @@ func NewSerial(r io.Reader) ([]byte, error) {
 
 // fullDomainHash maps serial to an element of Z_N (RSA-FDH) under the default
 // publish-token domain. See fullDomainHashD for the domain-separated form.
-func fullDomainHash(pub *rsa.PublicKey, serial []byte) *big.Int {
-	return fullDomainHashD(pub, serial, fdhDomain)
+func fullDomainHash(pub *rsa.PublicKey, chainID ChainID, serial []byte) (*big.Int, error) {
+	msg, err := chainBoundMsg(chainID, serial)
+	if err != nil {
+		return nil, err
+	}
+	return fullDomainHashD(pub, msg, fdhDomain), nil
 }
 
 // fullDomainHashD maps msg to an element of Z_N (RSA-FDH) under an explicit
@@ -205,16 +243,24 @@ func randInt(rng io.Reader, max *big.Int) (*big.Int, error) {
 // Blind blinds serial for the issuer and returns the blinded value to send and
 // the secret (blinding factor) the publisher keeps to unblind the reply. Both
 // are big-endian byte strings. rng supplies randomness (injected, not ambient).
-func Blind(rng io.Reader, pub *rsa.PublicKey, serial []byte) (blinded, secret []byte, err error) {
-	return blindD(rng, pub, serial, fdhDomain)
+func Blind(rng io.Reader, pub *rsa.PublicKey, chainID ChainID, serial []byte) (blinded, secret []byte, err error) {
+	msg, err := chainBoundMsg(chainID, serial)
+	if err != nil {
+		return nil, nil, err
+	}
+	return blindD(rng, pub, msg, fdhDomain)
 }
 
 // BlindCredit blinds serial as a PREPAID CREDIT for credit epoch epoch
 // (domain-separated from a publish token, same key). Used at bulk mint time; the
 // returned credit spends later for a token with no per-publish fee (F4), while its
 // epoch is still within the issuer's window.
-func BlindCredit(rng io.Reader, pub *rsa.PublicKey, epoch uint64, serial []byte) (blinded, secret []byte, err error) {
-	return blindD(rng, pub, demandMsg(epoch, serial), creditDomain)
+func BlindCredit(rng io.Reader, pub *rsa.PublicKey, chainID ChainID, epoch uint64, serial []byte) (blinded, secret []byte, err error) {
+	msg, err := chainBoundMsg(chainID, demandMsg(epoch, serial))
+	if err != nil {
+		return nil, nil, err
+	}
+	return blindD(rng, pub, msg, creditDomain)
 }
 
 // BlindDemand blinds serial as a RETRIEVAL TOKEN for ISSUE EPOCH epoch,
@@ -226,8 +272,12 @@ func BlindCredit(rng io.Reader, pub *rsa.PublicKey, epoch uint64, serial []byte)
 // signature verifies under the pair (key_epoch, epoch) and no other — which is what
 // makes a token's issue epoch un-re-dateable. The issuer learns only the epoch the
 // request names (its own clock ±1); it never learns the serial.
-func BlindDemand(rng io.Reader, pub *rsa.PublicKey, epoch uint64, serial []byte) (blinded, secret []byte, err error) {
-	return blindD(rng, pub, demandMsg(epoch, serial), demandDomain)
+func BlindDemand(rng io.Reader, pub *rsa.PublicKey, chainID ChainID, epoch uint64, serial []byte) (blinded, secret []byte, err error) {
+	msg, err := chainBoundMsg(chainID, demandMsg(epoch, serial))
+	if err != nil {
+		return nil, nil, err
+	}
+	return blindD(rng, pub, msg, demandDomain)
 }
 
 // demandMsg is the byte-exact demand FDH input: the 8-byte big-endian issue epoch
@@ -442,20 +492,32 @@ func canonicalRep(b []byte, n *big.Int) (*big.Int, error) {
 // then the anchor fails verifyDeliveryAnchors at the session open, so the server never
 // reaches the ledger and the serve's eager unwitnessed self-mint is NEVER REVERSED. An issuer handing out duds drove its whole cohort onto
 // the self-mint path at no cost to itself and with no detection. This closes the entry.
-func Unblind(pub *rsa.PublicKey, serial, blindSig, secret []byte) ([]byte, error) {
-	return unblindD(pub, serial, blindSig, secret, fdhDomain)
+func Unblind(pub *rsa.PublicKey, chainID ChainID, serial, blindSig, secret []byte) ([]byte, error) {
+	msg, err := chainBoundMsg(chainID, serial)
+	if err != nil {
+		return nil, err
+	}
+	return unblindD(pub, msg, blindSig, secret, fdhDomain)
 }
 
 // UnblindCredit is Unblind for a PREPAID CREDIT (credit domain) of credit epoch epoch.
-func UnblindCredit(pub *rsa.PublicKey, epoch uint64, serial, blindSig, secret []byte) ([]byte, error) {
-	return unblindD(pub, demandMsg(epoch, serial), blindSig, secret, creditDomain)
+func UnblindCredit(pub *rsa.PublicKey, chainID ChainID, epoch uint64, serial, blindSig, secret []byte) ([]byte, error) {
+	msg, err := chainBoundMsg(chainID, demandMsg(epoch, serial))
+	if err != nil {
+		return nil, err
+	}
+	return unblindD(pub, msg, blindSig, secret, creditDomain)
 }
 
 // UnblindDemand is Unblind for a RETRIEVAL TOKEN issued at epoch (demand domain).
 // The epoch is part of the signed message, so verifying here also proves the issuer
 // signed under key_epoch for the epoch we asked for.
-func UnblindDemand(pub *rsa.PublicKey, epoch uint64, serial, blindSig, secret []byte) ([]byte, error) {
-	return unblindD(pub, demandMsg(epoch, serial), blindSig, secret, demandDomain)
+func UnblindDemand(pub *rsa.PublicKey, chainID ChainID, epoch uint64, serial, blindSig, secret []byte) ([]byte, error) {
+	msg, err := chainBoundMsg(chainID, demandMsg(epoch, serial))
+	if err != nil {
+		return nil, err
+	}
+	return unblindD(pub, msg, blindSig, secret, demandDomain)
 }
 
 // BlindRelayAnchor blinds serial as a RELAY PREPAYMENT ANCHOR for ISSUE EPOCH epoch
@@ -463,15 +525,23 @@ func UnblindDemand(pub *rsa.PublicKey, epoch uint64, serial, blindSig, secret []
 // the relay it will later pay, blindly — the relay charges the fee and signs without
 // seeing the serial, so the anchor is unlinkable to the purchase. The message layout
 // is the demand layout byte for byte (demandMsg), under the relay-anchor domain.
-func BlindRelayAnchor(rng io.Reader, pub *rsa.PublicKey, epoch uint64, serial []byte) (blinded, secret []byte, err error) {
-	return blindD(rng, pub, demandMsg(epoch, serial), relayAnchorDomain)
+func BlindRelayAnchor(rng io.Reader, pub *rsa.PublicKey, chainID ChainID, epoch uint64, serial []byte) (blinded, secret []byte, err error) {
+	msg, err := chainBoundMsg(chainID, demandMsg(epoch, serial))
+	if err != nil {
+		return nil, nil, err
+	}
+	return blindD(rng, pub, msg, relayAnchorDomain)
 }
 
 // UnblindRelayAnchor is the relay-anchor twin of UnblindDemand: it unblinds the
 // issuer's reply into a signature over (epoch, serial) in the relay-anchor domain and
 // verifies it under (key_epoch, epoch) before returning (RFC 9474 §4.4 Finalize).
-func UnblindRelayAnchor(pub *rsa.PublicKey, epoch uint64, serial, blindSig, secret []byte) ([]byte, error) {
-	return unblindD(pub, demandMsg(epoch, serial), blindSig, secret, relayAnchorDomain)
+func UnblindRelayAnchor(pub *rsa.PublicKey, chainID ChainID, epoch uint64, serial, blindSig, secret []byte) ([]byte, error) {
+	msg, err := chainBoundMsg(chainID, demandMsg(epoch, serial))
+	if err != nil {
+		return nil, err
+	}
+	return unblindD(pub, msg, blindSig, secret, relayAnchorDomain)
 }
 
 func unblindD(pub *rsa.PublicKey, msg, blindSig, secret []byte, domain string) ([]byte, error) {
@@ -500,16 +570,24 @@ func unblindD(pub *rsa.PublicKey, msg, blindSig, secret []byte, domain string) (
 }
 
 // Verify checks that sig is a valid issuer signature on serial: sig^e == FDH(serial).
-func Verify(pub *rsa.PublicKey, serial, sig []byte) bool {
-	return verifyD(pub, serial, sig, fdhDomain)
+func Verify(pub *rsa.PublicKey, chainID ChainID, serial, sig []byte) bool {
+	msg, err := chainBoundMsg(chainID, serial)
+	if err != nil {
+		return false // a zero chain ID verifies nothing (ErrZeroChainID)
+	}
+	return verifyD(pub, msg, sig, fdhDomain)
 }
 
 // VerifyCredit checks that sig is a valid issuer signature on a prepaid CREDIT
 // serial of credit epoch epoch (credit domain). A publish-token signature fails this
 // check and vice versa, so the two are not interchangeable even under one key, and a
 // credit verifies under its own epoch only.
-func VerifyCredit(pub *rsa.PublicKey, epoch uint64, serial, sig []byte) bool {
-	return verifyD(pub, demandMsg(epoch, serial), sig, creditDomain)
+func VerifyCredit(pub *rsa.PublicKey, chainID ChainID, epoch uint64, serial, sig []byte) bool {
+	msg, err := chainBoundMsg(chainID, demandMsg(epoch, serial))
+	if err != nil {
+		return false
+	}
+	return verifyD(pub, msg, sig, creditDomain)
 }
 
 // VerifyDemand checks that sig is a valid issuer signature on a RETRIEVAL TOKEN
@@ -517,8 +595,12 @@ func VerifyCredit(pub *rsa.PublicKey, epoch uint64, serial, sig []byte) bool {
 // this check and vice versa, so the three token kinds are not interchangeable under
 // one key — and a token signed for a DIFFERENT epoch fails too, even under the very
 // same key, which is the (b1) coupling.
-func VerifyDemand(pub *rsa.PublicKey, epoch uint64, serial, sig []byte) bool {
-	return verifyD(pub, demandMsg(epoch, serial), sig, demandDomain)
+func VerifyDemand(pub *rsa.PublicKey, chainID ChainID, epoch uint64, serial, sig []byte) bool {
+	msg, err := chainBoundMsg(chainID, demandMsg(epoch, serial))
+	if err != nil {
+		return false
+	}
+	return verifyD(pub, msg, sig, demandDomain)
 }
 
 // relayAnchorVerifyRuns counts VerifyRelayAnchor calls in this process — the
@@ -537,9 +619,13 @@ func RelayAnchorVerifyRuns() uint64 { return relayAnchorVerifyRuns.Load() }
 // signature under the same key, epoch and serial fails this check and vice versa —
 // one fee, one lane — and a signature for a different epoch fails too (the (b1)
 // coupling, so an anchor cannot be re-dated past its guard entry).
-func VerifyRelayAnchor(pub *rsa.PublicKey, epoch uint64, serial, sig []byte) bool {
+func VerifyRelayAnchor(pub *rsa.PublicKey, chainID ChainID, epoch uint64, serial, sig []byte) bool {
 	relayAnchorVerifyRuns.Add(1)
-	return verifyD(pub, demandMsg(epoch, serial), sig, relayAnchorDomain)
+	msg, err := chainBoundMsg(chainID, demandMsg(epoch, serial))
+	if err != nil {
+		return false
+	}
+	return verifyD(pub, msg, sig, relayAnchorDomain)
 }
 
 func verifyD(pub *rsa.PublicKey, msg, sig []byte, domain string) bool {
