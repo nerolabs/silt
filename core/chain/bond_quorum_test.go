@@ -1,11 +1,11 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
 	"github.com/nerolabs/silt/core/credit"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -28,7 +28,7 @@ func TestSybilCannotFormQuorumWithoutHeldStorage(t *testing.T) {
 	led.RecordBondChallenge(pid, ports.HashBytes(pid[:]), 64<<20, true, 1)
 
 	// Four Sybils that wash-serve each other enormous volumes.
-	var sybils []ed25519.PrivateKey
+	var sybils []*hybridsig.PrivateKey
 	for s := int64(10); s < 14; s++ {
 		sybils = append(sybils, key(s))
 	}

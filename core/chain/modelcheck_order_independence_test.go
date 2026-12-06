@@ -1,7 +1,6 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	mrand "math/rand"
@@ -9,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -49,14 +49,14 @@ import (
 // a false order-dependence. Minting each serial ONCE and committing the identical
 // token in both orderings keeps byRoot genuinely order-independent.
 type orderIssuers struct {
-	keys   []ed25519.PrivateKey
+	keys   []*hybridsig.PrivateKey
 	issuer func(ports.NodeID) *rsa.PublicKey
 	mint   func(serial []byte) *ports.PublishToken
 }
 
 func newOrderIssuers(t *testing.T) *orderIssuers {
 	t.Helper()
-	keys := make([]ed25519.PrivateKey, 4)
+	keys := make([]*hybridsig.PrivateKey, 4)
 	priv := map[ports.NodeID]*rsa.PrivateKey{}
 	for i := range keys {
 		keys[i] = key(int64(11000 + i))
@@ -106,7 +106,7 @@ func newOrderIssuers(t *testing.T) *orderIssuers {
 // same root displaces it (chain.go). Threading it through orderWorld
 // keeps the genesis identical across both orderings, so the squat is not itself an
 // order variable — only the height-1 registration slice order is.
-func orderWorld(t *testing.T, oi *orderIssuers, squatRoot ports.Hash, squatKey ed25519.PrivateKey) (*Chain, *Block) {
+func orderWorld(t *testing.T, oi *orderIssuers, squatRoot ports.Hash, squatKey *hybridsig.PrivateKey) (*Chain, *Block) {
 	t.Helper()
 	anchors := map[ports.NodeID]bool{}
 	for _, k := range oi.keys {
@@ -147,17 +147,17 @@ func tokenEntry(b byte, tok *ports.PublishToken) ports.Entry {
 // the evidence's own height, scoped to the heights where that form is the chain-bound era-4 one.
 // This shape is admissible on a chain whose floor at the evidence height is v2 or v4 — which is
 // every caller here except the era-4 carrier world, which must use slashProofV5.
-func slashProof(culprit ed25519.PrivateKey, prev ports.Hash, tagA, tagB byte) Equivocation {
+func slashProof(culprit *hybridsig.PrivateKey, prev ports.Hash, tagA, tagB byte) Equivocation {
 	return slashProofForm(1, ports.Hash{}, culprit, prev, tagA, tagB)
 }
 
 // slashProofV5 is slashProof at the ERA-4 FORM, bound to chainID. Required on any chain whose
 // era floor at the evidence height is v5, and admissible on every other chain too.
-func slashProofV5(chainID ports.Hash, culprit ed25519.PrivateKey, prev ports.Hash, tagA, tagB byte) Equivocation {
+func slashProofV5(chainID ports.Hash, culprit *hybridsig.PrivateKey, prev ports.Hash, tagA, tagB byte) Equivocation {
 	return slashProofForm(BlockVersionWitnessable, chainID, culprit, prev, tagA, tagB)
 }
 
-func slashProofForm(version uint64, chainID ports.Hash, culprit ed25519.PrivateKey, prev ports.Hash, tagA, tagB byte) Equivocation {
+func slashProofForm(version uint64, chainID ports.Hash, culprit *hybridsig.PrivateKey, prev ports.Hash, tagA, tagB byte) Equivocation {
 	mk := func(tag byte) Block {
 		b := Block{Version: version, Height: 9, Prev: prev, Entries: []ports.Entry{entry(tag)}}
 		if version >= BlockVersionWitnessable {
@@ -170,7 +170,7 @@ func slashProofForm(version uint64, chainID ports.Hash, culprit ed25519.PrivateK
 		}
 		return b
 	}
-	return Equivocation{Culprit: append([]byte(nil), culprit.Public().(ed25519.PublicKey)...),
+	return Equivocation{Culprit: append([]byte(nil), culprit.Public()...),
 		A: mk(tagA), B: mk(tagB)}
 }
 
@@ -178,10 +178,10 @@ func slashProofForm(version uint64, chainID ports.Hash, culprit ed25519.PrivateK
 // Version and Domain, so a committed reg drives regVersion and bondDomain non-empty
 // too (both signed — see signingBytes chain.go). Otherwise identical to
 // bondRegAt.
-func bondRegFull(s ed25519.PrivateKey, root ports.Hash, size int64, prev ports.Hash, version uint8, domain uint64) BondReg {
+func bondRegFull(s *hybridsig.PrivateKey, root ports.Hash, size int64, prev ports.Hash, version uint8, domain uint64) BondReg {
 	r := BondReg{Validator: pubOf(s), Root: root, Size: size, Answer: []byte("valid"),
 		Version: version, Domain: domain}
-	r.Sig = ed25519.Sign(s, r.signingBytes(BondRegNonce(prev)))
+	r.Sig = s.Sign(BondRegSigDomain, r.signingBytes(BondRegNonce(prev)))
 	return r
 }
 
@@ -345,7 +345,7 @@ func matureOrderings(t *testing.T) (*Chain, *Chain) {
 		// Four governing keys (the committing quorum) plus one bonded, non-quorum
 		// victim. All bond at genesis so the quorum is stable across heights and the
 		// epochSet freeze reads a complete bonded ledger — only the slash HEIGHT varies.
-		gov := make([]ed25519.PrivateKey, 4)
+		gov := make([]*hybridsig.PrivateKey, 4)
 		for i := range gov {
 			gov[i] = key(int64(62000 + i))
 		}
@@ -356,7 +356,7 @@ func matureOrderings(t *testing.T) (*Chain, *Chain) {
 		c.SetBondVerifier(objectiveVerify)
 
 		g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
-		for _, k := range append(append([]ed25519.PrivateKey{}, gov...), victim) {
+		for _, k := range append(append([]*hybridsig.PrivateKey{}, gov...), victim) {
 			g.BondRegs = append(g.BondRegs, bondReg(k, twoMiB, ports.Hash{}))
 		}
 		Sign(g, gov[0])
@@ -399,7 +399,9 @@ func matureOrderings(t *testing.T) (*Chain, *Chain) {
 // order-independence is proven on this mature world instead. Kept beside the fixture
 // so the guard in TestCommittedSetFieldsAreOrderIndependent knows which fields to
 // verify on the mature world rather than declare vacuous.
-var matureFields = []string{"everMature", "matureEpoch", "epochSet"}
+//
+// epochKey belongs here too: it freezes at every boundary, and the launch world runs no epochs.
+var matureFields = []string{"everMature", "matureEpoch", "epochSet", "epochKey"}
 
 // gateSwingOrderings drives the lock-in tally (rotateEpoch:2922) where a
 // SAME-ID TWO-VERSION validator is the exact >⅔ swing, and returns both chains, so
@@ -480,7 +482,7 @@ func gateSwingOrderings(t *testing.T) (*Chain, *Chain) {
 		// bonded, not validatorsSeen).
 		b1 := &Block{Version: BlockVersionRounds, Height: 1, Prev: prev,
 			Entries: []ports.Entry{entry(1)}, BondRegs: regs}
-		commitRounds(b1, []ed25519.PrivateKey{r1, r2, x}, 0, ports.Hash{}) // r1 proposes
+		commitRounds(b1, []*hybridsig.PrivateKey{r1, r2, x}, 0, ports.Hash{}) // r1 proposes
 		if err := c.Append(*b1); err != nil {
 			t.Fatalf("gateSwingOrderings height 1 (v3First=%v): %v", v3First, err)
 		}
@@ -492,7 +494,7 @@ func gateSwingOrderings(t *testing.T) (*Chain, *Chain) {
 		// block that also trips maturity hands off in one commit, chain.go).
 		b2 := &Block{Version: BlockVersionRounds, Height: 2, Prev: b1.Hash(),
 			Entries: []ports.Entry{entry(2)}}
-		commitRounds(b2, []ed25519.PrivateKey{r2, r1, x}, 0, ports.Hash{}) // r2 proposes (rotated)
+		commitRounds(b2, []*hybridsig.PrivateKey{r2, r1, x}, 0, ports.Hash{}) // r2 proposes (rotated)
 		if err := c.Append(*b2); err != nil {
 			t.Fatalf("gateSwingOrderings boundary (v3First=%v): %v", v3First, err)
 		}
@@ -557,13 +559,13 @@ func era3SwingOrderings(t *testing.T) (*Chain, *Chain) {
 		}
 		b1 := &Block{Version: BlockVersionRounds, Height: 1, Prev: prev,
 			Entries: []ports.Entry{entry(1)}, BondRegs: regs}
-		commitRounds(b1, []ed25519.PrivateKey{r1, r2, x}, 0, ports.Hash{}) // r1 proposes
+		commitRounds(b1, []*hybridsig.PrivateKey{r1, r2, x}, 0, ports.Hash{}) // r1 proposes
 		if err := c.Append(*b1); err != nil {
 			t.Fatalf("era3SwingOrderings height 1 (v4First=%v): %v", v4First, err)
 		}
 		b2 := &Block{Version: BlockVersionRounds, Height: 2, Prev: b1.Hash(),
 			Entries: []ports.Entry{entry(2)}}
-		commitRounds(b2, []ed25519.PrivateKey{r2, r1, x}, 0, ports.Hash{}) // r2 proposes (rotated)
+		commitRounds(b2, []*hybridsig.PrivateKey{r2, r1, x}, 0, ports.Hash{}) // r2 proposes (rotated)
 		if err := c.Append(*b2); err != nil {
 			t.Fatalf("era3SwingOrderings boundary (v4First=%v): %v", v4First, err)
 		}
@@ -626,13 +628,13 @@ func era4SwingOrderings(t *testing.T) (*Chain, *Chain) {
 		}
 		b1 := &Block{Version: BlockVersionRounds, Height: 1, Prev: prev,
 			Entries: []ports.Entry{entry(1)}, BondRegs: regs}
-		commitRounds(b1, []ed25519.PrivateKey{r1, r2, x}, 0, ports.Hash{}) // r1 proposes
+		commitRounds(b1, []*hybridsig.PrivateKey{r1, r2, x}, 0, ports.Hash{}) // r1 proposes
 		if err := c.Append(*b1); err != nil {
 			t.Fatalf("era4SwingOrderings height 1 (v5First=%v): %v", v5First, err)
 		}
 		b2 := &Block{Version: BlockVersionRounds, Height: 2, Prev: b1.Hash(),
 			Entries: []ports.Entry{entry(2)}}
-		commitRounds(b2, []ed25519.PrivateKey{r2, r1, x}, 0, ports.Hash{}) // r2 proposes (rotated)
+		commitRounds(b2, []*hybridsig.PrivateKey{r2, r1, x}, 0, ports.Hash{}) // r2 proposes (rotated)
 		if err := c.Append(*b2); err != nil {
 			t.Fatalf("era4SwingOrderings boundary (v5First=%v): %v", v5First, err)
 		}
@@ -1289,7 +1291,7 @@ func TestBondedOrderFreeUnderSlashInteraction(t *testing.T) {
 	// C1, C2 bond via genesis and are the slash culprits — their bonded standing
 	// is what the paired delete removes.
 	build := func(slashC1First bool) (*Chain, ports.NodeID, ports.NodeID) {
-		keys := make([]ed25519.PrivateKey, 4)
+		keys := make([]*hybridsig.PrivateKey, 4)
 		anchors := map[ports.NodeID]bool{}
 		for i := range keys {
 			keys[i] = key(int64(35000 + i))

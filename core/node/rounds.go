@@ -7,13 +7,13 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"encoding/binary"
 	"errors"
 	"fmt"
 
 	"github.com/fxamacker/cbor/v2"
 	"github.com/nerolabs/silt/core/chain"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -189,7 +189,7 @@ type prepareQCEnv struct {
 type roundChangeEnv struct {
 	Height    uint64              `cbor:"1,keyasint"`
 	NewRound  uint64              `cbor:"2,keyasint"`
-	Sender    []byte              `cbor:"3,keyasint"` // ed25519 public key
+	Sender    []byte              `cbor:"3,keyasint"` // hybrid public key
 	LockRound uint64              `cbor:"4,keyasint,omitempty"`
 	LockQC    []chain.Attestation `cbor:"5,keyasint,omitempty"`
 	LockBlock []byte              `cbor:"6,keyasint,omitempty"`
@@ -248,8 +248,8 @@ func (n *Node) verifyRoundChange(rc *roundChangeEnv, height uint64) error {
 		// round-0 "certificate".
 		return fmt.Errorf("round-change for round 0 is meaningless")
 	}
-	if len(rc.Sender) != ed25519.PublicKeySize ||
-		!ed25519.Verify(ed25519.PublicKey(rc.Sender), rc.sigBytes(), rc.Sig) {
+	if len(rc.Sender) != hybridsig.PublicKeySize ||
+		!hybridsig.Verify(rc.Sender, roundChangeSigDomain, rc.sigBytes(), rc.Sig) {
 		return fmt.Errorf("round-change signature invalid")
 	}
 	if !n.chain.AttesterEligible(rc.senderID()) {
@@ -421,11 +421,11 @@ func (n *Node) advanceToRound(rs *heightRounds, next uint64, via string) {
 		return
 	}
 	rc := roundChangeEnv{Height: rs.Height, NewRound: next,
-		Sender: append([]byte(nil), n.signer.Public().(ed25519.PublicKey)...)}
+		Sender: append([]byte(nil), n.signer.Public()...)}
 	if rs.Lock != nil {
 		rc.LockRound, rc.LockQC, rc.LockBlock = rs.Lock.Round, rs.Lock.QC, rs.Lock.Block
 	}
-	rc.Sig = ed25519.Sign(n.signer, rc.sigBytes())
+	rc.Sig = n.signer.Sign(roundChangeSigDomain, rc.sigBytes())
 	raw, err := cbor.Marshal(rc)
 	if err != nil {
 		return

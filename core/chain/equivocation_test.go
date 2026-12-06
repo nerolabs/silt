@@ -1,13 +1,13 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
-func pubOf(p ed25519.PrivateKey) []byte { return []byte(p.Public().(ed25519.PublicKey)) }
+func pubOf(p *hybridsig.PrivateKey) []byte { return []byte(p.Public()) }
 
 // conflicting builds two DIFFERENT blocks at height 1 (different entries) on
 // the same genesis, each with the given attesters.
@@ -17,7 +17,7 @@ func pubOf(p ed25519.PrivateKey) []byte { return []byte(p.Public().(ed25519.Publ
 // requires the chain-bound (era-4) form — see CheckEquivocation. These fixtures sit on a chain
 // whose floor at height 1 is v2, so the era-1 regime they exercise is untouched. Migrating them
 // would change what they drive for no rule reason.
-func (w *world) conflicting(g *Block, proposerA, proposerB ed25519.PrivateKey, attA, attB []ed25519.PrivateKey) (a, b *Block) {
+func (w *world) conflicting(g *Block, proposerA, proposerB *hybridsig.PrivateKey, attA, attB []*hybridsig.PrivateKey) (a, b *Block) {
 	a = &Block{Version: 1, Height: 1, Prev: g.Hash(), Entries: []ports.Entry{entry(1)}}
 	Sign(a, proposerA)
 	for _, v := range attA {
@@ -38,7 +38,7 @@ func TestEquivocationProof(t *testing.T) {
 	w := newWorld(DefaultConfig())
 	g := w.genesis()
 	// vals[0] attests BOTH forks; the two forks have different proposers.
-	a, b := w.conflicting(g, w.prop, w.vals[3], []ed25519.PrivateKey{w.vals[0]}, []ed25519.PrivateKey{w.vals[0]})
+	a, b := w.conflicting(g, w.prop, w.vals[3], []*hybridsig.PrivateKey{w.vals[0]}, []*hybridsig.PrivateKey{w.vals[0]})
 
 	if !VerifyEquivocation(&Equivocation{Culprit: pubOf(w.vals[0]), A: *a, B: *b}, ports.Hash{}, eraFloorOf(0)) {
 		t.Fatal("a validator signing two different blocks at the same height must be provable")
@@ -69,8 +69,8 @@ func TestFindEquivocationsAcrossForks(t *testing.T) {
 	g := w.genesis()
 	// vals[0], vals[1] attest both forks (equivocators); vals[2] only fork A.
 	a, b := w.conflicting(g, w.prop, w.vals[3],
-		[]ed25519.PrivateKey{w.vals[0], w.vals[1], w.vals[2]},
-		[]ed25519.PrivateKey{w.vals[0], w.vals[1]})
+		[]*hybridsig.PrivateKey{w.vals[0], w.vals[1], w.vals[2]},
+		[]*hybridsig.PrivateKey{w.vals[0], w.vals[1]})
 
 	got := FindEquivocations([]Block{*g, *a}, []Block{*g, *b}, ports.Hash{}, eraFloorOf(0))
 	caught := map[ports.NodeID]bool{}

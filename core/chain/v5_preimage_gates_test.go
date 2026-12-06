@@ -2,10 +2,10 @@ package chain
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -180,7 +180,7 @@ func TestTheCarrierSigningHeightIsTheParents(t *testing.T) {
 	// passed b.Height instead of b.Height-1) would demand. Same key, same round, same parent hash —
 	// only the declared height inside the preimage moves by one.
 	offByOne := honest
-	offByOne.Sig = ed25519.Sign(keys[1], consensusSigBytesV5(cid, PhasePrecommitV5, next, 0, prev))
+	offByOne.Sig = keys[1].Sign(VoteSigDomain, consensusSigBytesV5(cid, PhasePrecommitV5, next, 0, prev))
 	if bytes.Equal(offByOne.Sig, honest.Sig) {
 		t.Fatal("ABLATION DID NOT APPLY: the off-by-one signature is identical to the honest one, so the " +
 			"preimage does not bind the height at all and this gate carries zero bits")
@@ -269,8 +269,8 @@ func TestDeclaredHeightMustBindTheSignature(t *testing.T) {
 	const r = 3
 
 	// One genuine signature, released at height 10.
-	sig10 := ed25519.Sign(k, consensusSigBytesV5(cid, PhasePrecommitV5, 10, r, h))
-	att := Attestation{PubKey: k.Public().(ed25519.PublicKey), Sig: sig10, Round: r, Phase: PhasePrecommitV5}
+	sig10 := k.Sign(VoteSigDomain, consensusSigBytesV5(cid, PhasePrecommitV5, 10, r, h))
+	att := Attestation{PubKey: k.Public(), Sig: sig10, Round: r, Phase: PhasePrecommitV5}
 
 	// SHIPPED: it verifies at 10 and NOWHERE else. Each height driven on its own.
 	if !verifyAtt(att, attScope{ChainID: cid, Height: 10}, h) {
@@ -301,9 +301,9 @@ func TestDeclaredHeightMustBindTheSignature(t *testing.T) {
 		t.Fatal("ABLATION DID NOT APPLY: the height-dropped preimage still differs across heights, so this " +
 			"arm is not the shape it claims to ablate")
 	}
-	ablatedSig := ed25519.Sign(k, heightless(10))
+	ablatedSig := k.Sign(VoteSigDomain, heightless(10))
 	for _, anyHeight := range []uint64{9, 10, 11, 1 << 40} {
-		if !ed25519.Verify(k.Public().(ed25519.PublicKey), heightless(anyHeight), ablatedSig) {
+		if !hybridsig.Verify(k.Public(), VoteSigDomain, heightless(anyHeight), ablatedSig) {
 			t.Fatalf("GATE IS DECORATION: without the height in the preimage one signature must "+
 				"answer at EVERY declared height (that is the forgery); it failed at %d", anyHeight)
 		}
@@ -356,12 +356,12 @@ func TestCrossChainHonestSignaturesAreNotEvidence(t *testing.T) {
 	victim, propX, propY := key(96001), key(96002), key(96003)
 	cidX := ports.HashBytes([]byte("silt network X genesis"))
 	cidY := ports.HashBytes([]byte("silt network Y genesis"))
-	pub := []byte(victim.Public().(ed25519.PublicKey))
+	pub := []byte(victim.Public())
 	const h, r = 12, 1
 
 	// Two DIFFERENT blocks at the same height, one per network. The victim honestly precommits
 	// each ON ITS OWN NETWORK: two honest acts, no protocol violation anywhere.
-	build := func(version uint64, e byte, prop ed25519.PrivateKey, cid ports.Hash) Block {
+	build := func(version uint64, e byte, prop *hybridsig.PrivateKey, cid ports.Hash) Block {
 		b := Block{Version: version, Height: h, Prev: ports.HashBytes([]byte("shared-prev")),
 			Entries: []ports.Entry{entry(e)}}
 		if version >= BlockVersionWitnessable {
@@ -456,7 +456,7 @@ func TestCrossChainHonestSignaturesAreNotEvidence(t *testing.T) {
 func TestHonestExemptionsSurviveTheEra4Form(t *testing.T) {
 	culprit, prop := key(95001), key(95002)
 	cid := ports.HashBytes([]byte("chain"))
-	pub := []byte(culprit.Public().(ed25519.PublicKey))
+	pub := []byte(culprit.Public())
 
 	v5 := func(e byte, atts func(b *Block)) Block {
 		b := Block{Version: BlockVersionWitnessable, Height: 8, Prev: ports.HashBytes([]byte("p")),
@@ -659,10 +659,10 @@ func TestV5QuorumIsPhaseExact(t *testing.T) {
 	victim := keys[1]
 	replaced := false
 	for i := range mixed.Atts {
-		if bytes.Equal(mixed.Atts[i].PubKey, victim.Public().(ed25519.PublicKey)) {
+		if bytes.Equal(mixed.Atts[i].PubKey, victim.Public()) {
 			mixed.Atts[i] = Attestation{
-				PubKey: victim.Public().(ed25519.PublicKey),
-				Sig:    ed25519.Sign(victim, consensusSigBytes(PhasePrecommit, mixed.Atts[i].Round, hb)),
+				PubKey: victim.Public(),
+				Sig:    victim.Sign(VoteSigDomain, consensusSigBytes(PhasePrecommit, mixed.Atts[i].Round, hb)),
 				Round:  mixed.Atts[i].Round,
 				Phase:  PhasePrecommit,
 			}
@@ -744,7 +744,7 @@ func TestMeasureThePreimageAndTheEvidenceMaterial(t *testing.T) {
 		b.Atts = []Attestation{AttestAt(&b, k, 0, PhasePrecommit, cid)}
 		return b
 	}
-	one := Equivocation{Culprit: []byte(k.Public().(ed25519.PublicKey)), A: mk(1), B: mk(2)}
+	one := Equivocation{Culprit: []byte(k.Public()), A: mk(1), B: mk(2)}
 	oneB := SlashesEncodedSize([]Equivocation{one})
 	twoB := SlashesEncodedSize([]Equivocation{one, one})
 	marginal := twoB - oneB
@@ -803,8 +803,8 @@ func TestCarrierAcceptsBothPrecommitFormsAndNoOther(t *testing.T) {
 	// ACCEPTED: the era-2 form. Minted by hand because this parent is v5 — that is precisely the
 	// off-form seating held in tension, and it is asserted, not assumed.
 	offForm := Attestation{
-		PubKey: keys[1].Public().(ed25519.PublicKey),
-		Sig:    ed25519.Sign(keys[1], consensusSigBytes(PhasePrecommit, 0, head.Hash())),
+		PubKey: keys[1].Public(),
+		Sig:    keys[1].Sign(VoteSigDomain, consensusSigBytes(PhasePrecommit, 0, head.Hash())),
 		Round:  0, Phase: PhasePrecommit,
 	}
 	if err := validateCarrier(mk(offForm), cid, 0); err != nil {
@@ -816,11 +816,11 @@ func TestCarrierAcceptsBothPrecommitFormsAndNoOther(t *testing.T) {
 	// cannot come from a broken signature.
 	for name, a := range map[string]Attestation{
 		"era-4 prepare": AttestAt(&head, keys[1], 0, PhasePrepare, cid),
-		"era-2 prepare": {PubKey: keys[1].Public().(ed25519.PublicKey),
-			Sig:   ed25519.Sign(keys[1], consensusSigBytes(PhasePrepare, 0, head.Hash())),
+		"era-2 prepare": {PubKey: keys[1].Public(),
+			Sig:   keys[1].Sign(VoteSigDomain, consensusSigBytes(PhasePrepare, 0, head.Hash())),
 			Round: 0, Phase: PhasePrepare},
-		"era-1 legacy": {PubKey: keys[1].Public().(ed25519.PublicKey),
-			Sig:   ed25519.Sign(keys[1], func() []byte { h := head.Hash(); return h[:] }()),
+		"era-1 legacy": {PubKey: keys[1].Public(),
+			Sig:   keys[1].Sign(VoteSigDomain, func() []byte { h := head.Hash(); return h[:] }()),
 			Phase: PhaseLegacy},
 	} {
 		if err := validateCarrier(mk(a), cid, 0); !errors.Is(err, ErrCarrierBadSignature) {
@@ -853,16 +853,16 @@ func TestGPREZeroChainIDVerifiesNothingAtEra4(t *testing.T) {
 	cid := ports.HashBytes([]byte("real chain"))
 
 	for _, phase := range []uint8{PhasePrepareV5, PhasePrecommitV5} {
-		sig := ed25519.Sign(k, consensusSigBytesV5(ports.Hash{}, phase, 5, 0, h))
-		a := Attestation{PubKey: k.Public().(ed25519.PublicKey), Sig: sig, Phase: phase}
+		sig := k.Sign(VoteSigDomain, consensusSigBytesV5(ports.Hash{}, phase, 5, 0, h))
+		a := Attestation{PubKey: k.Public(), Sig: sig, Phase: phase}
 		if verifyAtt(a, attScope{ChainID: ports.Hash{}, Height: 5}, h) {
 			t.Fatalf("phase %d: a signature made under the ZERO chain id must never verify — an unset scope "+
 				"has to be a refusal, not an acceptance on network zero", phase)
 		}
 		// Non-vacuity: the same construction under a REAL chain id does verify, so the refusal above
 		// is about the zero and not about the phase.
-		good := Attestation{PubKey: k.Public().(ed25519.PublicKey),
-			Sig: ed25519.Sign(k, consensusSigBytesV5(cid, phase, 5, 0, h)), Phase: phase}
+		good := Attestation{PubKey: k.Public(),
+			Sig: k.Sign(VoteSigDomain, consensusSigBytesV5(cid, phase, 5, 0, h)), Phase: phase}
 		if !verifyAtt(good, attScope{ChainID: cid, Height: 5}, h) {
 			t.Fatalf("phase %d: the same signature under a real chain id must verify", phase)
 		}
@@ -870,8 +870,8 @@ func TestGPREZeroChainIDVerifiesNothingAtEra4(t *testing.T) {
 
 	// The era-2 arm is UNTOUCHED: its preimage carries no chain id, so a zero scope is simply
 	// irrelevant there. Committed history is never re-interpreted.
-	legacy := Attestation{PubKey: k.Public().(ed25519.PublicKey),
-		Sig: ed25519.Sign(k, consensusSigBytes(PhasePrecommit, 0, h)), Phase: PhasePrecommit}
+	legacy := Attestation{PubKey: k.Public(),
+		Sig: k.Sign(VoteSigDomain, consensusSigBytes(PhasePrecommit, 0, h)), Phase: PhasePrecommit}
 	if !verifyAtt(legacy, attScope{}, h) {
 		t.Fatal("the era-2 arm must be unaffected by the chain id: every committed pre-era-4 signature " +
 			"depends on it")

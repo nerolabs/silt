@@ -50,11 +50,11 @@ package chain
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -207,7 +207,7 @@ func composeCompoundWitness(t *testing.T, f slashFixture, b Block, affectedBucke
 		w.DueBucketProof = dp
 	}
 	w.Maturity = latchedMaturityWitness(t, f.prover, f.preValue)
-	return w
+	return withKeyLeaves(t, f.c, f.prover, b, w)
 }
 
 // composeSlashPlusBondRegBlock returns the S+B compound block — one slash of the fixture culprit, one
@@ -633,7 +633,7 @@ func TestComposeGatesFireOnTheirBreaks(t *testing.T) {
 // witness helper is shared and the two fixtures cannot drift apart.
 type coExpiryFixture struct {
 	ttlFixture
-	renewer ed25519.PrivateKey
+	renewer *hybridsig.PrivateKey
 }
 
 // buildCoExpiryFixture seats a proposer, an expirer and a renewer at genesis (ttl=4 ⇒ all due at
@@ -664,7 +664,7 @@ func buildCoExpiryFixture(t *testing.T) coExpiryFixture {
 	}
 	const sweepH = 5
 	due := c.dueBucket[sweepH]
-	for _, want := range []ed25519.PrivateKey{expirer, renewer} {
+	for _, want := range []*hybridsig.PrivateKey{expirer, renewer} {
 		if _, in := due[ports.HashBytes(pubOf(want))]; !in {
 			t.Fatalf("FIXTURE: dueBucket[%d] does not hold both members that come due there (%d present)",
 				sweepH, len(due))
@@ -752,6 +752,7 @@ func (f coExpiryFixture) renewalOnSweepBlock(t *testing.T) (Block, StateRootWitn
 		key: statehash.Key(tagBondRegHeight, rid[:]), newValue: statehash.EncodeUint64(b.Height),
 	}))
 
+	w = withKeyLeaves(t, f.c, f.prover, b, w) // the live key registry the registration writes
 	idSets, err := f.c.composeIDSetTransition(f.prevRoot, b, w, false)
 	if err != nil {
 		t.Fatalf("composeIDSetTransition (witness build): %v", err)

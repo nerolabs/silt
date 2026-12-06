@@ -25,7 +25,6 @@ package node
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"testing"
@@ -344,7 +343,7 @@ func TestRelayOpenFloodStaysBounded(t *testing.T) {
 	c, _ := relaypay.BuildChain([]byte("flood-cap-anchored-open-fresh-tip")[:32], 8)
 	e := newEphemeral(70021)
 	anchors := mintAnchorsFor(t, relay, 0, 1)
-	sig := ed25519.Sign(e.priv, relayOpenCommitment(relay.id, c.Root(), 8, anchors))
+	sig := e.priv.Sign(relayOpenDomain, relayOpenCommitment(relay.id, c.Root(), 8, anchors))
 	if _, err := relay.OpenRelaySession(e.id, c.Root(), 8, FundingEphemeralBlind, anchors, e.pub, sig); !errors.Is(err, errRelaySessionCap) {
 		t.Fatalf("an anchored open at the cap returned err=%v, want errRelaySessionCap — the hard cap is missing", err)
 	}

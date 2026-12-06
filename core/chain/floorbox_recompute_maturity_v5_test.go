@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -41,7 +41,7 @@ type maturityFixture struct {
 
 // maturityBond is one seated validator: its key, bonded weight, and declared A-axis domain.
 type maturityBond struct {
-	priv   ed25519.PrivateKey
+	priv   *hybridsig.PrivateKey
 	size   int64
 	domain uint64
 }
@@ -65,7 +65,7 @@ func buildMaturityFixture(t *testing.T, matureValidators, operatorMargin int, bo
 // one the recompute must witness, verify (inclusion), and skip, so it does not count toward the
 // coefficient. Slashing leaves the member's bonded/bondDomain leaves intact; only the slashed screen
 // changes its treatment, matching C2Metric (chain.go).
-func buildMaturityFixtureSlashing(t *testing.T, matureValidators, operatorMargin int, bonds []maturityBond, slash []ed25519.PrivateKey) maturityFixture {
+func buildMaturityFixtureSlashing(t *testing.T, matureValidators, operatorMargin int, bonds []maturityBond, slash []*hybridsig.PrivateKey) maturityFixture {
 	t.Helper()
 	const minBond = int64(1) << 20
 	a1, a2 := key(1), key(2)
@@ -284,7 +284,7 @@ func TestRecomputeMatureNow_MatchesFullNode_SlashedMember(t *testing.T) {
 	slashVictim := key(55)
 
 	t.Run("mature: low bar cleared, slashed member skipped (matches full node)", func(t *testing.T) {
-		f := buildMaturityFixtureSlashing(t, 2, 1, slashedBonds, []ed25519.PrivateKey{slashVictim})
+		f := buildMaturityFixtureSlashing(t, 2, 1, slashedBonds, []*hybridsig.PrivateKey{slashVictim})
 		if !f.c.slashed[idOf(slashVictim)] {
 			t.Fatal("fixture precondition: the slash victim must be committed slashed")
 		}
@@ -302,7 +302,7 @@ func TestRecomputeMatureNow_MatchesFullNode_SlashedMember(t *testing.T) {
 	})
 
 	t.Run("immature: high bar missed, slashed member skipped (matches full node)", func(t *testing.T) {
-		f := buildMaturityFixtureSlashing(t, 6, 1, slashedBonds, []ed25519.PrivateKey{slashVictim})
+		f := buildMaturityFixtureSlashing(t, 6, 1, slashedBonds, []*hybridsig.PrivateKey{slashVictim})
 		w := f.witnessFor(t)
 		got, reason := f.c.recomputeMatureNow(f.root, w)
 		if reason != nil {

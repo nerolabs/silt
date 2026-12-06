@@ -1,9 +1,9 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -15,7 +15,7 @@ import (
 // path (slashing only the reputation ledger the objective set never reads) is
 // replaced.
 
-func objectiveThree() (*Chain, ed25519.PrivateKey, ed25519.PrivateKey, ed25519.PrivateKey, *Block) {
+func objectiveThree() (*Chain, *hybridsig.PrivateKey, *hybridsig.PrivateKey, *hybridsig.PrivateKey, *Block) {
 	equiv, att, prop := key(101), key(102), key(103)
 	c := New(Config{Quorum: 1, MinBond: 1 << 20}, func(ports.NodeID) int64 { return 0 })
 	c.SetBondVerifier(objectiveVerify)
@@ -44,7 +44,7 @@ func TestObjectiveEquivocationSlashEvicts(t *testing.T) {
 		return b
 	}
 	proof := Equivocation{
-		Culprit: append([]byte(nil), equiv.Public().(ed25519.PublicKey)...),
+		Culprit: append([]byte(nil), equiv.Public()...),
 		A:       mkFork(10), B: mkFork(11),
 	}
 	if !VerifyEquivocation(&proof, ports.Hash{}, eraFloorOf(0)) {
@@ -93,7 +93,7 @@ func TestForgedSlashRejected(t *testing.T) {
 	signed := Block{Version: 1, Height: 1, Prev: g.Hash(), Entries: []ports.Entry{entry(21)}}
 	Sign(&signed, equiv)
 	forged := Equivocation{
-		Culprit: append([]byte(nil), equiv.Public().(ed25519.PublicKey)...),
+		Culprit: append([]byte(nil), equiv.Public()...),
 		A:       notSigned, B: signed,
 	}
 	if VerifyEquivocation(&forged, ports.Hash{}, eraFloorOf(0)) {

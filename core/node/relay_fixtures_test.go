@@ -14,7 +14,6 @@ package node
 // different keys, only on two relays IN one cluster holding different keys.
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"sync"
@@ -126,7 +125,7 @@ func openAnchoredWith(t *testing.T, n *Node, ephSeed int64, root []byte, S int, 
 	t.Helper()
 	e := newEphemeral(ephSeed)
 	anchors := mintAnchorsFor(t, n, 0, 1)
-	sig := ed25519.Sign(e.priv, relayOpenCommitment(n.id, root, S, anchors))
+	sig := e.priv.Sign(relayOpenDomain, relayOpenCommitment(n.id, root, S, anchors))
 	sess, err := n.OpenRelaySession(e.id, root, S, funding, anchors, e.pub, sig)
 	return e.id, sess, err
 }

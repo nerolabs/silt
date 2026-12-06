@@ -1,13 +1,13 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
 	"github.com/nerolabs/silt/adapters/simclock"
 	"github.com/nerolabs/silt/adapters/simnet"
 	"github.com/nerolabs/silt/core/bond"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/vdf"
 	"github.com/nerolabs/silt/ports"
 )
@@ -47,7 +47,7 @@ func newBondNode(t *testing.T, id ports.NodeID, store ports.PlotStore) *Node {
 
 // bondIdentity returns a stable (NodeID, signer) pair for a seed, so a
 // "restart" (a fresh node from the same seed) derives the same plot secret.
-func bondIdentity(seed int64) (ports.NodeID, ed25519.PrivateKey) {
+func bondIdentity(seed int64) (ports.NodeID, *hybridsig.PrivateKey) {
 	ident := identity.FromSeed(seed)
 	return ident.NodeID(), ident.Signer()
 }
@@ -84,7 +84,7 @@ func TestEnableBondReloadsInsteadOfReplotting(t *testing.T) {
 	// The reloaded plot is fully functional: it answers a space-time challenge,
 	// including the G2 labeling opens (the reloaded plot re-derived its public
 	// seed, so it can rebuild them and the verifier recomputes labels from the pk).
-	pk := []byte(signer.Public().(ed25519.PublicKey))
+	pk := []byte(signer.Public())
 	ans, ok := second.bond.AnswerSpaceTime(7, vdf.Default(), 200, second.cfg.BondLabelSamples)
 	if !ok || !bond.VerifySpaceTime(pk, second.bond.Root, size, 7, ans, vdf.Default(), 200, second.cfg.BondLabelSamples) {
 		t.Fatal("reloaded bond cannot answer a space-time challenge")

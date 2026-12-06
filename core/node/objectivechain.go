@@ -28,7 +28,7 @@ func SpaceTimeBondVerifier(delay uint64, k int) func(pk []byte, root ports.Hash,
 			return false
 		}
 		// pk is the authoritative validator key from BondReg.Validator (the chain
-		// verifies the ed25519 signature over it). Labels are recomputed from
+		// verifies the hybrid signature over it). Labels are recomputed from
 		// H(pk, n), so a plot sealed for another identity or size fails (G2).
 		return bond.VerifySpaceTime(pk, root, size, nonce, ans, vdf.Default(), delay, k)
 	}

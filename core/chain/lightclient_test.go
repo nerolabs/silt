@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -17,7 +17,7 @@ type lightFixture struct {
 	c       *Chain
 	id      ports.Hash
 	params  ConsensusParams
-	keys    []ed25519.PrivateKey
+	keys    []*hybridsig.PrivateKey
 	genesis Block
 	blocks  map[uint64]Block
 	provs   map[uint64]*WitnessProvider
@@ -27,7 +27,7 @@ type lightFixture struct {
 
 func buildLightFixture(t *testing.T) lightFixture {
 	t.Helper()
-	keys := make([]ed25519.PrivateKey, 4)
+	keys := make([]*hybridsig.PrivateKey, 4)
 	anchors := map[ports.NodeID]bool{}
 	for i := range keys {
 		keys[i] = key(int64(91000 + i))

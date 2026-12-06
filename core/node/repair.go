@@ -121,7 +121,7 @@ func (n *Node) AnnounceHeld(done func(int)) {
 		if m, ok := n.proofMeta[id]; ok { // resident: Root+Column, no paging in this all-held sweep
 			key = placementKey(m.Root, id, m.Column)
 		}
-		// No local record is signed here. Signing one per held piece up front — 300k ed25519
+		// No local record is signed here. Signing one per held piece up front — 300k hybrid
 		// signatures per sweep, on the loop — was 60% of a storage node's CPU on the test
 		// network. The node answers for what it holds on demand (withSelfIfHeld), and the paced
 		// announce below refreshes the local record as it reaches each key.

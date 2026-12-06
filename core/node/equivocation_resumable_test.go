@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -41,7 +40,7 @@ func TestEquivocateResumesAfterPartialPlacement(t *testing.T) {
 	idB := identity.FromSeed(782)
 	idC := identity.FromSeed(783) // the culprit
 	pub := func(id *identity.Identity) []byte {
-		return append([]byte(nil), id.Signer().Public().(ed25519.PublicKey)...)
+		return append([]byte(nil), id.Signer().Public()...)
 	}
 
 	anchors := map[ports.NodeID]bool{idA.NodeID(): true, idB.NodeID(): true, idC.NodeID(): true}

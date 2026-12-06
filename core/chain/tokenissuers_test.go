@@ -1,7 +1,6 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
@@ -9,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -19,11 +19,11 @@ import (
 // that is the hole the rule closes, because anyone who bonds is qualified.
 func TestTokenIssuersCloseBondedPublishing(t *testing.T) {
 	prop := key(1)
-	vals := []ed25519.PrivateKey{key(2), key(3), key(4)}
+	vals := []*hybridsig.PrivateKey{key(2), key(3), key(4)}
 	outsider := key(5) // the named issuer with no validator standing
 	rsaKeys := map[ports.NodeID]*rsa.PrivateKey{}
 	reps := map[ports.NodeID]int64{idOf(prop): 1000}
-	for _, v := range append(append([]ed25519.PrivateKey(nil), vals...), outsider) {
+	for _, v := range append(append([]*hybridsig.PrivateKey(nil), vals...), outsider) {
 		k, err := rsa.GenerateKey(rand.Reader, 2048)
 		if err != nil {
 			t.Fatal(err)
@@ -34,7 +34,7 @@ func TestTokenIssuersCloseBondedPublishing(t *testing.T) {
 		reps[idOf(v)] = 1000
 	}
 	rng := mrand.New(mrand.NewSource(7))
-	mint := func(signers ...ed25519.PrivateKey) *ports.PublishToken {
+	mint := func(signers ...*hybridsig.PrivateKey) *ports.PublishToken {
 		serial, _ := blindtoken.NewSerial(rng)
 		tok := &ports.PublishToken{Serial: serial}
 		for _, v := range signers {

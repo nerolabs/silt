@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
@@ -108,7 +107,7 @@ func cmdDaemon(args []string) error {
 	revokeRoot := fs.String("revoke", "", "as a validator, list this root hash for takedown on chain once it is committed, signed by the curator key (-curator-key, default this node) and paid with a publish token where publishing needs one; honoured only by nodes that follow that curator (-honor-curators)")
 	curatorKey := fs.String("curator-key", "", "identity file (PEM, as `silt id` mints) whose key signs -revoke takedowns as their curator; default this node's own identity")
 	validator := fs.Bool("validator", false, "keep a chain replica and take part in consensus")
-	floorBox := fs.Bool("floor-box", false, "FLOOR BOX: validate by PROOF instead of by replica — keep no chain, no registry and no state tree, and judge a block against witnesses pulled from nodes that do hold one (-witness-from). This is the posture VISION calls settled for the smallest box: a semi-stateless witness-validating full validator, the same security as a tree-holding node with a narrower self-sufficiency. Its liveness rests on at least ONE reachable honest witness provider from an open, un-permissioned tier — any archival or pruning node may serve — and never on a particular one; its SAFETY rests on nothing above it, because every witness is checked against a root the box already holds, so a provider that lies, omits or vanishes produces a STALL and never an acceptance. WHAT IT DOES TODAY, stated narrowly: anchored on the operator's -ws-checkpoint (required), it judges the block above its pin and reports the verdict — ACCEPTED or REFUSED exactly as a tree-holding node would decide it, or a STALL where it cannot see — and follows the chain from its own verdicts: each block it accepts becomes its pin, and it never moves on a block it did not accept. It does NOT attest. Refused together with -validator: this node keeps a replica or it does not")
+	floorBox := fs.Bool("floor-box", false, "FLOOR BOX: validate by PROOF instead of by replica — keep no chain, no registry and no state tree, and judge a block against witnesses pulled from nodes that do hold one (-witness-from). This is the posture VISION calls settled for the smallest box: a semi-stateless witness-validating full validator, the same security as a tree-holding node with a narrower self-sufficiency. Its liveness rests on at least ONE reachable honest witness provider from an open, un-permissioned tier — any archival or pruning node may serve — and never on a particular one; its SAFETY rests on nothing above it, because every witness is checked against a root the box already holds, so a provider that lies, omits or vanishes produces a STALL and never an acceptance. WHAT IT DOES TODAY, stated narrowly: anchored on this release's checkpoint for the network or the operator's newer -ws-checkpoint (required on a network the release does not know), it judges the block above its pin and reports the verdict — ACCEPTED or REFUSED exactly as a tree-holding node would decide it, or a STALL where it cannot see — and follows the chain from its own verdicts: each block it accepts becomes its pin, and it never moves on a block it did not accept. It does NOT attest. Refused together with -validator: this node keeps a replica or it does not")
 	floorBoxInterval := fs.Duration("floor-box-interval", 10*time.Second, "FLOOR BOX: how often to re-anchor and audit the block above the anchor. A liveness cadence, not a security parameter — the box's verdict is the same at any setting, because nothing it reads is trusted on a clock. Lower it on a fast local swarm so a verdict appears in seconds")
 	witnessFrom := fs.String("witness-from", "", "FLOOR BOX: comma-separated node IDs to pull witnesses from. PLURAL and un-permissioned by design: safety never rests on these nodes, but LIVENESS does, and a box pinned to one has handed that node a switch over its ability to audit at all — so list several and the box walks past whichever is unreachable. They need no relationship with this node beyond reachability, and mixing them inside one judgement is safe because every answer is checked against a root this box already holds. Empty with -floor-box is refused")
 	uiAddr := fs.String("ui", "", "serve the web UI at this address (e.g. 127.0.0.1:8081)")
@@ -179,13 +178,13 @@ func cmdDaemon(args []string) error {
 	forgeBlock := fs.String("forge-block", "", "ADVERSARY / TEST-HARNESS ONLY: propose a block with a FORGED (corrupted) proposer signature to this peer ID, to prove an honest validator rejects it before attesting (forged-block→reject). Never honest")
 	lowbondPropose := fs.String("lowbond-propose", "", "ADVERSARY / TEST-HARNESS ONLY: as an under-bonded validator, propose a well-formed block to this peer ID, to prove an honest validator refuses a proposer without a qualifying bond (low-bond→reject). Never honest")
 	equivocate := fs.String("equivocate", "", "ADVERSARY / TEST-HARNESS ONLY: run this validator as a Byzantine EQUIVOCATOR (proving accountability over the real wire). OBJECTIVE mode (3-of-4): the value is a trigger; this validator participates honestly then SERVES a conflicting signed block at a height it prepared, so an honest peer slashes the double-sign on sync (slash-on-detection — a fork can't be committed under a BFT quorum). LEGACY mode: given \"idX,idYZ\" it commit-places block X on idX and a heavier fork (Y,Z) on idYZ. NEVER use on a real network; a correct node refuses to equivocate")
-	maintainersFlag := fs.String("maintainers", "", "GENESIS CONFIG: the ed25519 public keys (hex, comma-separated) that may declare a version-floor advisory, committed into the genesis block with -maintainer-threshold. An advisory takes effect only when -maintainer-threshold of these keys sign it; no single key can. Empty (default) = no advisory is ever admitted. Make keys with `silt advisory keygen`")
+	maintainersFlag := fs.String("maintainers", "", "GENESIS CONFIG: the hybrid (ML-DSA-44 + Ed25519) public keys (hex, comma-separated) that may declare a version-floor advisory, committed into the genesis block with -maintainer-threshold. An advisory takes effect only when -maintainer-threshold of these keys sign it; no single key can. Empty (default) = no advisory is ever admitted. Make keys with `silt advisory keygen`")
 	maintainerThreshold := fs.Int("maintainer-threshold", 0, "GENESIS CONFIG: how many -maintainers must sign a version-floor advisory. At least 2 and at most the number of keys when -maintainers is set")
 	advertiseRelease := fs.Uint("advertise-release", 0, "TEST-HARNESS ONLY: stamp this release number on every message instead of this build's, so a current binary can present as an older release against a version floor. Never set by an operator")
 	forgeRepairClaim := fs.Bool("forge-repair-claim", false, "ADVERSARY / TEST-HARNESS ONLY: every repair claim this caretaker emits names a shard id the object does not commit at the claimed leaf — a signed lie, to prove a judge reports it and the chain evicts this node's bond. Never honest")
 	liar := fs.Bool("liar", false, "ADVERSARY / TEST-HARNESS ONLY: run this storage node as a PoR LIAR — it keeps its storage proof but silently drops the shard bytes (\"keep the receipt, ditch the goods\"). It still answers a MsgChallenge, but holds nothing to open against the committed shard root, so an -audit auditor CATCHES it and slashes its standing. Never honest")
 	goodPropose := fs.String("goodpropose", "", "TEST-HARNESS ONLY: POSITIVE CONTROL for -forge-block/-lowbond-propose. As a properly-bonded proposer, send a WELL-FORMED block to this peer ID and prove the honest target ACCEPTS it — so a target that refuses EVERY proposal (a broken/wedged node) cannot make the forged/low-bond REJECT tests false-pass ('reject the good one too' would otherwise look identical to 'reject the bad one', audit). Retries until its bond earns standing. Logs 'goodpropose proposal ACCEPTED by <id>' on accept, 'goodpropose proposal UNEXPECTEDLY REJECTED by <id>' after giving up")
-	wsCheckpoint := fs.String("ws-checkpoint", "", "weak-subjectivity checkpoint HEIGHT:HASH (M0 F-1): a recent trusted committed block this node REFUSES to reorg at or before, regardless of fork weight — the long-range-attack defense that makes the objective maturity latch safe for a fresh/long-offline node. Obtain it out-of-band (the daemon prints `checkpoint: HEIGHT:HASH` for its committed head; cross-check several independent nodes). It must be recent — within ~the bond-TTL window. Empty = genesis-trusting (safe only at launch, on a trusted swarm, or before the network matures)")
+	wsCheckpoint := fs.String("ws-checkpoint", "", "weak-subjectivity checkpoint HEIGHT:HASH (M0 F-1): a recent trusted committed block this node REFUSES to reorg at or before, regardless of fork weight — the long-range-attack defense that makes the objective maturity latch safe for a fresh/long-offline node. Obtain it out-of-band (`silt chain-status` and the daemon both print `checkpoint: HEIGHT:HASH` for the committed head; cross-check several independent nodes). It must be recent — within the 30-day weak-subjectivity period; an older one, or none on a network older than that, is refused at sync with this remedy. Empty = trust the genesis (fine at launch and on a network younger than the period)")
 	acceptChainLoss := fs.Bool("accept-chain-loss", false, "START even if replaying chain.cbor would DISCARD finalized history — a torn file (power loss / OOM-kill mid-write, now prevented by the fsync'd atomic write) or a block that fails structural verification. Default OFF: the daemon REFUSES TO START and names the loss, because a validator that silently restarts from genesis (or a stale prefix) re-enters consensus holding its frozen-epoch seat with a history it does not have, and below the swarm's prune horizon the suffix can never be re-synced without a fresh -ws-checkpoint. Set it ONLY after reading the refusal: the node keeps the longest valid prefix and re-syncs the rest from peers")
 	livenessRecoveryHeight := fs.Uint64("liveness-recovery-height", 0, "OPERATOR-DIRECTED liveness-floor recovery (weak-subjectivity trust class, like -ws-checkpoint): an epoch-boundary height at which mature-epoch validation re-bases the finality quorum and validator qualification against the LIVE qualified bonded set instead of the frozen epoch snapshot — for ONE boundary only, after which the normal rotation governs. Use it ONLY when members holding > 1/3 of the frozen epoch's weight have genuinely left (bonds lapsed, not returning) and the chain is stalled at an epoch boundary (chain-status names the state): that loss is outside the BFT liveness model, so the stall is deliberate safety and recovery REQUIRES a human judgment the protocol cannot make. CONFIRM OUT-OF-BAND that the loss is a real outage — not a partition or an attack (a wrongly-invoked recovery can fork; that risk is the accepted weak-subjectivity residual) — and COORDINATE: every honest operator must set the SAME height, or replicas diverge. Must be a multiple of the epoch cadence (-epoch-blocks). 0 = off (default): a bled boundary stalls, which is the verified-correct behavior. A FLOOR BOX (a root-only witness-validating client) does NOT follow this recovery at all: at that boundary it is a COLD AUDITOR — it stalls unconditionally, and the stall is TERMINAL, because it would need a verified state root for H+1 and its only source is the height it just declined to reproduce. A floor box recovers ONLY by an operator supplying a fresh -ws-checkpoint H+1:HASH, on which it discards its derived state and cold-starts; if that pin cannot be reached the box treats it as a CRITICAL AND IRRECOVERABLE FAILURE and does not degrade to indeterminate-and-keep-going (D0; the design notes E2a)")
 	debug := fs.Bool("debug", false, "shorthand for -log debug (the full firehose)")
@@ -492,11 +491,13 @@ func cmdDaemon(args []string) error {
 		// says yes to. Anchored on a provider's reported head, it would inherit that provider's
 		// choice; anchored on a block the operator chose, it inherits nothing. Same idiom as the
 		// cold-start refusal: the safe configuration is the only one that starts.
-		if strings.TrimSpace(*wsCheckpoint) == "" {
-			return errors.New("-floor-box needs -ws-checkpoint HEIGHT:HASH: an accepting box anchors on a committed block the operator chose, never on a witness provider's reported head (that would inherit the provider's choice of history). Take the checkpoint from a node you trust: silt chain-status prints its head")
-		}
-		if _, _, cpErr := parseCheckpoint(*wsCheckpoint); cpErr != nil {
-			return fmt.Errorf("-floor-box -ws-checkpoint: %w", cpErr)
+		// The anchor is this release's checkpoint for the network or the operator's newer
+		// -ws-checkpoint, decided once the box knows the network's identity (floorBoxAnchor);
+		// a network the release does not know needs the flag.
+		if strings.TrimSpace(*wsCheckpoint) != "" {
+			if _, _, cpErr := parseCheckpoint(*wsCheckpoint); cpErr != nil {
+				return fmt.Errorf("-floor-box -ws-checkpoint: %w", cpErr)
+			}
 		}
 	} else if strings.TrimSpace(*witnessFrom) != "" {
 		return errors.New("-witness-from is only meaningful with -floor-box: a node that keeps its own replica reads committed state from it, never from a provider")
@@ -731,6 +732,8 @@ func cmdDaemon(args []string) error {
 	nd.SetScratchStore(scratch)
 	nd.SetSigner(ident.Signer()) // sign self-certifying provider records (H5), not just chain blocks
 	nd.SetFloorNotice(func(line string) { fmt.Println(line) })
+	// A proven weak-subjectivity gap is fatal, not a retry loop: print the remedy and exit.
+	nd.SetOnWeakSubjectivity(weakSubjectivityExit)
 	// The DHT eclipse cap reads the transport's observed (class, group) per peer
 	// — never the declared -domain label. Shadow by default: counted, never
 	// applied. The reserve is refused below K/2 (the table would clamp it; the
@@ -1179,6 +1182,7 @@ func cmdDaemon(args []string) error {
 	// would be two rules for one network.
 	var ch *chain.Chain
 	var boxChainID ports.Hash
+	var boxAnchor chain.WSCheckpoint
 	var minBondBytes int64
 	anchorSet := map[ports.NodeID]bool{}
 	useObjective := false
@@ -1266,7 +1270,6 @@ func cmdDaemon(args []string) error {
 				return cperr
 			}
 			wsCP = chain.WSCheckpoint{Height: h, Hash: hash}
-			fmt.Printf("chain: weak-subjectivity checkpoint pinned at %d:%s — a reorg at or before it is refused (F-1)\n", h, hash)
 		}
 		// The recovery directive is consensus-coordination config: refuse a
 		// value that can never fire (a non-boundary height) instead of silently
@@ -1385,6 +1388,17 @@ func cmdDaemon(args []string) error {
 		// exist, and the only place that is visible is here.
 		fmt.Printf("floor box: validating by PROOF — no replica, no registry, no state tree\n")
 		fmt.Println("network: " + chain.NetworkIdentityOf(*networkName, boxChainID))
+		// THE ANCHOR, as a full node takes its checkpoint: this release's for the network (usable
+		// one period from the release date), the operator's -ws-checkpoint, or the newer of the two.
+		// A network the release does not know, with no flag, gets the weak-subjectivity remedy.
+		var source string
+		if boxAnchor, source, err = floorBoxAnchor(ch, boxChainID, *wsCheckpoint, time.Now()); err != nil {
+			if errors.Is(err, chain.ErrWeakSubjectivityGap) {
+				weakSubjectivityExit(err)
+			}
+			return err
+		}
+		fmt.Printf("floor box: weak-subjectivity checkpoint %d:%s from %s\n", boxAnchor.Height, boxAnchor.Hash, source)
 	}
 	if *validator || follow {
 		// / this lane (scope call S3): a replay that would discard
@@ -1493,6 +1507,12 @@ func cmdDaemon(args []string) error {
 		// anyway.
 		if err := ch.CheckConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay); err != nil {
 			return fmt.Errorf("consensus config: REFUSING TO START — %w", err)
+		}
+		// THE WEAK-SUBJECTIVITY CHECKPOINT, once the genesis is known: this release's for the
+		// network (usable one period from the release date), the operator's -ws-checkpoint, or
+		// the newer of the two. Logged with its source either way.
+		if err := applyFullNodeCheckpoint(ch, time.Now()); err != nil {
+			return err
 		}
 		// THE ERA PAIR (freeze manifest item 19). Printed HERE — after the replay and after the
 		// genesis seed — because both halves must describe the chain this daemon will actually
@@ -2386,7 +2406,7 @@ func cmdDaemon(args []string) error {
 				if len(sources) == 0 {
 					sources = floorProviders
 				}
-				startFloorBox(nd, clk, ch, boxChainID, sources, floorProviders, *wsCheckpoint, *floorBoxInterval, boxState)
+				startFloorBox(nd, clk, ch, boxChainID, sources, floorProviders, boxAnchor, *floorBoxInterval, boxState)
 			}
 			if *validator {
 				nd.StartBondAudit()
@@ -2546,7 +2566,7 @@ func cmdDaemon(args []string) error {
 							curator = ck.Signer()
 						}
 						fmt.Printf("revoke: target %s, curator %s — waiting until it is committed on-chain and this validator has standing to gather a takedown quorum\n",
-							root, ports.HashBytes(curator.Public().(ed25519.PublicKey)))
+							root, ports.HashBytes(curator.Public()))
 						sawCommitted := false
 						var fee *ports.PublishToken // acquired once, reused across quorum retries
 						var tryRevoke func()
@@ -2556,7 +2576,7 @@ func cmdDaemon(args []string) error {
 								clk.AfterFunc(2*ports.Second, tryRevoke) // root not committed yet
 								return
 							}
-							if ch.Listed(chain.Listing{Curator: ports.HashBytes(curator.Public().(ed25519.PublicKey)), Root: root}) {
+							if ch.Listed(chain.Listing{Curator: ports.HashBytes(curator.Public()), Root: root}) {
 								fmt.Printf("takedown: proposed on-chain revocation of %s (this curator's listing is live)\n", root)
 								return // committed, perhaps by an attempt whose reply was lost
 							}
@@ -3358,13 +3378,13 @@ func networkIdentityLines(ch *chain.Chain) []string {
 // an anchor from a provider. While it is behind it judges block after block without waiting; at the
 // head it waits -floor-box-interval between looks.
 func startFloorBox(nd *node.Node, clk ports.Clock, cold *chain.Chain, chainID ports.Hash,
-	sources, providers []ports.NodeID, wsCheckpoint string, interval time.Duration, state *floorBoxState) {
-	// The checkpoint was required and parsed at start-up (the anchor rule), so it is present here.
+	sources, providers []ports.NodeID, anchor chain.WSCheckpoint, interval time.Duration, state *floorBoxState) {
+	// The anchor was decided at start-up (floorBoxAnchor), so it is present here.
 	pin := node.FloorBoxPin{ChainID: chainID}
-	h, hash, _ := parseCheckpoint(wsCheckpoint)
+	h, hash := anchor.Height, anchor.Hash
 	pin.Height, pin.Hash = h, hash
 	state.start(h)
-	fmt.Printf("floor box: anchored on the operator's checkpoint %d:%s — every witness is checked against this block's committed roots, so nothing else needs trusting\n", h, hash)
+	fmt.Printf("floor box: anchored on the checkpoint %d:%s — every witness is checked against this block's committed roots, so nothing else needs trusting\n", h, hash)
 	var cycle func()
 	cycle = func() {
 		again := func(wait time.Duration) { clk.AfterFunc(ports.Duration(wait), cycle) }
@@ -3551,4 +3571,13 @@ func orNone(s string) string {
 		return "no limit"
 	}
 	return s
+}
+
+// weakSubjectivityExit is the daemon's answer to a proven weak-subjectivity gap: the node is more than
+// the period behind the network with nothing recent it trusts, so it prints the remedy and exits
+// non-zero rather than retry a sync that can never become safe. It is a variable so a test can
+// observe it without exiting.
+var weakSubjectivityExit = func(err error) {
+	fmt.Fprintf(os.Stderr, "silt: refusing to sync: %v\n", err)
+	os.Exit(3)
 }

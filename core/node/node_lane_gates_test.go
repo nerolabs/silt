@@ -17,7 +17,6 @@ package node
 // own research; it is not this file's to fix.)
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
@@ -36,6 +35,7 @@ import (
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/core/demand"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -53,7 +53,7 @@ func c3Entry(tag string) ports.Entry {
 // c3Chain builds a chain with a REAL epoch clock (every other node fixture runs at
 // EpochBlocks = 0, where the epoch is 0 forever and none of this is reachable),
 // minting v5 from era4At, in legacy mode so block production stays plain.
-func c3Chain(t *testing.T, era4At uint64, genesisSigner ed25519.PrivateKey, regs ...chain.IssuerKeyReg) *chain.Chain {
+func c3Chain(t *testing.T, era4At uint64, genesisSigner *hybridsig.PrivateKey, regs ...chain.IssuerKeyReg) *chain.Chain {
 	t.Helper()
 	c := chain.New(chain.Config{Quorum: 1, EpochBlocks: c3EpochBlocks,
 		Era3ActivationHeight: 1, Era4ActivationHeight: era4At},
@@ -88,7 +88,7 @@ func c3Chain(t *testing.T, era4At uint64, genesisSigner ed25519.PrivateKey, regs
 // c3Mint appends the next block the way ANOTHER validator would: keys[0] proposes,
 // every key plus the fixed attester attests both phases. This is how the chain
 // advances while the node under test is NOT the proposer.
-func c3Mint(t *testing.T, c *chain.Chain, keys []ed25519.PrivateKey, regs ...chain.IssuerKeyReg) {
+func c3Mint(t *testing.T, c *chain.Chain, keys []*hybridsig.PrivateKey, regs ...chain.IssuerKeyReg) {
 	t.Helper()
 	prev, next := c.Head()
 	b := &chain.Block{Height: next, Prev: prev,
@@ -118,14 +118,14 @@ func c3Mint(t *testing.T, c *chain.Chain, keys []ed25519.PrivateKey, regs ...cha
 	}
 }
 
-func c3Advance(t *testing.T, c *chain.Chain, keys []ed25519.PrivateKey, epochs int) {
+func c3Advance(t *testing.T, c *chain.Chain, keys []*hybridsig.PrivateKey, epochs int) {
 	t.Helper()
 	for i := 0; i < epochs*c3EpochBlocks; i++ {
 		c3Mint(t, c, keys)
 	}
 }
 
-func c3Node(t *testing.T, seed int64) (*Node, ed25519.PrivateKey) {
+func c3Node(t *testing.T, seed int64) (*Node, *hybridsig.PrivateKey) {
 	t.Helper()
 	sched := simclock.New()
 	net := simnet.New(sched, 2, simnet.DefaultConfig())
@@ -167,7 +167,7 @@ func c3ProposeErr(nd *Node) error {
 // (core/node/chainrole.go) → RED on the epoch-1 proposal.
 func TestStaleIssuerKeyRegDoesNotMuteTheProposer(t *testing.T) {
 	nd, signer := c3Node(t, 7401)
-	others := []ed25519.PrivateKey{identity.FromSeed(7402).Signer()}
+	others := []*hybridsig.PrivateKey{identity.FromSeed(7402).Signer()}
 	c := c3Chain(t, 1, others[0]) // v5 from height 1
 	nd.EnableChain(c, signer)
 
@@ -209,7 +209,7 @@ func TestStaleIssuerKeyRegDoesNotMuteTheProposer(t *testing.T) {
 // ride the first v5 proposal and mute it.
 func TestStaleIssuerKeyRegPreFlipBoot(t *testing.T) {
 	nd, signer := c3Node(t, 7411)
-	others := []ed25519.PrivateKey{identity.FromSeed(7412).Signer()}
+	others := []*hybridsig.PrivateKey{identity.FromSeed(7412).Signer()}
 	const flipAt = 24 // epoch 3
 	c := c3Chain(t, flipAt, others[0])
 	nd.EnableChain(c, signer)
@@ -450,7 +450,7 @@ func TestDemandLaneOutlivesTheWindowAndARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	signer := identity.FromSeed(7421).Signer()
-	others := []ed25519.PrivateKey{identity.FromSeed(7422).Signer()}
+	others := []*hybridsig.PrivateKey{identity.FromSeed(7422).Signer()}
 	c := c3Chain(t, 1, others[0])
 
 	// boot brings a node up against the shared chain and runs one rotation step, the

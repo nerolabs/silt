@@ -1,7 +1,6 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -35,12 +35,12 @@ import (
 // mode, mature-from-genesis (MatureValidators: 0 so the maturity latch is true pre-state).
 type structFixture struct {
 	c    *Chain
-	keys []ed25519.PrivateKey
+	keys []*hybridsig.PrivateKey
 }
 
 func buildStructFixture(t *testing.T) structFixture {
 	t.Helper()
-	keys := make([]ed25519.PrivateKey, 4)
+	keys := make([]*hybridsig.PrivateKey, 4)
 	anchors := map[ports.NodeID]bool{}
 	for i := range keys {
 		keys[i] = key(int64(77000 + i))
@@ -92,6 +92,7 @@ func (f structFixture) mkBlock(t *testing.T, mutate func(*Block)) Block {
 		b.PrepareQC = append(b.PrepareQC, AttestAt(b, k, 0, PhasePrepare, f.c.ChainID()))
 		b.Atts = append(b.Atts, AttestAt(b, k, 0, PhasePrecommit, f.c.ChainID()))
 	}
+	f.c.CanonicalCertificate(b) // frozen signers by id, as a proposer commits them
 	return *b
 }
 
@@ -337,7 +338,7 @@ func TestZeroBudgetStallsAndOnlyLiveViewIsUnlimited(t *testing.T) {
 	// work: the discriminator is a GARBAGE proposer signature that would otherwise fail P3.
 	garbage := b
 	garbage.hashMemoSet = false
-	garbage.ProposerSig = make([]byte, ed25519.SignatureSize)
+	garbage.ProposerSig = make([]byte, hybridsig.SignatureSize)
 	tight, _ := ByteBudget(1)
 	pv.budget = tight
 	out, err = ValidateCommitV5(pv, &garbage)
@@ -417,8 +418,8 @@ func TestIssuerKeysOnlyBlockParity(t *testing.T) {
 type legacyFixture struct {
 	c    *Chain
 	reps map[ports.NodeID]int64
-	prop ed25519.PrivateKey
-	vals []ed25519.PrivateKey
+	prop *hybridsig.PrivateKey
+	vals []*hybridsig.PrivateKey
 }
 
 func buildLegacyFixture(t *testing.T) legacyFixture {

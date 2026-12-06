@@ -2,10 +2,10 @@ package chain
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"fmt"
 	"sort"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -228,10 +228,10 @@ func v5ValidateBondRegWindow(v StateView, p Params, r BondReg, nonces []uint64, 
 
 // v5ValidateBondReg mirrors Chain.validateBondReg.
 func v5ValidateBondReg(v StateView, p Params, r BondReg, nonce uint64, stackedRec *BondInitRec) error {
-	if len(r.Validator) != ed25519.PublicKeySize {
+	if len(r.Validator) != hybridsig.PublicKeySize {
 		return fmt.Errorf("%w: bond registration has no valid validator key", ErrBadBondReg)
 	}
-	if !ed25519.Verify(ed25519.PublicKey(r.Validator), r.signingBytes(nonce), r.Sig) {
+	if !hybridsig.Verify(r.Validator, BondRegSigDomain, r.signingBytes(nonce), r.Sig) {
 		return fmt.Errorf("%w: validator %s signature", ErrBadBondReg, r.ValidatorID())
 	}
 	if r.Size < p.MinBond {
@@ -268,7 +268,7 @@ func v5RequireProposerPrepare(v StateView, b *Block) (FloorBoxOutcome, error) {
 	want := AttPhase(b.Version, PhasePrepare)
 	for _, a := range b.PrepareQC {
 		if a.Phase == want && a.Round <= b.CommitRound &&
-			bytes.Equal(a.PubKey, b.Proposer) && verifyAtt(a, s, h) {
+			a.AttesterID() == b.ProposerID() && verifyAtt(a, s, h) {
 			return Accept, nil
 		}
 	}
@@ -293,7 +293,7 @@ func v5CollectQuorumSigs(v StateView, b *Block, sigs []Attestation, step uint8, 
 	phase := AttPhase(b.Version, step)
 	seen := make(map[ports.NodeID]bool)
 	for _, a := range sigs {
-		if len(a.PubKey) != ed25519.PublicKeySize {
+		if len(a.PubKey) != hybridsig.PublicKeySize {
 			continue
 		}
 		id := a.AttesterID()

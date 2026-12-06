@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -22,7 +22,7 @@ func TestSharedRootDeniedNStandings(t *testing.T) {
 	const minBond = int64(4) << 20 // 4 MiB
 	sharedRoot := ports.HashBytes([]byte("one-disk-one-plot"))
 
-	sybils := make([]ed25519.PrivateKey, n)
+	sybils := make([]*hybridsig.PrivateKey, n)
 	for i := range sybils {
 		sybils[i] = key(int64(100 + i))
 	}
@@ -32,9 +32,9 @@ func TestSharedRootDeniedNStandings(t *testing.T) {
 
 	g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
 	for _, s := range sybils {
-		pub := s.Public().(ed25519.PublicKey)
+		pub := s.Public()
 		r := BondReg{Validator: append([]byte(nil), pub...), Root: sharedRoot, Size: minBond, Answer: []byte("valid")}
-		r.Sig = ed25519.Sign(s, r.signingBytes(BondRegNonce(ports.Hash{})))
+		r.Sig = s.Sign(BondRegSigDomain, r.signingBytes(BondRegNonce(ports.Hash{})))
 		g.BondRegs = append(g.BondRegs, r)
 	}
 	Sign(g, sybils[0])
@@ -97,16 +97,16 @@ func TestSharedRootDeniedViaValidatedBlock(t *testing.T) {
 		t.Fatalf("genesis: %v", err)
 	}
 
-	sybils := make([]ed25519.PrivateKey, n)
+	sybils := make([]*hybridsig.PrivateKey, n)
 	for i := range sybils {
 		sybils[i] = key(int64(300 + i))
 	}
 	nonce := BondRegNonce(g.Hash())
 	b := &Block{Version: 1, Height: 1, Prev: g.Hash()}
 	for _, s := range sybils {
-		pub := s.Public().(ed25519.PublicKey)
+		pub := s.Public()
 		r := BondReg{Validator: append([]byte(nil), pub...), Root: sharedRoot, Size: minBond, Answer: []byte("valid")}
-		r.Sig = ed25519.Sign(s, r.signingBytes(nonce))
+		r.Sig = s.Sign(BondRegSigDomain, r.signingBytes(nonce))
 		b.BondRegs = append(b.BondRegs, r)
 	}
 	Sign(b, a1)                            // proposer = anchor a1 (launch-eligible while immature)

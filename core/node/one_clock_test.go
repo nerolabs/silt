@@ -24,7 +24,6 @@ package node
 // SpendRelayAnchors still reads the caller's `cur`, so the anchor is admitted.
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
@@ -142,7 +141,7 @@ func (r *f8Relay) open(t *testing.T, seed int64, tag string, anchors []relaypay.
 }
 
 func signRelayOpen(e ephemeral, relayID ports.NodeID, root []byte, S int, anchors []relaypay.Anchor) []byte {
-	return ed25519.Sign(e.priv, relayOpenCommitmentIndependent(relayID, root, S, serialsOf(anchors)))
+	return e.priv.Sign(relayOpenDomain, relayOpenCommitmentIndependent(relayID, root, S, serialsOf(anchors)))
 }
 
 // TestLedgerEpochIsTheNodesChainEpochAtEveryBlock is arm 1.

@@ -1,9 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"strings"
 	"testing"
+
+	"github.com/nerolabs/silt/core/hybridsig"
 )
 
 // THE DECLARED-ERA GATES (freeze manifest item 19, second clause: "the daemon prints its declared
@@ -55,7 +56,7 @@ func TestDeclaredMaxIsTheBINARYsRealCeiling(t *testing.T) {
 		t.Fatal("FIXTURE: era-4 did not lock in, so nothing below drives the mint ceiling")
 	}
 	for c.Len() <= int(c.era4Height) {
-		mustAppend(t, c, mintNext4Carrier(t, c, append([]ed25519.PrivateKey{whale}, minnows...)))
+		mustAppend(t, c, mintNext4Carrier(t, c, append([]*hybridsig.PrivateKey{whale}, minnows...)))
 	}
 	_, next := c.Head()
 	if got := c.MintVersion(next); got != DeclaredMaxBlockVersion {
@@ -79,7 +80,7 @@ func TestStartupLinesSeparateAHealthyDarkChainFromAWrongBuild(t *testing.T) {
 	// state — an era-2 chain — and the one cloud row 13b keeps hitting.
 	dark, dwhale, dminnows := eraProbeChain(t, BlockVersionRegGate)
 	for i := 0; i < 3; i++ {
-		mustAppend(t, dark, mintNext4Carrier(t, dark, append([]ed25519.PrivateKey{dwhale}, dminnows...)))
+		mustAppend(t, dark, mintNext4Carrier(t, dark, append([]*hybridsig.PrivateKey{dwhale}, dminnows...)))
 	}
 	darkState := dark.EraState()
 	if darkState.Era4.Phase != EraDark || darkState.Census.MaxVersion != BlockVersionRounds {
@@ -91,7 +92,7 @@ func TestStartupLinesSeparateAHealthyDarkChainFromAWrongBuild(t *testing.T) {
 	// real v5 blocks.
 	c, whale, minnows := eraProbeChain(t, BlockVersionWitnessable)
 	for c.Len() <= int(c.era4Height) {
-		mustAppend(t, c, mintNext4Carrier(t, c, append([]ed25519.PrivateKey{whale}, minnows...)))
+		mustAppend(t, c, mintNext4Carrier(t, c, append([]*hybridsig.PrivateKey{whale}, minnows...)))
 	}
 	liveState := c.EraState()
 	if liveState.Era4.Phase != EraActive || liveState.Census.MaxVersion != BlockVersionWitnessable {
@@ -242,7 +243,7 @@ func TestEveryEraRelationIsDrivenAndDistinct(t *testing.T) {
 	dark, _, _ := eraProbeChain(t, BlockVersionRegGate)
 	c, whale, minnows := eraProbeChain(t, BlockVersionWitnessable)
 	for c.Len() <= int(c.era4Height) {
-		mustAppend(t, c, mintNext4Carrier(t, c, append([]ed25519.PrivateKey{whale}, minnows...)))
+		mustAppend(t, c, mintNext4Carrier(t, c, append([]*hybridsig.PrivateKey{whale}, minnows...)))
 	}
 	empty := New(Config{Quorum: 1}, nil)
 

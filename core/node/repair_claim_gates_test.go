@@ -227,7 +227,7 @@ func rc1SurvivorBudget(reachedOne, k, nShards int) string {
 	if reachedOne == k && reachedOne < nShards-1 {
 		return ""
 	}
-	return fmt.Sprintf("THE SURVIVOR FETCH IS NO LONGER BUDGETED TO k — one honest in-range claim wrote %d distinct CHUNKS, want k = %d and strictly below n−1 = %d (n=%d).\n"+
+	return fmt.Sprintf("THE SURVIVOR FETCH IS NO LONGER BUDGETED TO k — one honest in-range claim gathered %d survivors (fetched + already held), want k = %d and strictly below n−1 = %d (n=%d).\n"+
 		"  IF IT IS %d, the k-budget in fetchSurvivors was removed and the walk runs the whole complement again: an unsigned claim costs the judge\n"+
 		"  the stripe width for a verification that consumes k, and the per-sender amplification arm above multiplies THAT number.\n"+
 		"  IF IT IS BELOW k, the judge can no longer gather enough survivors to recompute and every honest claim now defers — check whether the\n"+
@@ -266,7 +266,7 @@ func TestSurvivorFetchIsBoundedPerClaimant(t *testing.T) {
 	// work. A sequential sender waits out each judgment (about a minute of simulated fetch
 	// timeouts here), which is the honest rate and is inside the budget by design; the burst
 	// is the attack the bound exists for.
-	var deferred int
+	var deferred, preHeld int
 	measure := func(n, pos int) (fetched int64, reached int, wire int, released, slashes, shards int) {
 		s := newRepairAdv(t, 1201)
 		s.fundEscrow(5_000_000)
@@ -275,6 +275,7 @@ func TestSurvivorFetchIsBoundedPerClaimant(t *testing.T) {
 		judge.store = cs
 
 		_, parityID, _ := s.parityTarget()
+		preHeld = s.stripeZeroHeldBy(judge, parityID)
 		attacker := s.nodes[2]
 		s.bond(attacker)
 		// A holder that does not hold this parity shard: the retrievability leg
@@ -297,13 +298,17 @@ func TestSurvivorFetchIsBoundedPerClaimant(t *testing.T) {
 	outOfRangePos := nShards + 5
 
 	one, reachedOne, wire, rel1, sl1, shardsOne := measure(1, inRangePos)
+	// The survivors one judgment gathered: the stripe shards it fetched, plus those the judge
+	// already held, which the k budget counts without fetching. Placement decides how many it held
+	// (1 on one fixture, 2 on another), so the fetched count alone equals k only by coincidence.
+	survivorsOne := shardsOne + preHeld
 	many, _, _, relN, slN, _ := measure(claims, inRangePos)
 	if deferred != claims-repairClaimBurst {
 		t.Fatalf("the judge deferred %d of a %d-claim burst; the budget judges %d and defers the rest", deferred, claims, repairClaimBurst)
 	}
 
-	t.Logf("PIN 1 MEASURED: k=%d n=%d; claim wire size = %d B; judge store writes for 1 claim = %d B over %d DISTINCT chunks, of which %d are the OBJECT'S OWN shards; for %d claims = %d B (%.1f x one claim)",
-		k, nShards, wire, one, reachedOne, shardsOne, claims, many, float64(many)/float64(one))
+	t.Logf("PIN 1 MEASURED: k=%d n=%d; claim wire size = %d B; judge store writes for 1 claim = %d B over %d DISTINCT chunks, of which %d are the OBJECT'S OWN shards (+%d stripe shards already held = %d survivors); for %d claims = %d B (%.1f x one claim)",
+		k, nShards, wire, one, reachedOne, shardsOne, preHeld, survivorsOne, claims, many, float64(many)/float64(one))
 	t.Logf("PIN 1 the sender pays NOTHING for either arm: bounties released 1-arm=%d N-arm=%d, false-repair slashes 1-arm=%d N-arm=%d",
 		rel1, relN, sl1, slN)
 
@@ -331,7 +336,7 @@ func TestSurvivorFetchIsBoundedPerClaimant(t *testing.T) {
 	// This is the arm that holds the record correction. survivorRefs is the
 	// complement of ONE position over the stripe, and fetchStripeByColumn walks it
 	// to the end; VerifyByRecompute needs only k.
-	if msg := rc1SurvivorBudget(reachedOne, k, nShards); msg != "" {
+	if msg := rc1SurvivorBudget(survivorsOne, k, nShards); msg != "" {
 		t.Fatal(msg)
 	}
 
@@ -784,7 +789,7 @@ func TestCopyOfALiveShardIsDeniedWithHistory(t *testing.T) {
 // judged, at four claims' worth of survivor fetch.
 func TestDeferredRepairClaimsAreResentAndJudged(t *testing.T) {
 	const claims = 4
-	run := func(n int) (fetched int64, deferred, resent int) {
+	run := func(n int) (fetched int64, deferred, resent, judged int) {
 		s := newRepairAdv(t, 1201)
 		s.fundEscrow(5_000_000)
 		judge := s.careJudge()
@@ -798,18 +803,22 @@ func TestDeferredRepairClaimsAreResentAndJudged(t *testing.T) {
 			paramedic.sendRepairClaim(judge.ID(), data, 0)
 		}
 		s.sched.Run()
-		return cs.putBytes, judge.Stats.RepairClaimsDeferred, paramedic.Stats.RepairClaimsResent
+		return cs.putBytes, judge.Stats.RepairClaimsDeferred, paramedic.Stats.RepairClaimsResent, judge.Stats.RepairClaimsJudged
 	}
-	one, _, _ := run(1)
-	all, deferred, resent := run(claims)
-	t.Logf("one claim: %d B judged; a burst of %d: %d B judged, %d deferred, %d re-sent", one, claims, all, deferred, resent)
+	one, _, _, _ := run(1)
+	all, deferred, resent, judged := run(claims)
+	t.Logf("one claim: %d B judged; a burst of %d: %d B judged, %d deferred, %d re-sent, %d judged", one, claims, all, deferred, resent, judged)
 	if one <= 0 {
 		t.Fatal("VACUOUS: one claim sent through the emit path reached no survivor fetch")
 	}
 	if deferred < claims-repairClaimBurst || resent < deferred {
 		t.Fatalf("the judge deferred %d and the paramedic re-sent %d; want at least %d deferred, each re-sent", deferred, resent, claims-repairClaimBurst)
 	}
-	if all < int64(claims)*one-one/2 {
-		t.Fatalf("a burst of %d claims was judged at %d B, below %d claims' worth (%d B each): a deferred claim was lost", claims, all, claims, one)
+	// Every claim is judged: the count, not the bytes. Concurrent judgments of one stripe share
+	// the survivors one of them already fetched, so a burst's bytes fall short of claims × one by an
+	// amount that moves with placement (3.55× on one fixture, 3.37× on another) and cannot tell a
+	// lost claim from a shared fetch. Bytes stay as the vacuity check above and the log line.
+	if judged != claims {
+		t.Fatalf("a burst of %d claims ended with %d judged (%d deferred, %d re-sent): a deferred claim was lost", claims, judged, deferred, resent)
 	}
 }

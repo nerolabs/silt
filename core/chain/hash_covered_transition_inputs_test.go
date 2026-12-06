@@ -1,7 +1,6 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"testing"
 )
 
@@ -63,7 +62,7 @@ func TestSeatingIsHashCovered(t *testing.T) {
 			w := newSeamEra(t, 3, 4, era.era3, era.era4, 0)
 			anchors := map[string]bool{}
 			for _, k := range w.ak {
-				anchors[string(k.Public().(ed25519.PublicKey))] = true
+				anchors[string(k.Public())] = true
 			}
 
 			// Commit a block that seats the bonded validators — the transition input

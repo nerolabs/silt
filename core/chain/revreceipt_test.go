@@ -1,16 +1,16 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
 // commitV4 appends a v4 block carrying the honest post-apply roots, attested by the
 // era3ValidityChain quorum.
-func commitV4(t *testing.T, c *Chain, prop ed25519.PrivateKey, b *Block) {
+func commitV4(t *testing.T, c *Chain, prop *hybridsig.PrivateKey, b *Block) {
 	t.Helper()
 	prev, next := c.Head()
 	b.Version, b.Height, b.Prev = BlockVersionStateRoot, next, prev
@@ -20,7 +20,7 @@ func commitV4(t *testing.T, c *Chain, prop ed25519.PrivateKey, b *Block) {
 	}
 	b.StateRoot, b.LogRoot = &state, &log
 	Sign(b, prop)
-	for _, k := range []ed25519.PrivateKey{prop, key(30202), key(30203), key(30204)} {
+	for _, k := range []*hybridsig.PrivateKey{prop, key(30202), key(30203), key(30204)} {
 		b.PrepareQC = append(b.PrepareQC, AttestAt(b, k, 0, PhasePrepare, c.ChainID()))
 		b.Atts = append(b.Atts, AttestAt(b, k, 0, PhasePrecommit, c.ChainID()))
 	}

@@ -83,8 +83,13 @@ func leafKeySet(c *Chain) map[string]string {
 // (its exclusion removed, a red-on-drop ablation added), until the set is empty. The
 // still-inert placeholder ablations (TestInertDigestRootsAwaitRecompute) are keyed on exactly
 // this set, so the "remove-on-recompute" obligation lives in CODE, not prose.
+//
+// validatorKeyRoot and epochKeyRoot joined with the attester-key keyspaces, in the same standing as
+// qualifiedRoot and slashedRoot: the state-root recompute anchors and re-derives them, and no
+// validity predicate reads them. Resolving an attestation's signer by id reads the per-member
+// epochKey leaf, not the root.
 var inertDigestRootTags = []string{
-	"qualifiedRoot", "slashedRoot",
+	"qualifiedRoot", "slashedRoot", "validatorKeyRoot", "epochKeyRoot",
 }
 
 // digestRootLeafKeys is the set of the still-INERT whole-set digest-root leaf keys (tag||"",
@@ -413,6 +418,10 @@ func perturbLeaf(clone *Chain, key, curVal []byte) bool {
 		delete(clone.qualified, id)
 	case tagDueBucket:
 		delete(clone.dueBucket, binary.BigEndian.Uint64(raw))
+	case tagValidatorKey:
+		delete(clone.validatorKey, id)
+	case tagEpochKey:
+		delete(clone.epochKey, id)
 	default:
 		return false
 	}
@@ -1221,8 +1230,8 @@ func allV5GuardCorpora(t *testing.T) []v5GuardCorpus {
 // guard exists to kill.
 func TestWitnessReadSetV5AllKeyspacesRedOnDrop(t *testing.T) {
 	tags := v5CommittedKeyspaceTags()
-	if len(tags) != 30 {
-		t.Fatalf("expected 30 committed keyspaces, got %d — the completeness proof must cover the full set", len(tags))
+	if len(tags) != 32 {
+		t.Fatalf("expected 32 committed keyspaces, got %d — the completeness proof must cover the full set", len(tags))
 	}
 	for _, tag := range tags {
 		tag := tag
@@ -1324,9 +1333,11 @@ func TestInertDigestRootsAwaitRecompute(t *testing.T) {
 			t.Fatal("bondedRoot is still in inertDigestRootTags — recomputeDeMatureSuperQuorum recomputes it, so it must be removed (its read is guarded by TestBondedRootReadReddensOnDrop)")
 		}
 	}
-	// The two named roots must still BE inert (no recompute reads them yet).
+	// The named roots must still BE inert (no recompute reads them yet). The two key roots joined
+	// them with the attester-key keyspaces; resolving a signer by id will read per-member epochKey
+	// leaves, not the root.
 	wantInert := map[string]struct{}{
-		"qualifiedRoot": {}, "slashedRoot": {},
+		"qualifiedRoot": {}, "slashedRoot": {}, "validatorKeyRoot": {}, "epochKeyRoot": {},
 	}
 	gotInert := make(map[string]struct{}, len(inertDigestRootTags))
 	for _, name := range inertDigestRootTags {
@@ -1394,12 +1405,13 @@ func keyspaceReddensOnDrop(t *testing.T, tag string) bool {
 	return false
 }
 
-// v5CommittedKeyspaceTags is the closed set of the 29 committed v5 keyspaces the drift guard
+// v5CommittedKeyspaceTags is the closed set of the 32 committed v5 keyspaces the drift guard
 // iterates: the tag constants of statehash.go MINUS the five whole-set digest roots (which
 // allDigestRootLeafKeys covers). tagRevLogSize joined with freeze-manifest item 1; tagIssuerKey
 // and tagIssuerKeyEpochs when the box began reproducing issuer-key registrations (class I);
 // tagVersionFloor with the version-floor advisory; tagMatureSince with the maturity window;
-// tagBondInit with stacked-plot initialization (class BI).
+// tagBondInit with stacked-plot initialization (class BI); tagValidatorKey and tagEpochKey with
+// attester keys by id.
 func v5CommittedKeyspaceTags() []string {
 	return []string{
 		tagByRoot, tagSpent, tagRevoked, tagSlashed, tagValidatorsSeen, tagBonded, tagEpochSet,
@@ -1407,6 +1419,7 @@ func v5CommittedKeyspaceTags() []string {
 		tagQualified, tagDueBucket, tagEverMature, tagMatureEpoch, tagGateLockedIn, tagGateHeight,
 		tagEra3LockedIn, tagEra3Height, tagEpochStart, tagEra4LockedIn, tagEra4Height, tagRevLogSize,
 		tagIssuerKey, tagIssuerKeyEpochs, tagVersionFloor, tagMatureSince, tagBondInit, tagInitDue,
+		tagValidatorKey, tagEpochKey,
 	}
 }
 

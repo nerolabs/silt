@@ -31,9 +31,9 @@ package chain
 // network would take.
 
 import (
-	"crypto/ed25519"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -42,7 +42,7 @@ import (
 // objectivity — and shows the tally is gated on that property and not on the stamp.
 func TestNonObjectiveTopologyCanNeverLatchEra4(t *testing.T) {
 	whale := key(94501)
-	minnows := []ed25519.PrivateKey{key(94502), key(94503), key(94504)}
+	minnows := []*hybridsig.PrivateKey{key(94502), key(94503), key(94504)}
 
 	// The stamp under test: BlockVersionWitnessable, injected through the same field
 	// NewBondReg stamps (BondReg.Version -> c.regVersion). This is the value a

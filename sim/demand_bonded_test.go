@@ -9,7 +9,6 @@ package sim
 // contribute to neither surface; a second genuinely distinct bonded identity adds one.
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"testing"
@@ -37,8 +36,8 @@ func TestDemandBondedFetcherCapsWash(t *testing.T) {
 	server.EnableTokenIssuer(rand.Reader, issuerKey)
 
 	// Bond only the washer's and `other`'s identities on the server's committed chain.
-	washerPub := washerKey.Public().(ed25519.PublicKey)
-	otherPub := otherKey.Public().(ed25519.PublicKey)
+	washerPub := washerKey.Public()
+	otherPub := otherKey.Public()
 	issuerReg := chain.SignIssuerKeyReg(serverSigner, 0, demand.KeyFingerprint(&issuerKey.PublicKey))
 	sc := bondingGenesis(t, serverSigner, issuerReg, washerPub, otherPub)
 	wireDemandLane(t, cl, server, server, serverSigner, issuerKey, sc, serverSigner,

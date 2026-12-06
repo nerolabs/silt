@@ -1,14 +1,14 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"fmt"
-	"github.com/nerolabs/silt/core/advisory"
 	"reflect"
 	"testing"
 	"unsafe"
 
+	"github.com/nerolabs/silt/core/advisory"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -183,7 +183,7 @@ func verdict(err error) string {
 // returns the replay-booted chain plus the roots it created.
 // The fourth return is the bond root keys[1] already owns (bondReg derives
 // Root from the public key), which the F1 dedup probe tries to steal.
-func richHistory(t *testing.T) (*Chain, []ed25519.PrivateKey, ports.Hash, ports.Hash) {
+func richHistory(t *testing.T) (*Chain, []*hybridsig.PrivateKey, ports.Hash, ports.Hash) {
 	t.Helper()
 	c, keys, g := roundsWorld(t)
 
@@ -207,11 +207,11 @@ func richHistory(t *testing.T) (*Chain, []ed25519.PrivateKey, ports.Hash, ports.
 		t.Fatalf("commit height 2: %v", err)
 	}
 
-	return c, keys, published.Root, ports.HashBytes(keys[1].Public().(ed25519.PublicKey))
+	return c, keys, published.Root, ports.HashBytes(keys[1].Public())
 }
 
 // commitRounds attaches a full era-2 two-phase certificate at the given round.
-func commitRounds(b *Block, keys []ed25519.PrivateKey, round uint64, chainID ports.Hash) {
+func commitRounds(b *Block, keys []*hybridsig.PrivateKey, round uint64, chainID ports.Hash) {
 	Sign(b, keys[0])
 	b.CommitRound = round
 	b.PrepareQC = append(b.PrepareQC, AttestAt(b, keys[0], round, PhasePrepare, chainID))
@@ -224,7 +224,7 @@ func commitRounds(b *Block, keys []ed25519.PrivateKey, round uint64, chainID por
 	}
 }
 
-func probes(revokedRoot ports.Hash, keys []ed25519.PrivateKey, prev ports.Hash) []probe {
+func probes(revokedRoot ports.Hash, keys []*hybridsig.PrivateKey, prev ports.Hash) []probe {
 	return []probe{
 		{
 			name:   "dup-publish must be rejected",
@@ -280,7 +280,7 @@ func probes(revokedRoot ports.Hash, keys []ed25519.PrivateKey, prev ports.Hash) 
 // the era-3 format-freeze gate).
 func weightWorld(t *testing.T) (*Chain, *Block) {
 	t.Helper()
-	keys := make([]ed25519.PrivateKey, 4)
+	keys := make([]*hybridsig.PrivateKey, 4)
 	for i := range keys {
 		keys[i] = key(int64(31000 + i))
 	}
@@ -321,7 +321,7 @@ func weightWorld(t *testing.T) (*Chain, *Block) {
 // the probe asks admissionVerdict (the proposer gate first, the node's order).
 func bondedWorld(t *testing.T) (*Chain, *Block) {
 	t.Helper()
-	keys := make([]ed25519.PrivateKey, 4)
+	keys := make([]*hybridsig.PrivateKey, 4)
 	for i := range keys {
 		keys[i] = key(int64(32000 + i))
 	}
@@ -375,7 +375,7 @@ func spentWorld(t *testing.T) (*Chain, []byte, func([]byte) *ports.PublishToken)
 // never disturbs that quorum.
 func slashedWorld(t *testing.T) (*Chain, ports.NodeID) {
 	t.Helper()
-	keys := make([]ed25519.PrivateKey, 4)
+	keys := make([]*hybridsig.PrivateKey, 4)
 	anchors := map[ports.NodeID]bool{}
 	for i := range keys {
 		keys[i] = key(int64(34000 + i))
@@ -535,7 +535,7 @@ func era4VersionVerdict(c *Chain, b *Block) string {
 func deMatureWorld(t *testing.T) (*Chain, *Block) {
 	t.Helper()
 	whale := key(40000)
-	minnows := make([]ed25519.PrivateKey, 5)
+	minnows := make([]*hybridsig.PrivateKey, 5)
 	for i := range minnows {
 		minnows[i] = key(int64(40001 + i))
 	}
@@ -543,7 +543,7 @@ func deMatureWorld(t *testing.T) (*Chain, *Block) {
 	c := New(cfg, func(ports.NodeID) int64 { return 0 })
 	c.SetBondVerifier(objectiveVerify)
 
-	all := append([]ed25519.PrivateKey{whale}, minnows...)
+	all := append([]*hybridsig.PrivateKey{whale}, minnows...)
 	g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
 	for _, k := range all {
 		g.BondRegs = append(g.BondRegs, bondReg(k, twoMiB, ports.Hash{}))
@@ -557,7 +557,7 @@ func deMatureWorld(t *testing.T) (*Chain, *Block) {
 	prev := g.Hash()
 	n := len(all)
 	for h := uint64(1); h <= 3; h++ {
-		order := make([]ed25519.PrivateKey, n)
+		order := make([]*hybridsig.PrivateKey, n)
 		for i := 0; i < n; i++ {
 			order[i] = all[(int(h)+i)%n]
 		}
@@ -615,7 +615,7 @@ func everMatureProbe(b *Block) probe {
 // mature-epoch weight rule APPLIES, never how the ⅔ is summed.
 func matureEpochWorld(t *testing.T) (*Chain, *Block) {
 	t.Helper()
-	keys := make([]ed25519.PrivateKey, 4)
+	keys := make([]*hybridsig.PrivateKey, 4)
 	for i := range keys {
 		keys[i] = key(int64(46000 + i))
 	}
@@ -686,7 +686,7 @@ func gateWorld(t *testing.T) *Chain {
 	b1 := &Block{Version: BlockVersionRounds, Height: 1, Prev: g.Hash(),
 		Entries:  []ports.Entry{entry(1)},
 		BondRegs: []BondReg{bondRegFull(x, rootX, w, g.Hash(), BlockVersionRegGate, 0)}}
-	commitRounds(b1, []ed25519.PrivateKey{r1, r2, x}, 0, ports.Hash{})
+	commitRounds(b1, []*hybridsig.PrivateKey{r1, r2, x}, 0, ports.Hash{})
 	if err := c.Append(*b1); err != nil {
 		t.Fatalf("gateWorld height 1: %v", err)
 	}
@@ -695,7 +695,7 @@ func gateWorld(t *testing.T) *Chain {
 	// tally locks the gate (all ready). gateHeight = 2 + EpochBlocks = 4.
 	b2 := &Block{Version: BlockVersionRounds, Height: 2, Prev: b1.Hash(),
 		Entries: []ports.Entry{entry(2)}}
-	commitRounds(b2, []ed25519.PrivateKey{r2, r1, x}, 0, ports.Hash{})
+	commitRounds(b2, []*hybridsig.PrivateKey{r2, r1, x}, 0, ports.Hash{})
 	if err := c.Append(*b2); err != nil {
 		t.Fatalf("gateWorld boundary: %v", err)
 	}
@@ -777,12 +777,12 @@ func era3World(t *testing.T) *Chain {
 	// validatorsSeen → three distinct seen bonds → maturity latches, rotateEpoch freezes
 	// {r1,r2,x} and the era-3 tally locks (all ready v4). era3Height = 2 + EpochBlocks = 4.
 	b1 := &Block{Version: BlockVersionRounds, Height: 1, Prev: g.Hash(), Entries: []ports.Entry{entry(1)}}
-	commitRounds(b1, []ed25519.PrivateKey{r1, r2, x}, 0, ports.Hash{})
+	commitRounds(b1, []*hybridsig.PrivateKey{r1, r2, x}, 0, ports.Hash{})
 	if err := c.Append(*b1); err != nil {
 		t.Fatalf("era3World height 1: %v", err)
 	}
 	b2 := &Block{Version: BlockVersionRounds, Height: 2, Prev: b1.Hash(), Entries: []ports.Entry{entry(2)}}
-	commitRounds(b2, []ed25519.PrivateKey{r2, r1, x}, 0, ports.Hash{})
+	commitRounds(b2, []*hybridsig.PrivateKey{r2, r1, x}, 0, ports.Hash{})
 	if err := c.Append(*b2); err != nil {
 		t.Fatalf("era3World boundary: %v", err)
 	}
@@ -851,12 +851,12 @@ func era4World(t *testing.T) *Chain {
 	// blocks are v2 — below both activation heights (era{3,4}Height = 4), so no boundary
 	// rule fires on them.
 	b1 := &Block{Version: BlockVersionRounds, Height: 1, Prev: g.Hash(), Entries: []ports.Entry{entry(1)}}
-	commitRounds(b1, []ed25519.PrivateKey{r1, r2, x}, 0, ports.Hash{})
+	commitRounds(b1, []*hybridsig.PrivateKey{r1, r2, x}, 0, ports.Hash{})
 	if err := c.Append(*b1); err != nil {
 		t.Fatalf("era4World height 1: %v", err)
 	}
 	b2 := &Block{Version: BlockVersionRounds, Height: 2, Prev: b1.Hash(), Entries: []ports.Entry{entry(2)}}
-	commitRounds(b2, []ed25519.PrivateKey{r2, r1, x}, 0, ports.Hash{})
+	commitRounds(b2, []*hybridsig.PrivateKey{r2, r1, x}, 0, ports.Hash{})
 	if err := c.Append(*b2); err != nil {
 		t.Fatalf("era4World boundary: %v", err)
 	}
@@ -1014,7 +1014,7 @@ func regVersionWorld(t *testing.T) *Chain {
 	b1 := &Block{Version: BlockVersionRounds, Height: 1, Prev: g.Hash(),
 		Entries:  []ports.Entry{entry(1)},
 		BondRegs: []BondReg{bondRegFull(x, rootX, w, g.Hash(), BlockVersionRegGate, 0)}}
-	commitRounds(b1, []ed25519.PrivateKey{r1, r2, x}, 0, ports.Hash{})
+	commitRounds(b1, []*hybridsig.PrivateKey{r1, r2, x}, 0, ports.Hash{})
 	if err := c.Append(*b1); err != nil {
 		t.Fatalf("regVersionWorld height 1: %v", err)
 	}
@@ -1066,13 +1066,13 @@ func regVersionProbe() probe {
 // matures, latches everMature, sheds the anchors, and REJECTS the same commit.
 func domainWorld(t *testing.T) (*Chain, *Block, Block) {
 	t.Helper()
-	anchorKeys := make([]ed25519.PrivateKey, 4)
+	anchorKeys := make([]*hybridsig.PrivateKey, 4)
 	anchors := map[ports.NodeID]bool{}
 	for i := range anchorKeys {
 		anchorKeys[i] = key(int64(44000 + i))
 		anchors[idOf(anchorKeys[i])] = true
 	}
-	realKeys := make([]ed25519.PrivateKey, 6)
+	realKeys := make([]*hybridsig.PrivateKey, 6)
 	for i := range realKeys {
 		realKeys[i] = key(int64(44100 + i))
 	}
@@ -1142,13 +1142,13 @@ func domainProbe(anchorBlock *Block, trigger Block) probe {
 // identities are ADMITTED (the anchors), never how any weight/count is summed.
 func validatorsSeenWorld(t *testing.T) (*Chain, *Block, Block) {
 	t.Helper()
-	anchorKeys := make([]ed25519.PrivateKey, 4)
+	anchorKeys := make([]*hybridsig.PrivateKey, 4)
 	anchors := map[ports.NodeID]bool{}
 	for i := range anchorKeys {
 		anchorKeys[i] = key(int64(45000 + i))
 		anchors[idOf(anchorKeys[i])] = true
 	}
-	realKeys := make([]ed25519.PrivateKey, 6)
+	realKeys := make([]*hybridsig.PrivateKey, 6)
 	for i := range realKeys {
 		realKeys[i] = key(int64(45100 + i))
 	}
@@ -1228,14 +1228,14 @@ func validatorsSeenProbe(anchorBlock *Block, trigger Block) probe {
 //
 // It returns the replay-booted chain, the owned root, the challenger keys, and the prev hash the
 // challenger reg is bound to.
-func provenDisplaceWorld(t *testing.T) (*Chain, ports.Hash, []ed25519.PrivateKey, ports.Hash) {
+func provenDisplaceWorld(t *testing.T) (*Chain, ports.Hash, []*hybridsig.PrivateKey, ports.Hash) {
 	t.Helper()
 	c, keys, g := roundsWorld(t)
 
 	// Height 1: keys[1] proves its OWN root (bondReg derives Root from the public key). Because
 	// b.Height>0, apply sets bondRootProven[root]=true — a PROVEN owner, not a genesis
 	// declarant.
-	ownedRoot := ports.HashBytes(keys[1].Public().(ed25519.PublicKey))
+	ownedRoot := ports.HashBytes(keys[1].Public())
 	b1 := &Block{Version: BlockVersionRounds, Height: 1, Prev: g.Hash(),
 		Entries: []ports.Entry{entry(9)}}
 	b1.BondRegs = append(b1.BondRegs, bondReg(keys[1], twoMiB, g.Hash()))
@@ -1256,7 +1256,7 @@ func provenDisplaceWorld(t *testing.T) (*Chain, ports.Hash, []ed25519.PrivateKey
 // root. It is the sole discriminator for bondRootProven: bondRootOwner is present on both the
 // full and ablated replicas, so ONLY dropping bondRootProven flips the displacement verdict. Its
 // RED is a real verdict flip (proven-owner-held → displaced-the-proven-owner), not a panic.
-func provenDisplaceProbe(ownedRoot ports.Hash, keys []ed25519.PrivateKey, prev ports.Hash) probe {
+func provenDisplaceProbe(ownedRoot ports.Hash, keys []*hybridsig.PrivateKey, prev ports.Hash) probe {
 	return probe{
 		name:    "a proven bond-root owner cannot be displaced by a later proven claim (owner-held world)",
 		detect:  []string{"bondRootProven"},
@@ -1320,7 +1320,7 @@ func restoreOwnerWorld(t *testing.T) *Chain {
 	b1 := &Block{Version: BlockVersionRounds, Height: 1, Prev: g.Hash(),
 		Entries:  []ports.Entry{entry(1)},
 		BondRegs: []BondReg{bondRegFull(x, rootX, w, g.Hash(), BlockVersionRegGate, 0)}}
-	commitRounds(b1, []ed25519.PrivateKey{prop, x}, 0, ports.Hash{})
+	commitRounds(b1, []*hybridsig.PrivateKey{prop, x}, 0, ports.Hash{})
 	if err := c.Append(*b1); err != nil {
 		t.Fatalf("restoreOwnerWorld height 1: %v", err)
 	}
@@ -1328,7 +1328,7 @@ func restoreOwnerWorld(t *testing.T) *Chain {
 	// rotateEpoch(2) freezes {prop,x} into epochSet.
 	b2 := &Block{Version: BlockVersionRounds, Height: 2, Prev: b1.Hash(),
 		Entries: []ports.Entry{entry(2)}}
-	commitRounds(b2, []ed25519.PrivateKey{prop, x}, 0, ports.Hash{})
+	commitRounds(b2, []*hybridsig.PrivateKey{prop, x}, 0, ports.Hash{})
 	if err := c.Append(*b2); err != nil {
 		t.Fatalf("restoreOwnerWorld boundary: %v", err)
 	}
@@ -1398,7 +1398,7 @@ func restoreOwnerProbe(c *Chain) probe {
 // load-bearing. See.
 func weightBytesWorld(t *testing.T) (*Chain, *Block) {
 	t.Helper()
-	keys := make([]ed25519.PrivateKey, 4)
+	keys := make([]*hybridsig.PrivateKey, 4)
 	for i := range keys {
 		keys[i] = key(int64(33000 + i))
 	}
@@ -1526,7 +1526,7 @@ func TestEpochWeightBytesAreLoadBearing(t *testing.T) {
 // See.
 func bondedWeightBytesWorld(t *testing.T) (*Chain, *Block) {
 	t.Helper()
-	keys := make([]ed25519.PrivateKey, 4)
+	keys := make([]*hybridsig.PrivateKey, 4)
 	for i := range keys {
 		keys[i] = key(int64(35000 + i))
 	}
@@ -1550,7 +1550,7 @@ func bondedWeightBytesWorld(t *testing.T) (*Chain, *Block) {
 	prev := g.Hash()
 	n := len(keys)
 	for h := uint64(1); h <= 3; h++ {
-		order := make([]ed25519.PrivateKey, n)
+		order := make([]*hybridsig.PrivateKey, n)
 		for i := 0; i < n; i++ {
 			order[i] = keys[(int(h)+i)%n]
 		}
@@ -1794,6 +1794,8 @@ func TestSnapshotBootMatchesReplayBoot(t *testing.T) {
 	check(issuerKeyC, []probe{issuerKeyRootProbe(t, issuerKeyC)})
 	bondInitC := v5RootWorld(t)
 	check(bondInitC, []probe{bondInitRootProbe(t, bondInitC)})
+	keyC := v5RootWorld(t)
+	check(keyC, []probe{keyRootProbe(t, keyC, "validatorKey"), keyRootProbe(t, keyC, "epochKey")})
 	check(versionFloorC, []probe{versionFloorProbe(versionFloorReplay)})
 	check(matureSinceC, []probe{matureSinceProbe(matureSinceC)})
 }
@@ -1831,7 +1833,7 @@ func TestSnapshotBootMatchesReplayBoot(t *testing.T) {
 // reads qualified and no path other than the committed-root predicate is in play.
 func v5RootWorld(t *testing.T) *Chain {
 	t.Helper()
-	keys := make([]ed25519.PrivateKey, 4)
+	keys := make([]*hybridsig.PrivateKey, 4)
 	for i := range keys {
 		keys[i] = key(int64(88000 + i))
 	}
@@ -1871,6 +1873,13 @@ func v5RootWorld(t *testing.T) *Chain {
 	c.bondInit = map[ports.NodeID]BondInitRec{
 		ports.HashBytes([]byte("v5RootWorld-stacker")): {Size: 1 << 21, Layer: 1, Root: ports.Hash{0x6B}, CommitHeight: 1},
 	}
+	// The genesis registrations fill the live key registry. This world runs epochless, so no
+	// boundary freezes it: the frozen key set is copied DIRECTLY, for the same reason as above —
+	// the probe asks whether the root depends on the field; the freeze is driven in epochkey_test.go.
+	if len(c.validatorKey) != 4 {
+		t.Fatalf("v5RootWorld: want validatorKey populated (4 bonds), got %d — the field the probe ablates", len(c.validatorKey))
+	}
+	c.epochKey = cloneKeyMapID(c.validatorKey)
 	return c
 }
 
@@ -1915,6 +1924,22 @@ func forgedV5Block(t *testing.T, c *Chain, omit string) *Block {
 	probe.StateRoot = &forgedState
 	probe.LogRoot = &forgedLog
 	return &probe
+}
+
+// keyRootProbe is the sibling for the two key keyspaces, validatorKey and epochKey: a v5 block
+// whose committed StateRoot omits the field's leaves must be REJECTED; a snapshot that lost the
+// field recomputes the same key-less root and wrongly ACCEPTS it. That accept is the hazard the
+// commitment exists to close: a replica that lost the frozen keys could not resolve a signer
+// named by id, and one that lost the live keys would freeze an empty set at the next boundary.
+func keyRootProbe(t *testing.T, c *Chain, field string) probe {
+	forged := forgedV5Block(t, c, field)
+	return probe{
+		name: "a v5 block whose committed StateRoot omits the " + field + " leaves must be REJECTED " +
+			"(ErrEra3StateRootMismatch); a snapshot that lost " + field + " recomputes the same " +
+			"field-less root and wrongly ACCEPTS it",
+		detect: []string{field},
+		ask:    func(c *Chain) string { return verdict(c.validateEra3Roots(forged)) },
+	}
 }
 
 // qualifiedRootProbe drives the v5 committed-root predicate against a block whose
@@ -2198,6 +2223,7 @@ func buildLeaveOneOutWorlds(t *testing.T) []worldGroup {
 	dueBucketC := v5RootWorld(t)
 	issuerKeyC := v5RootWorld(t)
 	bondInitC := v5RootWorld(t)
+	keyC := v5RootWorld(t)
 	versionFloorC, versionFloorReplay := versionFloorWorld(t)
 	matureSinceC := matureSinceWorld(t)
 
@@ -2222,6 +2248,7 @@ func buildLeaveOneOutWorlds(t *testing.T) []worldGroup {
 		{"v5-duebucket-root", func(*testing.T) *Chain { return dueBucketC }, []probe{dueBucketRootProbe(t, dueBucketC)}},
 		{"v5-issuerkey-root", func(*testing.T) *Chain { return issuerKeyC }, []probe{issuerKeyRootProbe(t, issuerKeyC)}},
 		{"v5-bondinit-root", func(*testing.T) *Chain { return bondInitC }, []probe{bondInitRootProbe(t, bondInitC)}},
+		{"v5-key-roots", func(*testing.T) *Chain { return keyC }, []probe{keyRootProbe(t, keyC, "validatorKey"), keyRootProbe(t, keyC, "epochKey")}},
 		{"v5-version-floor", func(*testing.T) *Chain { return versionFloorC }, []probe{versionFloorProbe(versionFloorReplay)}},
 		{"maturity-window", func(*testing.T) *Chain { return matureSinceC }, []probe{matureSinceProbe(matureSinceC)}},
 	}

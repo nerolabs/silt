@@ -24,7 +24,6 @@ package node
 // Deliberation:
 
 import (
-	"crypto/ed25519"
 	"fmt"
 	"strings"
 	"testing"
@@ -231,7 +230,7 @@ func qcPlusCorruptEntry(t *testing.T, raw []byte) []byte {
 	// A DISTINCT, unqualified pubkey, so the entry is neither deduped nor
 	// proposer-skipped: it reaches the verify and fails there.
 	rogue := identity.FromSeed(90211)
-	bad.PubKey = append([]byte(nil), rogue.Signer().Public().(ed25519.PublicKey)...)
+	bad.PubKey = append([]byte(nil), rogue.Signer().Public()...)
 	bad.Sig[0] ^= 0xff
 	env.QC = append(append([]chain.Attestation(nil), env.QC...), bad)
 	out, err := cbor.Marshal(env)
@@ -418,9 +417,9 @@ func TestForcedReproposalAtTheLaunchCeilingIsAcceptedByEveryAttester(t *testing.
 	var newView [][]byte
 	for _, id := range signers {
 		rc := roundChangeEnv{Height: 1, NewRound: 1,
-			Sender:    append([]byte(nil), id.Signer().Public().(ed25519.PublicKey)...),
+			Sender:    append([]byte(nil), id.Signer().Public()...),
 			LockRound: 0, LockQC: qc0, LockBlock: rawBlock}
-		rc.Sig = ed25519.Sign(id.Signer(), rc.sigBytes())
+		rc.Sig = id.Signer().Sign(roundChangeSigDomain, rc.sigBytes())
 		raw, err := cbor.Marshal(rc)
 		if err != nil {
 			t.Fatal(err)

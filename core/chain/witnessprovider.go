@@ -110,15 +110,17 @@ func (p *WitnessProvider) ensure() bool {
 	for _, l := range leafSet {
 		p.leaves[string(l.Key)] = l.Value
 	}
-	// The five whole-set keyspaces the composition folds. Each is served as the COMPLETE
+	// The whole-set keyspaces the composition folds. Each is served as the COMPLETE
 	// claimed id-list; the reader checks completeness itself by re-deriving the MTH and
 	// comparing it against the committed digest root, so one omitted or injected id stalls.
-	p.members = make(map[string][]ports.NodeID, 5)
+	p.members = make(map[string][]ports.NodeID, 7)
 	p.members[tagEpochSetRoot] = sortIDs(weightedIDs(c.epochSet))
 	p.members[tagQualifiedRoot] = sortIDs(weightedIDs(c.qualified))
 	p.members[tagBondedRoot] = sortIDs(weightedIDs(c.bonded))
 	p.members[tagValidatorsSeenRoot] = sortIDs(flaggedIDs(c.validatorsSeen))
 	p.members[tagSlashedRoot] = sortIDs(flaggedIDs(c.slashed))
+	p.members[tagValidatorKeyRoot] = sortIDs(keyIDs(c.validatorKey))
+	p.members[tagEpochKeyRoot] = sortIDs(keyIDs(c.epochKey))
 
 	cur := p.head
 	for i := 0; i < ancestorWindow; i++ {

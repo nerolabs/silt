@@ -2,7 +2,6 @@ package chain
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"flag"
 	"os"
@@ -11,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/fxamacker/cbor/v2"
-
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -73,7 +72,7 @@ func equivocationVerdict(err error) string {
 // by proposer. Era-1 attesters sign the bare hash; era-2 attesters sign at
 // (round, phase) and land in Atts or PrepareQC as directed.
 type goldenAtt struct {
-	k     ed25519.PrivateKey
+	k     *hybridsig.PrivateKey
 	round uint64
 	phase uint8
 	inQC  bool
@@ -86,7 +85,7 @@ type goldenAtt struct {
 // wrong reason and silently hide the era-4 cases it exists to cover.
 func goldenChainID() ports.Hash { return ports.HashBytes([]byte("golden-corpus chain id")) }
 
-func goldenBlock(version, height uint64, prev ports.Hash, e byte, proposer ed25519.PrivateKey, atts ...goldenAtt) Block {
+func goldenBlock(version, height uint64, prev ports.Hash, e byte, proposer *hybridsig.PrivateKey, atts ...goldenAtt) Block {
 	b := Block{Version: version, Height: height, Prev: prev, Entries: []ports.Entry{entry(e)}}
 	Sign(&b, proposer)
 	for _, a := range atts {
@@ -112,8 +111,8 @@ func buildEquivocationGoldenCorpus() []equivocationGoldenCase {
 	prop, propB, culprit, other := key(21000), key(21001), key(21002), key(21003)
 	cul := pubOf(culprit)
 	prev := ports.HashBytes([]byte("golden-genesis"))
-	leg := func(k ed25519.PrivateKey) goldenAtt { return goldenAtt{k: k} }
-	e2 := func(k ed25519.PrivateKey, r uint64, ph uint8, qc bool) goldenAtt {
+	leg := func(k *hybridsig.PrivateKey) goldenAtt { return goldenAtt{k: k} }
+	e2 := func(k *hybridsig.PrivateKey, r uint64, ph uint8, qc bool) goldenAtt {
 		return goldenAtt{k: k, round: r, phase: ph, inQC: qc}
 	}
 	var cases []equivocationGoldenCase

@@ -1,7 +1,6 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"os"
 	"runtime"
@@ -9,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -206,7 +206,7 @@ func TestEveryDiskWritePathRunsTheEra4VersionCheck(t *testing.T) {
 // CORRECT era-3 roots. Correct roots and a full two-phase certificate are what make the
 // fixture load-bearing: the only remaining reason any path can reject the block is the
 // era-4 version rule, so a rejection cannot be a signature or root failure in disguise.
-func era4BoundaryFixture(t *testing.T) (*Chain, []ed25519.PrivateKey, *Block) {
+func era4BoundaryFixture(t *testing.T) (*Chain, []*hybridsig.PrivateKey, *Block) {
 	t.Helper()
 	c, keys := era4AnchorChain(t, 2, 4)
 	mustAppend(t, c, mintNext4(t, c, keys)) // height 1, v2

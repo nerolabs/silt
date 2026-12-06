@@ -10,12 +10,12 @@ package demand
 // WitnessedIncrements / DistinctBondedFetchers). The re-homing ledger is.
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"testing"
 
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -26,7 +26,7 @@ import (
 type scene struct {
 	issuerPub  *rsa.PublicKey
 	issuerPriv *rsa.PrivateKey
-	fetcher    ed25519.PrivateKey
+	fetcher    *hybridsig.PrivateKey
 	server     ports.NodeID
 	object     ports.Hash
 }
@@ -37,7 +37,7 @@ func newScene(t *testing.T, objectLabel string) scene {
 	if err != nil {
 		t.Fatalf("issuer key: %v", err)
 	}
-	_, fpriv, err := ed25519.GenerateKey(rand.Reader)
+	_, fpriv, err := hybridsig.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("fetcher key: %v", err)
 	}
@@ -86,7 +86,7 @@ func (s scene) openSession(t *testing.T, anchors ...Token) (uint64, []byte) {
 	t.Helper()
 	o := SignSessionOpen(s.fetcher, s.server, anchors)
 	m := SessionOpenCommitment(s.server, anchors)
-	if !ed25519.Verify(ed25519.PublicKey(o.Fetcher), m, o.Sig) {
+	if !hybridsig.Verify(o.Fetcher, sessionOpenDomain, m, o.Sig) {
 		t.Fatal("setup: the open signature does not verify over its own commitment")
 	}
 	ks := s.keys()
@@ -141,7 +141,7 @@ func TestForgedAnchorIsRefusedAtTheOpen(t *testing.T) {
 	// And the fetcher's own signature over the open does not rescue it: the anchor is
 	// checked independently of who asked.
 	o := SignSessionOpen(s.fetcher, s.server, []Token{forged})
-	if !ed25519.Verify(ed25519.PublicKey(o.Fetcher), SessionOpenCommitment(s.server, []Token{forged}), o.Sig) {
+	if !hybridsig.Verify(o.Fetcher, sessionOpenDomain, SessionOpenCommitment(s.server, []Token{forged}), o.Sig) {
 		t.Fatal("setup: the open signature should be well formed — the refusal must come from the ANCHOR, not the request")
 	}
 }
@@ -211,7 +211,7 @@ func TestAcknowledgementCarriesNoPossessionClaim(t *testing.T) {
 // unbonded. In production this closure is backed by chain.BondedSize (the node's
 // RequireBondedFetchers); here it lets the demand red-team isolate the counting rule
 // from the consensus scaffolding.
-func bondedSet(keys ...ed25519.PublicKey) BondCheck {
+func bondedSet(keys ...[]byte) BondCheck {
 	set := map[string]bool{}
 	for _, k := range keys {
 		set[string(k)] = true
@@ -279,7 +279,7 @@ func TestBondedGateRejectsUnbonded(t *testing.T) {
 // is N, and the cost-to-wash claim is carried by DistinctBondedFetchers.
 func TestSelfDealOneBondedIdentityIsOneDistinctFetcher(t *testing.T) {
 	s := newScene(t, "obj-C")
-	fetcherPub := s.fetcher.Public().(ed25519.PublicKey)
+	fetcherPub := s.fetcher.Public()
 	bank := NewBank()
 	bank.RequireBondedFetcher(bondedSet(fetcherPub)) // the washer's single bonded identity
 
@@ -303,10 +303,10 @@ func TestSelfDealOneBondedIdentityIsOneDistinctFetcher(t *testing.T) {
 func TestDistinctBondedFetchersEachCountOnce(t *testing.T) {
 	s := newScene(t, "obj-C")
 	const M = 4
-	fetchers := make([]ed25519.PrivateKey, M)
-	pubs := make([]ed25519.PublicKey, M)
+	fetchers := make([]*hybridsig.PrivateKey, M)
+	pubs := make([][]byte, M)
 	for i := range fetchers {
-		pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+		pub, priv, _ := hybridsig.GenerateKey(rand.Reader)
 		fetchers[i], pubs[i] = priv, pub
 	}
 	bank := NewBank()

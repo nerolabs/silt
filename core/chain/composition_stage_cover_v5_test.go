@@ -417,7 +417,11 @@ func callsViewMethod(body *ast.BlockStmt, method string) bool {
 // error-message tweak inside validateBondRegs and be turned off within a month; that
 // calibration is the, and its cost (an inline change INSIDE a called stage is unseen) is the
 // stated bound.
-const nodeAcceptPathDigest = "2efb7e4c73d4d7add50c5990b84704f59c99f036b74f7f698df0ba0023ca9a32"
+// Re-pinned 2026-12-05 (hybrid signatures): ValidateProposal's proposer check gained the pre-v5
+// legacy Ed25519 arm (legacyEd) beside the hybrid verify. For a v5 block legacyEd is false and
+// keyWidthOK admits the hybrid width only, so the v5 path is unchanged against ValidateProposalV5
+// (P3), which is hybrid only; re-derived line by line, no mirror change.
+const nodeAcceptPathDigest = "2bc8973431c4d220ce03ec56acdfcf349a1ef70623e08ac4617022efdbdbe185"
 
 // TestStageCover_ArmB_NodeBodyDigest is a CHANGE DETECTOR, not a cover proof.
 // Ablation: add `&& true` to the P5 clause chain in ValidateProposal ⇒ RED.
@@ -523,9 +527,9 @@ var nodeBodyDigests = map[string]string{
 	"validateVersionFloor":       "6676aa0ede6c5f5ec26537cb5344e970f952ba4905a8fa5bce7d8d1438f19219",
 	"ValidateEntry":              "b1abfd9b73e02a95f0f93489adba911f6dd3dcaa1ea8160a868957a5f0909ff6",
 	"RequiredQuorum":             "c3a413ba707abae6cfdd40806fe5c195a79a2c4a7e4fa2939d8ee1cb92257454",
-	"ValidateProposal":           "1c5630071c95150cf686517b5b3d5fcf9e1762ce7f5d8ea58e24f8bbab8cdc67",
+	"ValidateProposal":           "cc6a532b9fe92665dd5609edb1e96c1f23f869e8767685092e227dea26344953", // 2026-12-05 hybrid: legacy arm, v5 unchanged
 	"attesterQualifiedAt":        "fd5de208dcecba70d1fcaf32172ef185c20b12020413ba7fff0ddd04fef3723f",
-	"collectQuorumSigs":          "c0b0a3aa3f475f6bcd0e7621b07d0005d575a21fadcc7e3f6aa457b0d634e603",
+	"collectQuorumSigs":          "b2c47034354382e9e07510c316fb9d3620945044e74272398c111f534e13843e", // 2026-12-05 hybrid: keyWidthOK(v5) = hybrid width, as v5CollectQuorumSigs
 	"effectiveEpochSet":          "8da6023fc1b8b0e5482b8f8c275ad9d93a7db8edf304750fdd15e6bfca4d292a",
 	"epochsEnabled":              "d60a5734d37abe1722fcc7f4dc6f42a510eaa6bd04d56b0ab4975fa48ed50f18",
 	"era3Active":                 "883666c754351a281949e98123de50205e93d7114e02ea4226e56448cc8206d2",
@@ -540,10 +544,10 @@ var nodeBodyDigests = map[string]string{
 	"requireProposerPrepare":     "bac6ab02cdbaf5dda5b8af8f68d251c9e31e1c870b4210d002dab9d64bb8313b",
 	"requireQuorumStack":         "b5553c3f61494bdd91506782f56bd25ddb778a7bf522eee10dd6af7932633138",
 	"restoresHeldStanding":       "1dd120f427f6eb4c3f93103afa61770b4bf2f03153c5bfc97596d04e1263d499",
-	"validateBondReg":            "2504d7cace874cb17836d4db4335ef91a8d771e4ea1eac97532f3966f7f6ee64",
+	"validateBondReg":            "71d9f5c78563f9c8f1d40d72e0ffa8ff85eb316967cfade3548d7fce9637c509", // 2026-12-05 hybrid: legacy arm below v5; v5 is hybrid only, as v5ValidateBondReg
 	"validateBondRegWindow":      "324bfb60afe18c94c035887c697dc1e0cf07563d7bd6cd028508266527418ce8",
 	"validateBondRegs":           "0dbf575cb4fcda21ed6ed45aa7271ee6e8fd5e60608d8b7e02e812951276d6a7",
-	"validateCarrier":            "572daceb9f66a61706b2b1d2696ec94a43d3ba166c32b054cdb37a05c63db09a",
+	"validateCarrier":            "1ff6f525e43cd85e07fb7461cb1128a6788e5eca60268deaa882b9a9d8644c94", // 2026-12-05 (b2): refuses an entry still named by id, since every caller resolves the carrier against its frozen key set first; P12 IS validateCarrier (one function, four callers), so the mirror moves with it
 	"validateEra3Roots":          "a7ec421d2ea91224cec48dc7cfe34f935908fdf0bc46d8e3dcbd8addf6823b92",
 	"validateEra3Version":        "1ff98cdc43e91fb10dc080c41a0c788beb6b8ddc06a87461a7fceea55fe4dc0b",
 	"validateEra4Version":        "9a1a52aa6d4d5182afddeae6b3b3da3fb6b1b93e1a517b6b026c687afd33edac",

@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -26,8 +26,8 @@ type ttlFixture struct {
 	c        *Chain
 	prevRoot ports.Hash
 	prover   *statehash.Prover
-	proposer ed25519.PrivateKey
-	expirer  ed25519.PrivateKey
+	proposer *hybridsig.PrivateKey
+	expirer  *hybridsig.PrivateKey
 	sweepH   uint64
 }
 
@@ -208,7 +208,7 @@ func (f ttlFixture) ttlSweepWitness(t *testing.T, b Block, expired []ports.NodeI
 	}
 	// Class M: mature-from-genesis fixture ⇒ everMature already latched (pre=true), no crossing.
 	w.Maturity = latchedMaturityWitness(t, f.prover, f.preValue)
-	return w
+	return withKeyLeaves(t, f.c, f.prover, b, w)
 }
 
 // --- Ablation 1: the T recompute AGREES with real apply over a firing sweep. ---
@@ -364,7 +364,7 @@ func TestRecomputeStateRootTTLAblationOmittedDigest(t *testing.T) {
 // into DISTINCT due-buckets, and returns the chain positioned just before the first sweep. ttl=2 so
 // an id registered at height r is due at r+3. Expirers are registered at genesis and h1 so they land
 // in buckets 3 and 4; the proposer renews each block so it never co-occupies an expirer's bucket.
-func buildStaggeredTTLChain(t *testing.T) (*Chain, ed25519.PrivateKey, ports.NodeID, ports.NodeID) {
+func buildStaggeredTTLChain(t *testing.T) (*Chain, *hybridsig.PrivateKey, ports.NodeID, ports.NodeID) {
 	t.Helper()
 	cfg := Config{Quorum: 1, MinBond: era4MinBond, ByzantineQuorum: true,
 		EpochBlocks: 1 << 20, MatureValidators: 0, BondTTLBlocks: 2}
@@ -396,7 +396,7 @@ func buildStaggeredTTLChain(t *testing.T) (*Chain, ed25519.PrivateKey, ports.Nod
 // recomputeSweepAt captures a prover over the chain's CURRENT v5 leaf set, builds the class-T witness
 // for the block b that fires the sweep at b.Height, and runs the REAL recompute against the real
 // apply committed root. It returns the recompute error (nil = agrees).
-func recomputeSweepAt(t *testing.T, c *Chain, prop ed25519.PrivateKey, b Block) error {
+func recomputeSweepAt(t *testing.T, c *Chain, prop *hybridsig.PrivateKey, b Block) error {
 	t.Helper()
 	leaves := c.stateRootLeavesV5()
 	prover, err := statehash.NewProver(leaves)

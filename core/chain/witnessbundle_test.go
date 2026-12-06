@@ -1,11 +1,11 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"reflect"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -232,7 +232,7 @@ func TestBundleServesAYoungChainsMaturityWitness(t *testing.T) {
 // the gate above can be reading is the latch.
 func buildUnlatchedFixture(t *testing.T) structFixture {
 	t.Helper()
-	keys := make([]ed25519.PrivateKey, 4)
+	keys := make([]*hybridsig.PrivateKey, 4)
 	anchors := map[ports.NodeID]bool{}
 	for i := range keys {
 		keys[i] = key(int64(78000 + i))

@@ -1,9 +1,9 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -25,7 +25,7 @@ func TestAMassEvictionMidEpochStillCrossesTheBoundary(t *testing.T) {
 	if err := ch.AppendGenesis(*g); err != nil {
 		t.Fatal(err)
 	}
-	f := structFixture{c: ch, keys: []ed25519.PrivateKey{a, b, c}}
+	f := structFixture{c: ch, keys: []*hybridsig.PrivateKey{a, b, c}}
 	commit := func(label string, mutate func(*Block)) {
 		t.Helper()
 		_, h := ch.Head()
@@ -63,7 +63,7 @@ func TestAMassEvictionMidEpochStillCrossesTheBoundary(t *testing.T) {
 	commit("mass eviction", func(bb *Block) {
 		bb.BondRegs = []BondReg{bondReg(n1, 9<<20, prev), bondReg(n2, 9<<20, prev)}
 	})
-	for _, gone := range []ed25519.PrivateKey{b, c} {
+	for _, gone := range []*hybridsig.PrivateKey{b, c} {
 		if _, ok := ch.bonded[idOf(gone)]; ok {
 			t.Fatal("the two smaller members must have been evicted")
 		}
@@ -75,7 +75,7 @@ func TestAMassEvictionMidEpochStillCrossesTheBoundary(t *testing.T) {
 	// Without the evicted members' votes the frozen weight is short: a block signed only by the
 	// surviving member and the newcomers does not commit, so it is the evicted members' votes that
 	// carry the chain to the boundary.
-	short := structFixture{c: ch, keys: []ed25519.PrivateKey{a, n1, n2}}
+	short := structFixture{c: ch, keys: []*hybridsig.PrivateKey{a, n1, n2}}
 	if blk := short.mkBlock(t, func(bb *Block) { bb.Entries = []ports.Entry{entry(250)} }); ch.ValidateCommit(&blk) == nil {
 		t.Fatal("before the rotation, the newcomers' votes must not stand in for the frozen set's")
 	}
@@ -92,12 +92,12 @@ func TestAMassEvictionMidEpochStillCrossesTheBoundary(t *testing.T) {
 		}
 		commit("mid-epoch", nil)
 	}
-	for _, in := range []ed25519.PrivateKey{a, n1, n2} {
+	for _, in := range []*hybridsig.PrivateKey{a, n1, n2} {
 		if _, ok := ch.epochSet[idOf(in)]; !ok {
 			t.Fatal("after the rotation the governing set must be the members still bonded")
 		}
 	}
-	for _, out := range []ed25519.PrivateKey{b, c} {
+	for _, out := range []*hybridsig.PrivateKey{b, c} {
 		if _, ok := ch.epochSet[idOf(out)]; ok {
 			t.Fatal("after the rotation the evicted members must have left the governing set")
 		}

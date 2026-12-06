@@ -4,7 +4,6 @@ package node
 // records the measurement that refuted it.
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"testing"
@@ -16,6 +15,7 @@ import (
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/core/demand"
+	"github.com/nerolabs/silt/core/hybridsig"
 )
 
 // (REFUTED). Two epoch clocks run in this system:
@@ -43,7 +43,7 @@ func TestChainPruneBandNeverUndercutsTheKeysetWindow(t *testing.T) {
 	nd.SetLedger(credit.New(50_000, 500_000))
 	nd.EnableChain(c, ident.Signer())
 
-	minted := []ed25519.PrivateKey{ident.Signer()}
+	minted := []*hybridsig.PrivateKey{ident.Signer()}
 	maxSkew := uint64(0)
 	for i := 0; i < 10*c3EpochBlocks; i++ {
 		c3Mint(t, c, minted)

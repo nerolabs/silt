@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -54,16 +54,16 @@ func TestMaturityLatchDoesNotRearmAnchorsOnDemature(t *testing.T) {
 	// while immature to satisfy the wheels.
 	b := g
 	rounds := []struct {
-		proposer ed25519.PrivateKey
-		group    []ed25519.PrivateKey
+		proposer *hybridsig.PrivateKey
+		group    []*hybridsig.PrivateKey
 	}{
 		// Anchor a1 proposes the LAUNCH block (anchor-only proposing, encoding
 		// B); the real validators enroll by ATTESTING. That first block trips
 		// maturity (4 bonded operators ≥ MatureValidators), so the SECOND block is
 		// post-handoff and a bonded validator (s1) proposes it — the anchor has shed.
 		// (Earlier both were bonded-proposed, which the launch rule now refuses.)
-		{a1, []ed25519.PrivateKey{w1, s1, s2, s3}},
-		{s1, []ed25519.PrivateKey{w1}},
+		{a1, []*hybridsig.PrivateKey{w1, s1, s2, s3}},
+		{s1, []*hybridsig.PrivateKey{w1}},
 	}
 	for i, r := range rounds {
 		nb := &Block{Version: 1, Height: b.Height + 1, Prev: b.Hash(),
@@ -164,11 +164,11 @@ func TestDeMatureSuperQuorumReplacesTheAnchorNet(t *testing.T) {
 	}
 	b := g
 	rounds := []struct {
-		p ed25519.PrivateKey
-		g []ed25519.PrivateKey
+		p *hybridsig.PrivateKey
+		g []*hybridsig.PrivateKey
 		// Anchor a1 proposes the launch block (anchor-only, encoding B); the
 		// bonded s1 proposes the post-handoff block (the anchor has shed at maturity).
-	}{{a1, []ed25519.PrivateKey{w1, s1, s2, s3}}, {s1, []ed25519.PrivateKey{w1}}}
+	}{{a1, []*hybridsig.PrivateKey{w1, s1, s2, s3}}, {s1, []*hybridsig.PrivateKey{w1}}}
 	for i, r := range rounds {
 		nb := &Block{Version: 1, Height: b.Height + 1, Prev: b.Hash(), Entries: []ports.Entry{entry(byte(i + 1))}}
 		Sign(nb, r.p)
@@ -322,11 +322,11 @@ func TestMaturityLatchSurvivesReloadAndReconcile(t *testing.T) {
 	}
 	b := g
 	rounds := []struct {
-		p ed25519.PrivateKey
-		g []ed25519.PrivateKey
+		p *hybridsig.PrivateKey
+		g []*hybridsig.PrivateKey
 		// Anchor a1 proposes the launch block (anchor-only, encoding B); the
 		// bonded s1 proposes the post-handoff block (the anchor has shed at maturity).
-	}{{a1, []ed25519.PrivateKey{w1, s1, s2, s3}}, {s1, []ed25519.PrivateKey{w1}}}
+	}{{a1, []*hybridsig.PrivateKey{w1, s1, s2, s3}}, {s1, []*hybridsig.PrivateKey{w1}}}
 	for i, r := range rounds {
 		nb := &Block{Version: 1, Height: b.Height + 1, Prev: b.Hash(), Entries: []ports.Entry{entry(byte(i + 1))}}
 		Sign(nb, r.p)

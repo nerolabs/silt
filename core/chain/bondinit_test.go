@@ -2,10 +2,10 @@ package chain
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -23,7 +23,7 @@ func bondInitTestEnv() bondInitEnv {
 
 // runInit drives a full initialization from height h0, proving each layer at the earliest valid
 // height, and returns the record and the height after.
-func runInit(t *testing.T, env bondInitEnv, key ed25519.PrivateKey, rec BondInitRec, exists bool, size int64, h0 uint64, rootSeed byte) (BondInitRec, uint64) {
+func runInit(t *testing.T, env bondInitEnv, key *hybridsig.PrivateKey, rec BondInitRec, exists bool, size int64, h0 uint64, rootSeed byte) (BondInitRec, uint64) {
 	t.Helper()
 	h := h0
 	for j := uint32(0); j < StackLayers; j++ {
@@ -44,7 +44,7 @@ func runInit(t *testing.T, env bondInitEnv, key ed25519.PrivateKey, rec BondInit
 
 func TestBondInitHappyPathBindsTheFinalRoot(t *testing.T) {
 	env := bondInitTestEnv()
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{3}, 32))
+	key := hybridsig.NewKeyFromSeed(bytes.Repeat([]byte{3}, 32))
 	rec, _ := runInit(t, env, key, BondInitRec{}, false, 2<<20, 100, 0xAA)
 	if !rec.Done() || rec.Final != (ports.Hash{0xAA, StackLayers - 1}) || rec.FinalSize != 2<<20 {
 		t.Fatalf("after a full initialization: %+v", rec)
@@ -59,8 +59,8 @@ func TestBondInitHappyPathBindsTheFinalRoot(t *testing.T) {
 // proofs in the next block are accepted.
 func TestBondInitRefusesOutOfOrderAndEarlyAndForged(t *testing.T) {
 	env := bondInitTestEnv()
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{3}, 32))
-	other := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{4}, 32))
+	key := hybridsig.NewKeyFromSeed(bytes.Repeat([]byte{3}, 32))
+	other := hybridsig.NewKeyFromSeed(bytes.Repeat([]byte{4}, 32))
 	const size = 2 << 20
 	rec, err := bondInitNext(env, BondInitRec{}, false, NewBondInitCommit(key, env.chainID, size, 0, ports.Hash{9}), 100, ports.Hash{0x9})
 	if err != nil {
@@ -83,7 +83,7 @@ func TestBondInitRefusesOutOfOrderAndEarlyAndForged(t *testing.T) {
 		}
 	}
 	forged := NewBondInitProve(other, env.chainID, size, 0, []byte("good"), nil, nil)
-	forged.Validator = key.Public().(ed25519.PublicKey)
+	forged.Validator = key.Public()
 	if _, err := bondInitNext(env, rec, true, forged, 106, ports.Hash{0x9}); err == nil {
 		t.Error("a proof signed by another key was accepted")
 	}
@@ -100,7 +100,7 @@ func TestBondInitRefusesOutOfOrderAndEarlyAndForged(t *testing.T) {
 // draw (the council's k ≥ ln(A/δ)/ε).
 func TestBondInitExpiryAndCooldownBoundTheTries(t *testing.T) {
 	env := bondInitTestEnv()
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{3}, 32))
+	key := hybridsig.NewKeyFromSeed(bytes.Repeat([]byte{3}, 32))
 	const size = 2 << 20
 	rec, _ := bondInitNext(env, BondInitRec{}, false, NewBondInitCommit(key, env.chainID, size, 0, ports.Hash{9}), 100, ports.Hash{0x9})
 	dl := rec.deadline()
@@ -119,7 +119,7 @@ func TestBondInitExpiryAndCooldownBoundTheTries(t *testing.T) {
 // the previous final root bound until the new one completes, so the identity keeps renewing.
 func TestBondInitReplotKeepsTheBoundRoot(t *testing.T) {
 	env := bondInitTestEnv()
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{3}, 32))
+	key := hybridsig.NewKeyFromSeed(bytes.Repeat([]byte{3}, 32))
 	rec, h := runInit(t, env, key, BondInitRec{}, false, 2<<20, 100, 0xAA)
 	first := rec.Final
 	mid, err := bondInitNext(env, rec, true, NewBondInitCommit(key, env.chainID, 4<<20, 0, ports.Hash{0xBB}), h, ports.Hash{0x9})

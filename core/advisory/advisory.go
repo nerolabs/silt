@@ -11,12 +11,12 @@ package advisory
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"sort"
 
 	"github.com/fxamacker/cbor/v2"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -58,7 +58,7 @@ type Advisory struct {
 
 // Signature is one maintainer's signature over the advisory.
 type Signature struct {
-	Pub []byte `cbor:"1,keyasint"` // ed25519 public key
+	Pub []byte `cbor:"1,keyasint"` // hybrid public key
 	Sig []byte `cbor:"2,keyasint"`
 }
 
@@ -69,6 +69,9 @@ type Signed struct {
 }
 
 const domain = "silt/version-floor/v1"
+
+// SigDomain is the hybrid-signature domain of a maintainer's advisory signature.
+const SigDomain = "silt/advisory/v1"
 
 var (
 	// ErrMalformed is an advisory whose fields are out of bounds.
@@ -96,14 +99,14 @@ func SigBytes(chainID ports.Hash, a Advisory) ([]byte, error) {
 }
 
 // Sign adds one maintainer's signature to s.
-func Sign(s Signed, priv ed25519.PrivateKey, chainID ports.Hash) (Signed, error) {
+func Sign(s Signed, priv *hybridsig.PrivateKey, chainID ports.Hash) (Signed, error) {
 	msg, err := SigBytes(chainID, s.Advisory)
 	if err != nil {
 		return Signed{}, err
 	}
-	pub := priv.Public().(ed25519.PublicKey)
+	pub := priv.Public()
 	out := s
-	out.Signatures = append(append([]Signature(nil), s.Signatures...), Signature{Pub: append([]byte(nil), pub...), Sig: ed25519.Sign(priv, msg)})
+	out.Signatures = append(append([]Signature(nil), s.Signatures...), Signature{Pub: append([]byte(nil), pub...), Sig: priv.Sign(SigDomain, msg)})
 	return out, nil
 }
 
@@ -143,13 +146,13 @@ func Verify(s Signed, chainID ports.Hash, maintainers [][]byte, threshold int) e
 	}
 	valid := map[string]bool{}
 	for _, sig := range s.Signatures {
-		if len(sig.Pub) != ed25519.PublicKeySize || len(sig.Sig) != ed25519.SignatureSize || valid[string(sig.Pub)] {
+		if len(sig.Pub) != hybridsig.PublicKeySize || len(sig.Sig) != hybridsig.SignatureSize || valid[string(sig.Pub)] {
 			continue
 		}
 		if !isMaintainer(maintainers, sig.Pub) {
 			continue
 		}
-		if ed25519.Verify(ed25519.PublicKey(sig.Pub), msg, sig.Sig) {
+		if hybridsig.Verify(sig.Pub, SigDomain, msg, sig.Sig) {
 			valid[string(sig.Pub)] = true
 		}
 	}
@@ -173,13 +176,13 @@ func Strict(s Signed, chainID ports.Hash, maintainers [][]byte) error {
 	seen := map[string]bool{}
 	for _, sig := range s.Signatures {
 		switch {
-		case len(sig.Pub) != ed25519.PublicKeySize || len(sig.Sig) != ed25519.SignatureSize:
+		case len(sig.Pub) != hybridsig.PublicKeySize || len(sig.Sig) != hybridsig.SignatureSize:
 			return fmt.Errorf("%w: a malformed signature", ErrMalformed)
 		case seen[string(sig.Pub)]:
 			return fmt.Errorf("%w: a maintainer signs twice", ErrMalformed)
 		case !isMaintainer(maintainers, sig.Pub):
 			return fmt.Errorf("%w: a signature from outside the maintainer keys", ErrMalformed)
-		case !ed25519.Verify(ed25519.PublicKey(sig.Pub), msg, sig.Sig):
+		case !hybridsig.Verify(sig.Pub, SigDomain, msg, sig.Sig):
 			return fmt.Errorf("%w: a signature does not verify", ErrMalformed)
 		}
 		seen[string(sig.Pub)] = true

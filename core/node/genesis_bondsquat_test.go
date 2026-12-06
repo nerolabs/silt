@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -37,7 +36,7 @@ func TestGenesisBondSquatDisplacedThroughObjectiveVerifier(t *testing.T) {
 	attacker := identity.FromSeed(61)
 	pID, aID := identity.FromSeed(62), identity.FromSeed(63)
 	pub := func(id *identity.Identity) []byte {
-		return append([]byte(nil), id.Signer().Public().(ed25519.PublicKey)...)
+		return append([]byte(nil), id.Signer().Public()...)
 	}
 	anchors := map[ports.NodeID]bool{pID.NodeID(): true, aID.NodeID(): true}
 	cfg := chain.Config{Quorum: 1, MinBond: 1 << 20, Anchors: anchors, MatureValidators: 99}
