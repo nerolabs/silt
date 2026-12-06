@@ -118,9 +118,15 @@ func TestATokenCountsOnlyUnderACommittedKey(t *testing.T) {
 	commitAndBox(t, f, good)
 
 	stray := rsaKey(t)
-	pkBothRefuse(t, f, "a token under a key never registered", pkBlock(t, f, func(b *Block) {
+	strayBlock := pkBlock(t, f, func(b *Block) {
 		b.Entries = []ports.Entry{pkTokenEntry(151, pkToken(t, idOf(signer), stray))}
-	}), nil)
+	})
+	pkBothRefuse(t, f, "a token under a key never registered (cold cache)", strayBlock, nil)
+	// A validator whose cache holds the uncommitted key (it fetched it from the signer) refuses it
+	// too: the committed rule never reads the cache. And it still accepts the committed key's token.
+	f.c.SetIssuerKeyFetch(func(ports.NodeID) *rsa.PublicKey { return &stray.PublicKey })
+	pkBothRefuse(t, f, "a token under a key never registered (warm cache holding it)", strayBlock, nil)
+	assertHonestTwinAccepts(t, f.c, pkBlock(t, f, func(b *Block) { b.Entries = []ports.Entry{pkTokenEntry(152, pkToken(t, idOf(signer), k))} }))
 }
 
 // TestARotatedKeyCountsThroughItsOverlapOnly: after a rotation at h, a token under the old key
