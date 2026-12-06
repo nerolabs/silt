@@ -343,10 +343,23 @@ func TestEveryChainRoleGetsTheSameValidityInputs(t *testing.T) {
 // probeChain is one role's replica of one young objective network: the genesis, then exactly the
 // base validity setters cmdDaemon reaches for that role (roleReach), each invoked as the daemon does.
 func probeChain(t *testing.T, role chainRole, reach map[string]map[chainRole]bool) *chain.Chain {
+	return probeChainOn(t, role, reach, false)
+}
+
+// probeChainOn is probeChain on the plain probe network, or (publishKeys) on a strict network that
+// pins no issuer keys, where a1 commits its publish key at height 1. On that network the issuer-key
+// fetch serves a1 a DIFFERENT key: a role whose cache held it must still judge by the committed one.
+func probeChainOn(t *testing.T, role chainRole, reach map[string]map[chainRole]bool, publishKeys bool) *chain.Chain {
 	t.Helper()
 	a1, a2 := identity.FromSeed(51001), identity.FromSeed(51002)
 	cfg := chain.Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, TokenQuorum: 1,
 		Anchors: map[ports.NodeID]bool{a1.NodeID(): true, a2.NodeID(): true}, AnchorQuorum: 2, MatureValidators: 3}
+	served := probeIssuer
+	if publishKeys {
+		cfg.StrictPayloads, cfg.EpochBlocks = true, 8
+		cfg.Era3ActivationHeight, cfg.Era4ActivationHeight = 1, 1
+		served = probeStray
+	}
 	ch := chain.New(cfg, func(ports.NodeID) int64 { return 0 })
 	ncfg := node.DefaultConfig()
 	for name, roles := range reach {
@@ -357,7 +370,7 @@ func probeChain(t *testing.T, role chainRole, reach map[string]map[chainRole]boo
 		case "SetIssuerKeyFetch":
 			ch.SetIssuerKeyFetch(func(id ports.NodeID) *rsa.PublicKey {
 				if id == a1.NodeID() {
-					return &probeIssuer.PublicKey
+					return &served.PublicKey
 				}
 				return nil
 			})
@@ -384,6 +397,29 @@ func probeChain(t *testing.T, role chainRole, reach map[string]map[chainRole]boo
 	if err := ch.AppendGenesis(g); err != nil {
 		t.Fatal(err)
 	}
+	if publishKeys {
+		// Height 1: a1 registers probeIssuer as its publish key, committed by both anchors.
+		reg, err := chain.SignPublishKeyReg(a1.Signer(), probeIssuer, ch.ChainID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := chain.Block{Version: chain.BlockVersionWitnessable, Height: 1, Prev: g.Hash(), PublishKeys: []chain.PublishKeyReg{reg}}
+		if err := ch.PopulateEra4Roots(&b); err != nil {
+			t.Fatal(err)
+		}
+		chain.Sign(&b, a1.Signer())
+		for _, k := range []*identity.Identity{a1, a2} {
+			b.PrepareQC = append(b.PrepareQC, chain.AttestAt(&b, k.Signer(), 0, chain.PhasePrepare, ch.ChainID()))
+			b.Atts = append(b.Atts, chain.AttestAt(&b, k.Signer(), 0, chain.PhasePrecommit, ch.ChainID()))
+		}
+		ch.CanonicalCertificate(&b)
+		if err := ch.Append(b); err != nil {
+			t.Fatalf("%s: the registration block must commit: %v", role, err)
+		}
+		if _, ok := ch.CommittedPublishKey(a1.NodeID()); !ok {
+			t.Fatalf("%s: a1's key must be committed", role)
+		}
+	}
 	return ch
 }
 
@@ -391,6 +427,7 @@ func probeChain(t *testing.T, role chainRole, reach map[string]map[chainRole]boo
 // network pins none in its genesis), and probeCheckpointHeight a weak-subjectivity checkpoint.
 var (
 	probeIssuer           = mustRSA()
+	probeStray            = mustRSA() // a key a1 never committed
 	probeCheckpointHeight = chain.WeakSubjectivityBlocks
 )
 
@@ -457,15 +494,54 @@ func TestRoleParityVerdicts(t *testing.T) {
 	}
 }
 
+// TestRoleParityOnCommittedPublishKeys: on a strict network that commits publish keys, the three
+// roles, each wired as cmdDaemon wires it, agree that a token counts only under the signer's
+// committed key: accepted under it, refused under the key a validator's fetch would serve.
+func TestRoleParityOnCommittedPublishKeys(t *testing.T) {
+	reach := roleReach(t, validitySetters(t))
+	chains := map[chainRole]*chain.Chain{}
+	for _, r := range chainRoles {
+		chains[r] = probeChainOn(t, r, reach, true)
+	}
+	man := []ports.ChunkID{ports.HashBytes([]byte("m"))}
+	want := map[string]string{
+		"a token under the committed key":                   "accept",
+		"a token under a key the fetch serves, uncommitted": "refuse",
+	}
+	keys := map[string]*rsa.PrivateKey{
+		"a token under the committed key":                   probeIssuer,
+		"a token under a key the fetch serves, uncommitted": probeStray,
+	}
+	for name, k := range keys {
+		tok := probeTokenUnder(t, k)
+		for _, r := range chainRoles {
+			err := chains[r].ValidateEntry(ports.Entry{Root: ports.HashBytes([]byte(name)), ManifestChunks: man, Token: tok})
+			got := "accept"
+			if err != nil {
+				got = "refuse"
+			}
+			if got != want[name] {
+				t.Errorf("%s: %s judges it %s, want %s (%v)", name, r, got, want[name], err)
+			}
+		}
+	}
+}
+
 // probeToken is a one-signature publish token from the anchor a1 (a launch anchor is a qualified
 // signer on a young network), its serial fresh for each call.
 func probeToken(t *testing.T) *ports.PublishToken {
+	t.Helper()
+	return probeTokenUnder(t, probeIssuer)
+}
+
+// probeTokenUnder is a one-signature token from a1 signed under key k.
+func probeTokenUnder(t *testing.T, k *rsa.PrivateKey) *ports.PublishToken {
 	t.Helper()
 	serial, err := blindtoken.NewSerial(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	iss := blindtoken.NewIssuer(rand.Reader, probeIssuer)
+	iss := blindtoken.NewIssuer(rand.Reader, k)
 	blinded, secret, err := blindtoken.Blind(rand.Reader, iss.Public(), serial)
 	if err != nil {
 		t.Fatal(err)
