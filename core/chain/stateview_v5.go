@@ -219,6 +219,9 @@ type Params struct {
 // equality with filter(bonded, slashed, MinBond) is the era-4 maintenance claim. The
 // composition reads Qualified; it does not re-filter Bonded in a second place.
 type StateView interface {
+	// PublishKeyLeaf reads one committed publish-key leaf (tagPublishKey, tagPublishKeyPrev or
+	// tagPublishKeyOwner) by its raw key: the leaf bytes, or absent.
+	PublishKeyLeaf(tag string, rawKey []byte) ([]byte, Availability)
 	// ---- class 3: own config and own capability. Never witnessed, never a parameter. ----
 	Params() Params
 	Objective() bool

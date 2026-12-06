@@ -328,7 +328,7 @@ func v5ValidateTakedowns(v StateView, b *Block) (FloorBoxOutcome, error) {
 			}
 			return ok
 		}
-		err := p.Config.verifyToken(*tok, p.TokenQuorum, p.IssuerKey, p.Config.tokenSigners(qualified))
+		err := p.Config.verifyToken(*tok, p.TokenQuorum, p.IssuerKey, p.Config.tokenSigners(qualified), b.Height, viewPublishKeys{v})
 		if stallErr != nil {
 			return IndeterminateTrustlessly, stallErr
 		}
@@ -583,7 +583,7 @@ func v5ValidateEntry(v StateView, p Params, e ports.Entry) (FloorBoxOutcome, err
 			}
 			return ok
 		}
-		err := p.Config.verifyToken(*e.Token, p.TokenQuorum, p.IssuerKey, p.Config.tokenSigners(qualified))
+		err := p.Config.verifyToken(*e.Token, p.TokenQuorum, p.IssuerKey, p.Config.tokenSigners(qualified), v.Head().NextHeight, viewPublishKeys{v})
 		if stallErr != nil {
 			return IndeterminateTrustlessly, stallErr // a stall NEVER renders as a token failure
 		}

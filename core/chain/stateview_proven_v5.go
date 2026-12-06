@@ -585,3 +585,11 @@ func (v provenView) VerifyLayer(pk []byte, size int64, layers, layer int, root, 
 func (v provenView) VerifyPossession(root ports.Hash, size int64, nonce uint64, answer []byte) bool {
 	return v.verifyPossession != nil && v.verifyPossession(root, size, nonce, answer)
 }
+
+func (v provenView) PublishKeyLeaf(tag string, rawKey []byte) ([]byte, Availability) {
+	switch tag {
+	case tagPublishKey, tagPublishKeyPrev, tagPublishKeyOwner:
+		return v.resolveLeaf(tag, rawKey)
+	}
+	return nil, NoWitness
+}

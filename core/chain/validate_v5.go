@@ -279,7 +279,7 @@ func ValidateProposalV5(v StateView, b *Block) (FloorBoxOutcome, error) {
 	// ---- 4. P5 non-empty block — EIGHT clauses (IssuerKeys the sixth, Advisory the seventh,
 	// BondInits the eighth: a stacked-plot initialization step is work, as a registration is). ----
 	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 &&
-		len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil &&
+		len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && len(b.PublishKeys) == 0 && b.Advisory == nil &&
 		len(b.BondInits) == 0 {
 		return Reject, errors.New("chain: empty block")
 	}
@@ -303,6 +303,9 @@ func ValidateProposalV5(v StateView, b *Block) (FloorBoxOutcome, error) {
 		return out, err
 	}
 	if out, err := v5ValidateIssuerKeys(v, b); out != Accept {
+		return out, err
+	}
+	if out, err := v5ValidatePublishKeys(v, b); out != Accept {
 		return out, err
 	}
 	if out, err := v5ValidateVersionFloor(v, b); out != Accept {
