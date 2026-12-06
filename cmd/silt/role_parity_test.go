@@ -147,14 +147,26 @@ func validitySetters(t *testing.T) map[string]map[string]bool {
 			if len(recv.Names) == 0 {
 				continue
 			}
+			// Only *Chain's own setters: a Set on another type (a persistent map, say) is no
+			// validity input, and its name would match unrelated calls.
+			if star, ok := recv.Type.(*ast.StarExpr); !ok || !isIdent(star.X, "Chain") {
+				continue
+			}
 			rname := recv.Names[0].Name
 			ast.Inspect(fd.Body, func(n ast.Node) bool {
 				if as, ok := n.(*ast.AssignStmt); ok {
 					for _, l := range as.Lhs {
-						if sel, ok := l.(*ast.SelectorExpr); ok {
-							if id, ok := sel.X.(*ast.Ident); ok && id.Name == rname {
-								base[fd.Name.Name] = true
+						// c.field = … or c.cfg.Field = …: any selector chain rooted at the receiver.
+						e := ast.Expr(l)
+						for {
+							sel, ok := e.(*ast.SelectorExpr)
+							if !ok {
+								break
 							}
+							e = sel.X
+						}
+						if _, isSel := l.(*ast.SelectorExpr); isSel && isIdent(e, rname) {
+							base[fd.Name.Name] = true
 						}
 					}
 				}
@@ -468,3 +480,9 @@ func probeToken(t *testing.T) *ports.PublishToken {
 	}
 	return &ports.PublishToken{Serial: serial, Sigs: []ports.TokenSig{{Validator: identity.FromSeed(51001).NodeID(), Sig: sig}}}
 }
+
+func isIdent(e ast.Expr, name string) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == name
+}
+
