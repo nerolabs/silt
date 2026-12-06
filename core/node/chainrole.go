@@ -1207,7 +1207,11 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 	}
 	// A stacked plot's next initialization step (stackedbond.go): proposing carries it, as
 	// proposing carries the node's own registration.
-	if step, ok := n.ownBondInitStep(b.Height); ok {
+	// It is checked as it is folded, as the mempool checks entries: a step this node's own chain
+	// refuses would refuse the whole proposal at its local pre-check, every time this node is the
+	// designee, so it is left out (ownStepCarried says why and what happens to it) and the block
+	// goes out without it.
+	if step, ok := n.ownBondInitStep(b.Height); ok && n.ownStepCarried(step, b) {
 		b.BondInits = append(b.BondInits, step)
 	}
 	// And peers' steps: a validator that does not propose yet submits its own (stackedsubmit.go).
