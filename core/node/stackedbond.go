@@ -360,12 +360,21 @@ func (n *Node) offerBeaconWork() {
 	}
 	_, h := n.chain.Head()
 	if !n.beaconWorkDue(h) {
+		n.logf(ports.LogDebug, "beacon: no work-free proposal due", "height", h, "awaiting", n.chain.BeaconAwaiting(h),
+			"work_free_now", n.chain.BeaconWorkFreeAt(h, n.nowSeconds()), "counted_layer", n.countedLayerWaiting())
 		n.armDrawBoundary(h)
 		return
 	}
-	if d, ok := n.chain.DesignatedProposer(h, 0); !ok || d != n.id {
+	// The turn is the current round's designee, the same seat the proposer drain measures from
+	// (drainDistance). Arming only the round-0 designee once the height's round had advanced left
+	// the round's designee unarmed and the round-0 designee's own drain declining, so the height
+	// waited for a sync sweep.
+	round := n.roundsFor().Round
+	if d, ok := n.chain.DesignatedProposer(h, round); !ok || d != n.id {
+		n.logf(ports.LogDebug, "beacon: work-free proposal due, not this node's turn", "height", h, "round", round, "designee", d)
 		return
 	}
+	n.logf(ports.LogDebug, "beacon: offering a work-free proposal", "height", h, "round", round, "in", beaconPace)
 	n.beaconArmed = true
 	n.clock.AfterFunc(beaconPace, func() {
 		n.beaconArmed = false
@@ -430,6 +439,7 @@ func (n *Node) armDrawBoundary(h uint64) {
 		wait = ports.Duration(at-now) * ports.Second
 	}
 	n.drawBoundaryArmed = true
+	n.logf(ports.LogDebug, "beacon: waking at the next draw-window boundary", "height", h, "opens_at", at, "wait", wait)
 	n.clock.AfterFunc(wait+stackedStepDelay, func() {
 		n.drawBoundaryArmed = false
 		n.offerBeaconWork()

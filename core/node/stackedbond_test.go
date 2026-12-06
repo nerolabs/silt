@@ -117,7 +117,15 @@ func stackedFixtureWith(t *testing.T, bondSize int64, strict bool) (*chain.Chain
 	nd.StartChainSync([]ports.NodeID{bid.NodeID()}, nil)
 	peer.StartChainSync([]ports.NodeID{aid.NodeID()}, nil)
 
-	sched.RunUntil(sched.Now().Add(nd.cfg.ChainSyncInterval * 60))
+	// Step in seconds until the bond completes, recording how long it took, then run out the window.
+	start, end := sched.Now(), sched.Now().Add(nd.cfg.ChainSyncInterval*60)
+	stackedFixtureBondedAfter = -1
+	for sched.Now() < end {
+		sched.RunUntil(sched.Now().Add(ports.Second))
+		if r, ok := ch.BondInitOf(aid.NodeID()); ok && r.Done() && stackedFixtureBondedAfter < 0 {
+			stackedFixtureBondedAfter = ports.Duration(sched.Now() - start)
+		}
+	}
 
 	rec, ok := ch.BondInitOf(aid.NodeID())
 	_, h := ch.Head()
@@ -275,4 +283,25 @@ func TestTheDrainsDesigneeIsTheChainsDesignee(t *testing.T) {
 	if drainDistance(4, 3, 10, 1, false) != 0 || drainDistance(4, 0, 10, 1, false) != 1 {
 		t.Fatal("CONTROL FAILED: the non-beacon rotation moved")
 	}
+}
+
+// stackedFixtureBondedAfter is how long the last stackedFixtureWith run took to bond its validator,
+// in simulated time; -1 if it never did.
+var stackedFixtureBondedAfter ports.Duration = -1
+
+// TestAStackedValidatorBondsWithoutWaitingForSyncSweeps: with the drain and the beacon offer both
+// following the chain's designee for the current round, a validator's four layers advance at the
+// beacon pace and the draw window, not at the 30 s sync sweep. In-process it bonds in about 31 s
+// of simulated time (150 s while the drain named the wrong designee). It must stay under three
+// sync intervals.
+func TestAStackedValidatorBondsWithoutWaitingForSyncSweeps(t *testing.T) {
+	_, _, nd := stackedFixtureWith(t, 1<<20, false)
+	if stackedFixtureBondedAfter < 0 {
+		t.Fatal("the validator never bonded")
+	}
+	if limit := 3 * nd.cfg.ChainSyncInterval; stackedFixtureBondedAfter > limit {
+		t.Fatalf("bonding took %v s of simulated time, over %v s: initialization steps are waiting for sync sweeps",
+			stackedFixtureBondedAfter/ports.Second, limit/ports.Second)
+	}
+	t.Logf("bonded after %v s of simulated time", stackedFixtureBondedAfter/ports.Second)
 }
