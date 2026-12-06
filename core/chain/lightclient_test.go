@@ -36,6 +36,9 @@ func buildLightFixture(t *testing.T) lightFixture {
 	cfg := withMaintainers(Config{
 		Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true,
 		Anchors: anchors, AnchorQuorum: 1, MatureValidators: 64, // stays in launch mode
+		// An anchored objective network must run epochs (HandOffNeedsEpochs); one long epoch keeps
+		// every test height inside epoch 0, where the fixture's issuer-key registration is.
+		EpochBlocks: 1024,
 	})
 	c := New(cfg, func(ports.NodeID) int64 { return 0 })
 	c.SetBondVerifier(objectiveVerify)
