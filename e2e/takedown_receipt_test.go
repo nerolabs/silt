@@ -25,9 +25,12 @@ import (
 // extending the first, and refuses a forged one. Takedown bites, is not global,
 // and every honoured removal is provable.
 //
-// Two operators each run a validator, so the network is objective: three launch anchors (A, B and
-// C), a commit takes two. C proposes the takedowns: before the hand-off only anchors propose, and
-// it restarts for each one with -revoke and the listing curator's key (-curator-key).
+// Two operators each run a validator, so the network is objective: four launch anchors (A, B, C
+// and D), and a commit takes three of them (n−f with f = 1). C proposes the takedowns: before the
+// hand-off only anchors propose, and it restarts for each one with -revoke and the listing
+// curator's key (-curator-key). Four, not three: at three anchors f = 0, so every anchor must sign
+// and the chain stops each time C restarts, which is not what this test is about. With four,
+// A, B and D keep committing through every restart.
 func TestHonouredTakedownCarriesAReceiptAnAuditorVerifies(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e spawns processes; skipped under -short")
@@ -48,26 +51,31 @@ func TestHonouredTakedownCarriesAReceiptAnAuditorVerifies(t *testing.T) {
 	idA := identity.FromSeed(4881).NodeID().String()
 	idB := identity.FromSeed(4882).NodeID().String()
 	idC := identity.FromSeed(4886).NodeID().String()
+	idD := identity.FromSeed(4887).NodeID().String()
 	consensus := func(others ...string) []string {
-		return []string{"-validator", "-anchors", idA + "," + idB + "," + idC, "-mature-validators", "4",
+		return []string{"-validator", "-anchors", idA + "," + idB + "," + idC + "," + idD, "-mature-validators", "5",
 			"-require-tokens", "0", "-attesters", strings.Join(others, ","),
 			"-min-bond", "1M", "-min-bond-floor", "0", "-bond", "8M", "-bond-audit", "1s"}
 	}
 	storeA, storeB, storeC := t.TempDir(), t.TempDir(), t.TempDir()
 	a := startDaemon(t, "takedown-A", append([]string{
 		"-listen", "127.0.0.1:0", "-store", storeA, "-serve-registry", "127.0.0.1:0",
-		"-capacity", "1G", "-mdns=false", "-id-seed", "4881"}, consensus(idB, idC)...)...)
+		"-capacity", "1G", "-mdns=false", "-id-seed", "4881"}, consensus(idB, idC, idD)...)...)
 	peer := a.waitFor(t, rePeer, 20*time.Second)
 	bootstrapA := peer[1] + "@" + peer[2]
 	regRef := a.waitFor(t, reRegistry, 20*time.Second)[1]
 	b := startDaemon(t, "takedown-B", append([]string{
 		"-listen", "127.0.0.1:0", "-store", storeB, "-bootstrap", bootstrapA,
 		"-honor-curators", idCur1 + "," + idCur2,
-		"-capacity", "1G", "-mdns=false", "-id-seed", "4882"}, consensus(idA, idC)...)...)
+		"-capacity", "1G", "-mdns=false", "-id-seed", "4882"}, consensus(idA, idC, idD)...)...)
 	b.waitFor(t, reBootstrap, 20*time.Second)
+	dd := startDaemon(t, "takedown-D", append([]string{
+		"-listen", "127.0.0.1:0", "-store", t.TempDir(), "-bootstrap", bootstrapA,
+		"-capacity", "1G", "-mdns=false", "-id-seed", "4887"}, consensus(idA, idB, idC)...)...)
+	dd.waitFor(t, reBootstrap, 20*time.Second)
 	cArgs := func(extra ...string) []string {
 		return append(append([]string{"-listen", "127.0.0.1:0", "-store", storeC, "-bootstrap", bootstrapA,
-			"-capacity", "1G", "-mdns=false", "-id-seed", "4886"}, consensus(idA, idB)...), extra...)
+			"-capacity", "1G", "-mdns=false", "-id-seed", "4886"}, consensus(idA, idB, idD)...), extra...)
 	}
 	c := startDaemon(t, "takedown-C", cArgs()...)
 	c.waitFor(t, reBootstrap, 20*time.Second)
