@@ -272,19 +272,14 @@ func ExchangeSessionProof(conn *tls.Conn, self *Identity, timeout time.Duration)
 	if len(state.PeerCertificates) == 0 {
 		return ports.NodeID{}, errors.New("identity: peer presented no certificate")
 	}
-	certPub, err := CertPublicKey(state.PeerCertificates[0])
-	if err != nil {
-		return ports.NodeID{}, err
-	}
-	ekm, err := state.ExportKeyingMaterial(sessionProofLabel, nil, 32)
-	if err != nil {
-		return ports.NodeID{}, fmt.Errorf("identity: exporter: %w", err)
-	}
 	if timeout > 0 {
 		conn.SetDeadline(time.Now().Add(timeout))
 		defer conn.SetDeadline(time.Time{})
 	}
-	mine := append(self.Public(), self.key.Sign(sessionProofDomain, ekm)...)
+	mine, err := SessionProof(state, self)
+	if err != nil {
+		return ports.NodeID{}, err
+	}
 	wrote := make(chan error, 1)
 	go func() { _, err := conn.Write(mine); wrote <- err }()
 	theirs := make([]byte, SessionProofSize)
@@ -295,16 +290,52 @@ func ExchangeSessionProof(conn *tls.Conn, self *Identity, timeout time.Duration)
 	if rerr != nil {
 		return ports.NodeID{}, fmt.Errorf("identity: reading the session proof: %w", rerr)
 	}
-	pub, sig := theirs[:hybridsig.PublicKeySize], theirs[hybridsig.PublicKeySize:]
+	id, err := VerifySessionProof(state, theirs)
+	if err != nil {
+		return ports.NodeID{}, err
+	}
+	if id == self.NodeID() {
+		return ports.NodeID{}, errors.New("identity: the session proof is this node's own (a reflection)")
+	}
+	return id, nil
+}
+
+// SessionProof is this identity's proof over the TLS session state describes: its hybrid public key,
+// then its hybrid signature over the session's exporter value. ExchangeSessionProof sends it on a
+// conversation where both sides prove; a server whose clients are anonymous (the HTTPS registry)
+// serves it on request.
+func SessionProof(state tls.ConnectionState, self *Identity) ([]byte, error) {
+	ekm, err := state.ExportKeyingMaterial(sessionProofLabel, nil, 32)
+	if err != nil {
+		return nil, fmt.Errorf("identity: exporter: %w", err)
+	}
+	return append(self.Public(), self.key.Sign(sessionProofDomain, ekm)...), nil
+}
+
+// VerifySessionProof checks the peer's proof over the TLS session state describes and returns the
+// peer's NodeID. The proof must carry exactly the hybrid key the peer's certificate binds and verify
+// over this session's exporter value, so a proof made over any other session fails.
+func VerifySessionProof(state tls.ConnectionState, proof []byte) (ports.NodeID, error) {
+	if len(state.PeerCertificates) == 0 {
+		return ports.NodeID{}, errors.New("identity: peer presented no certificate")
+	}
+	if len(proof) != SessionProofSize {
+		return ports.NodeID{}, fmt.Errorf("identity: a session proof is %d bytes, got %d", SessionProofSize, len(proof))
+	}
+	certPub, err := CertPublicKey(state.PeerCertificates[0])
+	if err != nil {
+		return ports.NodeID{}, err
+	}
+	ekm, err := state.ExportKeyingMaterial(sessionProofLabel, nil, 32)
+	if err != nil {
+		return ports.NodeID{}, fmt.Errorf("identity: exporter: %w", err)
+	}
+	pub, sig := proof[:hybridsig.PublicKeySize], proof[hybridsig.PublicKeySize:]
 	if !bytes.Equal(pub, certPub) {
 		return ports.NodeID{}, errors.New("identity: the session proof names a key the certificate does not bind")
 	}
 	if !hybridsig.Verify(pub, sessionProofDomain, ekm, sig) {
 		return ports.NodeID{}, errors.New("identity: the session proof does not verify")
 	}
-	id := hybridsig.NodeID(pub)
-	if id == self.NodeID() {
-		return ports.NodeID{}, errors.New("identity: the session proof is this node's own (a reflection)")
-	}
-	return id, nil
+	return hybridsig.NodeID(pub), nil
 }

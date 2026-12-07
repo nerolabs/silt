@@ -897,7 +897,7 @@ func (t *Transport) dialPeerLane(to ports.NodeID, addr string, ctrl bool) (*tls.
 	cfg := identity.ClientConfig(t.cert, to)
 	cfg.NextProtos = lanesFor(ctrl)
 	if relayID, relayAddr, ok := relay.SplitAddr(addr); ok {
-		raw, err := relay.DialThrough(t.cert, relayID, relayAddr, to)
+		raw, err := relay.DialThrough(t.ident, relayID, relayAddr, to)
 		if err != nil {
 			t.logf(ports.LogWarn, "relay dial failed", "to", to, "addr", addr, "err", err)
 			return nil, err
