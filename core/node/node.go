@@ -631,6 +631,18 @@ type Node struct {
 	// floorBoxKeys is the frozen-key cache this node's floor boxes share across the blocks of an
 	// epoch (chain.FrozenKeyCache); created on first audit.
 	floorBoxKeys *chain.FrozenKeyCache
+	// floorBoxKeyFetching is the token signers whose issuer keys the floor box is fetching now. It
+	// is the box's own record, so the node's backoff (issuerKeyAsked) never delays the box.
+	floorBoxKeyFetching map[ports.NodeID]bool
+	// floorBoxKeyRechecked is when the floor box last re-asked each signer for its issuer key after
+	// a signature failed under the cached one; floorBoxKeyRecheckEvery bounds it.
+	floorBoxKeyRechecked map[ports.NodeID]ports.Time
+	// floorBoxPending is the block the box could not judge yet for a missing issuer key, and when
+	// that started; floorBoxIssuerKeyWait bounds it.
+	floorBoxPending struct {
+		hash  ports.Hash
+		since ports.Time
+	}
 
 	cfg   Config
 	id    ports.NodeID

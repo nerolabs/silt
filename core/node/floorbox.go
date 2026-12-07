@@ -7,6 +7,7 @@ import (
 	"github.com/fxamacker/cbor/v2"
 
 	"github.com/nerolabs/silt/core/chain"
+	"github.com/nerolabs/silt/core/publishtoken"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -33,7 +34,27 @@ var (
 	// ErrFloorBoxNothingAbovePin means the sources are at or below the pin, so there is nothing to
 	// audit yet. A benign not-yet, named so an operator can tell it from a refusal.
 	ErrFloorBoxNothingAbovePin = errors.New("node: floor box — nothing has been committed above the pin yet")
+	// ErrFloorBoxIssuerKeysPending means the block's tokens fell short of the quorum while the box
+	// still lacked the issuer key of one or more of their signers. A key the box does not hold yet
+	// makes the block one it cannot judge yet, never an invalid one: the signature it could not
+	// check may be the one that meets the quorum. The box is fetching the keys (MissingKeys).
+	ErrFloorBoxIssuerKeysPending = errors.New("node: floor box — waiting for token signers' issuer keys")
+	// ErrFloorBoxIssuerKeysUndecidable is ErrFloorBoxIssuerKeysPending past floorBoxIssuerKeyWait:
+	// the box still cannot check the token, and says so instead of refusing. It keeps fetching, so
+	// a key that arrives later still yields a verdict.
+	ErrFloorBoxIssuerKeysUndecidable = errors.New("node: floor box — cannot check the block's tokens: a signer's issuer key is unavailable")
 )
+
+// floorBoxIssuerKeyWait is how long a floor box reports WAITING for a token signer's issuer key
+// before it reports the block UNDECIDABLE. A key request to a reachable signer answers within
+// seconds; two minutes covers several request budgets (about 22 s each on a daemon) to a signer
+// that is briefly unreachable.
+const floorBoxIssuerKeyWait = 120 * ports.Second
+
+// maxFloorBoxKeyFetches bounds the issuer-key requests one audit starts. A committed block's
+// tokens name at most the network's validators, but the box has not judged the block yet, so it
+// does not trust that; signers past the bound are fetched on later audits.
+const maxFloorBoxKeyFetches = 64
 
 // FloorBoxPin is the operator's trust anchor: the block the box judges from, and the network it
 // judges under. The chain id is the genesis hash, which a box holding no blocks cannot derive.
@@ -52,6 +73,9 @@ type FloorBoxVerdict struct {
 	// Hash is the judged block's hash, set when a block was reached. On Accept it is what a
 	// following box advances its pin to.
 	Hash ports.Hash
+	// MissingKeys names the token signers whose issuer keys the box lacked, when Err is
+	// ErrFloorBoxIssuerKeysPending or ErrFloorBoxIssuerKeysUndecidable.
+	MissingKeys []ports.NodeID
 }
 
 // WitnessHead asks the providers which committed head they will answer witness requests from, and
@@ -128,10 +152,7 @@ func (n *Node) AuditAbovePin(cold *chain.Chain, pin FloorBoxPin, budgetBytes int
 		mkBox := func(src chain.WitnessSource) (*chain.Box, error) {
 			return chain.NewBox(cold, *parent, chain.BoxConfig{BudgetBytes: budgetBytes, ChainID: pin.ChainID, KeyCache: n.floorBoxKeys}, src)
 		}
-		n.ValidateWithWitnesses(mkBox, *child, providers, pin.Hash,
-			func(out chain.FloorBoxOutcome, vErr error) {
-				done(FloorBoxVerdict{Height: child.Height, Outcome: out, Err: vErr, Hash: child.Hash()})
-			})
+		n.judgeAbovePin(mkBox, child, providers, pin.Hash, done)
 	})
 }
 
@@ -204,4 +225,153 @@ func (n *Node) holdPinAtProviders(pin FloorBoxPin, providers []ports.NodeID) {
 func verifiedHashIs(b chain.Block, want ports.Hash) bool {
 	h, err := b.VerifiedHash()
 	return err == nil && h == want
+}
+
+// judgeAbovePin judges child against witnesses from providers, over the parent pinned at
+// parentHash, and reports the verdict with the issuer-key rule applied: a token shortfall while
+// the box lacked a signer's issuer key is a not-yet (ErrFloorBoxIssuerKeysPending), never a
+// Reject.
+func (n *Node) judgeAbovePin(mkBox func(chain.WitnessSource) (*chain.Box, error), child *chain.Block,
+	providers []ports.NodeID, parentHash ports.Hash, done func(FloorBoxVerdict)) {
+	// The token check counts only the signatures whose issuer key this node holds, and
+	// fetches an unknown one without waiting. So the box notes which keys it lacks BEFORE it
+	// judges, and starts its own fetches for them.
+	missing := n.floorBoxMissingIssuerKeys(child)
+	n.fetchFloorBoxIssuerKeys(missing)
+	hash := child.Hash()
+	n.ValidateWithWitnesses(mkBox, *child, providers, parentHash,
+		func(out chain.FloorBoxOutcome, vErr error) {
+			v := FloorBoxVerdict{Height: child.Height, Outcome: out, Err: vErr, Hash: hash}
+			// A shortfall with keys missing is not a refusal: REFUSED means the block breaks
+			// a rule given every input. Every other verdict stands, an Accept included (the
+			// keys it lacked did not matter), and so does a refusal with every key held.
+			var se *publishtoken.SigError
+			switch {
+			case out == chain.Reject && len(missing) > 0 && errors.Is(vErr, publishtoken.ErrInsufficientSigs):
+				v = n.floorBoxKeysPending(v, hash, missing)
+			case out == chain.Reject && errors.As(vErr, &se) && n.floorBoxRecheckKey(se.Validator):
+				// A signature failed under a key the box FETCHED: the signer may have replaced it
+				// since. Until the box has re-asked, the block is one it cannot judge yet.
+				v = n.floorBoxKeysPending(v, hash, []ports.NodeID{se.Validator})
+			case n.floorBoxPending.hash == hash:
+				n.floorBoxPending.hash = ports.Hash{}
+			}
+			done(v)
+		})
+}
+
+// floorBoxMissingIssuerKeys lists the distinct token signers in b whose issuer key this node does
+// not hold, in the order the block names them. A network that pins its issuers' keys in the
+// genesis never fetches one, so its blocks have none missing.
+func (n *Node) floorBoxMissingIssuerKeys(b *chain.Block) []ports.NodeID {
+	seen := map[ports.NodeID]bool{}
+	var out []ports.NodeID
+	note := func(tok *ports.PublishToken) {
+		if tok == nil {
+			return
+		}
+		for _, s := range tok.Sigs {
+			if seen[s.Validator] {
+				continue
+			}
+			seen[s.Validator] = true
+			if n.IssuerKeyOf(s.Validator) == nil {
+				out = append(out, s.Validator)
+			}
+		}
+	}
+	for i := range b.Entries {
+		note(b.Entries[i].Token)
+	}
+	for i := range b.TakedownAuths {
+		note(b.TakedownAuths[i].Token)
+	}
+	return out
+}
+
+// fetchFloorBoxIssuerKeys starts a fetch for each of ids not already in flight, up to
+// maxFloorBoxKeyFetches at a time. It does not wait: the audit judges at once, and a verdict that
+// needed a key still in flight is reported as pending (floorBoxKeysPending).
+func (n *Node) fetchFloorBoxIssuerKeys(ids []ports.NodeID) {
+	if n.floorBoxKeyFetching == nil {
+		n.floorBoxKeyFetching = map[ports.NodeID]bool{}
+	}
+	for _, v := range ids {
+		if len(n.floorBoxKeyFetching) >= maxFloorBoxKeyFetches {
+			return
+		}
+		if n.floorBoxKeyFetching[v] {
+			continue
+		}
+		n.floorBoxKeyFetching[v] = true
+		n.FetchIssuerKey(v, func(error) { delete(n.floorBoxKeyFetching, v) })
+	}
+}
+
+// floorBoxKeysPending turns a token shortfall the box could not settle into a not-yet:
+// ErrFloorBoxIssuerKeysPending, or ErrFloorBoxIssuerKeysUndecidable once the same block has waited
+// floorBoxIssuerKeyWait. It names the keys still missing, and is never a Reject.
+func (n *Node) floorBoxKeysPending(v FloorBoxVerdict, hash ports.Hash, missingAtJudge []ports.NodeID) FloorBoxVerdict {
+	now := n.clock.Now()
+	if n.floorBoxPending.hash != hash {
+		n.floorBoxPending.hash, n.floorBoxPending.since = hash, now
+	}
+	var still []ports.NodeID
+	for _, id := range missingAtJudge {
+		if n.IssuerKeyOf(id) == nil || n.floorBoxKeyFetching[id] {
+			still = append(still, id) // not held, or being re-asked
+		}
+	}
+	kind := ErrFloorBoxIssuerKeysPending
+	if now >= n.floorBoxPending.since.Add(floorBoxIssuerKeyWait) {
+		kind = ErrFloorBoxIssuerKeysUndecidable
+	}
+	v.Outcome = chain.IndeterminateTrustlessly
+	v.MissingKeys = still
+	if len(still) == 0 {
+		// Every key arrived while the block was judged: the next audit decides it.
+		v.Err = fmt.Errorf("%w: the keys arrived during the check; re-judging (%v)", kind, v.Err)
+		return v
+	}
+	v.Err = fmt.Errorf("%w: %d signer(s), first %s (%v)", kind, len(still), still[0], v.Err)
+	return v
+}
+
+// floorBoxKeyRecheckEvery is how often the floor box re-asks a signer for its issuer key after a
+// signature failed under the key it fetched. Once a minute re-learns a replaced key quickly; a
+// forgery under the current key is then refused after one re-check, not re-asked on every audit.
+const floorBoxKeyRecheckEvery = 60 * ports.Second
+
+// floorBoxRecheckKey re-asks v for its issuer key after a signature failed under the key the box
+// fetched from it (FetchIssuerKey replaces the cached key when v serves a different one). It
+// reports whether a re-check is in flight: started now or still running. Never for this node's
+// own key or one it never fetched; a network that pins its issuers' keys in the genesis refuses
+// with a plain error, never a SigError, so its keys are never re-asked.
+func (n *Node) floorBoxRecheckKey(v ports.NodeID) bool {
+	if v == n.id || n.peerIssuerKeys[v] == nil {
+		return false
+	}
+	if n.floorBoxKeyFetching[v] {
+		return true
+	}
+	now := n.clock.Now()
+	if n.floorBoxKeyRechecked == nil {
+		n.floorBoxKeyRechecked = map[ports.NodeID]ports.Time{}
+	}
+	if at, ok := n.floorBoxKeyRechecked[v]; ok && now < at.Add(floorBoxKeyRecheckEvery) {
+		return false
+	}
+	if len(n.floorBoxKeyRechecked) >= maxIssuerKeyAsked {
+		for id, at := range n.floorBoxKeyRechecked {
+			if now >= at.Add(floorBoxKeyRecheckEvery) {
+				delete(n.floorBoxKeyRechecked, id)
+			}
+		}
+		if len(n.floorBoxKeyRechecked) >= maxIssuerKeyAsked {
+			return false
+		}
+	}
+	n.floorBoxKeyRechecked[v] = now
+	n.fetchFloorBoxIssuerKeys([]ports.NodeID{v})
+	return n.floorBoxKeyFetching[v]
 }
