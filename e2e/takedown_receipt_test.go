@@ -3,6 +3,7 @@ package e2e
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -23,30 +24,53 @@ import (
 // holding only the OTHER operator's replica verifies both receipts, the second
 // extending the first, and refuses a forged one. Takedown bites, is not global,
 // and every honoured removal is provable.
+//
+// Two operators each run a validator, so the network is objective: three launch anchors (A, B and
+// C), a commit takes two. C proposes the takedowns: before the hand-off only anchors propose, and
+// it restarts for each one with -revoke and the listing curator's key (-curator-key).
 func TestHonouredTakedownCarriesAReceiptAnAuditorVerifies(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e spawns processes; skipped under -short")
 	}
-	// The curators: each revoker signs its takedown with its own key. B follows two of them; the
+	// The curators: each takedown is signed with its curator's key. B follows two of them; the
 	// third (4885) lists a root too, and B must not honour it.
 	idCur1 := identity.FromSeed(4883).NodeID().String()
 	idCur2 := identity.FromSeed(4884).NodeID().String()
 	idUnfollowed := identity.FromSeed(4885).NodeID().String()
-	storeA, storeB := t.TempDir(), t.TempDir()
-	a := startDaemon(t, "takedown-A",
-		"-listen", "127.0.0.1:0", "-store", storeA,
-		"-serve-registry", "127.0.0.1:0", "-validator",
-		"-min-rep", "0", "-quorum", "0", // trusted self-commit: the receipt, not the quorum, is under test
-		"-capacity", "1G", "-mdns=false", "-id-seed", "4881")
+	keys := t.TempDir()
+	curatorKey := func(seed int64) string {
+		p := filepath.Join(keys, fmt.Sprintf("curator-%d.pem", seed))
+		if err := identity.FromSeed(seed).Save(p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	idA := identity.FromSeed(4881).NodeID().String()
+	idB := identity.FromSeed(4882).NodeID().String()
+	idC := identity.FromSeed(4886).NodeID().String()
+	consensus := func(others ...string) []string {
+		return []string{"-validator", "-anchors", idA + "," + idB + "," + idC, "-mature-validators", "4",
+			"-require-tokens", "0", "-attesters", strings.Join(others, ","),
+			"-min-bond", "1M", "-min-bond-floor", "0", "-bond", "8M", "-bond-audit", "1s"}
+	}
+	storeA, storeB, storeC := t.TempDir(), t.TempDir(), t.TempDir()
+	a := startDaemon(t, "takedown-A", append([]string{
+		"-listen", "127.0.0.1:0", "-store", storeA, "-serve-registry", "127.0.0.1:0",
+		"-capacity", "1G", "-mdns=false", "-id-seed", "4881"}, consensus(idB, idC)...)...)
 	peer := a.waitFor(t, rePeer, 20*time.Second)
 	bootstrapA := peer[1] + "@" + peer[2]
 	regRef := a.waitFor(t, reRegistry, 20*time.Second)[1]
-	b := startDaemon(t, "takedown-B",
-		"-listen", "127.0.0.1:0", "-store", storeB,
-		"-bootstrap", bootstrapA, "-validator",
-		"-min-rep", "0", "-quorum", "0", "-honor-curators", idCur1+","+idCur2,
-		"-capacity", "1G", "-mdns=false", "-id-seed", "4882")
+	b := startDaemon(t, "takedown-B", append([]string{
+		"-listen", "127.0.0.1:0", "-store", storeB, "-bootstrap", bootstrapA,
+		"-honor-curators", idCur1 + "," + idCur2,
+		"-capacity", "1G", "-mdns=false", "-id-seed", "4882"}, consensus(idA, idC)...)...)
 	b.waitFor(t, reBootstrap, 20*time.Second)
+	cArgs := func(extra ...string) []string {
+		return append(append([]string{"-listen", "127.0.0.1:0", "-store", storeC, "-bootstrap", bootstrapA,
+			"-capacity", "1G", "-mdns=false", "-id-seed", "4886"}, consensus(idA, idB)...), extra...)
+	}
+	c := startDaemon(t, "takedown-C", cArgs()...)
+	c.waitFor(t, reBootstrap, 20*time.Second)
 
 	publish := func(seed int64) (string, []byte) {
 		src := filepath.Join(t.TempDir(), "payload.bin")
@@ -55,9 +79,9 @@ func TestHonouredTakedownCarriesAReceiptAnAuditorVerifies(t *testing.T) {
 		if err := os.WriteFile(src, want, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		deadline := time.Now().Add(40 * time.Second)
+		deadline := time.Now().Add(90 * time.Second)
 		for {
-			// Convergent, so each retry re-proposes the same root while the quorum forms.
+			// Convergent, so each retry re-proposes the same root while the anchors' quorum forms.
 			out, err := runClientAllowErr(t, "swarm", "add", src, "-peers", bootstrapA, "-registry", regRef,
 				"-chunk-size", "65536", "-mode", "convergent")
 			if err == nil {
@@ -82,19 +106,17 @@ func TestHonouredTakedownCarriesAReceiptAnAuditorVerifies(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	revoke := func(seed, root string) {
-		d := startDaemon(t, "takedown-revoker-"+seed,
-			"-listen", "127.0.0.1:0", "-store", t.TempDir(),
-			"-bootstrap", bootstrapA, "-validator",
-			"-min-rep", "0", "-quorum", "0", "-revoke", root,
-			"-capacity", "1G", "-mdns=false", "-id-seed", seed)
-		d.waitFor(t, regexp.MustCompile(`proposed on-chain revocation of `+root), 60*time.Second)
+	revoke := func(seed int64, root string) {
+		c.cmd.Process.Kill()
+		_ = c.wait()
+		c = startDaemon(t, fmt.Sprintf("takedown-C-revoker-%d", seed), cArgs("-revoke", root, "-curator-key", curatorKey(seed))...)
+		c.waitFor(t, regexp.MustCompile(`proposed on-chain revocation of `+root), 90*time.Second)
 	}
 	reHonoured := func(root ports.Hash) *regexp.Regexp {
 		return regexp.MustCompile(`takedown: honoured root=` + root.String() + ` curator=(\S+) purged=(\d+) .*receipt=([A-Za-z0-9_-]+)`)
 	}
 
-	revoke("4883", h1.Root.String())
+	revoke(4883, h1.Root.String())
 	m1 := waitForInLog(t, filepath.Join(storeB, "debug.log"), reHonoured(h1.Root), 60*time.Second)
 	if m1[2] == "0" {
 		t.Fatal("the honouring operator held none of the revoked root, so its removal dropped nothing and the drill tests nothing")
@@ -104,8 +126,8 @@ func TestHonouredTakedownCarriesAReceiptAnAuditorVerifies(t *testing.T) {
 	}
 	// A curator B does not follow lists h2 FIRST; then a followed curator lists it. B honours in
 	// log order, so had it honoured the unfollowed listing its line would come first, naming 4885.
-	revoke("4885", h2.Root.String())
-	revoke("4884", h2.Root.String())
+	revoke(4885, h2.Root.String())
+	revoke(4884, h2.Root.String())
 	m2 := waitForInLog(t, filepath.Join(storeB, "debug.log"), reHonoured(h2.Root), 60*time.Second)
 	if m2[1] != idCur2 {
 		t.Fatalf("B honoured h2 on curator %s's listing; it follows only %s and %s (4885 is %s)", m2[1], idCur1, idCur2, idUnfollowed)

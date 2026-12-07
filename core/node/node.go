@@ -413,6 +413,9 @@ type Stats struct {
 	RepairFailures     int // repair attempts that couldn't reconstruct (retried next sweep)
 	Dispersals         int // stripes re-spread by the dispersion audit (over-concentrated in a domain)
 	BlocksCommitted    int // chain blocks appended to the local replica
+	// OtherValidatorBlocks counts blocks a trusted validator refused because another validator
+	// proposed them (othervalidator.go).
+	OtherValidatorBlocks int
 	// H7 durability-bounty accounting (this node's own view; ledgers are
 	// per-node-local). RepairClaims: claims this node emitted after placing a
 	// rebuilt shard. BountiesReleased / FalseRepairSlashes: verdicts this node
@@ -612,6 +615,11 @@ type pending struct {
 }
 
 type Node struct {
+	// otherValidator and onOtherValidator report another validator on a trusted network
+	// (othervalidator.go).
+	otherValidator   OtherValidator
+	onOtherValidator func(OtherValidator)
+
 	// onWeakSubjectivity is called once when a sync proves this node is more than the
 	// weak-subjectivity period behind the network with nothing recent it trusts
 	// (chain.ErrWeakSubjectivityGap). The daemon prints the remedy and exits; without it the node

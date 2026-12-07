@@ -129,7 +129,7 @@ func cmdDaemon(args []string) error {
 	byzantineQuorum := fs.Bool("byzantine-quorum", false, "size the commit quorum at the Byzantine threshold (M0 H4): the support set becomes a supermajority n−f of the qualified bonded set, so two quorums always share an honest validator (safety as the set grows). LEFT UNSET it defaults ON for an untrusted objective validator; an explicit =false opts out (trusted swarm). With it on, the local -quorum is no longer a validity term: the bar is the derived one, which may sit BELOW -quorum (3 → 2 at four anchors; 0 in a mature epoch, where weight is the bar), and -quorum stays the proposer-side gather target")
 	objective := fs.Bool("objective", true, "DEFAULT-ON for an untrusted validator: consensus by OBJECTIVE on-chain bond (F6), so eligibility and quorum are a function of verifiable on-chain bond registrations — identical on every replica — and honest replicas can't diverge under a partition (the M0 consensus denial). Bootstrap a multi-validator quorum with -anchors (the launch set); validators register their real bonds live as they propose. Auto-off for a trusted swarm (-min-rep 0). -objective=false is accepted only with -min-rep 0: the reputation mode it once selected is removed")
 	minBond := fs.String("min-bond", "1M", "objective mode: the minimum bonded size a validator must prove on-chain to qualify (its -bond must clear this)")
-	minRep := fs.Int64("min-rep", 100, "reputation a proposer/attester must have EARNED (bonds+audits) to write — safe default; 0 = trusted deployment (self-commit, unsafe on an open network)")
+	minRep := fs.Int64("min-rep", 100, "reputation a proposer/attester must have EARNED (bonds+audits) to write — safe default; 0 = a trusted network, which runs exactly one validator: it self-commits with -quorum 0 and no -attesters (both are refused), other nodes follow it, and a block another validator proposes is refused and reported. Unsafe on an open network")
 	bondSize := fs.String("bond", "64M", "storage bond a validator seals to earn consensus standing, proven to peers over time (persisted to disk; a restart reloads it) — a bigger bond earns more standing")
 	minBondFloor := fs.String("min-bond-floor", "0", "anti-release floor (M0 F1/F2): a bond smaller than this earns NO standing, because it could be released and re-sealed just-in-time. Size it against the anti-release COMPUTE window (re-seal time × plot throughput) — NOT the transport -request-timeout: at ~270 MB/s and a ~2s compute window that is ~540 MiB, so a real open deployment sets e.g. 1G. Build-immutable #3/#4: raising -request-timeout for durability must NOT move this floor. 0 = off (safe only for a trusted/demo swarm)")
 	bondAudit := fs.Duration("bond-audit", 60*time.Second, "how often a validator challenges its peers' bonds and refreshes its own standing")
@@ -213,6 +213,17 @@ func cmdDaemon(args []string) error {
 	// genesis read included: the mode was never in the genesis, so only the flags carry it.
 	if *validator || *floorBox || *economy {
 		if err := reputationModeRemoved(*objective, *minRep); err != nil {
+			return err
+		}
+	}
+	// A trusted validator runs alone. -join's -quorum comes from the genesis, so before the read
+	// only -attesters can be judged; the chain-role gate below judges both once the flags are final.
+	if *validator {
+		q := *quorum
+		if *joinFlag {
+			q = 0
+		}
+		if err := trustedRunsOneValidator(*objective, *minRep, q, *attesters); err != nil {
 			return err
 		}
 	}
@@ -1199,6 +1210,11 @@ func cmdDaemon(args []string) error {
 		if err := reputationModeRemoved(*objective, *minRep); err != nil {
 			return err
 		}
+		if *validator {
+			if err := trustedRunsOneValidator(*objective, *minRep, *quorum, *attesters); err != nil {
+				return err
+			}
+		}
 		for _, s := range strings.Split(*anchorList, ",") {
 			if strings.TrimSpace(s) == "" {
 				continue
@@ -1385,6 +1401,11 @@ func cmdDaemon(args []string) error {
 			}
 			return s, nil
 		})
+		// A trusted validator runs alone: its replica takes no block another validator proposed
+		// (chain/soleproposer.go), and the node reports one if it arrives (node/othervalidator.go).
+		if *validator && !useObjective {
+			ch.SetSoleProposer(id)
+		}
 		// ROOT CAUSE FIX — wire the bond verifier BEFORE the replay.
 		// objective is MinBond>0 AND verifyBond!=nil;
 		// EnableObjectiveChain used to wire it ~80 lines below, so
@@ -2036,7 +2057,16 @@ func cmdDaemon(args []string) error {
 		}
 	}
 
-	// PUBLISH KEYS ON A LEGACY (non-objective) NETWORK. There a block is proposed only for a publish,
+	// ANOTHER VALIDATOR ON A TRUSTED NETWORK. Its blocks are refused (SetSoleProposer above); the
+	// operator hears of it here, on the status page and in debug.log. The node keeps running: a
+	// block from a peer must never be able to stop it.
+	if *validator && ch != nil && !useObjective {
+		nd.SetOnOtherValidator(func(o node.OtherValidator) {
+			fmt.Printf("consensus: another validator %s is proposing on this network; trusted mode runs one validator. Its block at height %d (via %s) is refused and this chain is unchanged (%d refused)\n", o.ID, o.Height, o.Via, o.Count)
+		})
+	}
+
+	// PUBLISH KEYS ON A TRUSTED (non-objective) NETWORK. There a block is proposed only for a publish,
 	// and no publish carries a valid token until a key is committed: this validator proposes its own
 	// registration until it lands. Objective networks carry it through the drain.
 	if *validator && !follow && ch != nil && !ch.Objective() && ch.PublishKeysOnChain() {
@@ -2455,8 +2485,10 @@ func cmdDaemon(args []string) error {
 			// judge which fork carries real standing (F1).
 			if follow {
 				nd.StartChainSync(attesterIDs, func(added int) {
-					fmt.Printf("chain: caught up %d block(s) from peers\n", added)
-					saveChain("catch-up")
+					if added > 0 {
+						fmt.Printf("chain: caught up %d block(s) from peers\n", added)
+					}
+					saveChain("catch-up") // also an equal-height reorg, which adds none but moves the head
 				})
 			}
 			if *floorBox {
@@ -2484,8 +2516,10 @@ func cmdDaemon(args []string) error {
 				// restarted with only -bootstrap still discovers validators via
 				// gossip and rejoins (F1). Persist each catch-up.
 				nd.StartChainSync(attesterIDs, func(added int) {
-					fmt.Printf("chain: caught up %d block(s) from peers\n", added)
-					saveChain("catch-up")
+					if added > 0 {
+						fmt.Printf("chain: caught up %d block(s) from peers\n", added)
+					}
+					saveChain("catch-up") // also an equal-height reorg, which adds none but moves the head
 				})
 				// -forge-block / -lowbond-propose: ADVERSARY / TEST HARNESS — send ONE crafted
 				// proposal to a peer and report whether the honest validator refused it, proving
@@ -3772,6 +3806,25 @@ var errReputationModeRemoved = errors.New("consensus: REFUSING TO START — repu
 	"Two of its validators publishing at the same height each signed its own block and refused the other's, and the mode never " +
 	"changed round, so the chain stopped for good. Run the default objective mode (drop -objective=false; launch with -anchors), " +
 	"or a trusted self-commit deployment with -min-rep 0")
+
+// errTrustedHasPeers refuses a trusted validator configured to share its network.
+var errTrustedHasPeers = errors.New("consensus: REFUSING TO START — a trusted network (-min-rep 0) runs exactly one validator, " +
+	"so a trusted validator takes no -quorum and no -attesters. Two trusted validators fork the chain or stop it for good. " +
+	"For one validator, pass -quorum 0 and drop -attesters (other nodes follow it with -bootstrap). " +
+	"For more than one validator, run the default objective mode: drop -min-rep 0 and launch with -anchors")
+
+// trustedRunsOneValidator refuses a trusted (non-objective) validator whose flags name a quorum or
+// attesters, at every start: minting, -join (whose -quorum is the genesis's) and a restart. The
+// runtime half, a block from another validator on this genesis, is the node's trusted-sole check.
+func trustedRunsOneValidator(objective bool, minRep int64, quorum int, attesters string) error {
+	if objective && minRep > 0 {
+		return nil
+	}
+	if quorum > 0 || strings.TrimSpace(attesters) != "" {
+		return errTrustedHasPeers
+	}
+	return nil
+}
 
 // reputationModeRemoved refuses -objective=false with -min-rep > 0 on a chain role, at every start:
 // minting, -join (the mode was node-local, so the flags decide) and a restart on an existing store.

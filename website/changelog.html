@@ -36,6 +36,7 @@
       dishonest majority could have missed such writes. The number of token signatures an entry needs
       is now set in the genesis, so every node, in every role, applies the same rule.</li>
     <li>Reputation-mode networks (-objective=false with -min-rep &gt; 0) are removed; the daemon refuses them.</li>
+    <li>Trusted networks (-min-rep 0) run exactly one validator; the daemon refuses a quorum or attesters, and if another validator appears it refuses that validator's blocks and reports it.</li>
   </ul>
 
   <h2>5 December 2026</h2>

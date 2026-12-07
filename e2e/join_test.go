@@ -11,7 +11,8 @@ import (
 )
 
 // TestJoinAdoptsTheNetworksRulesFromItsGenesis: a founder starts "Aslan: The Silt Demo Network"
-// with non-default rules. A joiner that types only -join, -bootstrap and its own role adopts every
+// with non-default rules. A joiner (a follower: a trusted network runs one validator) that types
+// only -join, -bootstrap and its own role adopts every
 // committed rule from the genesis (name included) and builds the identical genesis block. A wrong
 // -expect-network, and a typed genesis flag that disagrees with the network, each refuse to start,
 // naming the network. A restart reads the saved genesis without asking any peer.
@@ -33,7 +34,8 @@ func TestJoinAdoptsTheNetworksRulesFromItsGenesis(t *testing.T) {
 
 	store := t.TempDir()
 	j := startDaemon(t, "joiner",
-		"-listen", "127.0.0.1:0", "-store", store, "-validator", "-min-rep", "0", // trusted, as the founder (node-local)
+		// A follower: a trusted network runs one validator, so the joiner keeps a non-voting replica.
+		"-listen", "127.0.0.1:0", "-store", store, "-economy", "-min-rep", "0", // trusted, as the founder (node-local)
 		"-join", "-bootstrap", boot, "-expect-network", tag,
 		"-capacity", "1G", "-mdns=false", "-id-seed", "8502")
 	j.waitFor(t, regexp.MustCompile(`join: adopting the rules committed in the genesis of `+regexp.QuoteMeta(name)+` \[`+tag+`\]`), 30*time.Second)
@@ -55,7 +57,7 @@ func TestJoinAdoptsTheNetworksRulesFromItsGenesis(t *testing.T) {
 		t.Fatalf("a disagreeing genesis flag was not refused:\n%s", out)
 	}
 	// A restart reads the saved genesis: no -bootstrap needed, and the pin is checked against it.
-	out, err = runClientAllowErr(t, "daemon", "-listen", "127.0.0.1:0", "-store", store, "-validator",
+	out, err = runClientAllowErr(t, "daemon", "-listen", "127.0.0.1:0", "-store", store, "-economy", "-min-rep", "0",
 		"-join", "-expect-network", "111111111111", "-mdns=false", "-id-seed", "8502")
 	if err == nil || !strings.Contains(out, "not the expected network [111111111111]") || !strings.Contains(out, tag) {
 		t.Fatalf("a restart did not read the saved genesis (%s):\n%s", filepath.Join(store, "joined-genesis.cbor"), out)
