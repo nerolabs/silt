@@ -88,8 +88,11 @@ done
 dc logs val1 2>&1 | grep -E 'publish tokens: required|registry: chain-backed' | head -2 | sed 's/^/  val1: /'
 dc logs val2 2>&1 | grep -E 'publish tokens: required' | head -1 | sed 's/^/  val2: /'
 
-echo "== let both validators accrue consensus standing (bond audits) =="
-sleep 16
+echo "== wait for the launch anchors' first committed block =="
+# A real condition, not a fixed sleep: the chain is live once the anchors commit a block.
+for _ in $(seq 1 120); do dc logs val1 2>&1 | grep -q 'chain: committed block' && break; sleep 1; done
+dc logs val1 2>&1 | grep -q 'chain: committed block' || fail "the launch anchors committed no block in 120s"
+dc logs val1 2>&1 | grep -m1 'chain: committed block' | sed 's/^/  /'
 
 # The validators run objective launch anchors, where each one's publish (token-issuing) key
 # reaches the chain through the anchors' own blocks: until both are committed a client cannot

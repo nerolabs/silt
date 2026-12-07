@@ -222,19 +222,21 @@ echo "########## POSITIVE CONTROL — two honest validators commit a block #####
 dc up -d h1 h2
 wait_log h1 'registry:' 40 || { fail "h1 never served the registry"; }
 wait_log h1 'peer: [0-9a-f]{64}' 20; wait_log h2 'peer: [0-9a-f]{64}' 20
-echo "  letting bond audits accrue standing (14s)…"
-sleep 14
+# A real condition, not a fixed sleep: the anchors' chain is live once it commits a block.
+echo "  waiting for the anchors' first committed block…"
+wait_log h1 'chain: committed block [1-9]' 120 || fail "the launch anchors committed no block in 120s"
 # Publish a small file from inside h1 (it holds the registry) and expect a commit.
 REG="$ID_H1@https://10.110.0.11:4003"
 PEERS="$ID_H1@10.110.0.11:4001"
 dc exec -T h1 sh -c "head -c 65536 /dev/urandom > /tmp/f.bin; silt swarm add /tmp/f.bin -peers '$PEERS' -registry '$REG'" >/tmp/rt_add.txt 2>&1
 LINK=$(grep -oE 'silt:v1:[A-Za-z0-9_:-]+' /tmp/rt_add.txt | head -1)
 echo "  publish link: ${LINK:-<none>}"
-sleep 4
-if wait_log h1 'chain: committed block [1-9]' 20 && wait_log h2 'chain: committed block [1-9]' 20; then
+# The publish's own block, not a housekeeping one: a committed block that carries an entry.
+[ -n "$LINK" ] || fail "the positive-control publish returned no link"
+if wait_log h1 'chain: committed block [1-9][0-9]* \([1-9][0-9]* entries' 30 && wait_log h2 'chain: committed block [1-9][0-9]* \([1-9][0-9]* entries' 30; then
   echo "  POSITIVE CONTROL: PASS — H1 & H2 both committed a real block through consensus"
-  dc logs h1 2>&1 | grep -oE 'chain: committed block [0-9]+ \([^)]*\)' | tail -1 | sed 's/^/    h1: /'
-  dc logs h2 2>&1 | grep -oE 'chain: committed block [0-9]+ \([^)]*\)' | tail -1 | sed 's/^/    h2: /'
+  dc logs h1 2>&1 | grep -oE 'chain: committed block [0-9]+ \([1-9][0-9]* entries[^)]*\)' | tail -1 | sed 's/^/    h1: /'
+  dc logs h2 2>&1 | grep -oE 'chain: committed block [0-9]+ \([1-9][0-9]* entries[^)]*\)' | tail -1 | sed 's/^/    h2: /'
 else
   fail "honest quorum did NOT commit a normal block — quorum is not healthy, later rejections are meaningless"
   dc logs h1 2>&1 | tail -15 | sed 's/^/    h1: /'
