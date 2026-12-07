@@ -10,20 +10,19 @@
 #  peer ─┤ a second -validator that MUTUALLY audits honest over the wire
 #  │ (real MsgBondChallenge → `bond challenge … passed=true`), and
 #  │ earns standing proportional to its own real bond.
-#  adversary ┘ the NEGATIVE control: an UNDER-BONDED validator that tries to
-#  propose a well-formed block to honest (-lowbond-propose); an
-#  honest validator REFUSES it (ErrLowReputation) before attesting
-#  — a shortcut earns nothing.
+#  adversary ┘ the NEGATIVE control: an UNDER-BONDED validator outside the
+#  launch set that tries to propose a well-formed block to honest
+#  (-lowbond-propose); honest REFUSES it ("not a launch anchor")
+#  before attesting — a shortcut earns nothing.
 #
-# The daemons run the LEGACY subjective path (-objective=false, like
-# examples/flow4) so a single small cluster commits without the objective
-# path's -anchors/-mature-validators launch set — the bond MECHANISM (seal,
-# challenge, standing, refusal) is identical on both paths; this test measures
-# the bond, not fork-choice.
+# The daemons run the launch design: objective consensus with honest and peer as
+# the two launch anchors (-anchors), so a commit takes both, and before the
+# hand-off only an anchor proposes. The bond MECHANISM (seal, challenge,
+# standing) is what this test measures, not fork-choice.
 #
-# Peer/adversary NodeIDs are H(pubkey) of a fixed -id-seed, so run.sh learns
-# them up front (via `silt id` in a throwaway container) and fills -attesters /
-# bootstrap before launch — no probe daemon needed (as in flow4).
+# Every NodeID is H(pubkey) of a fixed -id-seed, so run.sh learns them up front
+# (via `silt id` in a throwaway container) and fills -anchors / -attesters /
+# bootstrap before launch — no probe daemon needed.
 
 networks:
   bond:
@@ -45,8 +44,10 @@ services:
       - -listen=0.0.0.0:4001
       - -store=/data
       - -validator
-      - -objective=false
-      - -min-rep=100
+      - -min-bond=4M
+      - -mature-validators=3
+      - -require-tokens=0
+      - -anchors=${HONEST_ID:-unset},${PEER_ID:-unset}
       - -quorum=1
       - -attesters=${PEER_ID:-unset}
       - -bond=${BOND_SIZE:-64M}
@@ -56,7 +57,7 @@ services:
       - -bond-label-k=64
       - -capacity=2G
       - -mdns=false
-      - -log=info
+      - -log=debug   # the refusal REASON (gather/prepare: REJECTED) is a debug line; PHASE 2 reads it
     networks:
       bond:
         ipv4_address: 10.100.0.10
@@ -75,8 +76,10 @@ services:
       - -listen=0.0.0.0:4001
       - -store=/data
       - -validator
-      - -objective=false
-      - -min-rep=100
+      - -min-bond=4M
+      - -mature-validators=3
+      - -require-tokens=0
+      - -anchors=${HONEST_ID:-unset},${PEER_ID:-unset}
       - -quorum=1
       - -attesters=${HONEST_ID:-unset}
       - -bootstrap=${HONEST_ID:-unset}@10.100.0.10:4001
@@ -88,7 +91,7 @@ services:
       - -capacity=2G
       - -mdns=false
       # POSITIVE CONTROL for PHASE 2 (the audit bond): peer is a real 64M-bonded
-      # validator, so its WELL-FORMED block to honest MUST be ATTESTED. Without
+      # launch anchor, so its WELL-FORMED block to honest MUST be ATTESTED. Without
       # this, PHASE 2's low-bond "correctly REJECTED" (which fires for ANY OK:false —
       # wrong-parent, decode, a reject-all wedged honest) could not be attributed to
       # the low-bond gate: a honest that rejects EVERY proposal looks identical to
@@ -101,9 +104,11 @@ services:
       bond:
         ipv4_address: 10.100.0.11
 
-  # NEGATIVE control: an UNDER-BONDED validator (a 4K "plot") that tries to
-  # propose to honest anyway (-lowbond-propose). honest refuses it before
-  # attesting: `adversary: lowbond-propose proposal correctly REJECTED by …`.
+  # NEGATIVE control: an UNDER-BONDED validator (a 1M plot, under the 4M
+  # -min-bond) outside the launch set that tries to propose to honest anyway
+  # (-lowbond-propose, which also lifts the start-up -min-bond refusal for this
+  # adversary alone). honest refuses it before attesting, as "not a launch
+  # anchor": `adversary: lowbond-propose proposal correctly REJECTED by …`.
   # Started only in the negative phase (profile) so the positive phase stays clean.
   adversary:
     image: silt-bond
@@ -116,11 +121,13 @@ services:
       - -listen=0.0.0.0:4001
       - -store=/data
       - -validator
-      - -objective=false
-      - -min-rep=100
+      - -min-bond=4M
+      - -mature-validators=3
+      - -require-tokens=0
+      - -anchors=${HONEST_ID:-unset},${PEER_ID:-unset}
       - -quorum=1
       - -bootstrap=${HONEST_ID:-unset}@10.100.0.10:4001
-      - -bond=4K
+      - -bond=1M   # a stacked bond is a whole number of MiB; 1M is under the 4M -min-bond
       - -min-bond-floor=0
       - -bond-audit=1s
       - -bond-ttl=0

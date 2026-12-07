@@ -22,11 +22,6 @@ dc() { docker compose -p economy "$@"; }
 cleanup() { [ "${KEEP:-0}" = 1 ] || dc down -v >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-VAL1_ID=171e68f02e6f66bf9ff65c13c75d9b2b492c2f40ed61e06507cb8b227c3970d5
-VAL2_ID=49a396496b0973f889ae30bf6f546ef366c535c2b13f6be4f91791cf42375fbd
-PEERS="$VAL1_ID@10.80.0.11:4001,$VAL2_ID@10.80.0.12:4001"
-REG="$VAL1_ID@https://10.80.0.11:4003"
-
 pass=1
 fail() { echo "FAIL: $*"; pass=0; }
 
@@ -34,6 +29,15 @@ echo "== build the silt binary on the host (linux/$(go env GOARCH)) and the imag
 ( cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH="$(go env GOARCH)" go build -trimpath -o integration/economy/silt ./cmd/silt ) \
   || { echo "FAIL: host (linux) build"; exit 1; }
 docker build -q -t silt-economy . >/dev/null || { echo "FAIL: image build"; exit 1; }
+# The validators' NodeIDs are derived from their -id-seed by THIS build (the identity scheme has
+# changed before, and hardcoded IDs went stale), so learn them with `silt id` in a container.
+sid() { docker run --rm silt-economy silt id -id-seed "$1" 2>/dev/null | grep -oE '[0-9a-f]{64}' | head -1; }
+VAL1_ID=$(sid 1); VAL2_ID=$(sid 2)
+[ -n "$VAL1_ID" ] && [ -n "$VAL2_ID" ] || { echo "FAIL: could not derive the validators' NodeIDs"; exit 1; }
+export VAL1_ID VAL2_ID
+echo "  val1=$VAL1_ID  val2=$VAL2_ID"
+PEERS="$VAL1_ID@10.80.0.11:4001,$VAL2_ID@10.80.0.12:4001"
+REG="$VAL1_ID@https://10.80.0.11:4003"
 # The linux binary above runs in the container; the sim (CLAIM a) runs on the
 # HOST, so also build a host-native binary for it (not committed; scratch temp).
 SIM_BIN=$(mktemp -t silt-economy-sim.XXXXXX)
@@ -87,6 +91,22 @@ dc logs val2 2>&1 | grep -E 'publish tokens: required' | head -1 | sed 's/^/  va
 echo "== let both validators accrue consensus standing (bond audits) =="
 sleep 16
 
+# The validators run objective launch anchors, where each one's publish (token-issuing) key
+# reaches the chain through the anchors' own blocks: until both are committed a client cannot
+# gather the two token signatures, and every tokened publish fails before it reaches the chain.
+# That is a readiness gap, not a verdict, so each tokened publish below is retried while (and
+# only while) the token gather itself is what failed. Any other outcome is judged as before.
+tokens_not_ready() { grep -qE 'could not gather enough publish-token signatures|no cached publish-credit issuer key|has no committed publish key' "$1"; }
+tokened_add() { # <outfile> <silt swarm add args...>
+  local out=$1 i; shift
+  for i in $(seq 1 24); do
+    dc exec -T holder sh -c "silt swarm add $*" >"$out" 2>&1 || true
+    tokens_not_ready "$out" || return 0
+    sleep 5
+  done
+  echo "  (the validators' publish keys were still not usable after 120s)"
+}
+
 # ─────────────────────────────────────────────────────────────────────────────
 # CLAIM (b) CONTROL 1: a token-less publish is REFUSED (-require-tokens is on). Since 2026-11-26 the
 # client acquires the network's required token by default, so the token-less publish is asked for
@@ -109,7 +129,7 @@ fi
 # ─────────────────────────────────────────────────────────────────────────────
 echo ""
 echo "== CLAIM (b) control 2: an -allow-publisher (durable identity) publish is REFUSED =="
-dc exec -T holder sh -c "silt swarm add /tmp/f0.bin -allow-publisher -peers '$PEERS' -registry '$REG'" >/tmp/econ_addp.out 2>&1 || true
+tokened_add /tmp/econ_addp.out "/tmp/f0.bin -allow-publisher -peers '$PEERS' -registry '$REG'"
 tail -1 /tmp/econ_addp.out | sed 's/^/  /'
 if grep -qiE 'carries a durable Publisher|permanent linkage' /tmp/econ_addp.out; then
   echo "  control 2: PASS — durable-Publisher publish refused (permanent linkage rejected)"
@@ -127,7 +147,7 @@ fi
 echo ""
 echo "== CLAIM (b) positive: a tokened publish (quorum 2) COMMITS with no Publisher =="
 H_BEFORE=$(dc exec -T val1 sh -c 'silt chain-status -store /data' 2>/dev/null | awk '/head height/{print $3}' | tr -d '\r')
-dc exec -T holder sh -c "silt swarm add /tmp/f0.bin -token-quorum 2 -save-token /tmp/tok -peers '$PEERS' -registry '$REG'" >/tmp/econ_add1.out 2>&1 || true
+tokened_add /tmp/econ_add1.out "/tmp/f0.bin -token-quorum 2 -save-token /tmp/tok -peers '$PEERS' -registry '$REG'"
 LINK=$(grep -oE 'silt:v1:[A-Za-z0-9_:-]+' /tmp/econ_add1.out | head -1)
 echo "  link: ${LINK:-<none>}"
 sleep 4

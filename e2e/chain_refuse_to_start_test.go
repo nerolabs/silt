@@ -29,7 +29,7 @@ func chainRefuseArgs(store string, seed string, extra ...string) []string {
 	args := []string{
 		"-listen", "127.0.0.1:0", "-store", store,
 		"-serve-registry", "127.0.0.1:0", "-validator",
-		"-objective=false", "-min-rep", "100", "-quorum", "1",
+		"-min-rep", "0", "-quorum", "0",
 		"-bond", "8M", "-min-bond-floor", "0",
 		"-capacity", "1G", "-mdns=false", "-id-seed", seed, // seeds 4821/4822: unique across e2e (4801–4811 taken)
 	}

@@ -74,7 +74,7 @@ async function refresh() {
     document.getElementById("served").textContent = cards.served;
     document.getElementById("servedsub").textContent = cards.servedsub;
     const banner = document.getElementById("banner");
-    const bannerText = siltRender.prereleaseBanner(s);
+    const bannerText = [siltRender.otherValidatorWarning(s), siltRender.prereleaseBanner(s)].filter(Boolean).join(" ");
     banner.textContent = bannerText;
     banner.hidden = !bannerText;
     siltRender.showNetwork(s);

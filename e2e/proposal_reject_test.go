@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"path/filepath"
 	"regexp"
 	"testing"
 	"time"
@@ -14,10 +15,14 @@ import (
 // (low-bond→reject). Both are single-message exchanges — the honest node replies
 // "won't attest", which the red-team daemon observes and reports.
 
+// rejectVal is a trusted validator (-min-rep 0, -quorum 0): a forged signature is refused in every
+// mode. -strict-payloads=false keeps it from registering a publish key, so no block is ever
+// committed and the forger's block, built on the genesis, chains to the target's head: the
+// signature is then the only thing wrong with it.
 func rejectVal(store string, extra ...string) []string {
 	return append([]string{
 		"-listen", "127.0.0.1:0", "-store", store, "-validator",
-		"-objective=false", "-min-rep", "100", "-quorum", "1",
+		"-min-rep", "0", "-quorum", "0", "-strict-payloads=false",
 		"-bond", "8M", "-bond-audit", "1s",
 		"-capacity", "1G", "-mdns=false",
 	}, extra...)
@@ -32,7 +37,8 @@ func TestForgedBlockRejectedOverTCP(t *testing.T) {
 	}
 	idA := identity.FromSeed(8001).NodeID().String()
 
-	a := startDaemon(t, "A(honest)", rejectVal(t.TempDir(), "-id-seed", "8001")...)
+	storeA := t.TempDir()
+	a := startDaemon(t, "A(honest)", rejectVal(storeA, "-id-seed", "8001", "-log", "debug")...)
 	pa := a.waitFor(t, rePeer, 20*time.Second)
 	bootA := pa[1] + "@" + pa[2]
 
@@ -42,30 +48,13 @@ func TestForgedBlockRejectedOverTCP(t *testing.T) {
 
 	// The forger reports that the honest validator refused its forged proposal.
 	f.waitFor(t, regexp.MustCompile(`forge-block proposal correctly REJECTED by `+idA), 30*time.Second)
-}
-
-// TestLowBondProposerRejectedOverTCP: an UNDER-BONDED validator (a tiny bond, far below
-// the min-rep bar) proposes a correctly-signed, well-formed block; the honest target
-// refuses to attest because the proposer is not a qualified bonded validator — over
-// real TCP.
-func TestLowBondProposerRejectedOverTCP(t *testing.T) {
-	if testing.Short() {
-		t.Skip("e2e spawns processes; skipped under -short")
+	// ...and the refusal is the signature, not something incidental (a wrong parent, a second
+	// validator on a trusted network).
+	waitForInLog(t, filepath.Join(storeA, "debug.log"),
+		regexp.MustCompile(`gather/prepare: REJECTED \(ValidateProposal\).*reason="?chain: bad signature: proposer`), 30*time.Second)
+	if m := a.out.find(reOtherValidator); m != nil {
+		t.Fatalf("a forged block was reported as another validator: %q", m[0])
 	}
-	idA := identity.FromSeed(8003).NodeID().String()
-
-	a := startDaemon(t, "A(honest)", rejectVal(t.TempDir(), "-id-seed", "8003")...)
-	pa := a.waitFor(t, rePeer, 20*time.Second)
-	bootA := pa[1] + "@" + pa[2]
-
-	// L holds only a 128 KiB bond — earns standing far below the -min-rep 100 bar, so it
-	// is not a qualified proposer. Its block is otherwise valid and correctly signed, so
-	// the ONLY reason for refusal is its insufficient bond.
-	l := startDaemon(t, "L(low-bond)", rejectVal(t.TempDir(),
-		"-bootstrap", bootA, "-bond", "128K", "-lowbond-propose", idA, "-id-seed", "8004")...)
-	l.waitFor(t, reBootstrap, 20*time.Second)
-
-	l.waitFor(t, regexp.MustCompile(`lowbond-propose proposal correctly REJECTED by `+idA), 30*time.Second)
 }
 
 // TestLowBondProposerRejectedObjectiveOverTCP is the low-bond drill under objective
@@ -89,7 +78,8 @@ func TestLowBondProposerRejectedObjectiveOverTCP(t *testing.T) {
 			"-capacity", "1G", "-mdns=false", "-id-seed", seed,
 		}, extra...)
 	}
-	a := startDaemon(t, "A(anchor)", objective(t.TempDir(), "8101", "-bond", "8M", "-attesters", idB)...)
+	storeA := t.TempDir()
+	a := startDaemon(t, "A(anchor)", objective(storeA, "8101", "-bond", "8M", "-attesters", idB, "-log", "debug")...)
 	pa := a.waitFor(t, rePeer, 20*time.Second)
 	bootA := idA + "@" + pa[2]
 	b := startDaemon(t, "B(anchor)", objective(t.TempDir(), "8102", "-bond", "8M", "-bootstrap", bootA)...)
@@ -98,4 +88,8 @@ func TestLowBondProposerRejectedObjectiveOverTCP(t *testing.T) {
 	l := startDaemon(t, "L(low-bond)", objective(t.TempDir(), "8103",
 		"-bond", "1M", "-bootstrap", bootA, "-lowbond-propose", idA)...)
 	l.waitFor(t, regexp.MustCompile(`lowbond-propose proposal correctly REJECTED by `+idA), 60*time.Second)
+	// ...and the refusal is the launch-set rule, not something incidental: the drill builds its
+	// block at A's head (it waits for that), so a wrong parent cannot be the reason.
+	waitForInLog(t, filepath.Join(storeA, "debug.log"),
+		regexp.MustCompile(`gather/prepare: REJECTED \(ValidateProposal\).*is not a launch anchor`), 30*time.Second)
 }

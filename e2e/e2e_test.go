@@ -404,7 +404,7 @@ func waitForInLog(t *testing.T, path string, re *regexp.Regexp, timeout time.Dur
 // decide: whether the one-shot client should carry a chain at all.
 //
 // THE OLDER REASON, AND WHY IT NO LONGER GOVERNS. This note used to say the era-4 READINESS
-// TALLY is what keeps the fixture below v5: -objective=false makes chain.objective false, so
+// TALLY is what keeps the fixture below v5: a non-objective (trusted) validator has chain.objective false, so
 // epochsEnabled is false, so apply never calls rotateEpoch, and the tally lives inside
 // rotateEpoch. That trace is still correct and still pinned by core/chain
 // TestNonObjectiveTopologyCanNeverLatchEra4. It is no longer the operative gate, because
@@ -449,7 +449,7 @@ func TestPaidDeliveryLaneRefusesWithoutACommittedKeyBinding(t *testing.T) {
 		"-serve-registry", "127.0.0.1:0", "-validator",
 		"-accept-delivery-receipts", "-delivery-idle-window", "10m", "-epoch-blocks", "8", // a paid lane needs an epoch clock
 		"-grant-capacity", "256", "-grant-per-hour", "256", // and a configured faucet
-		"-objective=false", "-min-rep", "100", "-quorum", "1",
+		"-min-rep", "0", "-quorum", "0",
 		"-bond", "8M", "-min-bond-floor", "0",
 		"-capacity", "1G", "-mdns=false", "-id-seed", "4801")
 	a.waitFor(t, regexp.MustCompile(`delivery receipts: ACCEPTING`), 20*time.Second)
@@ -507,7 +507,7 @@ func TestDeliveryReceiptRefusedWhenLaneOff(t *testing.T) {
 	a := startDaemon(t, "no-receipts",
 		"-listen", "127.0.0.1:0", "-store", t.TempDir(),
 		"-serve-registry", "127.0.0.1:0", "-validator",
-		"-objective=false", "-min-rep", "100", "-quorum", "1",
+		"-min-rep", "0", "-quorum", "0",
 		"-bond", "8M", "-min-bond-floor", "0",
 		"-capacity", "1G", "-mdns=false", "-id-seed", "4802")
 	peer := a.waitFor(t, rePeer, 20*time.Second)
@@ -597,8 +597,8 @@ func runClientAllowErr(t *testing.T, args ...string) (string, error) {
 // rubber-stamp": a node that will not run cannot rubber-stamp anything.
 // TestPublishCommitFetchOverTCP is the positive control — with the explicit
 // -quorum 0 trusted-deployment setting the same publish commits;
-// TestBondEarnedStandingCommitsOverTCP shows the earned-standing objective path
-// with an anchor launch set.
+// TestObjectiveConsensusCommitsOverTCP shows the objective path with an anchor
+// launch set.
 func TestDefaultsRefuseRubberStampCommit(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e spawns processes; skipped under -short")
@@ -616,90 +616,6 @@ func TestDefaultsRefuseRubberStampCommit(t *testing.T) {
 	a.waitFor(t, reRefuse, 20*time.Second)
 }
 
-// TestBondEarnedStandingCommitsOverTCP is the e2e tier for the trust pivot
-// (T1b): two validators earn consensus standing by proving their storage
-// bonds to EACH OTHER over TCP (gossip → challenge → verify → ledger), and a
-// publish then commits on the SAFE min-rep path — no `-quorum 0` trusted-
-// deployment shortcut. Standing is earned, not granted; a publish that commits
-// here means real held storage bought the write.
-func TestBondEarnedStandingCommitsOverTCP(t *testing.T) {
-	if testing.Short() {
-		t.Skip("e2e spawns processes; skipped under -short")
-	}
-	// Deterministic ids so A can name B as its attester before B exists.
-	idB := identity.FromSeed(1002).NodeID().String()
-
-	// A: registry + validator + bond; min-rep 100 (earned standing required),
-	// quorum 1, and B is its attester. Fast bond audit so the test is quick.
-	a := startDaemon(t, "A",
-		"-listen", "127.0.0.1:0", "-store", t.TempDir(),
-		"-serve-registry", "127.0.0.1:0", "-validator",
-		"-objective=false", "-min-rep", "100", "-quorum", "1", "-attesters", idB,
-		"-bond", "8M", "-bond-audit", "1s",
-		"-capacity", "1G", "-mdns=false", "-id-seed", "1001")
-	peer := a.waitFor(t, rePeer, 20*time.Second)
-	idA, addrA := peer[1], peer[2]
-	regRef := a.waitFor(t, reRegistry, 20*time.Second)[1]
-	bootstrapA := idA + "@" + addrA
-
-	// B: validator + bond, joined to A. Both run bond audits, so each earns
-	// the other's standing in its own ledger.
-	b := startDaemon(t, "B",
-		"-listen", "127.0.0.1:0", "-store", t.TempDir(),
-		"-bootstrap", bootstrapA, "-validator",
-		"-objective=false", "-min-rep", "100", "-quorum", "1",
-		"-bond", "8M", "-bond-audit", "1s",
-		"-capacity", "1G", "-mdns=false", "-id-seed", "1002")
-	b.waitFor(t, reBootstrap, 20*time.Second)
-
-	src := filepath.Join(t.TempDir(), "payload.bin")
-	want := make([]byte, 256<<10)
-	rand.New(rand.NewSource(0xB0AD)).Read(want)
-	if err := os.WriteFile(src, want, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Publish, retrying until the bond audit has earned standing on both sides
-	// (a few 1s rounds). A success here is a real quorum commit on min-rep 100.
-	// runClientAllowErr returns combined stdout+stderr, so match the link
-	// anywhere (not the ^-anchored, stdout-only reLink). "silt:v1:" does not
-	// occur inside the "siltcare:v1:" care link, so this finds the real link.
-	reAnyLink := regexp.MustCompile(`silt:v1:\S+`)
-	var link, lastOut string
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		// Bond-earned-standing CONSENSUS test, not encryption: pin convergent so each
-		// retry re-proposes the SAME root while the two validators earn mutual
-		// standing (the private default mints a fresh root per attempt — H6).
-		out, err := runClientAllowErr(t, "swarm", "add", src,
-			"-peers", bootstrapA, "-registry", regRef, "-chunk-size", "65536", "-mode", "convergent")
-		lastOut = out
-		if err == nil {
-			if link = reAnyLink.FindString(out); link != "" {
-				break
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("bonded validators never earned committable standing:\n%s", lastOut)
-		}
-		time.Sleep(1 * time.Second)
-	}
-	// The publish drove a real quorum commit (not a self-commit).
-	a.waitFor(t, reCommitted, 10*time.Second)
-
-	// And the file round-trips bit-perfect.
-	dst := filepath.Join(t.TempDir(), "fetched.bin")
-	runClient(t, "swarm", "get", link, "-o", dst, "-peers", bootstrapA, "-registry", regRef)
-	got, err := os.ReadFile(dst)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != len(want) || !bytes.Equal(got, want) {
-		t.Fatalf("round-trip corrupted the file: got %d bytes, want %d", len(got), len(want))
-	}
-	_ = b
-}
-
 // TestChainRevocationCommitsOverTCP is the e2e tier for the accountability fix:
 // a validator proposes an on-chain takedown of a published root, and it COMMITS
 // through a real quorum over real TCP. The per-operator honoring (a subscribing
@@ -711,12 +627,18 @@ func TestChainRevocationCommitsOverTCP(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e spawns processes; skipped under -short")
 	}
+	// Objective consensus: three launch anchors, so a commit takes two of them (a real quorum), and
+	// C, the revoker, is an anchor too: before the hand-off only anchors propose. Tokens are not
+	// under test here, so the founder opts out of them (-require-tokens 0).
+	idA0 := identity.FromSeed(3001).NodeID().String()
 	idB := identity.FromSeed(3002).NodeID().String()
+	idC := identity.FromSeed(3003).NodeID().String()
+	revAnchors := idA0 + "," + idB + "," + idC
 	a := startDaemon(t, "A",
 		"-listen", "127.0.0.1:0", "-store", t.TempDir(),
 		"-serve-registry", "127.0.0.1:0", "-validator",
-		"-objective=false", "-min-rep", "100", "-quorum", "1", "-attesters", idB,
-		"-bond", "8M", "-bond-audit", "1s",
+		"-anchors", revAnchors, "-mature-validators", "3", "-require-tokens", "0", "-attesters", idB+","+idC,
+		"-min-bond", "1M", "-min-bond-floor", "0", "-bond", "8M", "-bond-audit", "1s",
 		"-capacity", "1G", "-mdns=false", "-id-seed", "3001")
 	peer := a.waitFor(t, rePeer, 20*time.Second)
 	idA, addrA := peer[1], peer[2]
@@ -726,12 +648,24 @@ func TestChainRevocationCommitsOverTCP(t *testing.T) {
 	b := startDaemon(t, "B",
 		"-listen", "127.0.0.1:0", "-store", t.TempDir(),
 		"-bootstrap", bootstrapA, "-validator",
-		"-objective=false", "-min-rep", "100", "-quorum", "1",
-		"-bond", "8M", "-bond-audit", "1s",
+		"-anchors", revAnchors, "-mature-validators", "3", "-require-tokens", "0", "-attesters", idA+","+idC,
+		"-min-bond", "1M", "-min-bond-floor", "0", "-bond", "8M", "-bond-audit", "1s",
 		"-capacity", "1G", "-mdns=false", "-id-seed", "3002")
 	b.waitFor(t, reBootstrap, 20*time.Second)
+	// C runs from the start, so all three anchors commit the publish; it restarts on its own store
+	// below with the root to revoke.
+	storeC := t.TempDir()
+	cArgs := func(extra ...string) []string {
+		return append([]string{"-listen", "127.0.0.1:0", "-store", storeC,
+			"-bootstrap", bootstrapA, "-validator",
+			"-anchors", revAnchors, "-mature-validators", "3", "-require-tokens", "0", "-attesters", idA + "," + idB,
+			"-min-bond", "1M", "-min-bond-floor", "0", "-bond", "8M", "-bond-audit", "1s",
+			"-capacity", "1G", "-mdns=false", "-id-seed", "3003"}, extra...)
+	}
+	c0 := startDaemon(t, "C", cArgs()...)
+	c0.waitFor(t, reBootstrap, 20*time.Second)
 
-	// Publish a root, retrying until the bonded quorum can commit it.
+	// Publish a root, retrying until the anchors' quorum can commit it.
 	src := filepath.Join(t.TempDir(), "payload.bin")
 	want := make([]byte, 128<<10)
 	rand.New(rand.NewSource(0xF5)).Read(want)
@@ -740,7 +674,7 @@ func TestChainRevocationCommitsOverTCP(t *testing.T) {
 	}
 	reAnyLink := regexp.MustCompile(`silt:v1:\S+`)
 	var linkStr, lastOut string
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	for {
 		// Consensus/revocation test, not encryption: pin convergent so each retry
 		// re-proposes the SAME root as the quorum forms (private mints a fresh root
@@ -762,20 +696,16 @@ func TestChainRevocationCommitsOverTCP(t *testing.T) {
 		t.Fatalf("parse link %q: %v", linkStr, err)
 	}
 
-	// A third validator is told to REVOKE that root: once it has earned standing
-	// and seen the root committed, it proposes an on-chain takedown that commits
-	// through the quorum, signed by its own key as the curator. It follows itself (F5).
-	c := startDaemon(t, "C",
-		"-listen", "127.0.0.1:0", "-store", t.TempDir(),
-		"-bootstrap", bootstrapA, "-validator",
-		"-objective=false", "-min-rep", "100", "-quorum", "1", "-attesters", idA,
-		"-bond", "8M", "-bond-audit", "1s",
-		"-revoke", h.Root.String(), "-honor-curators", "self",
-		"-capacity", "1G", "-mdns=false", "-id-seed", "3003")
+	// The third anchor is told to REVOKE that root: restarted on its store with the root, once it
+	// has seen the root committed it proposes an on-chain takedown that commits through the quorum,
+	// signed by its own key as the curator. It follows itself (F5).
+	c0.cmd.Process.Kill()
+	_ = c0.wait()
+	c := startDaemon(t, "C-revoker", cArgs("-revoke", h.Root.String(), "-honor-curators", "self")...)
 	c.waitFor(t, reBootstrap, 20*time.Second)
 
 	reRevoked := regexp.MustCompile(`proposed on-chain revocation of ` + h.Root.String())
-	c.waitFor(t, reRevoked, 40*time.Second)
+	c.waitFor(t, reRevoked, 60*time.Second)
 	_ = b
 }
 
@@ -876,12 +806,13 @@ func TestUnlinkablePublishOverTCP(t *testing.T) {
 	idB := identity.FromSeed(3002).NodeID().String()
 	idC := identity.FromSeed(3003).NodeID().String()
 
-	// Three validators: each a token issuer, requires a 2-of-3 token, knows the
-	// other two as attesters. Fast bond audit so standing/issuer-keys warm up.
+	// Three validators, the objective network's launch anchors: each a token issuer (a launch
+	// anchor is a qualified signer before the hand-off), requiring a 2-of-3 token.
 	common := func(seed string, others string) []string {
 		return []string{
 			"-listen", "127.0.0.1:0", "-store", t.TempDir(), "-validator",
-			"-objective=false", "-min-rep", "100", "-quorum", "1", "-attesters", others,
+			"-anchors", idA + "," + idB + "," + idC, "-mature-validators", "3", "-attesters", others,
+			"-min-bond", "1M", "-min-bond-floor", "0",
 			"-require-tokens", "2", "-bond", "8M", "-bond-audit", "1s",
 			"-capacity", "1G", "-mdns=false", "-id-seed", seed,
 		}
@@ -908,11 +839,11 @@ func TestUnlinkablePublishOverTCP(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Publish with a 2-of-3 token, retrying while standing + issuer keys warm up.
+	// Publish with a 2-of-3 token, retrying while the issuer keys warm up.
 	allPeers := strings.Join([]string{bootA, bootB, bootC}, ",")
 	reAnyLink := regexp.MustCompile(`silt:v1:\S+`)
 	var link, lastOut string
-	deadline := time.Now().Add(40 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	for {
 		out, err := runClientAllowErr(t, "swarm", "add", src,
 			"-peers", allPeers, "-registry", regRef, "-token-quorum", "2", "-chunk-size", "65536")
