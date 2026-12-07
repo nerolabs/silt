@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -17,7 +17,7 @@ type lightFixture struct {
 	c       *Chain
 	id      ports.Hash
 	params  ConsensusParams
-	keys    []ed25519.PrivateKey
+	keys    []*hybridsig.PrivateKey
 	genesis Block
 	blocks  map[uint64]Block
 	provs   map[uint64]*WitnessProvider
@@ -27,7 +27,14 @@ type lightFixture struct {
 
 func buildLightFixture(t *testing.T) lightFixture {
 	t.Helper()
-	keys := make([]ed25519.PrivateKey, 4)
+	return buildLightFixtureWith(t, 1024, 3, true)
+}
+
+// buildLightFixtureWith builds the anchored launch-mode chain to height top with the given epoch
+// length, registering the issuer's key at height 2 when withIssuerKey.
+func buildLightFixtureWith(t *testing.T, epochBlocks, top uint64, withIssuerKey bool) lightFixture {
+	t.Helper()
+	keys := make([]*hybridsig.PrivateKey, 4)
 	anchors := map[ports.NodeID]bool{}
 	for i := range keys {
 		keys[i] = key(int64(91000 + i))
@@ -36,6 +43,9 @@ func buildLightFixture(t *testing.T) lightFixture {
 	cfg := withMaintainers(Config{
 		Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, StackedActivationHeight: 1, // a committed genesis is stacked from height 1
 		Anchors: anchors, AnchorQuorum: 1, MatureValidators: 64, // stays in launch mode
+		// An anchored objective network must run epochs (HandOffNeedsEpochs). With epochs on, keys
+		// freeze at every boundary, genesis included, so every certificate names its signers by id.
+		EpochBlocks: epochBlocks,
 	})
 	c := New(cfg, func(ports.NodeID) int64 { return 0 })
 	c.SetBondVerifier(objectiveVerify)
@@ -53,13 +63,13 @@ func buildLightFixture(t *testing.T) lightFixture {
 	f.fp = ports.Hash{0xfe, 0xed}
 	f.issuer = idOf(keys[1])
 	sf := structFixture{c: c, keys: keys}
-	for h := uint64(1); h <= 3; h++ {
+	for h := uint64(1); h <= top; h++ {
 		b := sf.mkBlock(t, func(b *Block) {
 			b.Entries = []ports.Entry{entry(byte(h))}
 			if h >= 2 {
 				b.LastCommit = c.HeadCarrier()
 			}
-			if h == 2 {
+			if h == 2 && withIssuerKey {
 				b.IssuerKeys = []IssuerKeyReg{SignIssuerKeyReg(keys[1], 0, f.fp)}
 			}
 		})
@@ -80,14 +90,36 @@ func buildLightFixture(t *testing.T) lightFixture {
 	return f
 }
 
-// viaChild verifies x with the precommits its child republishes.
+// resolve puts a certificate's by-id signers back in inline form the way the node's light client
+// does (core/node lightVerifyHead): each signer's key is read from state the peer serves, the frozen
+// key first and then the live one, and taken only if it hashes to the signer's id. The served proof
+// is not what makes a key trustworthy; its hash is.
+func (f lightFixture) resolve(t *testing.T, x Block, cert []Attestation) []Attestation {
+	t.Helper()
+	prov := f.provs[x.Height]
+	if prov == nil {
+		return cert
+	}
+	keys := map[ports.NodeID][]byte{}
+	for _, id := range LightBySignerIDs(cert) {
+		for _, k := range [][]byte{LightFrozenKeyKey(id), LightLiveKeyKey(id)} {
+			if v, _, ok := prov.Leaf(k); ok && LightKeyIs(v, id) {
+				keys[id] = v
+				break
+			}
+		}
+	}
+	return LightResolveCert(cert, keys)
+}
+
+// viaChild verifies x with the precommits its child republishes, resolved as a client resolves them.
 func (f lightFixture) viaChild(t *testing.T, x, next Block) (ports.Hash, error) {
 	t.Helper()
 	cert, err := LightCarrierFor(x, next)
 	if err != nil {
 		return ports.Hash{}, err
 	}
-	return VerifyLaunchCommittedHead(f.id, f.params, x, cert)
+	return VerifyLaunchCommittedHead(f.id, f.params, x, f.resolve(t, x, cert))
 }
 
 // issuerKey reads the issuer's fingerprint at height h as a client would: verify the head, then
@@ -189,7 +221,7 @@ func TestLightClientCountsOneRound(t *testing.T) {
 // client's parameters come only from a genesis that hashes to the trusted chain ID.
 func TestLightClientRefusesAnotherNetworksHead(t *testing.T) {
 	f := buildLightFixture(t)
-	if _, err := VerifyLaunchCommittedHead(ports.Hash{0x01}, f.params, f.blocks[2], f.blocks[3].LastCommit); !errors.Is(err, ErrLightQuorum) {
+	if _, err := VerifyLaunchCommittedHead(ports.Hash{0x01}, f.params, f.blocks[2], f.resolve(t, f.blocks[2], f.blocks[3].LastCommit)); !errors.Is(err, ErrLightQuorum) {
 		t.Fatalf("a head certified on another network must be refused: %v", err)
 	}
 	if _, err := LightGenesisParams(ports.Hash{0x01}, f.genesis); !errors.Is(err, ErrLightGenesis) {
@@ -266,10 +298,11 @@ func TestLightClientRefusesATamperedLeaf(t *testing.T) {
 func TestLightClientVerifiesTheHeadFromItsOwnAtts(t *testing.T) {
 	f := buildLightFixture(t)
 	x := f.blocks[3]
-	if _, err := VerifyLaunchCommittedHead(f.id, f.params, x, x.Atts); err != nil {
+	own := f.resolve(t, x, x.Atts)
+	if _, err := VerifyLaunchCommittedHead(f.id, f.params, x, own); err != nil {
 		t.Fatalf("the head's own precommits must certify it: %v", err)
 	}
-	forged := append([]Attestation(nil), x.Atts...)
+	forged := append([]Attestation(nil), own...)
 	for i := range forged {
 		sig := append([]byte(nil), forged[i].Sig...)
 		sig[0] ^= 1
@@ -277,5 +310,93 @@ func TestLightClientVerifiesTheHeadFromItsOwnAtts(t *testing.T) {
 	}
 	if _, err := VerifyLaunchCommittedHead(f.id, f.params, x, forged); !errors.Is(err, ErrLightQuorum) {
 		t.Fatalf("precommits whose signatures do not verify must not certify a head: %v", err)
+	}
+}
+
+// TestLightHandOffKeyFollowsTheCommitRule: the light client reads the hand-off from the leaf the
+// commit rule reads (v5HandedOff): matureEpoch on an objective network with epochs, everMature
+// otherwise. The anchored fixture above runs epochs, so it covers the first; the second is held
+// here directly. An anchored objective network with epochs off, the case that fixture used to
+// build, is refused at genesis, so no light client ever meets it.
+func TestLightHandOffKeyFollowsTheCommitRule(t *testing.T) {
+	if got, want := LightHandOffKeyFor(1024, true), statehash.Key(tagMatureEpoch, nil); string(got) != string(want) {
+		t.Fatal("objective with epochs: the hand-off leaf is matureEpoch")
+	}
+	for _, tc := range []struct {
+		epochs    uint64
+		objective bool
+	}{{0, true}, {0, false}, {1024, false}} {
+		if got, want := LightHandOffKeyFor(tc.epochs, tc.objective), statehash.Key(tagEverMature, nil); string(got) != string(want) {
+			t.Fatalf("epochs %d objective %v: the hand-off leaf is everMature", tc.epochs, tc.objective)
+		}
+	}
+	if f := buildLightFixture(t); string(LightHandOffKey(f.params)) != string(statehash.Key(tagMatureEpoch, nil)) {
+		t.Fatal("the anchored fixture must read matureEpoch, as its commit rule does")
+	}
+
+	keys := []*hybridsig.PrivateKey{key(91100), key(91101)}
+	anchors := map[ports.NodeID]bool{idOf(keys[0]): true, idOf(keys[1]): true}
+	build := func(epochs uint64) error {
+		// Stacked from height 1: the launch line refuses any other objective genesis first
+		// (ErrSingleLayerBonds), so the epochs rule is what decides here.
+		cfg := withMaintainers(Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, StackedActivationHeight: 1,
+			Anchors: anchors, AnchorQuorum: 1, MatureValidators: 64, EpochBlocks: epochs})
+		c := New(cfg, func(ports.NodeID) int64 { return 0 })
+		c.SetBondVerifier(objectiveVerify)
+		g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
+		for _, k := range keys {
+			g.BondRegs = append(g.BondRegs, bondReg(k, twoMiB, ports.Hash{}))
+		}
+		p := ParamsFromConfig(cfg, 0)
+		g.Params = &p
+		Sign(g, keys[0])
+		return c.AppendGenesis(*g)
+	}
+	if err := build(0); !errors.Is(err, ErrHandOffWithoutEpochs) {
+		t.Fatalf("an anchored objective genesis with epochs off must be refused, got %v", err)
+	}
+	if err := build(1024); err != nil {
+		t.Fatalf("control: the same genesis with epochs must be accepted: %v", err)
+	}
+}
+
+// TestLightClientCertifiesPreHandOffHeadsAcrossEpochBoundaries: on an anchored network with epochs
+// (Aslan's shape), keys freeze at every boundary from genesis on, so every certificate names its
+// signers by id. A light client still certifies every pre-hand-off head, several boundaries in,
+// once it resolves those signers to keys that hash to their ids (as core/node does from served
+// state). Unresolved, the same certificate counts only the proposer: the reason it must resolve.
+// Control: resolved, a certificate with fewer than a majority of the anchors is refused.
+func TestLightClientCertifiesPreHandOffHeadsAcrossEpochBoundaries(t *testing.T) {
+	const eb, top = 2, 7
+	f := buildLightFixtureWith(t, eb, top, false)
+	for h := uint64(1); h < top; h++ {
+		x, next := f.blocks[h], f.blocks[h+1]
+		if f.c.handedOff() {
+			t.Fatal("fixture: the network must still be in launch mode")
+		}
+		if len(LightBySignerIDs(next.LastCommit)) == 0 {
+			t.Fatalf("height %d: with epochs on the carrier must name its signers by id, or this test exercises nothing", h)
+		}
+		if _, err := VerifyLaunchCommittedHead(f.id, f.params, x, next.LastCommit); !errors.Is(err, ErrLightQuorum) {
+			t.Fatalf("height %d: unresolved by-id signers must count for nothing: %v", h, err)
+		}
+		if _, err := f.viaChild(t, x, next); err != nil {
+			t.Fatalf("height %d (epoch %d): a resolved pre-hand-off head must be certified: %v", h, h/eb, err)
+		}
+		// The proposer (an anchor) counts with its block signature, so one more anchor makes two of
+		// four: below the majority of three. On the launch line the height's beacon designee
+		// proposes, so the proposer is whichever anchor that is, and the one more is any other.
+		var kept []Attestation
+		for _, a := range f.resolve(t, x, next.LastCommit) {
+			if a.AttesterID() != x.ProposerID() && len(kept) == 0 {
+				kept = append(kept, a)
+			}
+		}
+		if !f.c.cfg.Anchors[x.ProposerID()] || len(kept) == 0 {
+			t.Fatalf("height %d: fixture: the proposer is an anchor and another anchor precommitted", h)
+		}
+		if _, err := VerifyLaunchCommittedHead(f.id, f.params, x, kept); !errors.Is(err, ErrLightQuorum) {
+			t.Fatalf("height %d: the proposer and one more anchor must not certify: %v", h, err)
+		}
 	}
 }

@@ -1,7 +1,6 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
@@ -9,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/publishtoken"
 	"github.com/nerolabs/silt/ports"
 )
@@ -21,7 +21,7 @@ import (
 // block commits, no boundary rotates the set, and the wedge holds for good.
 func TestCanonicalIssuersAreTheGoverningEpochSet(t *testing.T) {
 	prop := key(1)
-	vals := []ed25519.PrivateKey{key(2), key(3), key(4)}
+	vals := []*hybridsig.PrivateKey{key(2), key(3), key(4)}
 	late := key(5) // bonds after the boundary froze the set, with the heaviest bond
 	c := New(Config{Quorum: 3, MinBond: 1 << 20, EpochBlocks: 4}, func(ports.NodeID) int64 { return 0 })
 	c.SetBondVerifier(objectiveVerify)
@@ -40,7 +40,7 @@ func TestCanonicalIssuersAreTheGoverningEpochSet(t *testing.T) {
 	// A mature epoch whose frozen set predates late's bond.
 	c.matureEpoch = true
 	c.epochSet = map[ports.NodeID]int64{}
-	for _, k := range append([]ed25519.PrivateKey{prop}, vals...) {
+	for _, k := range append([]*hybridsig.PrivateKey{prop}, vals...) {
 		c.epochSet[idOf(k)] = 2 << 20
 	}
 
@@ -73,7 +73,8 @@ func TestCanonicalIssuersAreTheGoverningEpochSet(t *testing.T) {
 // publishing resumes from validators that are there.
 func TestRecoveryBoundaryCommitsWithNoIssuerReachable(t *testing.T) {
 	c, ak, mk, yk, fresh := setup535Fix3(t, 2)
-	c.RequireTokens(2, func(ports.NodeID) *rsa.PublicKey { return nil }) // no frozen issuer answers
+	c.cfg.TokenQuorum = 2
+	c.SetIssuerKeyFetch(func(ports.NodeID) *rsa.PublicKey { return nil }) // no frozen issuer answers
 
 	b := boundary535Fix3(c, ak, mk, yk, fresh, true, 7)
 	// Nothing to publish (the bled set signs no token); a lapsed maturer's re-registration is the
@@ -111,9 +112,9 @@ func TestRecoveryBoundaryCommitsWithNoIssuerReachable(t *testing.T) {
 // that fetches the canonical issuers again gets a token the chain counts.
 func TestATokenStaleAcrossABoundaryRecoversByRefetchingIssuers(t *testing.T) {
 	prop := key(1)
-	vals := []ed25519.PrivateKey{key(2), key(3), key(4)}
+	vals := []*hybridsig.PrivateKey{key(2), key(3), key(4)}
 	late := key(5)
-	all := append([]ed25519.PrivateKey{prop, late}, vals...)
+	all := append([]*hybridsig.PrivateKey{prop, late}, vals...)
 	issuers := map[ports.NodeID]*rsa.PrivateKey{}
 	for _, k := range all {
 		rk, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -132,7 +133,8 @@ func TestATokenStaleAcrossABoundaryRecoversByRefetchingIssuers(t *testing.T) {
 	if err := c.AppendGenesis(*g); err != nil {
 		t.Fatal(err)
 	}
-	c.RequireTokens(2, func(n ports.NodeID) *rsa.PublicKey {
+	c.cfg.TokenQuorum = 2
+	c.SetIssuerKeyFetch(func(n ports.NodeID) *rsa.PublicKey {
 		if k, ok := issuers[n]; ok {
 			return &k.PublicKey
 		}
@@ -144,12 +146,12 @@ func TestATokenStaleAcrossABoundaryRecoversByRefetchingIssuers(t *testing.T) {
 		tok := &ports.PublishToken{Serial: serial}
 		for _, id := range signers[:2] {
 			iss := blindtoken.NewIssuer(rand.Reader, issuers[id])
-			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), serial)
+			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), c.ChainID(), serial)
 			if err != nil {
 				t.Fatal(err)
 			}
-			blindSig, _ := iss.Issue(func() error { return nil }, blinded)
-			sig, err := blindtoken.Unblind(iss.Public(), serial, blindSig, secret)
+			blindSig, _ := iss.Issue(c.ChainID(), func() error { return nil }, blinded)
+			sig, err := blindtoken.Unblind(iss.Public(), c.ChainID(), serial, blindSig, secret)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -159,7 +161,7 @@ func TestATokenStaleAcrossABoundaryRecoversByRefetchingIssuers(t *testing.T) {
 		e.Token = tok
 		return e
 	}
-	setEpoch := func(ks ...ed25519.PrivateKey) {
+	setEpoch := func(ks ...*hybridsig.PrivateKey) {
 		c.matureEpoch = true
 		c.epochSet = map[ports.NodeID]int64{}
 		for _, k := range ks {

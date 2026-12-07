@@ -136,6 +136,23 @@ func (s *repairAdv) careJudgeOn(i int) *Node {
 	return j
 }
 
+// stripeZeroHeldBy counts the stripe-0 shards, other than the claimed one, that nd already holds:
+// survivors a judgment there counts toward k without fetching them.
+func (s *repairAdv) stripeZeroHeldBy(nd *Node, claimed ports.ChunkID) int {
+	k, n := s.m.K, s.m.N
+	data, parity := s.m.ChunkIDs(), s.m.ParityIDs()
+	held := 0
+	for _, id := range append(append([]ports.ChunkID(nil), data[:min(k, len(data))]...), parity[:min(n-k, len(parity))]...) {
+		if id == claimed {
+			continue
+		}
+		if ok, _ := nd.Store().Has(bg(), id); ok {
+			held++
+		}
+	}
+	return held
+}
+
 func (s *repairAdv) careJudge() *Node {
 	j := s.nodes[1]
 	j.reg = s.reg
@@ -497,7 +514,7 @@ func (s *repairAdv) rebuildLostShard(t *testing.T, repairer, holder *Node, strip
 		}
 	}
 	complete := false
-	repairer.fetchStripeByColumn(s.root, survivors, nil, func(unfetched []ports.ChunkID, _ map[uint64]int) {
+	repairer.fetchStripeByColumn(s.root, survivors, nil, gateSoleCandidate, func(unfetched []ports.ChunkID, _ map[uint64]int) {
 		complete = len(unfetched) == 0
 	})
 	s.sched.Run()

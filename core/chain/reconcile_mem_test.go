@@ -1,13 +1,13 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -40,8 +40,8 @@ func verifyBigPrefix(_ []byte, _ ports.Hash, _ int64, _ uint64, answer []byte) b
 
 // bondRegBig is bondReg with `pad` bytes of Answer payload after the sentinel —
 // the shape of a real ~1.5 MiB PoST reg proof on the wire.
-func bondRegBig(priv ed25519.PrivateKey, size int64, prev ports.Hash, pad int) BondReg {
-	pub := priv.Public().(ed25519.PublicKey)
+func bondRegBig(priv *hybridsig.PrivateKey, size int64, prev ports.Hash, pad int) BondReg {
+	pub := priv.Public()
 	answer := make([]byte, 5+pad)
 	copy(answer, "valid")
 	r := BondReg{
@@ -50,7 +50,7 @@ func bondRegBig(priv ed25519.PrivateKey, size int64, prev ports.Hash, pad int) B
 		Size:      size,
 		Answer:    answer,
 	}
-	r.Sig = ed25519.Sign(priv, r.signingBytes(BondRegNonce(prev)))
+	r.Sig = priv.Sign(BondRegSigDomain, r.signingBytes(BondRegNonce(prev)))
 	return r
 }
 
@@ -69,7 +69,7 @@ func TestReconcileMemoryBounded(t *testing.T) {
 		t.Skip("live-heap budget is meaningless under -race: shadow memory + pool-reuse suppression inflate the peak ~10x (observed 60 MiB vs 6 MiB clean)")
 	}
 	prop := key(1)
-	vals := []ed25519.PrivateKey{key(2), key(3), key(4), key(5)}
+	vals := []*hybridsig.PrivateKey{key(2), key(3), key(4), key(5)}
 
 	// Field-realistic shape: every deep block carries a renewal reg with a
 	// ~1.5 MiB proof Answer (the treadmill), n sized so the fork's payload

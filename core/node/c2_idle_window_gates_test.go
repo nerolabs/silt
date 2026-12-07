@@ -34,7 +34,6 @@ package node
 // and row `10a-stall-drill` ("within the computed 430s bound").
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"testing"
@@ -46,6 +45,7 @@ import (
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/core/demand"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/relaypay"
 	"github.com/nerolabs/silt/ports"
 )
@@ -105,7 +105,7 @@ func c2Server(t *testing.T, idle ports.Duration, epoch int) (*Node, *rsa.Private
 	nd.SetLedger(ledger)
 	nd.EnableChain(c, signer)
 	nd.SetDemandIssuerKey(rand.Reader, 0, key0)
-	c3Advance(t, c, []ed25519.PrivateKey{signer}, epoch)
+	c3Advance(t, c, []*hybridsig.PrivateKey{signer}, epoch)
 	nd.SetDemandIssuerKey(rand.Reader, uint64(epoch), keyE)
 	nd.EnableDemandBank(nd.id)
 	nd.EnableDeliverySessions(idle)
@@ -124,7 +124,7 @@ func c2OpenAndSettleAt(t *testing.T, nd *Node, keyE *rsa.PrivateKey, ledger *cre
 	base := sched.Now()
 	bucket := base - base%ports.Time(g) + ports.Time(g)
 	sched.RunUntil(bucket.Add(phase))
-	s, err := nd.OpenDeliverySession(fID.NodeID(), demand.SignSessionOpen(fID.Signer(), nd.id, []demand.Token{mintDemandTokenUnder(t, keyE, epoch)}))
+	s, err := nd.OpenDeliverySession(fID.NodeID(), demand.SignSessionOpen(fID.Signer(), nd.id, []demand.Token{mintDemandTokenUnder(t, nd.chainID(), keyE, epoch)}))
 	if err != nil {
 		t.Fatalf("open (seed %d, phase %d ns): %v", seed, phase, err)
 	}
@@ -286,7 +286,7 @@ func TestC2GenuinelyIdleSessionIsReapedAsADeposit(t *testing.T) {
 	nd, keyE, _, ledger, sched := c2Server(t, c2CandidateMargin, E)
 	fID := identity.FromSeed(7900)
 	ledger.Register(fID.NodeID())
-	s, err := nd.OpenDeliverySession(fID.NodeID(), demand.SignSessionOpen(fID.Signer(), nd.id, []demand.Token{mintDemandTokenUnder(t, keyE, E)}))
+	s, err := nd.OpenDeliverySession(fID.NodeID(), demand.SignSessionOpen(fID.Signer(), nd.id, []demand.Token{mintDemandTokenUnder(t, nd.chainID(), keyE, E)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestC2FrozenChainDoesNotStarveTheDeliveryLane(t *testing.T) {
 	fID := identity.FromSeed(7902)
 	ledger.Register(fID.NodeID())
 	obj := ports.HashBytes([]byte("c2-frozen"))
-	s, err := nd.OpenDeliverySession(fID.NodeID(), demand.SignSessionOpen(fID.Signer(), nd.id, []demand.Token{mintDemandTokenUnder(t, keyE, E)}))
+	s, err := nd.OpenDeliverySession(fID.NodeID(), demand.SignSessionOpen(fID.Signer(), nd.id, []demand.Token{mintDemandTokenUnder(t, nd.chainID(), keyE, E)}))
 	if err != nil {
 		t.Fatalf("open on a frozen chain: %v", err)
 	}
@@ -335,7 +335,7 @@ func TestC2FrozenChainDoesNotStarveTheDeliveryLane(t *testing.T) {
 	}
 	fID2 := identity.FromSeed(7903)
 	ledger.Register(fID2.NodeID())
-	if _, err := nd.FundDeliverySession(fID.NodeID(), demand.SignSessionFund(fID.Signer(), nd.id, s.handle, []demand.Token{mintDemandTokenUnder(t, keyE, E)})); err != nil {
+	if _, err := nd.FundDeliverySession(fID.NodeID(), demand.SignSessionFund(fID.Signer(), nd.id, s.handle, []demand.Token{mintDemandTokenUnder(t, nd.chainID(), keyE, E)})); err != nil {
 		t.Fatalf("fund on a frozen chain: %v", err)
 	}
 	_, headAfter := c.Head()

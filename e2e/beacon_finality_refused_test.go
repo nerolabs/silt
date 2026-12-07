@@ -39,7 +39,7 @@ func TestAnObjectiveStackedNetworkWithoutFinalityRefusesToStart(t *testing.T) {
 	if !strings.Contains(line[0], "init-challenge beacon") {
 		t.Fatalf("the refusal must say why: %q", line[0])
 	}
-	err := a.cmd.Wait()
+	err := a.wait()
 	var ee *exec.ExitError
 	if !errors.As(err, &ee) {
 		t.Fatalf("the daemon must EXIT on an objective stacked network without finality; got err=%v\n--- output ---\n%s", err, a.out.dump())
@@ -62,12 +62,12 @@ func TestAnObjectiveStackedNetworkWithFinalityStarts(t *testing.T) {
 
 // TestATrustedSwarmWithoutFinalityStarts: -min-rep 0 is a trusted swarm on the legacy path (no
 // objective chain, so no beacon); opting out of the Byzantine quorum there is allowed, and the
-// daemon starts and commits.
+// daemon starts and commits. A trusted validator runs alone, so it takes -quorum 0.
 func TestATrustedSwarmWithoutFinalityStarts(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e spawns processes; skipped under -short")
 	}
-	a := startDaemon(t, "trusted", beaconFinalityArgs(t.TempDir(), "8401", "-min-rep", "0", "-byzantine-quorum=false")...)
+	a := startDaemon(t, "trusted", beaconFinalityArgs(t.TempDir(), "8401", "-min-rep", "0", "-quorum", "0", "-byzantine-quorum=false")...)
 	a.waitFor(t, rePeer, 60*time.Second)
 	if m := a.out.find(regexp.MustCompile(`byzantine-quorum=false with stacked bonds`)); m != nil {
 		t.Fatalf("a trusted swarm was refused: %q", m[0])

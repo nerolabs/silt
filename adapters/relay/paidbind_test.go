@@ -79,8 +79,7 @@ func (a *gateAuthorizer) wake() {
 // test can drive the accept step deterministically.
 func registerByHand(t *testing.T, srv *Server, relayID ports.NodeID, ident *identity.Identity) *tls.Conn {
 	t.Helper()
-	cert, _ := ident.Certificate()
-	ctl, err := dialRelay(cert, relayID, srv.Addr())
+	ctl, err := dialRelay(ident, relayID, srv.Addr())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,9 +122,8 @@ func TestFreeConnectUnchangedByPaidField(t *testing.T) {
 	}
 	startClient(t, cl)
 
-	certS, _ := identS.Certificate()
 	// DialThrough sends Paid:0 — the free path.
-	conn, err := DialThrough(certS, identR.NodeID(), srv.Addr(), identB.NodeID())
+	conn, err := DialThrough(identS, identR.NodeID(), srv.Addr(), identB.NodeID())
 	if err != nil {
 		t.Fatalf("free connect refused after adding the Paid field: %v", err)
 	}
@@ -178,10 +176,9 @@ func TestPaidConnectRefusedWhenUnresolved(t *testing.T) {
 		defer bctl.Close()
 
 		// The fetcher dials with a nonzero paid handle.
-		certS, _ := identS.Certificate()
 		dialErr := make(chan error, 1)
 		go func() {
-			conn, err := DialThroughPaid(certS, identR.NodeID(), srv.Addr(), identB.NodeID(), 777)
+			conn, err := DialThroughPaid(identS, identR.NodeID(), srv.Addr(), identB.NodeID(), 777)
 			if conn != nil {
 				conn.Close()
 			}
@@ -194,8 +191,7 @@ func TestPaidConnectRefusedWhenUnresolved(t *testing.T) {
 		if err != nil || fr.Op != "incoming" {
 			t.Fatalf("incoming: %v %+v", err, fr)
 		}
-		certB, _ := identB.Certificate()
-		bacc, err := dialRelay(certB, identR.NodeID(), srv.Addr())
+		bacc, err := dialRelay(identB, identR.NodeID(), srv.Addr())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -275,8 +271,7 @@ func TestPaidConnectResolvesAndGates(t *testing.T) {
 	}
 	startClient(t, cl)
 
-	certS, _ := identS.Certificate()
-	conn, err := DialThroughPaid(certS, identR.NodeID(), srv.Addr(), identB.NodeID(), handle)
+	conn, err := DialThroughPaid(identS, identR.NodeID(), srv.Addr(), identB.NodeID(), handle)
 	if err != nil {
 		t.Fatalf("paid connect refused for an owned handle: %v", err)
 	}

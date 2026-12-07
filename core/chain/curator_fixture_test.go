@@ -1,21 +1,20 @@
 package chain
 
 import (
-	"crypto/ed25519"
-
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
 // testCurator is the curator every v5 test fixture's takedowns are signed by unless a case sets
 // its own authority: one fixed key, so an un-revocation lifts the listing its revocation made.
-var testCurator = ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+var testCurator = hybridsig.NewKeyFromSeed(make([]byte, hybridsig.SeedSize))
 
 // secondCurator is a curator independent of testCurator, for a listing of a root testCurator
 // already lists.
-var secondCurator = ed25519.NewKeyFromSeed(append(make([]byte, ed25519.SeedSize-1), 2))
+var secondCurator = hybridsig.NewKeyFromSeed(append(make([]byte, hybridsig.SeedSize-1), 2))
 
 // testCuratorID is testCurator's curator ID.
-var testCuratorID = ports.HashBytes(testCurator.Public().(ed25519.PublicKey))
+var testCuratorID = ports.HashBytes(testCurator.Public())
 
 // fixtureNonce hands every fixture authority a fresh nonce, as an honest curator would.
 var fixtureNonce uint64

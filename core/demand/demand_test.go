@@ -10,12 +10,12 @@ package demand
 // WitnessedIncrements / DistinctBondedFetchers). The re-homing ledger is.
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"testing"
 
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -26,7 +26,7 @@ import (
 type scene struct {
 	issuerPub  *rsa.PublicKey
 	issuerPriv *rsa.PrivateKey
-	fetcher    ed25519.PrivateKey
+	fetcher    *hybridsig.PrivateKey
 	server     ports.NodeID
 	object     ports.Hash
 }
@@ -37,7 +37,7 @@ func newScene(t *testing.T, objectLabel string) scene {
 	if err != nil {
 		t.Fatalf("issuer key: %v", err)
 	}
-	_, fpriv, err := ed25519.GenerateKey(rand.Reader)
+	_, fpriv, err := hybridsig.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("fetcher key: %v", err)
 	}
@@ -66,12 +66,12 @@ func (s scene) token(t *testing.T) Token {
 	if err != nil {
 		t.Fatalf("serial: %v", err)
 	}
-	blinded, secret, err := Withdraw(rand.Reader, s.issuerPub, 0, serial)
+	blinded, secret, err := Withdraw(rand.Reader, s.issuerPub, testChainID, 0, serial)
 	if err != nil {
 		t.Fatalf("withdraw: %v", err)
 	}
-	blindSig := SignWithdrawal(rand.Reader, s.issuerPriv, blinded)
-	tok, uerr := Unblind(s.issuerPub, 0, serial, blindSig, secret)
+	blindSig := SignWithdrawal(rand.Reader, s.issuerPriv, testChainID, blinded)
+	tok, uerr := Unblind(s.issuerPub, testChainID, 0, serial, blindSig, secret)
 	if uerr != nil {
 		t.Fatalf("unblind: %v", uerr)
 	}
@@ -86,12 +86,12 @@ func (s scene) openSession(t *testing.T, anchors ...Token) (uint64, []byte) {
 	t.Helper()
 	o := SignSessionOpen(s.fetcher, s.server, anchors)
 	m := SessionOpenCommitment(s.server, anchors)
-	if !ed25519.Verify(ed25519.PublicKey(o.Fetcher), m, o.Sig) {
+	if !hybridsig.Verify(o.Fetcher, sessionOpenDomain, m, o.Sig) {
 		t.Fatal("setup: the open signature does not verify over its own commitment")
 	}
 	ks := s.keys()
 	for i, a := range anchors {
-		if _, ok := ks.VerifyInWindow(0, a); !ok {
+		if _, ok := ks.VerifyInWindow(testChainID, 0, a); !ok {
 			t.Fatalf("setup: anchor %d does not verify in window", i)
 		}
 	}
@@ -130,18 +130,18 @@ func TestForgedAnchorIsRefusedAtTheOpen(t *testing.T) {
 		t.Fatalf("impostor key: %v", err)
 	}
 	serial, _ := blindtoken.NewSerial(rand.Reader)
-	blinded, secret, _ := Withdraw(rand.Reader, &impostor.PublicKey, 0, serial)
-	forged, ferr := Unblind(&impostor.PublicKey, 0, serial, SignWithdrawal(rand.Reader, impostor, blinded), secret)
+	blinded, secret, _ := Withdraw(rand.Reader, &impostor.PublicKey, testChainID, 0, serial)
+	forged, ferr := Unblind(&impostor.PublicKey, testChainID, 0, serial, SignWithdrawal(rand.Reader, impostor, testChainID, blinded), secret)
 	if ferr != nil {
 		t.Fatalf("an impostor-signed token must still UNBLIND (it is valid under the impostor's own key); got %v", ferr)
 	}
-	if _, ok := s.keys().VerifyInWindow(0, forged); ok {
+	if _, ok := s.keys().VerifyInWindow(testChainID, 0, forged); ok {
 		t.Fatal("an anchor not signed by the REAL issuer verified in the server's window — the open would spend it into the guard")
 	}
 	// And the fetcher's own signature over the open does not rescue it: the anchor is
 	// checked independently of who asked.
 	o := SignSessionOpen(s.fetcher, s.server, []Token{forged})
-	if !ed25519.Verify(ed25519.PublicKey(o.Fetcher), SessionOpenCommitment(s.server, []Token{forged}), o.Sig) {
+	if !hybridsig.Verify(o.Fetcher, sessionOpenDomain, SessionOpenCommitment(s.server, []Token{forged}), o.Sig) {
 		t.Fatal("setup: the open signature should be well formed — the refusal must come from the ANCHOR, not the request")
 	}
 }
@@ -153,17 +153,17 @@ func TestForgedAnchorIsRefusedAtTheOpen(t *testing.T) {
 func TestBlindWithdrawalIsUnlinkable(t *testing.T) {
 	s := newScene(t, "obj-C")
 	serial, _ := blindtoken.NewSerial(rand.Reader)
-	blinded, secret, err := Withdraw(rand.Reader, s.issuerPub, 0, serial)
+	blinded, secret, err := Withdraw(rand.Reader, s.issuerPub, testChainID, 0, serial)
 	if err != nil {
 		t.Fatalf("withdraw: %v", err)
 	}
 	// The token verifies under a valid signature the issuer never made on the serial
 	// directly (it signed only `blinded`).
-	tok, uerr := Unblind(s.issuerPub, 0, serial, SignWithdrawal(rand.Reader, s.issuerPriv, blinded), secret)
+	tok, uerr := Unblind(s.issuerPub, testChainID, 0, serial, SignWithdrawal(rand.Reader, s.issuerPriv, testChainID, blinded), secret)
 	if uerr != nil {
 		t.Fatalf("unblind: %v", uerr)
 	}
-	if !VerifyToken(s.issuerPub, 0, tok) {
+	if !VerifyToken(s.issuerPub, testChainID, 0, tok) {
 		t.Fatal("a blind-withdrawn token must verify under the issuer key")
 	}
 	// The issuer's signing-time view (`blinded`) must not equal or reveal the serial:
@@ -211,7 +211,7 @@ func TestAcknowledgementCarriesNoPossessionClaim(t *testing.T) {
 // unbonded. In production this closure is backed by chain.BondedSize (the node's
 // RequireBondedFetchers); here it lets the demand red-team isolate the counting rule
 // from the consensus scaffolding.
-func bondedSet(keys ...ed25519.PublicKey) BondCheck {
+func bondedSet(keys ...[]byte) BondCheck {
 	set := map[string]bool{}
 	for _, k := range keys {
 		set[string(k)] = true
@@ -279,7 +279,7 @@ func TestBondedGateRejectsUnbonded(t *testing.T) {
 // is N, and the cost-to-wash claim is carried by DistinctBondedFetchers.
 func TestSelfDealOneBondedIdentityIsOneDistinctFetcher(t *testing.T) {
 	s := newScene(t, "obj-C")
-	fetcherPub := s.fetcher.Public().(ed25519.PublicKey)
+	fetcherPub := s.fetcher.Public()
 	bank := NewBank()
 	bank.RequireBondedFetcher(bondedSet(fetcherPub)) // the washer's single bonded identity
 
@@ -303,10 +303,10 @@ func TestSelfDealOneBondedIdentityIsOneDistinctFetcher(t *testing.T) {
 func TestDistinctBondedFetchersEachCountOnce(t *testing.T) {
 	s := newScene(t, "obj-C")
 	const M = 4
-	fetchers := make([]ed25519.PrivateKey, M)
-	pubs := make([]ed25519.PublicKey, M)
+	fetchers := make([]*hybridsig.PrivateKey, M)
+	pubs := make([][]byte, M)
 	for i := range fetchers {
-		pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+		pub, priv, _ := hybridsig.GenerateKey(rand.Reader)
 		fetchers[i], pubs[i] = priv, pub
 	}
 	bank := NewBank()

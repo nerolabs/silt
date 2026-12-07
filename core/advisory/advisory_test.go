@@ -1,22 +1,22 @@
 package advisory
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
-func keys(n int) ([]ed25519.PrivateKey, [][]byte) {
-	var privs []ed25519.PrivateKey
+func keys(n int) ([]*hybridsig.PrivateKey, [][]byte) {
+	var privs []*hybridsig.PrivateKey
 	var pubs [][]byte
 	for i := 0; i < n; i++ {
-		seed := make([]byte, ed25519.SeedSize)
+		seed := make([]byte, hybridsig.SeedSize)
 		seed[0] = byte(i + 1)
-		p := ed25519.NewKeyFromSeed(seed)
+		p := hybridsig.NewKeyFromSeed(seed)
 		privs = append(privs, p)
-		pubs = append(pubs, p.Public().(ed25519.PublicKey))
+		pubs = append(pubs, p.Public())
 	}
 	return privs, pubs
 }
@@ -27,10 +27,10 @@ func keys(n int) ([]ed25519.PrivateKey, [][]byte) {
 // network's signature, and a threshold of one all fail; the threshold of distinct maintainers passes.
 func TestOnlyAThresholdOfDistinctMaintainersDeclaresAFloor(t *testing.T) {
 	privs, pubs := keys(3)
-	stranger := ed25519.NewKeyFromSeed(append([]byte{99}, make([]byte, 31)...))
+	stranger := hybridsig.NewKeyFromSeed(append([]byte{99}, make([]byte, 31)...))
 	chainID := ports.HashBytes([]byte("net"))
 	a := Signed{Advisory: Advisory{Seq: 1, Floor: 2, Tier: TierEnforce, GraceBlocks: 10, Note: "upgrade to release 2"}}
-	sign := func(s Signed, ps ...ed25519.PrivateKey) Signed {
+	sign := func(s Signed, ps ...*hybridsig.PrivateKey) Signed {
 		for _, p := range ps {
 			var err error
 			if s, err = Sign(s, p, chainID); err != nil {

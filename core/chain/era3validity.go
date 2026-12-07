@@ -160,7 +160,7 @@ func (c *Chain) postApplyRoots(b Block) (state ports.Hash, log ports.Hash, err e
 
 // cloneForDryRun returns a scratch Chain whose accumulating state is a deep copy of
 // this chain's, so apply on the clone mutates the copy and leaves the live chain
-// untouched. Config/injected fields (cfg, rep, verifyBond, tokenQuorum, issuerKey) are
+// untouched. Config/injected fields (cfg, rep, verifyBond, issuerKey) are
 // copied by reference: they are immutable during a validation and apply's callees
 // (objective, epochsEnabled, Mature, rotateEpoch) must read the SAME config the live
 // chain would, or the dry-run apply diverges. Accumulating maps/slices/the revLog are
@@ -179,9 +179,9 @@ func (c *Chain) cloneForDryRun() *Chain {
 		verifyBond:         c.verifyBond,
 		verifyLayer:        c.verifyLayer,
 		verifyPossession:   c.verifyPossession,
-		tokenQuorum:        c.tokenQuorum,
 		issuerKey:          c.issuerKey,
 		trustFloorOverride: c.trustFloorOverride,
+		archiveAnchor:      c.archiveAnchor,
 		// ---- scalars: copied by value ----
 		everMature:   c.everMature,
 		gateLockedIn: c.gateLockedIn,
@@ -198,6 +198,9 @@ func (c *Chain) cloneForDryRun() *Chain {
 	// maintains the copy, not the live chain (the same drift protection as the
 	// era-3 maps). A forgotten copy here reddens TestDryRunCloneCopiesEveryAppliedField. ----
 	s.qualified = cloneInt64MapID(c.qualified)
+	s.validatorKey = cloneKeyMapID(c.validatorKey)
+	s.epochKey = cloneKeyMapID(c.epochKey)
+	s.retiredEpochKey = cloneKeyMapID(c.retiredEpochKey)
 	s.dueBucket = cloneDueBucket(c.dueBucket)
 	s.initDue = cloneDueBucket(c.initDue)
 	// the beacon: copied, so apply on the clone cannot reach the live onion and draw maps.
@@ -213,6 +216,8 @@ func (c *Chain) cloneForDryRun() *Chain {
 	// per-epoch issuer-key binding: deep-copied for the same reason —
 	// apply on the clone must maintain the copy, not the live chain.
 	s.issuerKeyCommit = cloneIssuerKeyCommit(c.issuerKeyCommit)
+	s.publishKey, s.publishKeyPrev = clonePublishKeys(c.publishKey), clonePublishKeys(c.publishKeyPrev)
+	s.publishKeyOwner = clonePublishKeyOwner(c.publishKeyOwner)
 	// the advisory in force: copied, so apply on the clone cannot reach the live record.
 	if c.versionFloor != nil {
 		vf := *c.versionFloor

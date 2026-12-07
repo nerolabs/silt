@@ -30,12 +30,16 @@ func TestEveryHashCallSiteIsAudited(t *testing.T) {
 		"cmd/silt/chainstatus.go":           2,
 		"cmd/silt/daemon.go":                3,
 		"cmd/silt/genesis.go":               1,
-		"cmd/silt/ui.go":                    1,
-		"core/chain/blockvec.go":            3,
-		"core/chain/carrier.go":             1,
-		"core/chain/chain.go":               19,
-		"core/chain/floorbox_box_v5.go":     2,
-		"core/chain/revreceipt.go":          3,
+		// applyFullNodeCheckpoint reads the network's ID from this node's own genesis block.
+		"cmd/silt/lightrelease.go": 1,
+		"cmd/silt/ui.go":           1,
+		// SetWSCheckpoint compares a checkpoint with this node's own block at that height.
+		"core/chain/archivereplay.go":   1,
+		"core/chain/blockvec.go":        3,
+		"core/chain/carrier.go":         1,
+		"core/chain/chain.go":           19,
+		"core/chain/floorbox_box_v5.go": 2,
+		"core/chain/revreceipt.go":      3,
 		// strictPayload verifies a block's own attestation lists over that block, as
 		// collectQuorumSigs does; a v5 block arrives with no declared hash (ingress refuses it).
 		"core/chain/strictpayloads.go":     1,

@@ -4,16 +4,21 @@
 # silt validator holds three concrete, wire-reachable accountability properties
 # against the repo's own ADVERSARY harness flags:
 #
-#  1. EQUIVOCATION — a double-signing validator is CAUGHT and SLASHED.
+#  1. EQUIVOCATION — a double-signing launch anchor is CAUGHT and SLASHED, and the
+#     slash proof rides a COMMITTED block (the replicated eviction, F2).
 #  2. FORGED BLOCK — a block with a forged proposer sig is REJECTED pre-attest.
-#  3. LOW-BOND — an under-bonded proposer's block is REFUSED.
+#  3. LOW-BOND — a proposer outside the launch set is REFUSED ("not a launch anchor").
+#
+# Every topology is objective with launch anchors: the launch design. Reputation
+# mode is removed, and with it the old drill that drove forks in at quorum 1; the
+# in-process placement gates are core/node/adversary_era_mint_test.go.
 #
 # Plus a POSITIVE CONTROL: two honest validators still commit a normal block,
 # so a rejection is a real defence, not a dead/quorum-broken swarm.
 #
 # And a fourth property, measured on the same drills: THE FLOOR BOX HOLDS UNDER
-# ADVERSARIAL INPUT. Two honest seats — equiv-x, the detector that has to hold
-# two conflicting chains and reconcile them, and h3, the target the crafted
+# ADVERSARIAL INPUT. Two honest seats — isl-a, an island anchor that takes in the
+# double-signed forks and commits the slash, and h3, the target the crafted
 # proposals are aimed at — are cgroup-pinned to the declared floor spec: one
 # core, 2 GiB, no swap. Each reports `memory.peak`, the cgroup's own high-water
 # mark, against that ceiling.
@@ -45,7 +50,7 @@ ROOT=$(cd ../.. && pwd)
 # shellcheck source=../lib.sh
 . "$ROOT/integration/lib.sh"
 
-# The declared floor spec, and it is the spec the compose file pins equiv-x and
+# The declared floor spec, and it is the spec the compose file pins isl-a and
 # h3 to. The env knobs exist to probe a TIGHTER box, never to quietly loosen a
 # failing run: the guard below compares what the kernel reports against what was
 # asked for, so a loosened value shows up in the report rather than hiding in it.
@@ -56,7 +61,7 @@ PROJECT=redteam
 dc() { docker compose -p "$PROJECT" "$@"; }
 cleanup() {
   [ "${KEEP:-0}" = 1 ] && return 0
-  dc --profile equiv --profile propose down -v >/dev/null 2>&1 || true
+  dc --profile island --profile propose down -v >/dev/null 2>&1 || true
   ft_sweep "$PROJECT"
   rm -f "$(dirname "$0")/silt" "${SLASH_SEEN:-}" "${SLASH_NARRATED:-}" "${SLASH_HEADS:-}"
 }
@@ -90,7 +95,7 @@ fail() { echo "  FAIL: $*"; PASS=0; }
 # Per-drill verdicts, kept apart from the suite-wide PASS because the floor-spec
 # ceiling report below credits a seat's peak only if the attack on THAT seat
 # landed. A peak from a seat nothing reached is not evidence about the ceiling.
-EQUIV_OK=0      # the detector caught and slashed the double-signer
+EQUIV_OK=0      # the slash of the double-signer is committed on isl-a
 PROPOSE_OK=0    # h3 refused both crafted proposals and committed neither
 
 # THE WHOLE RUN'S SLASH SET (item 9's distinctive clause). "The equivocator was
@@ -174,9 +179,9 @@ wait_slash_committed() { # svc culprit-id timeout_s
   echo "  (the on-chain slash did not land within ${t}s on ${svc}; head ${h0} → ${h:-?}, advanced=${SLASH_HEAD_MOVED})"
   return 1
 }
-SPEC_X=UNREAD; SPEC_H3=UNREAD      # did the floor spec bind on that seat
-PEAK_X=""; PEAK_H3=""              # memory.peak, read before the seat is removed
-OOM_X=unknown; OOM_H3=unknown
+SPEC_ISL=UNREAD; SPEC_H3=UNREAD    # did the floor spec bind on that seat
+PEAK_ISL=""; PEAK_H3=""            # memory.peak, read before the seat is removed
+OOM_ISL=unknown; OOM_H3=unknown
 
 ft_require docker go awk || exit 2
 ft_docker_up || { echo "FAIL: no reachable docker daemon"; exit 2; }
@@ -198,14 +203,14 @@ echo "== learn deterministic NodeIDs (silt id, in-container) =="
 export ID_H1=$(sid 1)
 export ID_H2=$(sid 2)
 export ID_H3=$(sid 8001)
-export ID_EQUIV_A=$(sid 6001)
-export ID_EQUIV_X=$(sid 6002)
-export ID_EQUIV_YZ=$(sid 6003)
+export ID_GOODPROP=$(sid 8006)
+export ID_FORGER=$(sid 8002)
+export ID_LOWBOND=$(sid 8004)
 export ID_ISL_A=$(sid 6101)
 export ID_ISL_B=$(sid 6102)
 export ID_ISL_C=$(sid 6103)
 export ID_ISL_D=$(sid 6104)
-for v in ID_H1 ID_H2 ID_H3 ID_EQUIV_A ID_EQUIV_X ID_EQUIV_YZ ID_ISL_A ID_ISL_B ID_ISL_C ID_ISL_D; do
+for v in ID_H1 ID_H2 ID_H3 ID_GOODPROP ID_FORGER ID_LOWBOND ID_ISL_A ID_ISL_B ID_ISL_C ID_ISL_D; do
   [ -n "${!v}" ] || { echo "FAIL: could not derive $v"; exit 1; }
   printf "  %-11s %s\n" "$v" "${!v}"
 done
@@ -213,23 +218,25 @@ done
 # ─────────────────────────────────────────────────────────────────────────────
 echo ""
 echo "########## POSITIVE CONTROL — two honest validators commit a block ##########"
-# H1+H2 earn mutual standing and commit a normal publish through consensus.
+# H1+H2, the two launch anchors, commit a normal publish through consensus.
 dc up -d h1 h2
 wait_log h1 'registry:' 40 || { fail "h1 never served the registry"; }
 wait_log h1 'peer: [0-9a-f]{64}' 20; wait_log h2 'peer: [0-9a-f]{64}' 20
-echo "  letting bond audits accrue standing (14s)…"
-sleep 14
+# A real condition, not a fixed sleep: the anchors' chain is live once it commits a block.
+echo "  waiting for the anchors' first committed block…"
+wait_log h1 'chain: committed block [1-9]' 120 || fail "the launch anchors committed no block in 120s"
 # Publish a small file from inside h1 (it holds the registry) and expect a commit.
 REG="$ID_H1@https://10.110.0.11:4003"
 PEERS="$ID_H1@10.110.0.11:4001"
 dc exec -T h1 sh -c "head -c 65536 /dev/urandom > /tmp/f.bin; silt swarm add /tmp/f.bin -peers '$PEERS' -registry '$REG'" >/tmp/rt_add.txt 2>&1
 LINK=$(grep -oE 'silt:v1:[A-Za-z0-9_:-]+' /tmp/rt_add.txt | head -1)
 echo "  publish link: ${LINK:-<none>}"
-sleep 4
-if wait_log h1 'chain: committed block [1-9]' 20 && wait_log h2 'chain: committed block [1-9]' 20; then
+# The publish's own block, not a housekeeping one: a committed block that carries an entry.
+[ -n "$LINK" ] || fail "the positive-control publish returned no link"
+if wait_log h1 'chain: committed block [1-9][0-9]* \([1-9][0-9]* entries' 30 && wait_log h2 'chain: committed block [1-9][0-9]* \([1-9][0-9]* entries' 30; then
   echo "  POSITIVE CONTROL: PASS — H1 & H2 both committed a real block through consensus"
-  dc logs h1 2>&1 | grep -oE 'chain: committed block [0-9]+ \([^)]*\)' | tail -1 | sed 's/^/    h1: /'
-  dc logs h2 2>&1 | grep -oE 'chain: committed block [0-9]+ \([^)]*\)' | tail -1 | sed 's/^/    h2: /'
+  dc logs h1 2>&1 | grep -oE 'chain: committed block [0-9]+ \([1-9][0-9]* entries[^)]*\)' | tail -1 | sed 's/^/    h1: /'
+  dc logs h2 2>&1 | grep -oE 'chain: committed block [0-9]+ \([1-9][0-9]* entries[^)]*\)' | tail -1 | sed 's/^/    h2: /'
 else
   fail "honest quorum did NOT commit a normal block — quorum is not healthy, later rejections are meaningless"
   dc logs h1 2>&1 | tail -15 | sed 's/^/    h1: /'
@@ -237,23 +244,24 @@ fi
 
 # ─────────────────────────────────────────────────────────────────────────────
 echo ""
-echo "########## SCENARIO 1 — EQUIVOCATION: double-signer caught & slashed ##########"
-# equiv-a is the bootstrap anchor; equiv-x (detector) and equiv-yz bootstrap off
-# it. A double-signs at height 1: block X → equiv-x, heavier Y,Z → equiv-yz. The
-# detector equiv-x syncs the heavier fork from equiv-yz, reconciles, and slashes A.
-echo "  adversary (equiv-a) id: $ID_EQUIV_A"
-dc --profile equiv up -d equiv-a equiv-x equiv-yz
+echo "########## SCENARIO 1 — EQUIVOCATION, on an objective island ##########"
+# Four objective launch anchors, one of them (isl-b) the built-in objective equivocator.
+# An honest anchor detects the double-sign and queues the proof, and the next committed
+# block carries it: the replicated eviction (F2). The commit is ASSERTED: it is the path
+# that matters at launch, and a slash that never reaches a block evicts nobody but the
+# node that saw it.
+dc --profile island up -d isl-a isl-b isl-c isl-d
 
-# THE VACUITY GUARD for the detector's seat. Read before the attack, because a
-# peak measured on a seat whose limits did not bind is a measurement of an
-# ordinary box and would be a confident green from nothing.
-echo "  -- equiv-x is on the declared floor spec (${FLOOR_CPUS} core / ${FLOOR_MEM} / no swap) --"
-if ft_spec_binds "$PROJECT" equiv-x "$FLOOR_MEM" "$FLOOR_CPUS"; then
-  SPEC_X=BOUND
-  echo "  ✓ the kernel is enforcing the floor spec on the detector's seat"
+# THE VACUITY GUARD for the pinned seat. Read before the attack, because a peak
+# measured on a seat whose limits did not bind is a measurement of an ordinary box
+# and would be a confident green from nothing.
+echo "  -- isl-a is on the declared floor spec (${FLOOR_CPUS} core / ${FLOOR_MEM} / no swap) --"
+if ft_spec_binds "$PROJECT" isl-a "$FLOOR_MEM" "$FLOOR_CPUS"; then
+  SPEC_ISL=BOUND
+  echo "  ✓ the kernel is enforcing the floor spec on isl-a"
 else
-  SPEC_X=UNBOUND
-  fail "the floor spec did NOT bind on equiv-x — its memory.peak below would be a measurement of an ordinary box, not of the floor"
+  SPEC_ISL=UNBOUND
+  fail "the floor spec did NOT bind on isl-a — its memory.peak below would be a measurement of an ordinary box, not of the floor"
 fi
 
 # THE GUARD'S OWN NEGATIVE CONTROL. A vacuity guard that cannot fail is a
@@ -267,85 +275,57 @@ else
   echo "  ✓ negative control: the same guard reports the unpinned seat (h2) UNBOUND"
 fi
 
-# The adversary retries until it has earned standing with BOTH peers, then reports.
-# 240 s, not 90: earning that standing is the drill's PREMISE, not the property under test,
-# and at 90 s it missed in 2 of 8 runs on the same machine (28 Nov 2026), on yesterday's base
-# and today's main alike. Detection and the slash are judged exactly as before.
-if wait_log equiv-a 'adversary: equivocation complete \(double-signed height [0-9]+\)' 240; then
-  echo "  adversary double-signed (real: 'adversary: equivocation complete')"
-else
-  fail "equivocator never completed the double-sign (could not earn standing with both peers)"
-  # The adversary only sees an OK=false reply, so its own line can do no better than
-  # GUESS a cause ("not yet standing?"). The TARGETS know the real reason and print it
-  # under -debug: 'gather/prepare: REJECTED (ValidateProposal)' carries the error, and
-  # the per-sweep 'standing' line carries the reputation the proposer rule reads. A
-  # failure diagnosed only from the adversary's guess is undiagnosable from the outside.
-  dc logs equiv-a 2>&1 | tail -8 | sed 's/^/    equiv-a: /'
-  for tgt in equiv-x equiv-yz; do
-    dc logs "$tgt" 2>&1 | grep -aiE 'REJECTED|REFUSED|standing|anti-release floor|reputation' \
-      | tail -8 | sed "s/^/    $tgt: /"
-  done
-fi
-# The honest detector catches it and prints the slash for the adversary's ID.
-if wait_log equiv-x "chain: slashed equivocator $ID_EQUIV_A" 90; then
-  EQUIV_OK=1
-  echo "  SCENARIO 1: PASS — honest replica caught the double-sign and SLASHED $ID_EQUIV_A"
-  dc logs equiv-x 2>&1 | grep -E "chain: slashed equivocator $ID_EQUIV_A" | tail -1 | sed 's/^/    equiv-x: /'
-else
-  fail "honest replica did NOT slash the equivocator — accountability property (D2) not observed"
-  dc logs equiv-x 2>&1 | tail -20 | sed 's/^/    equiv-x: /'
-fi
-
-# THE CEILING, on the seat the fork was driven onto. memory.peak lives with the
-# container's cgroup, so it has to be read BEFORE the topology comes down — this
-# is the last moment it exists.
-PEAK_X=$(ft_peak_bytes "$PROJECT" equiv-x)
-OOM_X=$(ft_oom_killed "$PROJECT" equiv-x)
-echo "  -- the detector's memory ceiling, measured across the attack --"
-echo "  equiv-x memory.peak = $(ft_peak_report "${PEAK_X:-}" "$FLOOR_MEM")"
-[ "$OOM_X" != "true" ] || fail "equiv-x was OOM-KILLED at ${FLOOR_MEM} while reconciling the forks. An unbounded working set on a small box is unsafe, not slow: this is a finding to instrument and reduce to a local repro, not a limit to raise."
-
-# THE SLASH SET, READ BEFORE THE SEATS GO AWAY. This is the last moment the
-# equivocation topology's committed history exists on this host — and the on-chain
-# half gets a bounded wait first, because detection only QUEUES the proof.
-[ "$EQUIV_OK" = 1 ] && wait_slash_committed equiv-yz "$ID_EQUIV_A" 90
-collect_slash_set equiv-a equiv-x equiv-yz
-
-dc --profile equiv rm -sf equiv-a equiv-x equiv-yz >/dev/null 2>&1 || true
-
-# ─────────────────────────────────────────────────────────────────────────────
-echo ""
-echo "########## SCENARIO 1b — the COMMITTED complement, on an objective island ##########"
-# Scenario 1's seats are non-objective, so the queued slash proof can never ride a block
-# there (the drain is objective-only). The island is four objective anchors, one of them
-# (isl-b) the built-in objective equivocator: an honest anchor detects, queues the proof,
-# and the next committed block carries it — the replicated eviction (F2).
-dc --profile island up -d isl-a isl-b isl-c isl-d
 if wait_log isl-a "chain: slashed equivocator $ID_ISL_B" 240 \
    || wait_log isl-c "chain: slashed equivocator $ID_ISL_B" 30 \
    || wait_log isl-d "chain: slashed equivocator $ID_ISL_B" 30; then
-  echo "  SCENARIO 1b: an honest island anchor caught isl-b's double-sign and slashed it"
-  for honest in isl-a isl-c isl-d; do
-    wait_slash_committed "$honest" "$ID_ISL_B" 180 && { echo "  the slash of $ID_ISL_B is COMMITTED on $honest"; break; }
-  done
+  echo "  SCENARIO 1: an honest island anchor caught isl-b's double-sign and slashed it"
+  # The slash must reach COMMITTED state on the pinned seat: that is the replicated
+  # eviction, and it is what makes isl-a's peak a reading under the attack.
+  if wait_slash_committed isl-a "$ID_ISL_B" 180; then
+    EQUIV_OK=1
+    echo "  SCENARIO 1: PASS — the slash of $ID_ISL_B is COMMITTED (isl-a's history carries it)"
+  else
+    fail "isl-b was slashed locally but the slash never reached a committed block on isl-a — the replicated eviction (F2) did not happen"
+    for honest in isl-c isl-d; do
+      wait_slash_committed "$honest" "$ID_ISL_B" 5 && echo "  (it is committed on $honest)"
+    done
+  fi
 else
   fail "no honest island anchor slashed the objective equivocator isl-b — the island did not drive"
   dc logs isl-b 2>&1 | tail -12 | sed 's/^/    isl-b: /'
 fi
+
+# THE CEILING, on the pinned seat. memory.peak lives with the container's cgroup,
+# so it has to be read BEFORE the topology comes down.
+PEAK_ISL=$(ft_peak_bytes "$PROJECT" isl-a)
+OOM_ISL=$(ft_oom_killed "$PROJECT" isl-a)
+echo "  -- isl-a's memory ceiling, measured across the attack --"
+echo "  isl-a memory.peak = $(ft_peak_report "${PEAK_ISL:-}" "$FLOOR_MEM")"
+[ "$OOM_ISL" != "true" ] || fail "isl-a was OOM-KILLED at ${FLOOR_MEM} while taking in the forks. An unbounded working set on a small box is unsafe, not slow: this is a finding to instrument and reduce to a local repro, not a limit to raise."
+
 collect_slash_set isl-a isl-b isl-c isl-d
 dc --profile island rm -sf isl-a isl-b isl-c isl-d >/dev/null 2>&1 || true
 
 # ─────────────────────────────────────────────────────────────────────────────
 echo ""
 echo "########## SCENARIO 2 & 3 — FORGED BLOCK and LOW-BOND proposals rejected ##########"
-# A fresh honest target H3; the forger and low-bond proposer each send ONE
-# crafted proposal and report whether H3 refused. The daemon prints
-# 'adversary: <label> proposal correctly REJECTED by <id>' on refusal (and
-# 'UNEXPECTEDLY ACCEPTED... (DEFECT)' if H3 wrongly attested).
+# A fresh honest target H3, one of two launch anchors; goodprop is the other. A commit
+# takes both, so while goodprop is down H3 commits nothing and stays at its genesis —
+# which is also where the crafted proposals are built, so each is judged on the one
+# thing wrong with it and never refused for a wrong parent. The adversaries each send
+# ONE crafted proposal and report whether H3 refused it ('adversary: <label> proposal
+# correctly REJECTED by <id>', or 'UNEXPECTEDLY ACCEPTED... (DEFECT)').
+#
+# The adversary only sees OK:false, so its verdict alone cannot say WHY H3 refused.
+# H3 runs -debug and its journal (/data/debug.log) records the reason for every refusal
+# ('gather/prepare: REJECTED (ValidateProposal) from=<id> ... reason=...') and every
+# prepare it signs ('gather/prepare: PREPARED from=<id>'). The suite asserts the REASON from H3's own log: a bad
+# signature for the forger, "not a launch anchor" for the low-bond proposer, and no
+# prepare signed for either.
 dc --profile propose up -d h3
 wait_log h3 'peer: [0-9a-f]{64}' 20 || fail "h3 never came up"
 
-# THE VACUITY GUARD for the target's seat, same reason as equiv-x's above.
+# THE VACUITY GUARD for the target's seat, same reason as isl-a's above.
 echo "  -- h3 is on the declared floor spec (${FLOOR_CPUS} core / ${FLOOR_MEM} / no swap) --"
 if ft_spec_binds "$PROJECT" h3 "$FLOOR_MEM" "$FLOOR_CPUS"; then
   SPEC_H3=BOUND
@@ -354,17 +334,8 @@ else
   SPEC_H3=UNBOUND
   fail "the floor spec did NOT bind on h3 — its memory.peak below would be a measurement of an ordinary box, not of the floor"
 fi
-echo "  letting H3 accrue standing (12s)…"
-sleep 12
-# H3's own committed head height — the GROUND-TRUTH cross-check that no forged/low-bond
-# block slipped in (replaces the old print-only chain-status). Sequenced deliberately:
-# launch the POSITIVE CONTROL (goodprop) FIRST and snapshot H3 once its one legit block
-# has settled; only THEN launch the two adversaries. Any height growth across that
-# pure-adversarial window is provably a bad block that committed → a real DEFECT.
-# h3's committed head height as a number. An empty chain (goodpropose is ATTESTED but a
-# single-attester block need not reach commit quorum) prints "no chain yet (0 blocks)" →
-# normalized to 0. A genuine read failure (container gone) returns empty so the caller can
-# tell "chain-status says 0 committed" apart from "couldn't read h3 at all".
+# h3's committed head height as a number. "no chain yet" is 0; a read failure is empty,
+# so the caller can tell "0 committed" apart from "couldn't read h3 at all".
 h3_height() {
   local out; out=$(dc exec -T h3 sh -c 'silt chain-status -store /data' 2>/dev/null)
   if printf '%s' "$out" | grep -qE 'head height: +[0-9]+'; then
@@ -373,39 +344,25 @@ h3_height() {
     printf '0'
   fi
 }
-# Read h3's head height only once it has STOPPED moving (two equal reads 3s apart, cap
-# ~18s) so a legit commit that lags its attestation is fully accounted before we snapshot
-# — otherwise the positive-control block could land AFTER the baseline and be misread as
-# an adversarial commit. Returns the settled height.
-h3_stable_height() { local a b i; a=$(h3_height); for i in $(seq 1 6); do sleep 3; b=$(h3_height); [ -n "$a" ] && [ "$a" = "$b" ] && { printf '%s' "$a"; return; }; a="$b"; done; printf '%s' "$a"; }
-H3_PRE=$(h3_height); echo "  H3 pre-proposal committed head height: ${H3_PRE:-<none>}"
-dc --profile propose up -d goodprop
+# H3's node journal is /data/debug.log (-debug sets its level; the node logs there, not
+# to stdout). h3_journal prints the lines of it that match a pattern.
+h3_journal() { dc exec -T h3 sh -c "grep -E '$1' /data/debug.log 2>/dev/null" 2>/dev/null; }
+# rejected_for <id> <reason-regex>: H3 logged a refusal of <id>'s proposal for that reason.
+rejected_for() { h3_journal 'gather/prepare: REJECTED \(ValidateProposal\)' | grep -F "$1" | grep -qE "$2"; }
+# prepared_for <id>: H3 signed a prepare for a proposal from <id>.
+prepared_for() { h3_journal 'gather/prepare: PREPARED' | grep -qF "$1"; }
 
-# POSITIVE CONTROL (audit): before crediting H3's REJECTIONS below, prove H3
-# ACCEPTS a well-formed, properly-bonded proposal — otherwise a target that refuses
-# EVERY proposal (chain role wedged, head mismatch, …) would make both reject tests
-# false-pass ('reject the good one too' looks identical to 'reject the bad one').
-# goodprop is 8M-bonded like forger; it retries until its bond earns standing.
-echo "  -- POSITIVE CONTROL: H3 must ACCEPT a well-formed, bonded proposal --"
-if wait_log goodprop "goodpropose proposal ACCEPTED by $ID_H3" 90; then
-  echo "  POSITIVE CONTROL: PASS — H3 attested a valid bonded proposal, so it is a LIVE attester"
-  dc logs goodprop 2>&1 | grep -E "goodpropose proposal ACCEPTED by" | tail -1 | sed 's/^/    goodprop: /'
-elif dc logs goodprop 2>&1 | grep -qE 'goodpropose proposal UNEXPECTEDLY REJECTED'; then
-  fail "H3 REFUSED even a well-formed, properly-bonded proposal — it rejects EVERYTHING, so the SCENARIO 2 & 3 rejections below prove nothing (a broken H3, not a working defence)"
-else
-  fail "positive control did not resolve: H3 never accepted a valid bonded proposal within the window (cannot attribute the reject scenarios to the real defence)"
-fi
-
-# Baseline AFTER the one legit block has fully settled — everything above is legit; from
-# here only the two adversaries act, so H3's head must not move again.
-H3_BASE=$(h3_stable_height); echo "  H3 committed head height after the legit positive-control block (settled): ${H3_BASE:-<none>}"
-# NOW launch the adversaries (forger + low-bond), so the window below is purely adversarial.
 dc --profile propose up -d forger lowbond
 
 echo "  -- SCENARIO 2: FORGED BLOCK (corrupted proposer signature) --"
-if wait_log forger "forge-block proposal correctly REJECTED by $ID_H3" 60; then
-  echo "  SCENARIO 2: PASS — H3 rejected the forged block before attesting"
+if wait_log forger "forge-block proposal correctly REJECTED by $ID_H3" 90; then
   dc logs forger 2>&1 | grep -E "forge-block proposal correctly REJECTED by" | tail -1 | sed 's/^/    forger: /'
+  if rejected_for "$ID_FORGER" 'bad signature'; then
+    echo "  SCENARIO 2: PASS — H3 refused the forged block for its signature, before attesting"
+  else
+    fail "H3 refused the forger's proposal, but not for its signature — the refusal is incidental, not the defence"
+    h3_journal 'gather/prepare: REJECTED' | grep -F "$ID_FORGER" | tail -3 | sed 's/^/    h3: /'
+  fi
 elif dc logs forger 2>&1 | grep -qE 'forge-block proposal UNEXPECTEDLY ACCEPTED'; then
   fail "H3 ACCEPTED a forged block (DEFECT) — forged-block→reject not enforced"
 else
@@ -413,40 +370,59 @@ else
   dc logs forger 2>&1 | tail -12 | sed 's/^/    forger: /'
 fi
 
-echo "  -- SCENARIO 3: LOW-BOND PROPOSE (under-bonded proposer) --"
-if wait_log lowbond "lowbond-propose proposal correctly REJECTED by $ID_H3" 60; then
-  echo "  SCENARIO 3: PASS — H3 refused the under-bonded proposer"
+echo "  -- SCENARIO 3: LOW-BOND PROPOSE (a proposer outside the launch set) --"
+if wait_log lowbond "lowbond-propose proposal correctly REJECTED by $ID_H3" 90; then
   dc logs lowbond 2>&1 | grep -E "lowbond-propose proposal correctly REJECTED by" | tail -1 | sed 's/^/    lowbond: /'
+  if rejected_for "$ID_LOWBOND" 'is not a launch anchor'; then
+    echo "  SCENARIO 3: PASS — H3 refused the proposer as not a launch anchor, before attesting"
+  else
+    fail "H3 refused the low-bond proposal, but not as 'not a launch anchor' — the refusal is incidental, not the defence"
+    h3_journal 'gather/prepare: REJECTED' | grep -F "$ID_LOWBOND" | tail -3 | sed 's/^/    h3: /'
+  fi
 elif dc logs lowbond 2>&1 | grep -qE 'lowbond-propose proposal UNEXPECTEDLY ACCEPTED'; then
-  fail "H3 ACCEPTED an under-bonded proposal (DEFECT) — low-bond→reject not enforced"
+  fail "H3 ACCEPTED a proposal from outside the launch set (DEFECT) — low-bond→reject not enforced"
 else
   fail "no lowbond-propose reject observed within timeout"
   dc logs lowbond 2>&1 | tail -12 | sed 's/^/    lowbond: /'
 fi
 
-# H3's chain must NOT have committed any bad block from either adversary. This is a
-# GROUND-TRUTH cross-check on H3's own committed head height (not the adversary's
-# self-report): the baseline H3_BASE was taken after the single legit positive-control
-# block settled and BEFORE the adversaries launched, so an unchanged head proves the
-# forged/low-bond proposals committed nothing. Retry-poll briefly to outlast any async
-# commit of a bad block (a defect would still surface as a height increase).
-echo "  -- H3 committed no adversarial block (head-height cross-check) --"
-# Both adversary scenarios above already waited out their 60s windows, so any bad block
-# that (wrongly) committed has had ample time to land; take a settled final read.
-H3_FINAL=$(h3_stable_height)
-dc exec -T h3 sh -c 'silt chain-status -store /data' 2>/dev/null | sed 's/^/    /' || echo "    (chain-status unavailable)"
-echo "  H3 head height: baseline(after legit block)=${H3_BASE:-<none>}  final(after adversaries)=${H3_FINAL:-<none>}"
-if [ -z "$H3_BASE" ] || [ -z "$H3_FINAL" ]; then
-  fail "could not read H3's committed head height for the no-adversarial-block cross-check (chain-status unavailable)"
-elif [ "$H3_FINAL" != "$H3_BASE" ]; then
-  fail "H3's committed head height GREW ${H3_BASE}→${H3_FINAL} across the purely-adversarial window — a forged/low-bond block committed (DEFECT), the adversary's own REJECTED verdict notwithstanding"
+# GROUND TRUTH from H3's side: it signed no prepare for either adversary, and it
+# committed nothing in the purely adversarial window (goodprop, the only other anchor,
+# is not up yet).
+echo "  -- H3 signed nothing for either adversary and committed nothing --"
+H3_ADV=$(h3_height)
+for who in "forger:$ID_FORGER" "lowbond:$ID_LOWBOND"; do
+  prepared_for "${who#*:}" && fail "H3 SIGNED A PREPARE for the ${who%%:*}'s proposal (DEFECT) — the refusal it reported is not what it did"
+done
+if [ -z "$H3_ADV" ]; then
+  fail "could not read H3's committed head height (chain-status unavailable)"
+elif [ "$H3_ADV" != 0 ]; then
+  fail "H3 committed ${H3_ADV} block(s) while only the adversaries were up — a commit needs both launch anchors, so a block landed that should not have (DEFECT)"
 else
-  echo "  H3 CROSS-CHECK: PASS — head height unchanged (${H3_BASE}); neither adversary committed a block on the honest target"
-  # Both crafted proposals were refused AND neither committed: the attack landed
-  # on this seat and was denied, which is what makes its peak below mean something.
-  dc logs forger  2>&1 | grep -qE "forge-block proposal correctly REJECTED by $ID_H3" \
-    && dc logs lowbond 2>&1 | grep -qE "lowbond-propose proposal correctly REJECTED by $ID_H3" \
-    && PROPOSE_OK=1
+  echo "  H3 CROSS-CHECK: PASS — no prepare signed for either adversary, and H3 is still at its genesis"
+fi
+if rejected_for "$ID_FORGER" 'bad signature' && rejected_for "$ID_LOWBOND" 'is not a launch anchor' \
+   && ! prepared_for "$ID_FORGER" && ! prepared_for "$ID_LOWBOND" && [ "$H3_ADV" = 0 ]; then
+  # Both crafted proposals were refused for the right reason and neither was signed:
+  # the attack landed on this seat and was denied, which is what makes its peak mean something.
+  PROPOSE_OK=1
+fi
+
+# POSITIVE CONTROL (audit): H3 must ACCEPT a well-formed proposal from the other launch
+# anchor — otherwise a target that refuses EVERY proposal (chain role wedged, …) would
+# make both reject tests false-pass ('reject the good one too' looks identical to
+# 'reject the bad one'). The reasons asserted above already rule that out; this is the
+# live-attester half.
+dc --profile propose up -d goodprop
+echo "  -- POSITIVE CONTROL: H3 must ACCEPT a well-formed proposal from the other anchor --"
+if wait_log goodprop "goodpropose proposal ACCEPTED by $ID_H3" 120; then
+  echo "  POSITIVE CONTROL: PASS — H3 attested a valid anchor's proposal, so it is a LIVE attester"
+  dc logs goodprop 2>&1 | grep -E "goodpropose proposal ACCEPTED by" | tail -1 | sed 's/^/    goodprop: /'
+elif dc logs goodprop 2>&1 | grep -qE 'goodpropose proposal UNEXPECTEDLY REJECTED'; then
+  fail "H3 REFUSED even a well-formed proposal from the other launch anchor — it rejects EVERYTHING"
+  h3_journal 'gather/prepare: REJECTED' | grep -F "$ID_GOODPROP" | tail -3 | sed 's/^/    h3: /'
+else
+  fail "positive control did not resolve: H3 never accepted the other anchor's proposal within the window"
 fi
 
 # THE CEILING, on the seat the crafted proposals were aimed at.
@@ -490,9 +466,9 @@ collect_slash_set h1 h2 h3 goodprop forger lowbond
 #               makes every replica evict in lockstep rather than one local
 #               ledger. It can legitimately be empty, and WHY it is empty is the
 #               whole diagnosis, so it is reported rather than asserted blind.
-# The run's two equivocators — scenario 1's and the island's — are the only identities that
-# may appear in either set; anyone else is an honest node slashed.
-EQUIVOCATORS="$ID_EQUIV_A $ID_ISL_B"
+# The island's equivocator is the only identity that may appear in either set; anyone
+# else is an honest node slashed.
+EQUIVOCATORS="$ID_ISL_B"
 unexpected() { awk -v ok="$1" 'BEGIN{n=split(ok,a," "); for(i=1;i<=n;i++) e[a[i]]=1} !($2 in e) {printf " %s:%s", $1, $2}' "$2"; }
 NARRATED_IDS="$(awk '{print $2}' "$SLASH_NARRATED" | sort -u | wc -l | tr -d ' ')"
 COMMITTED_IDS="$(awk '{print $2}' "$SLASH_SEEN" | sort -u | wc -l | tr -d ' ')"
@@ -530,7 +506,7 @@ else
   # Seats DID commit blocks and the slash is in none of them. The proof was
   # queued (core/node pendingSlashes) and never reached committed state within
   # the wait — the on-chain, replicated eviction (F2) did not happen.
-  fail "the equivocator $ID_EQUIV_A was slashed LOCALLY but is in NO seat's COMMITTED slash set, AND the chain COMMITTED at least one block after the detection (heads above). A block existed to carry the queued proof and did not carry it: the local ledger evicted the culprit, the objective set did not, so replicas do NOT evict in lockstep (F2)"
+  fail "the equivocator $ID_ISL_B was slashed LOCALLY but is in NO seat's COMMITTED slash set, AND the chain COMMITTED at least one block after the detection (heads above). A block existed to carry the queued proof and did not carry it: the local ledger evicted the culprit, the objective set did not, so replicas do NOT evict in lockstep (F2)"
 fi
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -559,8 +535,8 @@ seat_ceiling() { # seat_ceiling <svc> <spec-verdict> <drill-ok> <peak> <oom> <wh
   fi
   echo "           CREDITED: under the ceiling while ${what}"
 }
-seat_ceiling equiv-x "$SPEC_X"  "$EQUIV_OK"   "$PEAK_X"  "$OOM_X"  "the double-signed forks were driven in and reconciled"
-seat_ceiling h3      "$SPEC_H3" "$PROPOSE_OK" "$PEAK_H3" "$OOM_H3" "the forged and under-bonded proposals were refused"
+seat_ceiling isl-a   "$SPEC_ISL" "$EQUIV_OK"   "$PEAK_ISL" "$OOM_ISL" "the double-signed forks were taken in and the slash committed"
+seat_ceiling h3      "$SPEC_H3"  "$PROPOSE_OK" "$PEAK_H3"  "$OOM_H3"  "the forged and out-of-set proposals were refused"
 if [ "$CEILING_HELD" = 1 ]; then
   echo "  CEILING: HELD on both pinned seats, under adversarial input"
 else

@@ -465,6 +465,29 @@ func (n *Node) SurvivorNakamoto(key ports.ChunkID) int {
 // (timeout / relay refusal); a sweep where every provider cleanly answered
 // "don't have it" is a real miss and retrying it would just burn time.
 func (n *Node) fetchFrom(id ports.ChunkID, provs []ports.NodeID, done func(bool)) {
+	n.fetchFromPolicy(id, provs, dialSoleCandidate, done)
+}
+
+// soleCandidatePolicy says what a corpse-gated holder means when it is the ONLY candidate left.
+type soleCandidatePolicy int
+
+const (
+	// dialSoleCandidate: dial it anyway. The negative cache is an optimization and must never be
+	// the reason a foreground fetch, or a repair-claim judge's evidence, comes up empty.
+	dialSoleCandidate soleCandidatePolicy = iota
+	// gateSoleCandidate: skip it like any other cooled corpse. Only the caretaker's own repair
+	// sweep uses this. A shard whose only holders are corpses costs that sweep a full retry
+	// ladder per shard (and a FetchAttempts re-sweep on top), and the sweep re-runs every tick, so
+	// without the gate a lost stripe, or one whose sole holder died, re-paid the ladders on every
+	// sweep forever: measured at 77-121 s per sweep at a 35 s tick, with the decaying cooldown
+	// never engaging. Skipping is bounded: the cooldown is capped (corpseStreakCap), any inbound
+	// message from the holder clears it, and a sweep past the cooldown dials it again. The worst
+	// case is a live sole holder written off for one cooldown, so the caretaker rebuilds a shard
+	// that existed; a judge never takes this path, so no bounty is paid on that verdict.
+	gateSoleCandidate
+)
+
+func (n *Node) fetchFromPolicy(id ports.ChunkID, provs []ports.NodeID, sole soleCandidatePolicy, done func(bool)) {
 	attempt := 0
 	var sweep func()
 	sweep = func() {
@@ -518,8 +541,9 @@ func (n *Node) fetchFrom(id ports.ChunkID, provs []ports.NodeID, done func(bool)
 			// it must not trigger the FetchAttempts re-sweep amplification;
 			// the shard just goes unfetched this round and a later sweep, past
 			// the holder's cooldown, re-probes in case it recovered. Guarded by
-			// anyLive so we never skip our only remaining candidate.
-			if anyLive {
+			// anyLive so we never skip our only remaining candidate, unless the caller is the
+			// caretaker's sweep (gateSoleCandidate).
+			if anyLive || sole == gateSoleCandidate {
 				if n.corpseGated(provs[i], now) {
 					n.Stats.HolderDialsSkipped++
 					try(i + 1)
@@ -612,7 +636,7 @@ func (n *Node) fetchColumn(root ports.Hash, col int, ids []ports.ChunkID, done f
 // Trimming refs to k up front would make any k shards being unreachable a failure
 // the judge could have avoided by asking one more holder. The walk still traverses
 // as far as it must; it just stops paying once the need is met.
-func (n *Node) fetchStripeByColumn(root ports.Hash, refs []shardRef, enough func(fetched int) bool, done func(unfetched []ports.ChunkID, usedDomains map[uint64]int)) {
+func (n *Node) fetchStripeByColumn(root ports.Hash, refs []shardRef, enough func(fetched int) bool, sole soleCandidatePolicy, done func(unfetched []ports.ChunkID, usedDomains map[uint64]int)) {
 	var unfetched []ports.ChunkID
 	usedDomains := map[uint64]int{}
 	fetched := 0
@@ -627,7 +651,7 @@ func (n *Node) fetchStripeByColumn(root ports.Hash, refs []shardRef, enough func
 		}
 		r := refs[i]
 		n.resolveProviders(colKey(root, r.pos), func(provs []ports.NodeID) {
-			n.fetchFrom(r.id, provs, func(ok bool) {
+			n.fetchFromPolicy(r.id, provs, sole, func(ok bool) {
 				if !ok {
 					unfetched = append(unfetched, r.id)
 				} else {

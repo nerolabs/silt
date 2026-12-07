@@ -2,11 +2,14 @@ package chain
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -34,12 +37,16 @@ const archivalDir = "testdata/archival"
 // and the replay test construct: same seeds, same config as roundsWorld, but
 // WITHOUT testing.T so the generator can use it too. The config is part of
 // each fixture's contract and must stay reconstructible forever.
-func archivalWorld() (*Chain, []ed25519.PrivateKey) {
-	keys := make([]ed25519.PrivateKey, 4)
+//
+// The fixtures were written by Ed25519 identities, before the hybrid signatures, so the anchors
+// are those identities' NodeIDs (legacyIDOf: the same seeds, the Ed25519 key, its hash). The
+// returned keys are today's hybrid keys from the same seeds; only the generator signs with them.
+func archivalWorld() (*Chain, []*hybridsig.PrivateKey) {
+	keys := make([]*hybridsig.PrivateKey, 4)
 	anchors := map[ports.NodeID]bool{}
 	for i := range keys {
 		keys[i] = key(int64(11000 + i))
-		anchors[idOf(keys[i])] = true
+		anchors[legacyIDOf(int64(11000+i))] = true
 	}
 	c := New(Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true,
 		Anchors: anchors, AnchorQuorum: 1, MatureValidators: 99},
@@ -50,7 +57,7 @@ func archivalWorld() (*Chain, []ed25519.PrivateKey) {
 
 // era1Genesis appends the shared deterministic genesis (era-1 form, proposer
 // keys[0]) and returns it.
-func era1Genesis(c *Chain, keys []ed25519.PrivateKey) *Block {
+func era1Genesis(c *Chain, keys []*hybridsig.PrivateKey) *Block {
 	g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
 	g.BondRegs = append(g.BondRegs, bondReg(keys[0], twoMiB, ports.Hash{}))
 	for _, k := range keys[1:] {
@@ -65,7 +72,7 @@ func era1Genesis(c *Chain, keys []ed25519.PrivateKey) *Block {
 
 // era1Block builds a committed era-1 block: bare-hash attestations from the
 // three non-proposer anchors (strict anchor majority with the proposer).
-func era1Block(c *Chain, keys []ed25519.PrivateKey, h uint64, prev ports.Hash, mutate func(*Block)) *Block {
+func era1Block(c *Chain, keys []*hybridsig.PrivateKey, h uint64, prev ports.Hash, mutate func(*Block)) *Block {
 	b := &Block{Version: 1, Height: h, Prev: prev, Entries: []ports.Entry{entry(byte(h))}}
 	if mutate != nil {
 		mutate(b)
@@ -82,7 +89,7 @@ func era1Block(c *Chain, keys []ed25519.PrivateKey, h uint64, prev ports.Hash, m
 
 // era2Block builds a committed era-2 block: two-phase certificate at round 0
 // (proposer self-prepare + count-neutral self-precommit leading each set).
-func era2Block(c *Chain, keys []ed25519.PrivateKey, h uint64, prev ports.Hash, mutate func(*Block)) *Block {
+func era2Block(c *Chain, keys []*hybridsig.PrivateKey, h uint64, prev ports.Hash, mutate func(*Block)) *Block {
 	b := &Block{Version: BlockVersionRounds, Height: h, Prev: prev, Entries: []ports.Entry{entry(byte(h))}}
 	if mutate != nil {
 		mutate(b)
@@ -208,12 +215,12 @@ func TestArchivalFixturesReplayAtHead(t *testing.T) {
 			if c.Revoked(entry(1).Root) {
 				t.Error("era1: entry(1) must be UNrevoked after the h4 unrevocation")
 			}
-			if !c.IsBonded(idOf(key(11001))) {
+			if !c.IsBonded(legacyIDOf(11001)) {
 				t.Error("era1: keys[1] must be bonded after the h2 renewal")
 			}
 		}},
 		{"era2.cbor", 3, 3, "3bf13cc07f4b46304661d1344b17021c29ec0205fabeb75994f25e471ccceeb9", func(t *testing.T, c *Chain) {
-			if !c.IsBonded(idOf(key(11002))) {
+			if !c.IsBonded(legacyIDOf(11002)) {
 				t.Error("era2: keys[2] must be bonded after the h1 reg")
 			}
 		}},
@@ -254,4 +261,12 @@ func TestArchivalFixturesReplayAtHead(t *testing.T) {
 			}
 		})
 	}
+}
+
+// legacyIDOf is the NodeID the pre-hybrid test harness gave seed: the hash of the Ed25519 key it
+// derived from the seed. Archived stores written before the hybrid signatures name these.
+func legacyIDOf(seed int64) ports.NodeID {
+	var b [ed25519.SeedSize]byte
+	rand.New(rand.NewSource(seed)).Read(b[:])
+	return sha256.Sum256(ed25519.NewKeyFromSeed(b[:]).Public().(ed25519.PublicKey))
 }

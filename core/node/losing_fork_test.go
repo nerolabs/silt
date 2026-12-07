@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -33,7 +32,7 @@ func TestSeam7_LosingForkEquivocatorIsSlashedOnDetection(t *testing.T) {
 	culprit := identity.FromSeed(703) // genesis-bonded anchor that double-signs
 	h2 := identity.FromSeed(705)      // honest anchor, signs only the losing fork
 	pub := func(id *identity.Identity) []byte {
-		return append([]byte(nil), id.Signer().Public().(ed25519.PublicKey)...)
+		return append([]byte(nil), id.Signer().Public()...)
 	}
 
 	// THREE launch anchors (idA, culprit, h2). makes launch finality a STRICT

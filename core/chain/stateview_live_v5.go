@@ -24,7 +24,7 @@ func (liveView) sealedStateView() {}
 // ---- class 3: own config / capability ----
 
 func (v liveView) Params() Params {
-	return Params{Config: v.c.cfg, TokenQuorum: v.c.tokenQuorum, IssuerKey: v.c.issuerKey}
+	return Params{Config: v.c.cfg, TokenQuorum: v.c.cfg.TokenQuorum, IssuerKey: v.c.issuerKey}
 }
 
 func (v liveView) Objective() bool { return v.c.objective() }
@@ -148,6 +148,8 @@ func (v liveView) Spent(serial []byte) (bool, Availability) {
 
 func (v liveView) Revoked(r ports.Hash) (bool, Availability) { return v.c.revoked[r], Present }
 
+func (v liveView) FrozenKey(id ports.NodeID) ([]byte, Availability) { return v.c.frozenLookup()(id) }
+
 func (v liveView) BondRootOwner(r ports.Hash) (ports.NodeID, Availability) {
 	owner, ok := v.c.bondRootOwner[r]
 	if !ok {
@@ -248,4 +250,8 @@ func (v liveView) DrawOf(ms uint64) (BeaconDraw, bool, Availability) {
 
 func (v liveView) VerifyPossession(root ports.Hash, size int64, nonce uint64, answer []byte) bool {
 	return v.c.verifyPossession != nil && v.c.verifyPossession(root, size, nonce, answer)
+}
+
+func (v liveView) PublishKeyLeaf(tag string, rawKey []byte) ([]byte, Availability) {
+	return v.c.publishKeyLeafLive(tag, rawKey)
 }

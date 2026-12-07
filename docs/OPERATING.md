@@ -49,7 +49,9 @@ silt daemon -floor-box -ws-checkpoint HEIGHT:HASH \
 ```
 
 The checkpoint is the block your box starts trusting from. Take it from a node you trust:
-`silt chain-status` prints its head height and hash. A box refuses to start without one.
+`silt chain-status` prints its head height and hash. On a network this release ships a checkpoint
+for, the box uses that one unless you pass a newer one; on any other network it refuses to start
+without one and names the remedy.
 
 Name several witness providers. Your box's safety never depends on them: it checks every proof
 against block roots it already trusts. Its liveness does, so a box with one unreachable provider
@@ -153,6 +155,10 @@ The `-stack…` and `-strict-payloads` flags match this network's genesis, which
 bonds and strict payloads; that commit still has them. To create a
 network of your own, or join one in a single step with `-join`, see
 [Create a new silt network](NETWORKS.md).
+
+Like every proof-of-stake chain, joining needs a recent checkpoint from sources you trust; any node prints one. On a network older
+than 30 days, run `silt chain-status` on several nodes you trust and add the `checkpoint:` line's
+value as `-ws-checkpoint HEIGHT:HASH`. Without it, the node stops, prints this remedy and exits.
 
 Each of the test network's six nodes serves a peer at most 2 MB a second, and 3 GB a day in all. A node started with
 `-serve-fetched` keeps the films it fetches and serves them to other viewers. It then announces

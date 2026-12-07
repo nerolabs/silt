@@ -1,9 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
+	"bytes"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -30,13 +31,13 @@ const (
 // each). The honest decentralization matures it (Nakamoto 2 over both operators and
 // domains); the same-domain sybils add head count but not decentralization — exactly
 // the B2 snapshot. Returns the chain + the honest and sybil keys.
-func matureWeightedEpoch(t *testing.T) (*Chain, []ed25519.PrivateKey, []ed25519.PrivateKey) {
+func matureWeightedEpoch(t *testing.T) (*Chain, []*hybridsig.PrivateKey, []*hybridsig.PrivateKey) {
 	t.Helper()
-	honest := make([]ed25519.PrivateKey, i3NHonest)
+	honest := make([]*hybridsig.PrivateKey, i3NHonest)
 	for i := range honest {
 		honest[i] = key(int64(7300 + i))
 	}
-	sybil := make([]ed25519.PrivateKey, i3NSybil)
+	sybil := make([]*hybridsig.PrivateKey, i3NSybil)
 	for i := range sybil {
 		sybil[i] = key(int64(7400 + i))
 	}
@@ -64,9 +65,9 @@ func matureWeightedEpoch(t *testing.T) (*Chain, []ed25519.PrivateKey, []ed25519.
 
 	// Cross the EpochBlocks=4 boundary so the mature-epoch rotation freezes epochSet.
 	// Pre-handoff the count quorum is bftThreshold(7)=4, so attest with everyone.
-	attAll := func(b *Block, proposer ed25519.PrivateKey) {
-		for _, k := range append(append([]ed25519.PrivateKey{}, honest...), sybil...) {
-			if !ed25519.PublicKey(k.Public().(ed25519.PublicKey)).Equal(proposer.Public()) {
+	attAll := func(b *Block, proposer *hybridsig.PrivateKey) {
+		for _, k := range append(append([]*hybridsig.PrivateKey{}, honest...), sybil...) {
+			if !bytes.Equal(k.Public(), proposer.Public()) {
 				b.Atts = append(b.Atts, Attest(b, k))
 			}
 		}
@@ -154,11 +155,11 @@ func TestModelCheck_I3_MatureWeightQuorum(t *testing.T) {
 	// #sybil attesters) — NOT of identities. Enumerating one representative per class is
 	// therefore exhaustive over everything that can change the outcome, in ~72 cases
 	// instead of 2^10·11 (which is the same coverage but re-verifies interchangeable sigs).
-	build := func(proposer ed25519.PrivateKey, honAtt, sybAtt []ed25519.PrivateKey) (*Block, int64, int) {
+	build := func(proposer *hybridsig.PrivateKey, honAtt, sybAtt []*hybridsig.PrivateKey) (*Block, int64, int) {
 		b := &Block{Version: 1, Height: 5, Prev: prev, Entries: []ports.Entry{entry(5)}}
 		Sign(b, proposer)
 		weight := c.epochSet[idOf(proposer)]
-		for _, k := range append(append([]ed25519.PrivateKey{}, honAtt...), sybAtt...) {
+		for _, k := range append(append([]*hybridsig.PrivateKey{}, honAtt...), sybAtt...) {
 			b.Atts = append(b.Atts, Attest(b, k))
 			weight += c.epochSet[idOf(k)]
 		}
@@ -168,9 +169,9 @@ func TestModelCheck_I3_MatureWeightQuorum(t *testing.T) {
 	// proposerKind: honest[0] (leaves honest[1.2] + all 8 sybils as attesters)
 	// and sybil[0] (leaves all 3 honest + sybil[1.7]).
 	for _, pk := range []struct {
-		proposer ed25519.PrivateKey
-		honPool  []ed25519.PrivateKey
-		sybPool  []ed25519.PrivateKey
+		proposer *hybridsig.PrivateKey
+		honPool  []*hybridsig.PrivateKey
+		sybPool  []*hybridsig.PrivateKey
 	}{
 		{honest[0], honest[1:], sybil},
 		{sybil[0], honest, sybil[1:]},

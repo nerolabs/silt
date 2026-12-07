@@ -45,7 +45,6 @@ package node
 // failing-first guards are in relayrole_test.go and relay_anchor_test.go.
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
@@ -54,6 +53,7 @@ import (
 	"github.com/nerolabs/silt/core/blindtoken"
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/core/demand"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/relaypay"
 	"github.com/nerolabs/silt/ports"
 )
@@ -366,7 +366,7 @@ func (s *RelaySession) wake() {
 // 2. guard (i) funding; guard (ii) ephemeral + root seen-maps (map lookups);
 // 3. S and root bounds, the clamp;
 // 4. k bounds: 1 ≤ k ≤ MaxAnchorsPerSession; serial and signature widths;
-// 5. sha256(fetcherPub) == ephID, then ed25519 over the commitment M (~50 µs);
+// 5. sha256(fetcherPub) == ephID, then the hybrid signature over the commitment M (~70 µs);
 // 6. each anchor under the SELF keyset — n.DemandIssuerKeyset(n.id), NEVER a
 // peer's (an anchor is a claim on the ledger that burned its fee, and only
 // this relay's ledger did) — newest epoch first, stop at the first failure;
@@ -438,10 +438,10 @@ func (n *Node) OpenRelaySession(ephID ports.NodeID, root []byte, S int, funding 
 	}
 	// Step 5: the commitment. The ephemeral that signed M must be the sender the
 	// transport authenticated, and M must cover exactly what is presented.
-	if len(fetcherPub) != ed25519.PublicKeySize || sha256.Sum256(fetcherPub) != ephID {
+	if len(fetcherPub) != hybridsig.PublicKeySize || sha256.Sum256(fetcherPub) != ephID {
 		return nil, errRelayFetcherMismatch
 	}
-	if !ed25519.Verify(ed25519.PublicKey(fetcherPub), relayOpenCommitment(n.id, root, S, anchors), sig) {
+	if !hybridsig.Verify(fetcherPub, relayOpenDomain, relayOpenCommitment(n.id, root, S, anchors), sig) {
 		return nil, errRelayOpenSigInvalid
 	}
 	// Step 6: RSA under the SELF keyset only. With no chain, no committed
@@ -457,7 +457,7 @@ func (n *Node) OpenRelaySession(ephID ports.NodeID, root []byte, S int, funding 
 	cur := n.chainEpoch() // the epoch the keyset was just pruned with; the ledger reads the SAME clock through its EpochSource
 	spend := make([]ports.RelayAnchor, 0, len(anchors))
 	for _, a := range anchors {
-		e, ok := ks.VerifyAnchorInWindow(cur, demand.Token{Serial: a.Serial, Sig: a.Sig})
+		e, ok := ks.VerifyAnchorInWindow(n.chainID(), cur, demand.Token{Serial: a.Serial, Sig: a.Sig})
 		if !ok {
 			return nil, errRelayAnchorInvalid // stop at the first failure: ≤ W+1 modexps for a garbage open
 		}

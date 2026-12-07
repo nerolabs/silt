@@ -178,6 +178,21 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	//	 is omitempty and the daemon's default is 0 (= 12 hours), so a production genesis that does
 	//	 not set -draw-window did NOT move for this step.
 	//
+	//	319a7123…6bd1 -> ecf76953…b80f, and the paramless c445f7e0…37e5 ->
+	//	 c4d38e6d…9dc6, 2026-12-06: hybrid signatures (Ed25519 + ML-DSA-44) merged onto the steps
+	//	 above: the fixed public genesis key is now a hybrid key, so the genesis block's Proposer and
+	//	 ProposerSig, both hash-covered, grew to the hybrid widths. The production genesis MOVED for
+	//	 that reason only: no entry, root, chunk or parameter changed.
+	//	ecf76953…b80f -> b26f224f…7512, 2026-12-06: the strict entry ceiling and the token quorum merged
+	//	 onto the steps above: ConsensusParams gained EntryBytesCap (cbor key 30) and TokenQuorum
+	//	 (cbor key 31), both omitempty, and representativeParams sets both. The paramless and
+	//	 production genesis are unchanged (no params, no strict ceiling, no token quorum).
+	//	b26f224f…7512 -> 245fc5c9…f098, 2026-12-06: publish keys on chain merged onto the steps above:
+	//	 ConsensusParams gained PublishKeyRotationBlocks and PublishKeyOverlapBlocks at cbor keys 32
+	//	 and 33 (omitempty), and representativeParams sets both. The paramless and production
+	//	 genesis are unchanged (no params, or not a strict network without issuers). The move also
+	//	 adds a block field (PublishKeys, key 28) and three SMT tags, priced by the freeze gates.
+	//
 	// WHY IT IS PAID ONCE PER MOVE. Block.Hash covers Params and (*Chain).ChainID is
 	// blocks[0].Hash, so every field added here — and every byte of every Entry — re-mints
 	// every genesis and re-runs the graded set. Era 4 is open, no live network exists, and the
@@ -189,8 +204,8 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	// commitment are inside a sealed blob that no block field describes. A genesis-hash change
 	// and a block-format change have different prices; all three of these are the first kind.
 	const (
-		wantParamless  = "c445f7e05700cd330c7b4936cb6d017c6f586049c80cc56790f0908e3b9037e5"
-		wantWithParams = "319a712316dcf53db432127286471b27665c2e193f813bfbef098bfd7ec26bd1"
+		wantParamless  = "c4d38e6d35a294c0f11479a6b02ecb0d6cd4c4ce65f34d2a611b045784789dc6"
+		wantWithParams = "245fc5c9213fd750a6fc33838f74b8f7a8171602ac0c07686433ad9b7658f098"
 	)
 	p := representativeParams()
 	withParams, _, _, err := genesis.Build(memstore.New(), &p)
@@ -239,16 +254,20 @@ func representativeParams() chain.ConsensusParams {
 		// fixture would have moved if it were left at "" — which is precisely why the zero-value
 		// sweep above refuses a zero here. A value-equality pin is blind to any field its fixture
 		// leaves at zero, and a committed field nothing exercises is how an inert half ships green.
-		NetworkName:             "the fixture network",
-		Maintainers:             [][]byte{bytes.Repeat([]byte{0xa1}, 32), bytes.Repeat([]byte{0xb2}, 32)},
-		MaintainerThreshold:     2,
-		MatureBondedBytes:       16 << 40,
-		MatureWindowBlocks:      128,
-		StackedActivationHeight: 4242,
-		TokenIssuers:            []ports.NodeID{{0xc3}, {0xd4}},
-		MaxBonded:               32,
-		StrictPayloads:          true,
-		TokenIssuerKeys:         []chain.TokenIssuerKey{{ID: ports.NodeID{0xc3}, Pub: []byte{0x30, 0x01}}},
-		DrawWindowSeconds:       43200,
+		NetworkName:              "the fixture network",
+		Maintainers:              [][]byte{bytes.Repeat([]byte{0xa1}, 32), bytes.Repeat([]byte{0xb2}, 32)},
+		MaintainerThreshold:      2,
+		MatureBondedBytes:        16 << 40,
+		MatureWindowBlocks:       128,
+		StackedActivationHeight:  4242,
+		TokenIssuers:             []ports.NodeID{{0xc3}, {0xd4}},
+		MaxBonded:                32,
+		EntryBytesCap:            24 << 10,
+		TokenQuorum:              3,
+		StrictPayloads:           true,
+		TokenIssuerKeys:          []chain.TokenIssuerKey{{ID: ports.NodeID{0xc3}, Pub: []byte{0x30, 0x01}}},
+		DrawWindowSeconds:        43200,
+		PublishKeyRotationBlocks: 1777,
+		PublishKeyOverlapBlocks:  55,
 	}
 }

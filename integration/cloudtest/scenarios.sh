@@ -429,7 +429,7 @@ flow_floor_box() {
   anchors="$(python3 -c "import json;print(json.load(open('$FT_TOPO'))['meta']['anchors'])")"
   local t0; t0="$(date +%s)"
   relaunch_with "$box" "-floor-box -witness-from $anchors -ws-checkpoint $h:$x -floor-box-interval 5s $follow_args"
-  if ! waitfor_since "$box" "anchored on the operator's checkpoint $h:" "$t0" 60 >/dev/null; then
+  if ! waitfor_since "$box" "anchored on the checkpoint $h:" "$t0" 60 >/dev/null; then
     record "20-floor-box" gap major "the floor box on $box never anchored on $h:${x:0:16}… — $(jlog "$box" 40 | tail -5 | tr '\n' ' ' | head -c 400)"
     restore_argv "$box"; return
   fi
@@ -579,7 +579,7 @@ flow_care_link() {
 }
 
 # ── Flow 4: become a validator (earned standing, not rubber-stamp) ──────────────
-# LOCAL_PROOF: go test ./e2e -run TestBondEarnedStandingCommitsOverTCP -count=1
+# LOCAL_PROOF: go test ./e2e -run TestObjectiveConsensusCommitsOverTCP -count=1
 flow_become_validator() {
   flow_evidence_nodes val-b val-c val-d
   local n ok=1 bad=""
@@ -1646,11 +1646,11 @@ flow_equivocation_island() {
   #  ledger evicting alone is not F2, which is the whole point of queuing the proof
   #  for on-chain recording.
   #
-  #  THE ISLAND IS THE RIGHT PLACE AND integration/redteam IS NOT. The drain that
-  #  carries a queued proof is gated on Objective() in its first line, and redteam's
-  #  equivocation seats run -objective=false, so there the proof can never ride
-  #  whatever the product does. The island is -objective with four anchors, so a
-  #  proposal can actually carry it.
+  #  THE ISLAND IS THE RIGHT PLACE. The drain that carries a queued proof is gated
+  #  on Objective() in its first line, and the island is -objective with four
+  #  anchors, so a proposal can actually carry it. (integration/redteam now runs
+  #  this same island shape as its equivocation scenario: reputation mode, where
+  #  its old seats ran, is removed.)
   #
   #  The wait is bounded and its failure is SEPARATED from the detection above, so a
   #  committed-set miss can never be read as "the slash did not fire".
@@ -1802,7 +1802,7 @@ print(','.join(n['nodeid'] for name,n in t['nodes'].items()
 }
 
 # ── adversarial: forged-block + low-bond proposals rejected ────────────────
-# LOCAL_PROOF: go test ./e2e -run 'TestForgedBlockRejectedOverTCP|TestLowBondProposerRejectedOverTCP|TestLowBondProposerRejectedObjectiveOverTCP' -count=1
+# LOCAL_PROOF: go test ./e2e -run 'TestForgedBlockRejectedOverTCP|TestLowBondProposerRejectedObjectiveOverTCP' -count=1
 adv_proposal_reject() {
   require_nodes "184-forged-block" major adversary || return
   local ida; ida="$(node_field val-a nodeid)"

@@ -50,13 +50,13 @@ package node
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/core/demand"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -111,7 +111,7 @@ const deliveryStampDivisor = 4
 type DeliverySession struct {
 	handle     uint64
 	fetcher    ports.NodeID // the durable fetcher (the authenticated peer)
-	fetcherPub []byte       // its ed25519 key, as presented at open
+	fetcherPub []byte       // its hybrid key, as presented at open
 	commitment []byte       // M of the open — what every receipt must carry
 	budget     int64        // Σ face spent in (open + top-ups)
 	settled    int64        // credits settled so far, gross; monotone; ≤ budget
@@ -270,7 +270,7 @@ func (n *Node) verifyDeliveryAnchors(anchors []demand.Token) ([]ports.RelayAncho
 	cur := n.chainEpoch() // the epoch the keyset was pruned with; the ledger reads the same clock
 	spend := make([]ports.RelayAnchor, 0, len(anchors))
 	for _, a := range anchors {
-		e, ok := ks.VerifyInWindow(cur, a)
+		e, ok := ks.VerifyInWindow(n.chainID(), cur, a)
 		if !ok {
 			return nil, errDeliveryAnchorInvalid // ≤ W+1 modexps for a garbage open
 		}
@@ -312,10 +312,10 @@ func (n *Node) OpenDeliverySession(from ports.NodeID, open demand.SessionOpen) (
 	if _, live := n.deliveryByFetcher[from]; live {
 		return nil, errDeliverySessionExists
 	}
-	if len(open.Fetcher) != ed25519.PublicKeySize || sha256.Sum256(open.Fetcher) != from {
+	if len(open.Fetcher) != hybridsig.PublicKeySize || sha256.Sum256(open.Fetcher) != from {
 		return nil, errDeliveryFetcherMismatch
 	}
-	if !ed25519.Verify(ed25519.PublicKey(open.Fetcher), demand.SessionOpenCommitment(n.id, open.Anchors), open.Sig) {
+	if !hybridsig.Verify(open.Fetcher, demand.SessionOpenSigDomain, demand.SessionOpenCommitment(n.id, open.Anchors), open.Sig) {
 		return nil, errDeliverySigInvalid
 	}
 	spend, err := n.verifyDeliveryAnchors(open.Anchors)
@@ -348,7 +348,7 @@ func (n *Node) FundDeliverySession(from ports.NodeID, fund demand.SessionFund) (
 	if s.fetcher != from || !bytes.Equal(s.fetcherPub, fund.Fetcher) {
 		return nil, errDeliveryNotOwner
 	}
-	if !ed25519.Verify(ed25519.PublicKey(fund.Fetcher), demand.SessionFundCommitment(n.id, fund.Handle, fund.Anchors), fund.Sig) {
+	if !hybridsig.Verify(fund.Fetcher, demand.SessionFundSigDomain, demand.SessionFundCommitment(n.id, fund.Handle, fund.Anchors), fund.Sig) {
 		return nil, errDeliverySigInvalid
 	}
 	spend, err := n.verifyDeliveryAnchors(fund.Anchors)

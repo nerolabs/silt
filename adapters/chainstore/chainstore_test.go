@@ -1,7 +1,6 @@
 package chainstore
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"math/rand"
@@ -12,17 +11,18 @@ import (
 	"github.com/nerolabs/silt/adapters/memstore"
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/genesis"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
-func testKey(seed int64) ed25519.PrivateKey {
-	var b [ed25519.SeedSize]byte
+func testKey(seed int64) *hybridsig.PrivateKey {
+	var b [hybridsig.SeedSize]byte
 	rand.New(rand.NewSource(seed)).Read(b[:])
-	return ed25519.NewKeyFromSeed(b[:])
+	return hybridsig.NewKeyFromSeed(b[:])
 }
 
-func idOf(priv ed25519.PrivateKey) ports.NodeID {
-	return sha256.Sum256(priv.Public().(ed25519.PublicKey))
+func idOf(priv *hybridsig.PrivateKey) ports.NodeID {
+	return sha256.Sum256(priv.Public())
 }
 
 // committedChain builds a real [genesis, block1] history using a reputation
@@ -215,7 +215,7 @@ func TestRecoverKeepsTheBlocksBeforeATornFinalFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	last := len(appendFrames(nil, c.Blocks(1)))
+	last := len(appendFrames(nil, nil, c.Blocks(1)))
 	for _, cut := range []int{1, 3, 5, last / 2, last - 1} {
 		if err := os.WriteFile(path, raw[:len(raw)-last+cut], 0o644); err != nil {
 			t.Fatal(err)
@@ -241,7 +241,7 @@ func TestRecoverRefusesAFrameThatFailsItsChecksum(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	last := len(appendFrames(nil, c.Blocks(1)))
+	last := len(appendFrames(nil, nil, c.Blocks(1)))
 	raw[len(raw)-last/2] ^= 0x01 // one bit inside the final frame's payload
 	if err := os.WriteFile(path, raw, 0o644); err != nil {
 		t.Fatal(err)

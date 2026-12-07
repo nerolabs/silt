@@ -11,6 +11,7 @@
 package httpregistry
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -45,6 +46,14 @@ type entryJSON struct {
 	FileSize       int64      `json:"file_size"`
 	Publisher      string     `json:"publisher,omitempty"`
 	Token          *tokenJSON `json:"token,omitempty"`
+	// Endorsements are a closed-publishing network's issuer endorsements, in the entry's order.
+	Endorsements []endorsementJSON `json:"endorsements,omitempty"`
+}
+
+type endorsementJSON struct {
+	Issuer    string `json:"issuer"`
+	HybridPub string `json:"hybrid_pub"`
+	Sig       string `json:"sig"`
 }
 
 func toJSON(e ports.Entry) entryJSON {
@@ -64,6 +73,10 @@ func toJSON(e ports.Entry) entryJSON {
 			})
 		}
 		ej.Token = tj
+	}
+	for _, en := range e.Endorsements {
+		ej.Endorsements = append(ej.Endorsements, endorsementJSON{Issuer: ports.Hash(en.IssuerID).String(),
+			HybridPub: base64.StdEncoding.EncodeToString(en.HybridPub), Sig: base64.StdEncoding.EncodeToString(en.Sig)})
 	}
 	return ej
 }
@@ -105,6 +118,21 @@ func fromJSON(ej entryJSON) (ports.Entry, error) {
 		}
 		e.Token = tok
 	}
+	for _, ejn := range ej.Endorsements {
+		id, err := ports.ParseHash(ejn.Issuer)
+		if err != nil {
+			return ports.Entry{}, err
+		}
+		pub, err := base64.StdEncoding.DecodeString(ejn.HybridPub)
+		if err != nil {
+			return ports.Entry{}, err
+		}
+		sig, err := base64.StdEncoding.DecodeString(ejn.Sig)
+		if err != nil {
+			return ports.Entry{}, err
+		}
+		e.Endorsements = append(e.Endorsements, ports.Endorsement{IssuerID: ports.NodeID(id), HybridPub: pub, Sig: sig})
+	}
 	return e, nil
 }
 
@@ -118,7 +146,8 @@ type ServeOption func(*serveConfig)
 
 type serveConfig struct {
 	ratePerSec, burst float64
-	publishers        []*net.IPNet // nil: anyone may POST /publish
+	publishers        []*net.IPNet       // nil: anyone may POST /publish
+	ident             *identity.Identity // set by ServeTLS: serves the session proof
 }
 
 // WithPublishers limits POST /publish to clients connecting from nets; lookups stay open to
@@ -170,7 +199,7 @@ func ServeTLS(addr string, ident *identity.Identity, reg ports.Registry, opts ..
 	return serve(addr, reg, &tls.Config{
 		Certificates: []tls.Certificate{cert},
 		MinVersion:   tls.VersionTLS13,
-	}, opts...)
+	}, append(opts, func(c *serveConfig) { c.ident = ident })...)
 }
 
 // asyncPublisher is an optional Registry capability (chainhost.Host implements it; a plain
@@ -300,6 +329,21 @@ func serve(addr string, reg ports.Registry, tlsCfg *tls.Config, opts ...ServeOpt
 		}
 	})
 
+	// The registry's proof of its hybrid identity over the asking session. Clients are anonymous,
+	// so only the registry proves; a pinned client fetches this first on every connection.
+	mux.HandleFunc("GET "+sessionProofPath, func(w http.ResponseWriter, r *http.Request) {
+		if cfg.ident == nil || r.TLS == nil {
+			http.NotFound(w, r)
+			return
+		}
+		proof, err := identity.SessionProof(*r.TLS, cfg.ident)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Write(proof)
+	})
 	mux.HandleFunc("GET /lookup", func(w http.ResponseWriter, r *http.Request) {
 		root, err := ports.ParseHash(r.URL.Query().Get("root"))
 		if err != nil {
@@ -395,21 +439,85 @@ var _ ports.Registry = (*Client)(nil)
 // Base is the registry's base URL, as the client dials it.
 func (c *Client) Base() string { return c.base }
 
+// sessionProofPath is where a TLS registry serves its proof of identity over the asking session
+// (identity.SessionProof).
+const sessionProofPath = "/session-proof"
+
 func NewClient(baseURL string) *Client {
 	return &Client{base: baseURL, hc: &http.Client{Timeout: 10 * time.Second}}
 }
 
 // NewPinnedClient talks https to a registry hosted by the daemon whose
 // NodeID is expect; any other key at that address fails the handshake.
+//
+// Every connection the client opens is proved before any request rides it: the registry must sign
+// this session's exporter value with the hybrid key its certificate binds (dialProved). The
+// certificate's binding alone is static, so a host able to forge the handshake's Ed25519 signature
+// could otherwise pass for the registry with a certificate it had seen.
 func NewPinnedClient(baseURL string, expect ports.NodeID) *Client {
+	cfg := &tls.Config{
+		InsecureSkipVerify:    true, // replaced by pinning, not skipped
+		VerifyPeerCertificate: identity.VerifyExpected(expect),
+		MinVersion:            tls.VersionTLS13,
+	}
 	return &Client{base: baseURL, hc: &http.Client{
 		Timeout: 10 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{
-			InsecureSkipVerify:    true, // replaced by pinning, not skipped
-			VerifyPeerCertificate: identity.VerifyExpected(expect),
-			MinVersion:            tls.VersionTLS13,
-		}},
+		Transport: &http.Transport{
+			DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				return dialProved(ctx, network, addr, cfg, expect)
+			},
+		},
 	}}
+}
+
+// dialProved opens a pinned TLS connection to a registry and has it prove its identity over that
+// session before handing the connection to HTTP: one GET of the session proof, answered on the same
+// connection, verified against the certificate's key and this session's exporter value.
+func dialProved(ctx context.Context, network, addr string, cfg *tls.Config, expect ports.NodeID) (net.Conn, error) {
+	d := tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second}, Config: cfg}
+	c, err := d.DialContext(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	conn := c.(*tls.Conn)
+	fail := func(err error) (net.Conn, error) {
+		conn.Close()
+		return nil, fmt.Errorf("httpregistry %s: session proof: %w", addr, err)
+	}
+	if dl, ok := ctx.Deadline(); ok {
+		conn.SetDeadline(dl)
+	} else {
+		conn.SetDeadline(time.Now().Add(10 * time.Second))
+	}
+	req, _ := http.NewRequest("GET", "https://"+addr+sessionProofPath, nil)
+	if err := req.Write(conn); err != nil {
+		return fail(err)
+	}
+	br := bufio.NewReaderSize(conn, identity.SessionProofSize+1024)
+	resp, err := http.ReadResponse(br, req)
+	if err != nil {
+		return fail(err)
+	}
+	proof, err := io.ReadAll(io.LimitReader(resp.Body, identity.SessionProofSize+1))
+	resp.Body.Close()
+	if err != nil {
+		return fail(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fail(fmt.Errorf("the registry served no proof (%s)", resp.Status))
+	}
+	if resp.Close || br.Buffered() > 0 {
+		return fail(errors.New("the registry's proof reply left the connection unusable"))
+	}
+	id, err := identity.VerifySessionProof(conn.ConnectionState(), proof)
+	if err != nil {
+		return fail(err)
+	}
+	if id != expect {
+		return fail(fmt.Errorf("proved %s, want %s", id, expect))
+	}
+	conn.SetDeadline(time.Time{})
+	return conn, nil
 }
 
 func (c *Client) Publish(ctx context.Context, e ports.Entry) error {

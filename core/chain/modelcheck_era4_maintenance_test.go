@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"reflect"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -423,4 +423,4 @@ func TestCloneDueBucketDeepCopiesInnerMaps(t *testing.T) {
 }
 
 // ---- compile-time reference so an unused import is caught if helpers change ----
-var _ = ed25519.PublicKeySize
+var _ = hybridsig.PublicKeySize

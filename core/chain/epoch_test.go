@@ -1,7 +1,6 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
@@ -309,7 +308,7 @@ func TestSlashDisqualifiesMidEpochWithFrozenN(t *testing.T) {
 	Sign(xb, v4)
 	prev := g.Hash()
 	b1 := &Block{Version: 1, Height: 1, Prev: prev, Entries: []ports.Entry{entry(1)},
-		Slashes: []Equivocation{{Culprit: append([]byte(nil), v4.Public().(ed25519.PublicKey)...), A: *xa, B: *xb}}}
+		Slashes: []Equivocation{{Culprit: append([]byte(nil), v4.Public()...), A: *xa, B: *xb}}}
 	Sign(b1, prop)
 	b1.Atts = []Attestation{Attest(b1, v1), Attest(b1, v2), Attest(b1, v3)}
 	if err := c.Append(*b1); err != nil {

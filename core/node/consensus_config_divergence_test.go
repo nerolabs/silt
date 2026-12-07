@@ -1,7 +1,7 @@
 package node
 
 import (
-	"crypto/ed25519"
+	"crypto/rand"
 	"fmt"
 	"reflect"
 	"sort"
@@ -9,6 +9,7 @@ import (
 
 	"github.com/nerolabs/silt/core/bond"
 	"github.com/nerolabs/silt/core/chain"
+	"github.com/nerolabs/silt/core/hybridsig"
 )
 
 // THE CONFIG-IN-CONSENSUS GATE, node.Config HALF.
@@ -264,7 +265,7 @@ func TestNodeConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 		baseK    = 16      // below DefaultLabelSamples so the perturbation can move DOWN and UP
 		nonce    = 7
 	)
-	pub, _, err := ed25519.GenerateKey(nil)
+	pub, _, err := hybridsig.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

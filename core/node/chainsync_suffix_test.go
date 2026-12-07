@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"fmt"
 	"testing"
 	"time"
@@ -147,7 +146,7 @@ func heavyWorld(t *testing.T, a1, a2 *identity.Identity, count int, answerBytes 
 	for i := 0; i < count; i++ {
 		prev, next := targets[0].Head()
 		v := identity.FromSeed(int64(52800) + int64(next)) // a fresh bonded identity per height
-		pub := append([]byte(nil), v.Signer().Public().(ed25519.PublicKey)...)
+		pub := append([]byte(nil), v.Signer().Public()...)
 		reg := chain.NewBondReg(v.Signer(), ports.HashBytes(pub), 2<<20, make([]byte, answerBytes), prev, next)
 		b := &chain.Block{Version: 1, Height: next, Prev: prev,
 			Entries: []ports.Entry{mkEntry(fmt.Sprintf("heavy-528-%d", next))}, BondRegs: []chain.BondReg{reg}}

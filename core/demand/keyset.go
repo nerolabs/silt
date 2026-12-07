@@ -35,7 +35,7 @@ package demand
 // it is NOT the RFC 9578 binding. Do not describe it as one.
 //
 // THE GAP THIS LEAVES, named: validateIssuerKeys (core/chain/issuerkey.go) requires a
-// verifying ed25519 self-signature, an in-range epoch and a bond — but NO
+// verifying hybrid self-signature, an in-range epoch and a bond — but NO
 // proof-of-possession of the RSA key. Nothing stops bonded issuer B from registering
 // issuer A's public-key fingerprint for epoch E (A's public key is served publicly);
 // a redeemer resolving against B then pins A's key, and a token A signed verifies
@@ -164,7 +164,7 @@ func (k *Keyset) Put(epoch uint64, pub *rsa.PublicKey) {
 	// Node.DemandIssuerKeyset re-pins every held epoch on every read, and
 	// the delivery session open calls it on any inbound MsgDeliveryOpen that decodes and
 	// whose commitment self-signature verifies (the retired v2 receipt handler no
-	// longer reaches it) — one ed25519 signature is the whole price of admission, with no
+	// longer reaches it) — one hybrid signature is the whole price of admission, with no
 	// rate limit (core/node/deliverysession.go). With the
 	// issuer's staged band 9 epochs deep that was 9 x 3.3 ms = ~28.6 ms of RSA work
 	// per one-byte message on the single-threaded node loop: the exact CPU amplifier
@@ -249,13 +249,13 @@ func (k *Keyset) Prune(current uint64) {
 // issued" — the rejection happens BEFORE any credit path, which is what makes the
 // close purely subtractive (nothing is minted; the anchor spend at open only ever
 // refuses).
-func (k *Keyset) VerifyInWindow(current uint64, t Token) (epoch uint64, ok bool) {
+func (k *Keyset) VerifyInWindow(chainID ports.Hash, current uint64, t Token) (epoch uint64, ok bool) {
 	if len(t.Serial) == 0 {
 		return 0, false
 	}
 	e := current
 	for {
-		if pub := k.keys[e]; pub != nil && blindtoken.VerifyDemand(pub, e, t.Serial, t.Sig) {
+		if pub := k.keys[e]; pub != nil && blindtoken.VerifyDemand(pub, chainID, e, t.Serial, t.Sig) {
 			return e, true
 		}
 		if e == 0 || current-e >= k.window {
@@ -278,13 +278,13 @@ func (k *Keyset) VerifyInWindow(current uint64, t Token) (epoch uint64, ok bool)
 // It also refuses a signature that verifies in the DEMAND domain: the domains are
 // distinct FDH inputs under one key (blindtoken relayAnchorDomain), so a demand token
 // offered as an anchor fails at every pair — one fee, one lane.
-func (k *Keyset) VerifyAnchorInWindow(current uint64, t Token) (epoch uint64, ok bool) {
+func (k *Keyset) VerifyAnchorInWindow(chainID ports.Hash, current uint64, t Token) (epoch uint64, ok bool) {
 	if len(t.Serial) == 0 {
 		return 0, false
 	}
 	e := current
 	for {
-		if pub := k.keys[e]; pub != nil && blindtoken.VerifyRelayAnchor(pub, e, t.Serial, t.Sig) {
+		if pub := k.keys[e]; pub != nil && blindtoken.VerifyRelayAnchor(pub, chainID, e, t.Serial, t.Sig) {
 			return e, true
 		}
 		if e == 0 || current-e >= k.window {

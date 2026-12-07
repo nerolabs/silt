@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"sort"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -82,7 +82,7 @@ func deMaturePoisedWorld(t *testing.T) wholeSetProbeWorld {
 // member inflates the total so the coalition falls below ⅔ (reject).
 func matureEpochPoisedWorld(t *testing.T) wholeSetProbeWorld {
 	t.Helper()
-	keys := []ed25519.PrivateKey{key(47100), key(47101)}
+	keys := []*hybridsig.PrivateKey{key(47100), key(47101)}
 	cfg := Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, EpochBlocks: 2}
 	c := New(cfg, func(ports.NodeID) int64 { return 0 })
 	c.SetBondVerifier(objectiveVerify)
@@ -114,7 +114,7 @@ func matureEpochPoisedWorld(t *testing.T) wholeSetProbeWorld {
 // Immature objective mode, no anchors, so validatorSetSize == qualifiedCount over bonded.
 func countFloorPoisedWorld(t *testing.T) wholeSetProbeWorld {
 	t.Helper()
-	keys := make([]ed25519.PrivateKey, 5)
+	keys := make([]*hybridsig.PrivateKey, 5)
 	for i := range keys {
 		keys[i] = key(int64(47200 + i))
 	}
@@ -155,7 +155,7 @@ func blockTouches(b *Block) map[ports.NodeID]bool {
 		touched[a.AttesterID()] = true
 	}
 	for _, r := range b.BondRegs {
-		if len(r.Validator) == ed25519.PublicKeySize {
+		if len(r.Validator) == hybridsig.PublicKeySize {
 			touched[r.ValidatorID()] = true
 		}
 	}

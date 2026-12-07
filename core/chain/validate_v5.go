@@ -1,9 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"fmt"
+
+	"github.com/nerolabs/silt/core/hybridsig"
 )
 
 // era-4 (v5) — THE ONE ACCEPT COMPOSITION, with TWO entry points.
@@ -137,7 +138,7 @@ var nodeStages = []nodeStage{
 	{ID: "P2", Node: "", Mirror: ""},                           // proposer key size
 	{ID: "P3", Node: "", Mirror: ""},                           // proposer signature over b.Hash
 	{ID: "P4", Node: "", Mirror: "v5RequireProposerQualified"}, // proposerQualifiedAt (+ the branches, P4a)
-	{ID: "P5", Node: "", Mirror: ""},                           // non-empty block, EIGHT clauses
+	{ID: "P5", Node: "", Mirror: ""},                           // non-empty block, NINE clauses
 	{ID: "P6", Node: "validateTakedowns", Mirror: "v5ValidateTakedowns"},
 	{ID: "P7", Node: "validateBondRegs", Mirror: "v5ValidateBondRegs", Nested: []nodeStage{
 		{Node: "validateBondRegWindow", Mirror: "v5ValidateBondRegWindow", Nested: []nodeStage{
@@ -145,7 +146,8 @@ var nodeStages = []nodeStage{
 		}},
 	}},
 	{ID: "P8", Node: "validateSlashes", Mirror: "v5ValidateSlashes"},
-	{ID: "P8b", Node: "validateIssuerKeys", Mirror: "v5ValidateIssuerKeys"}, // v5-ONLY
+	{ID: "P8b", Node: "validateIssuerKeys", Mirror: "v5ValidateIssuerKeys"},   // v5-ONLY
+	{ID: "P8d", Node: "validatePublishKeys", Mirror: "v5ValidatePublishKeys"}, // v5-ONLY (checkPublishKeys is shared)
 	{ID: "P8c", Node: "validateVersionFloor", Mirror: "v5ValidateVersionFloor", Nested: []nodeStage{ // v5-ONLY
 		{Node: "admitAdvisory", Mirror: "admitAdvisory"}, // shared: each path supplies the sequence in force
 	}},
@@ -249,21 +251,35 @@ func ValidateProposalV5(v StateView, b *Block) (FloorBoxOutcome, error) {
 	}
 
 	// ---- 2. P2/P3 proposer key size and proposer signature over b.Hash. ----
-	if len(b.Proposer) != ed25519.PublicKeySize {
+	if len(b.Proposer) != hybridsig.PublicKeySize {
 		return Reject, ErrBadSignature
 	}
 	bh := b.Hash()
-	if !ed25519.Verify(ed25519.PublicKey(b.Proposer), bh[:], b.ProposerSig) {
+	if !hybridsig.Verify(b.Proposer, BlockSigDomain, bh[:], b.ProposerSig) {
 		return Reject, fmt.Errorf("%w: proposer", ErrBadSignature)
 	}
+
+	// ---- 2b. ATTESTER KEYS BY ID: the Signer-or-inline rule, over the frozen key set of the
+	// view's own head, which P1 bound as b's parent. It runs after the block-local checks (digests,
+	// placement, the proposer signature), so a block that fails those never costs a state read. Every list b carries is checked and
+	// resolved to inline form; the resolved copy hashes as b does (the carrier preimage commits
+	// signers by id) and is what every later step reads. A form the frozen set disproves is a
+	// Reject; a frozen-set read the view cannot make, or a key that does not hash to its id, is a
+	// stall (attkeys.go).
+	rb, out, err := resolveBlockAtts(b, v.FrozenKey)
+	if out != Accept {
+		return out, err
+	}
+	b = &rb
 
 	// ---- 3. P4 PROPOSER QUALIFICATION (+ P4a, the attribution branches, verbatim). ----
 	if out, err := v5RequireProposerQualified(v, b); out != Accept {
 		return out, err
 	}
 
-	// ---- 4. P5 non-empty block — EIGHT clauses (IssuerKeys the sixth, Advisory the seventh,
-	// BondInits the eighth: a stacked-plot initialization step is work, as a registration is). ----
+	// ---- 4. P5 non-empty block — NINE clauses (IssuerKeys the sixth, Advisory the seventh,
+	// BondInits the eighth: a stacked-plot initialization step is work, as a registration is;
+	// PublishKeys the ninth). ----
 	// A block carrying nothing else is admitted while the init-challenge beacon awaits a draw
 	// (beacon.go, emptyBlockRefused); the box reads that state through the view.
 	if refused, out, err := v5EmptyBlockRefused(v, b); out != Accept {
@@ -294,6 +310,9 @@ func ValidateProposalV5(v StateView, b *Block) (FloorBoxOutcome, error) {
 		return out, err
 	}
 	if out, err := v5ValidateIssuerKeys(v, b); out != Accept {
+		return out, err
+	}
+	if out, err := v5ValidatePublishKeys(v, b); out != Accept {
 		return out, err
 	}
 	if out, err := v5ValidateVersionFloor(v, b); out != Accept {
@@ -341,6 +360,12 @@ func ValidateCommitV5(v StateView, b *Block) (FloorBoxOutcome, error) {
 	if out, err := ValidateProposalV5(v, b); out != Accept {
 		return out, err
 	}
+	// The quorum stacks read the same resolved form the proposal checks did (step 1a there).
+	rb, out, err := resolveBlockAtts(b, v.FrozenKey)
+	if out != Accept {
+		return out, err
+	}
+	b = &rb
 	// ---- 7. C1..C5 the two quorum stacks. ----
 	if out, err := v5RequireProposerPrepare(v, b); out != Accept {
 		return out, err

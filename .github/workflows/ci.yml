@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache: true
       - name: gofmt
         run: |
@@ -175,16 +175,20 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache: true
       - name: go test -race
         # -short skips e2e: its subprocesses aren't race-instrumented, so
         # the coverage isn't worth the minutes; the dedicated e2e job runs
         # the full form.
-        # -timeout 20m: core/node alone took about 454 s under -race on main, and the
+        # -timeout 40m: core/node alone took about 454 s under -race on main, and the
         # model-check arrangement sweeps (every seeded proposer order, every placement)
-        # took it past go test's default 10 minutes (5 Dec 2026).
-        run: go test -race -short -timeout 20m ./...
+        # took it past go test's default 10 minutes (5 Dec 2026). Hybrid signatures
+        # (Ed25519 + ML-DSA-44) cost about 2.6x under -race: core/node took 1187.9 s
+        # of the old 20m at 97a254fb and timed out at 3a02c929 with a test progressing
+        # normally (6 Dec 2026). 40m doubles the measured need. The job sets no
+        # timeout-minutes, so GitHub's 360-minute default cannot cut in first.
+        run: go test -race -short -timeout 40m ./...
 
   bbootstrap:
     name: Go — the `bbootstrap` build tag
@@ -193,7 +197,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache: true
       # THE DEFAULT BINARY MUST CONTAIN NO PART OF THE INSTRUMENT. No Go test can assert
       # this, because a test that can see the symbol is running in the build that has it.
@@ -278,7 +282,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache: true
       # THE OTHER DIRECTION OF THE bbootstrap CHECK ABOVE. That step reads the linked
       # binary to prove a mechanism is ABSENT; this one reads it to prove the lanes the
@@ -330,7 +334,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache: true
       - name: go test ./e2e
         # Builds the silt binary and drives real daemons over TCP:
@@ -348,7 +352,11 @@ jobs:
         # The four longest drills run in e2e-long below: with every validator bonding through
         # stacked initialization, the package took 45 minutes locally without the era
         # rehearsals (6 Dec 2026), and those four were 21 of them.
-        run: go test ./e2e/ -count=1 -v -timeout 45m -skip '^(TestAValidatorActivatedEraKeepsTheCatalog|TestAnEraActivatesBeforeTheHandOffAndKeepsTheCatalog|TestVersionFloorOverTCP|TestValidatorKilledMidConsensusRestartsWithoutContradictingItself|TestRepairBountyPaysOnTheWire|TestFalseRepairClaimIsSlashedOverTCP)$'
+        # SILT_E2E_LOG_DIR: a failing test keeps every daemon's output and node log there, and
+        # the last step uploads them, so a CI-only failure can be read (6 Dec 2026).
+        env:
+          SILT_E2E_LOG_DIR: ${{ runner.temp }}/e2e-logs
+        run: mkdir -p "$SILT_E2E_LOG_DIR" && go test ./e2e/ -count=1 -v -timeout 45m -skip '^(TestAValidatorActivatedEraKeepsTheCatalog|TestAnEraActivatesBeforeTheHandOffAndKeepsTheCatalog|TestVersionFloorOverTCP|TestValidatorKilledMidConsensusRestartsWithoutContradictingItself|TestRepairBountyPaysOnTheWire|TestFalseRepairClaimIsSlashedOverTCP)$'
       - name: go test -race ./e2e (in-process paid-relay seam)
         # The paid-relay e2e (TestPaidRelaySessionEndToEnd) is IN-PROCESS: it
         # runs real event loops + goroutines in this test binary, not spawned
@@ -366,6 +374,14 @@ jobs:
           echo "$out"
           echo "$out" | grep -q '^=== RUN   TestPaidRelaySessionEndToEnd$' || {
             echo "::error::the paid-relay -race step matched NO test — the -run filter is stale (was the test renamed?)"; exit 1; }
+      - name: Keep every failing e2e test's daemon logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-daemon-logs
+          path: ${{ runner.temp }}/e2e-logs/
+          retention-days: 14
+          if-no-files-found: warn
 
   nat-integration:
     name: Integration — cross-NAT over a real relay (docker)
@@ -374,7 +390,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache: true
       - name: Cross-NAT publish → fetch through the relay (+ restart survival)
         # Stands up two NATed daemons + a public relay in real container
@@ -394,7 +410,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache: true
       - name: Cone NAT is punchable — raw primitive (direct connection through both NATs)
         run: ./integration/nat/probe.sh
@@ -471,7 +487,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache: true
       - name: examples/try-a-local-network.sh --check
         # The first thing a newcomer runs: three objective validators and a storage node on
@@ -509,7 +525,7 @@ jobs:
           fetch-depth: 0 # the secrets scan reads every commit, not only the tip
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache: true
       - name: govulncheck — known vulnerabilities in code silt calls
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...

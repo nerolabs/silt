@@ -152,6 +152,16 @@ type ConsensusParams struct {
 	// DrawWindowSeconds is the init-challenge draw window T (Config). omitempty: 0 means the
 	// default, so a genesis that does not set it keeps its encoding and chain id.
 	DrawWindowSeconds uint64 `cbor:"29,keyasint,omitempty"`
+	// EntryBytesCap is a strict network's ceiling on one block's entry bytes (Config). omitempty, as
+	// key 23. Key 29 is DrawWindowSeconds.
+	EntryBytesCap int `cbor:"30,keyasint,omitempty"`
+	// TokenQuorum is how many token signatures (and, closed, endorsements) an entry carries
+	// (Config). omitempty, as key 23.
+	TokenQuorum int `cbor:"31,keyasint,omitempty"`
+	// PublishKeyRotationBlocks / PublishKeyOverlapBlocks bound publish-key registrations on a strict
+	// open network (Config). omitempty, as key 23.
+	PublishKeyRotationBlocks uint64 `cbor:"32,keyasint,omitempty"`
+	PublishKeyOverlapBlocks  uint64 `cbor:"33,keyasint,omitempty"`
 }
 
 // TokenIssuerKey is one pinned publish key: the issuer and its blindtoken.MarshalPub bytes.
@@ -213,33 +223,37 @@ func SortedAnchors(m map[ports.NodeID]bool) []ports.NodeID {
 // over Config and fails on any field that is neither carried nor explicitly excluded.
 func ParamsFromConfig(cfg Config, bondLabelSamples int) ConsensusParams {
 	return ConsensusParams{
-		Quorum:                  cfg.Quorum,
-		ByzantineQuorum:         cfg.ByzantineQuorum,
-		Anchors:                 SortedAnchors(cfg.Anchors),
-		AnchorQuorum:            cfg.AnchorQuorum,
-		MatureValidators:        cfg.MatureValidators,
-		OperatorMargin:          cfg.OperatorMargin,
-		MinBond:                 cfg.MinBond,
-		MinBondBytes:            cfg.MinBondBytes,
-		BondTTLBlocks:           cfg.BondTTLBlocks,
-		BondRegHeadWindow:       cfg.BondRegHeadWindow,
-		EpochBlocks:             cfg.EpochBlocks,
-		RegGateActivationHeight: cfg.RegGateActivationHeight,
-		Era3ActivationHeight:    cfg.Era3ActivationHeight,
-		Era4ActivationHeight:    cfg.Era4ActivationHeight,
-		AllowPublisher:          cfg.AllowPublisher,
-		BondLabelSamples:        bondLabelSamples,
-		NetworkName:             cfg.NetworkName,
-		Maintainers:             advisory.SortKeys(cfg.Maintainers),
-		MaintainerThreshold:     cfg.MaintainerThreshold,
-		MatureBondedBytes:       cfg.MatureBondedBytes,
-		MatureWindowBlocks:      cfg.MatureWindowBlocks,
-		StackedActivationHeight: cfg.StackedActivationHeight,
-		TokenIssuers:            SortedIDs(cfg.TokenIssuers),
-		MaxBonded:               cfg.MaxBonded,
-		StrictPayloads:          cfg.StrictPayloads,
-		TokenIssuerKeys:         SortedIssuerKeys(cfg.TokenIssuerKeys),
-		DrawWindowSeconds:       cfg.DrawWindowSeconds,
+		Quorum:                   cfg.Quorum,
+		ByzantineQuorum:          cfg.ByzantineQuorum,
+		Anchors:                  SortedAnchors(cfg.Anchors),
+		AnchorQuorum:             cfg.AnchorQuorum,
+		MatureValidators:         cfg.MatureValidators,
+		OperatorMargin:           cfg.OperatorMargin,
+		MinBond:                  cfg.MinBond,
+		MinBondBytes:             cfg.MinBondBytes,
+		BondTTLBlocks:            cfg.BondTTLBlocks,
+		BondRegHeadWindow:        cfg.BondRegHeadWindow,
+		EpochBlocks:              cfg.EpochBlocks,
+		RegGateActivationHeight:  cfg.RegGateActivationHeight,
+		Era3ActivationHeight:     cfg.Era3ActivationHeight,
+		Era4ActivationHeight:     cfg.Era4ActivationHeight,
+		AllowPublisher:           cfg.AllowPublisher,
+		BondLabelSamples:         bondLabelSamples,
+		NetworkName:              cfg.NetworkName,
+		Maintainers:              advisory.SortKeys(cfg.Maintainers),
+		MaintainerThreshold:      cfg.MaintainerThreshold,
+		MatureBondedBytes:        cfg.MatureBondedBytes,
+		MatureWindowBlocks:       cfg.MatureWindowBlocks,
+		StackedActivationHeight:  cfg.StackedActivationHeight,
+		TokenIssuers:             SortedIDs(cfg.TokenIssuers),
+		MaxBonded:                cfg.MaxBonded,
+		StrictPayloads:           cfg.StrictPayloads,
+		TokenIssuerKeys:          SortedIssuerKeys(cfg.TokenIssuerKeys),
+		DrawWindowSeconds:        cfg.DrawWindowSeconds,
+		EntryBytesCap:            cfg.EntryBytesCap,
+		TokenQuorum:              cfg.TokenQuorum,
+		PublishKeyRotationBlocks: cfg.PublishKeyRotationBlocks,
+		PublishKeyOverlapBlocks:  cfg.PublishKeyOverlapBlocks,
 	}
 }
 
@@ -272,6 +286,10 @@ func (p ConsensusParams) Diff(q ConsensusParams) []string {
 	add("-strict-payloads", p.StrictPayloads, q.StrictPayloads)
 	add("-draw-window", p.DrawWindowSeconds, q.DrawWindowSeconds)
 	add("-token-issuer-keys", fmt.Sprintf("%x", p.TokenIssuerKeys), fmt.Sprintf("%x", q.TokenIssuerKeys))
+	add("-entry-bytes-cap", p.EntryBytesCap, q.EntryBytesCap)
+	add("-require-tokens", p.TokenQuorum, q.TokenQuorum)
+	add("-publish-key-rotation-blocks", p.PublishKeyRotationBlocks, q.PublishKeyRotationBlocks)
+	add("-publish-key-overlap-blocks", p.PublishKeyOverlapBlocks, q.PublishKeyOverlapBlocks)
 	add("-allow-publisher", p.AllowPublisher, q.AllowPublisher)
 	add("-bond-label-k", p.BondLabelSamples, q.BondLabelSamples)
 	// The name reaches no validity verdict, but it IS committed, so a node whose -network-name
@@ -366,4 +384,23 @@ func (c *Chain) CheckConsensusParams(bondLabelSamples int) error {
 // core/chain cannot import (cycle). See the ConsensusParams field docs.
 func (c *Chain) ConsensusParams(bondLabelSamples int) ConsensusParams {
 	return ParamsFromConfig(c.cfg, bondLabelSamples)
+}
+
+// ErrHandOffWithoutEpochs refuses a network that could hand off from its launch anchors with epochs
+// off (EpochBlocks 0). After such a hand-off the count quorum is sized over the live qualified set,
+// heads not weight, and the anchors' cap cannot be expressed there without breaking quorum
+// intersection: with a capped pool of anchor heads one equivocating proposer can gather two disjoint
+// quorums (the council, 6 Dec 2026). So the combination is refused outright, where a network is
+// minted and wherever a genesis is adopted. Epochs on, or no anchors (nothing to hand off from), is
+// fine.
+var ErrHandOffWithoutEpochs = errors.New("chain: an objective network with launch anchors must run epochs (-epoch-blocks > 0): " +
+	"after its hand-off the quorum is the frozen epoch set's counted weight, and with epochs off it would fall back to a head count the anchors' cap cannot bound")
+
+// HandOffNeedsEpochs reports ErrHandOffWithoutEpochs for committed params that name launch
+// anchors on an objective network (a hand-off to come) with epochs off.
+func (p ConsensusParams) HandOffNeedsEpochs() error {
+	if len(p.Anchors) > 0 && p.MinBond > 0 && p.EpochBlocks == 0 {
+		return fmt.Errorf("%w (%d anchors, min-bond %d)", ErrHandOffWithoutEpochs, len(p.Anchors), p.MinBond)
+	}
+	return nil
 }

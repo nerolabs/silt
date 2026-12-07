@@ -2,7 +2,6 @@ package chain
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"fmt"
 	"maps"
 	"slices"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -39,7 +39,7 @@ func TestEveryBondStepAgreesWithTheBoxInEveryBeaconState(t *testing.T) {
 	})
 	c := f.c
 	prop := key(51001) // the fixture's bonded validator
-	gov := []ed25519.PrivateKey{prop, key(61002), key(61003), key(61004), key(61005), key(61006)}
+	gov := []*hybridsig.PrivateKey{prop, key(61002), key(61003), key(61004), key(61005), key(61006)}
 	w := c.qualified[idOfKey(prop)]
 	if w == 0 || !c.matureEpoch || c.epochSet[idOfKey(prop)] == 0 {
 		t.Fatal("FIXTURE: the fixture's validator must govern through a mature epoch set")
@@ -55,13 +55,13 @@ func TestEveryBondStepAgreesWithTheBoxInEveryBeaconState(t *testing.T) {
 		t.Fatalf("FIXTURE: %d validators govern the beacon, want %d", n, len(gov))
 	}
 	bk := sharedBeaconKeys(gov...)
-	keyOf := map[ports.NodeID]ed25519.PrivateKey{}
+	keyOf := map[ports.NodeID]*hybridsig.PrivateKey{}
 	for _, k := range gov {
 		keyOf[idOfKey(k)] = k
 	}
 	// Two cohorts: eight start at once and drive the beacon (a draw opens only when a Commit asks
 	// for one); four more start at block 300, so a first Commit also lands once draws are cycling.
-	steppers := []ed25519.PrivateKey{key(62001), key(62002), key(62003), key(62004), key(62005), key(62006), key(62007), key(62008),
+	steppers := []*hybridsig.PrivateKey{key(62001), key(62002), key(62003), key(62004), key(62005), key(62006), key(62007), key(62008),
 		key(62009), key(62010), key(62011), key(62012)}
 	startAt := func(n int) int {
 		if n < 8 {
@@ -70,12 +70,12 @@ func TestEveryBondStepAgreesWithTheBoxInEveryBeaconState(t *testing.T) {
 		return 300
 	}
 	const size = int64(4) << 20
-	rootOf := func(k ed25519.PrivateKey, layer uint32) ports.Hash {
+	rootOf := func(k *hybridsig.PrivateKey, layer uint32) ports.Hash {
 		return ports.HashBytes([]byte(fmt.Sprintf("layer-%x-%d", pubOf(k), layer)))
 	}
 
 	// nextStep is stepper k's next step the chain's order check admits at height h, and its kind.
-	nextStep := func(k ed25519.PrivateKey, h uint64, prev ports.Hash) (BondInit, *BondReg, string) {
+	nextStep := func(k *hybridsig.PrivateKey, h uint64, prev ports.Hash) (BondInit, *BondReg, string) {
 		id := idOfKey(k)
 		rec, ok := c.bondInit[id]
 		switch {
@@ -116,7 +116,7 @@ func TestEveryBondStepAgreesWithTheBoxInEveryBeaconState(t *testing.T) {
 			t.Fatal("no designee")
 		}
 		pk := keyOf[des]
-		b := Block{Version: BlockVersionWitnessable, Height: h, Prev: prev, Proposer: append([]byte(nil), pk.Public().(ed25519.PublicKey)...)}
+		b := Block{Version: BlockVersionWitnessable, Height: h, Prev: prev, Proposer: append([]byte(nil), pk.Public()...)}
 		bk.fill(c, &b, des)
 		b.Timestamp = c.BeaconTimestamp(h, ts)
 		kind := "none"

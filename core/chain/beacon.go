@@ -434,7 +434,11 @@ func (c *Chain) beaconGoverningBase(h uint64) map[ports.NodeID]int64 {
 		}
 		return out
 	}
-	return c.qualified
+	// After the hand-off without epochs, the qualified set governs, COUNTED (countedWeights) as every
+	// post-hand-off quorum and tally is: the designee draw and the draw threshold are both weighted,
+	// so the anchors count for under a third here too. The frozen set above is stored counted. With
+	// no anchors, counting changes nothing.
+	return c.countedWeights(c.qualified)
 }
 
 // DesignatedProposer is the designee of (h, round) on a beacon network: the governing set ranked
@@ -478,7 +482,7 @@ func drawWindow(cfg Config) uint64 {
 // emptyOfWork reports whether b carries no work at all, beacon fields aside.
 func emptyOfWork(b *Block) bool {
 	return len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 &&
-		len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0
+		len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && len(b.PublishKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0
 }
 
 // emptyBlockRefused is the non-empty rule: a block must carry work. While the beacon is active and

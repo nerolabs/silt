@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -12,19 +12,19 @@ import (
 // chain from a derived secret, so a test can build any block's beacon fields as an honest proposer
 // would (core/node foldBeacon does the same with checkpoints).
 type beaconKeys struct {
-	keys   map[ports.NodeID]ed25519.PrivateKey
+	keys   map[ports.NodeID]*hybridsig.PrivateKey
 	chains map[[36]byte][]ports.Hash
 }
 
-func newBeaconKeys(ks ...ed25519.PrivateKey) *beaconKeys {
-	bk := &beaconKeys{keys: map[ports.NodeID]ed25519.PrivateKey{}, chains: map[[36]byte][]ports.Hash{}}
+func newBeaconKeys(ks ...*hybridsig.PrivateKey) *beaconKeys {
+	bk := &beaconKeys{keys: map[ports.NodeID]*hybridsig.PrivateKey{}, chains: map[[36]byte][]ports.Hash{}}
 	for _, k := range ks {
 		bk.keys[idOfKey(k)] = k
 	}
 	return bk
 }
 
-func idOfKey(k ed25519.PrivateKey) ports.NodeID { return sha256.Sum256(k.Public().(ed25519.PublicKey)) }
+func idOfKey(k *hybridsig.PrivateKey) ports.NodeID { return k.NodeID() }
 
 // onionChainOf is H^i(s) for i = 0..M, for id's generation gen.
 func (bk *beaconKeys) onionChainOf(id ports.NodeID, gen uint32) []ports.Hash {
@@ -70,7 +70,7 @@ func (bk *beaconKeys) fill(c *Chain, b *Block, id ports.NodeID) {
 }
 
 // designee returns the key of the height's round-0 designee, if this set holds it.
-func (bk *beaconKeys) designee(c *Chain, h uint64) (ed25519.PrivateKey, bool) {
+func (bk *beaconKeys) designee(c *Chain, h uint64) (*hybridsig.PrivateKey, bool) {
 	d, ok := c.DesignatedProposer(h, 0)
 	if !ok {
 		return nil, false
@@ -82,7 +82,7 @@ func (bk *beaconKeys) designee(c *Chain, h uint64) (ed25519.PrivateKey, bool) {
 // sharedBeaconKeys is one beaconKeys for the whole test binary, so a key's onion is built once.
 var sharedBK = newBeaconKeys()
 
-func sharedBeaconKeys(ks ...ed25519.PrivateKey) *beaconKeys {
+func sharedBeaconKeys(ks ...*hybridsig.PrivateKey) *beaconKeys {
 	for _, k := range ks {
 		sharedBK.keys[idOfKey(k)] = k
 	}

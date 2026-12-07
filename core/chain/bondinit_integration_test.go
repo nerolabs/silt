@@ -1,11 +1,11 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"fmt"
 	"testing"
 
 	"github.com/nerolabs/silt/core/bond"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -54,13 +54,13 @@ func wireStackedVerifiers(c *Chain) {
 type stackedRig struct {
 	t    *testing.T
 	c    *Chain
-	vals []ed25519.PrivateKey
+	vals []*hybridsig.PrivateKey
 	bk   *beaconKeys
 }
 
 func newStackedRig(t *testing.T) *stackedRig {
 	t.Helper()
-	vals := []ed25519.PrivateKey{key(1), key(2), key(3), key(4)}
+	vals := []*hybridsig.PrivateKey{key(1), key(2), key(3), key(4)}
 	c := New(Config{Quorum: 3, MinBond: 128 << 10, ByzantineQuorum: true, StackedActivationHeight: 1}, func(ports.NodeID) int64 { return 0 })
 	c.SetBondVerifier(objectiveVerify)
 	wireStackedVerifiers(c)
@@ -132,7 +132,7 @@ func TestStackedInitializationEndToEnd(t *testing.T) {
 	const size = 256 << 10
 	staker := key(77)
 	id := ports.NodeID(stakerID(staker))
-	sp := bond.NewStackedPlot(staker.Public().(ed25519.PublicKey), size, StackLayers, 0)
+	sp := bond.NewStackedPlot(staker.Public(), size, StackLayers, 0)
 	chainID := c.ChainID()
 	for j := 0; j < StackLayers; j++ {
 		if err := sp.SealLayerInto(j, &memPlotBlocks{b: make([][]byte, bond.NumBlocks(size))}, 64<<10); err != nil {
@@ -202,8 +202,8 @@ func TestStackedInitializationEndToEnd(t *testing.T) {
 	}
 }
 
-func stakerID(k ed25519.PrivateKey) [32]byte {
-	return BondReg{Validator: k.Public().(ed25519.PublicKey)}.ValidatorID()
+func stakerID(k *hybridsig.PrivateKey) [32]byte {
+	return BondReg{Validator: k.Public()}.ValidatorID()
 }
 
 // TestARetriedInitializationNeedsAResealedPlot (MFL Council, 5 Dec 2026, Must 1): the chain counts
@@ -221,7 +221,7 @@ func TestARetriedInitializationNeedsAResealedPlot(t *testing.T) {
 	staker := key(79)
 	id := ports.NodeID(stakerID(staker))
 	chainID := c.ChainID()
-	pub := staker.Public().(ed25519.PublicKey)
+	pub := staker.Public()
 	seal := func(attempt uint64) *bond.StackedPlot {
 		sp := bond.NewStackedPlot(pub, size, StackLayers, attempt)
 		if err := sp.SealLayerInto(0, &memPlotBlocks{b: make([][]byte, bond.NumBlocks(size))}, 64<<10); err != nil {

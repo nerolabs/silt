@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -31,9 +31,9 @@ import (
 // rampLaunch builds a committed anchor-attested launch chain [g, b1@1, b2@2] (4 anchors,
 // zero real bonds — the drain-window regime) and returns it plus the anchor keys, so a
 // test can construct valid competing forks. Head is at height 3 (Head==3).
-func rampLaunch(t *testing.T) (*Chain, []ed25519.PrivateKey, *Block) {
+func rampLaunch(t *testing.T) (*Chain, []*hybridsig.PrivateKey, *Block) {
 	t.Helper()
-	ak := make([]ed25519.PrivateKey, 4)
+	ak := make([]*hybridsig.PrivateKey, 4)
 	anchors := map[ports.NodeID]bool{}
 	for i := range ak {
 		ak[i] = key(int64(9200 + i))
@@ -65,7 +65,7 @@ func rampLaunch(t *testing.T) (*Chain, []ed25519.PrivateKey, *Block) {
 // with distinct entries (tag) so it conflicts with the committed chain. Valid on its own
 // (each block anchor-proposed + 2 anchor attesters), so only the finality gate — not
 // validation — can refuse it.
-func anchorFork(g *Block, ak []ed25519.PrivateKey, height int, tag byte) []Block {
+func anchorFork(g *Block, ak []*hybridsig.PrivateKey, height int, tag byte) []Block {
 	out := []Block{*g}
 	prev := g.Hash()
 	for h := 1; h <= height; h++ {

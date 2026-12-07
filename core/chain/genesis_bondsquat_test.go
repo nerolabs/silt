@@ -1,7 +1,6 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/ports"
@@ -36,7 +35,7 @@ func TestGenesisBondSquatDisplacedByProof(t *testing.T) {
 	// Genesis: attacker squats R with its own key and NO valid proof.
 	g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
 	squat := BondReg{Validator: pubOf(attacker), Root: R, Size: minBond, Answer: nil}
-	squat.Sig = ed25519.Sign(attacker, squat.signingBytes(BondRegNonce(ports.Hash{})))
+	squat.Sig = attacker.Sign(BondRegSigDomain, squat.signingBytes(BondRegNonce(ports.Hash{})))
 	g.BondRegs = append(g.BondRegs, squat)
 	Sign(g, attacker)
 	if err := c.AppendGenesis(*g); err != nil {
@@ -51,7 +50,7 @@ func TestGenesisBondSquatDisplacedByProof(t *testing.T) {
 	// Normal path: honest V registers R with a REAL verifier-accepted proof.
 	nonce := BondRegNonce(g.Hash())
 	realReg := BondReg{Validator: pubOf(honestV), Root: R, Size: minBond, Answer: []byte("valid")}
-	realReg.Sig = ed25519.Sign(honestV, realReg.signingBytes(nonce))
+	realReg.Sig = honestV.Sign(BondRegSigDomain, realReg.signingBytes(nonce))
 	b := &Block{Version: 1, Height: 1, Prev: g.Hash(), BondRegs: []BondReg{realReg}}
 	Sign(b, anchorP)
 	b.Atts = append(b.Atts, Attest(b, anchorA))
@@ -72,7 +71,7 @@ func TestGenesisBondSquatDisplacedByProof(t *testing.T) {
 	// first-proven-owner wins, so a shared root never backs two real standings.
 	sybil := key(3)
 	sReg := BondReg{Validator: pubOf(sybil), Root: R, Size: minBond, Answer: []byte("valid")}
-	sReg.Sig = ed25519.Sign(sybil, sReg.signingBytes(BondRegNonce(c.mustHead(t))))
+	sReg.Sig = sybil.Sign(BondRegSigDomain, sReg.signingBytes(BondRegNonce(c.mustHead(t))))
 	b2 := &Block{Version: 1, Height: 2, Prev: c.mustHead(t), BondRegs: []BondReg{sReg}}
 	Sign(b2, anchorP)
 	b2.Atts = append(b2.Atts, Attest(b2, anchorA))

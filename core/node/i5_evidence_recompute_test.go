@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -39,7 +38,7 @@ func TestForgedPeerForkDoesNotQueueAPendingSlash(t *testing.T) {
 	prop := identity.FromSeed(2).Signer()
 	culprit := identity.FromSeed(3) // honest, active validator — the forgery's victim
 	culpritSigner := culprit.Signer()
-	culpritPub := []byte(culpritSigner.Public().(ed25519.PublicKey))
+	culpritPub := []byte(culpritSigner.Public())
 	culpritID := culprit.NodeID()
 
 	g := &chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{mkEntry("g")}}

@@ -43,7 +43,7 @@ import (
 // nodeStageFiles are the files the node's stage list is derived over arm A step 1. A stage
 // that moves to another file must be added here, or arm A reddens on the missing FuncDecl —
 // that is the intended failure.
-var nodeStageFiles = []string{"chain.go", "era3validity.go", "issuerkey.go", "carrier.go", "versionfloor.go"}
+var nodeStageFiles = []string{"chain.go", "era3validity.go", "issuerkey.go", "carrier.go", "versionfloor.go", "publishkey.go"}
 
 // compositionFiles are the files the composition's calls are derived over. The composition index
 // is built over these PLUS nodeStageFiles, so the one DIRECT call into the node's files
@@ -376,8 +376,8 @@ func TestStageCover_ArmA_DerivedCallCover(t *testing.T) {
 	if !callsViewMethod(comp.decls["ValidateProposalV5"].Body, "CommittedRoots") {
 		t.Fatal("SOURCE GATE: arm A — ValidateProposalV5 does not call v.CommittedRoots(b): the substituted step is not wired")
 	}
-	if len(nodeStages) != 25 {
-		t.Fatalf("SOURCE GATE: arm A — nodeStages has %d rows; the rule table has 25", len(nodeStages))
+	if len(nodeStages) != 26 {
+		t.Fatalf("SOURCE GATE: arm A — nodeStages has %d rows; the rule table has 26", len(nodeStages))
 	}
 }
 
@@ -417,9 +417,13 @@ func callsViewMethod(body *ast.BlockStmt, method string) bool {
 // error-message tweak inside validateBondRegs and be turned off within a month; that
 // calibration is the, and its cost (an inline change INSIDE a called stage is unseen) is the
 // stated bound.
-// Moved 2026-12-05 (2efb7e4c… -> 65bfee4a…): the post-quantum beacon's P5 exception and the
-// validateBeacon stage, mirrored in ValidateProposalV5 in the same change.
-const nodeAcceptPathDigest = "65bfee4a8b7e2d5b7c7833eff43c08219a9cfd4fff1980dc9a1099456d30ab33"
+// Re-pinned 2026-12-05 (hybrid signatures): ValidateProposal's proposer check gained the pre-v5
+// legacy Ed25519 arm (legacyEd) beside the hybrid verify. For a v5 block legacyEd is false and
+// keyWidthOK admits the hybrid width only, so the v5 path is unchanged against ValidateProposalV5
+// (P3), which is hybrid only; re-derived line by line, no mirror change.
+// Re-pinned 2026-12-06 (publish keys merged onto the launch stack): the union of the beacon's
+// accept-path changes and validatePublishKeys with its P5 clause; mirrors re-derived above.
+const nodeAcceptPathDigest = "a4633082d24a59611c1e9d86c0ffe31f185d2e863d9e614b87ce27f3bc0a26ea"
 
 // TestStageCover_ArmB_NodeBodyDigest is a CHANGE DETECTOR, not a cover proof.
 // Ablation: add `&& true` to the P5 clause chain in ValidateProposal ⇒ RED.
@@ -521,18 +525,14 @@ func TestStageCover_ArmC_ReverseCover(t *testing.T) {
 // production table carries no test pins, and the attribution the research asked for is
 // preserved because the gate names the rows.
 var nodeBodyDigests = map[string]string{
-	"admitAdvisory":        "fcf57befb907d0e6d87c85df06bfddfedd20d2bc325d1db2abb71c00141c8952",
-	"validateVersionFloor": "6676aa0ede6c5f5ec26537cb5344e970f952ba4905a8fa5bce7d8d1438f19219",
-	"ValidateEntry":        "b1abfd9b73e02a95f0f93489adba911f6dd3dcaa1ea8160a868957a5f0909ff6",
-	"RequiredQuorum":       "c3a413ba707abae6cfdd40806fe5c195a79a2c4a7e4fa2939d8ee1cb92257454",
-	// Re-derived 2026-12-05 (post-quantum beacon): ValidateProposal's P5 now calls emptyBlock (a
-	// block with nothing else is work while the init-challenge beacon awaits a draw) and
-	// validateBeacon runs after validateBondInits; ValidateProposalV5 mirrors both
-	// (v5EmptyBlockRefused, v5ValidateBeacon).
-	"ValidateProposal":           "26c18e95d5799899c68c60ca735b6af9da4b7c543f546d8b8af10a4c1516b811",
+	"admitAdvisory":              "fcf57befb907d0e6d87c85df06bfddfedd20d2bc325d1db2abb71c00141c8952",
+	"validateVersionFloor":       "6676aa0ede6c5f5ec26537cb5344e970f952ba4905a8fa5bce7d8d1438f19219",
+	"ValidateEntry":              "7a94f041b9bd91c48b15db814fa7a0b20759768821ab5dbe6e6d9527d99e6841", // 2026-12-06 token binding: the token rule takes this chain's ID (c.ChainID()), as v5ValidateEntry takes the view's (v.Head().ChainID)
+	"RequiredQuorum":             "c3a413ba707abae6cfdd40806fe5c195a79a2c4a7e4fa2939d8ee1cb92257454",
+	"ValidateProposal":           "d8c257a9f36510fe44cc25f9979a04fbadd015b0b168f736ed980ff3152496e5", // 2026-12-06 integrated: the beacon's P5 exception and validateBeacon, and publish keys' validatePublishKeys and P5 clause; mirrored by v5EmptyBlockRefused, v5ValidateBeacon and v5ValidatePublishKeys
 	"attesterQualifiedAt":        "fd5de208dcecba70d1fcaf32172ef185c20b12020413ba7fff0ddd04fef3723f",
-	"collectQuorumSigs":          "c0b0a3aa3f475f6bcd0e7621b07d0005d575a21fadcc7e3f6aa457b0d634e603",
-	"effectiveEpochSet":          "8da6023fc1b8b0e5482b8f8c275ad9d93a7db8edf304750fdd15e6bfca4d292a",
+	"collectQuorumSigs":          "b2c47034354382e9e07510c316fb9d3620945044e74272398c111f534e13843e", // 2026-12-05 hybrid: keyWidthOK(v5) = hybrid width, as v5CollectQuorumSigs
+	"effectiveEpochSet":          "3146481d4f796a2d11f491112c5e7abe25cb4617020a000ca9c66d568de4b958", // 2026-12-06 the 4 Dec rule: the recovery re-base is counted (countedWeights), as v5EffectiveEpochSet
 	"epochsEnabled":              "d60a5734d37abe1722fcc7f4dc6f42a510eaa6bd04d56b0ab4975fa48ed50f18",
 	"era3Active":                 "883666c754351a281949e98123de50205e93d7114e02ea4226e56448cc8206d2",
 	"handedOff":                  "07e38df939a4eadebcb2decd5d90589fe3b8d409502125fb677a17aea77a53b1",
@@ -541,21 +541,22 @@ var nodeBodyDigests = map[string]string{
 	"postApplyRoots":             "cf7fec5d6d0ec420f664095e1352cf3b1700998284b23b3cae8137874ba2d531",
 	"recentBondRegNonces":        "ba7a00623b0f6c0d94b95b73921a0e91f66b983d2f4d42e29cd779a46d42454d",
 	"regGateActive":              "4d369be6273149966e31991f923749eef5d1b2162b0d865f78a10ed4a0a5ee72",
-	"requireDeMatureSuperQuorum": "0470237c9c4760af6a9059e9da5fdd526855d7dc0ad1fa658c4789bb22a001e1",
+	"requireDeMatureSuperQuorum": "2bba32adb174f2b73baf7499273e84ca964ce0e688b5888a9cd0281196e1bd26", // 2026-12-06 the 4 Dec rule: the live bonded weight is counted (countedWeights) on v5, as v5RequireDeMatureSuperQuorum
 	"requireEpochWeightQuorum":   "11ea038dd07b4b1a3bf05f9b744b6e4dbddebdf199d2617f552abcb5bb5c7982",
 	"requireProposerPrepare":     "bac6ab02cdbaf5dda5b8af8f68d251c9e31e1c870b4210d002dab9d64bb8313b",
 	"requireQuorumStack":         "b5553c3f61494bdd91506782f56bd25ddb778a7bf522eee10dd6af7932633138",
 	"restoresHeldStanding":       "1dd120f427f6eb4c3f93103afa61770b4bf2f03153c5bfc97596d04e1263d499",
-	"validateBondReg":            "2504d7cace874cb17836d4db4335ef91a8d771e4ea1eac97532f3966f7f6ee64",
+	"validateBondReg":            "71d9f5c78563f9c8f1d40d72e0ffa8ff85eb316967cfade3548d7fce9637c509", // 2026-12-05 hybrid: legacy arm below v5; v5 is hybrid only, as v5ValidateBondReg
 	"validateBondRegWindow":      "324bfb60afe18c94c035887c697dc1e0cf07563d7bd6cd028508266527418ce8",
 	"validateBondRegs":           "0dbf575cb4fcda21ed6ed45aa7271ee6e8fd5e60608d8b7e02e812951276d6a7",
-	"validateCarrier":            "572daceb9f66a61706b2b1d2696ec94a43d3ba166c32b054cdb37a05c63db09a",
+	"validateCarrier":            "1ff6f525e43cd85e07fb7461cb1128a6788e5eca60268deaa882b9a9d8644c94", // 2026-12-05 (b2): refuses an entry still named by id, since every caller resolves the carrier against its frozen key set first; P12 IS validateCarrier (one function, four callers), so the mirror moves with it
 	"validateEra3Roots":          "a7ec421d2ea91224cec48dc7cfe34f935908fdf0bc46d8e3dcbd8addf6823b92",
 	"validateEra3Version":        "1ff98cdc43e91fb10dc080c41a0c788beb6b8ddc06a87461a7fceea55fe4dc0b",
 	"validateEra4Version":        "9a1a52aa6d4d5182afddeae6b3b3da3fb6b1b93e1a517b6b026c687afd33edac",
 	"validateIssuerKeys":         "7dc3c8cf2152278f91089dff4443040520d084ee5d025e208e5cb1a98f4eb19c",
+	"validatePublishKeys":        "ba41dd82cdd7346629175eb21f6d20af3ca288f17fe07a3c6c57ec741dd873f1", // shared checkPublishKeys over the node's maps, as v5ValidatePublishKeys over a StateView
 	"validateSlashes":            "3a15ba218c1b3e7d2ff7add9b42daabe178972c2598b6723ea4d56a53de6bd3a",
-	"validateTakedowns":          "94e34b5555ba740a421bd41c9d9d4dfdeb61f2fe2fef6b292400f318852a1c52",
+	"validateTakedowns":          "91c8ced391b2d4ee1e340de74e2b578c471510366433d937fe27253d6eb1fd6f", // 2026-12-06 token binding: the fee token is checked against this chain's ID, as v5ValidateTakedowns takes the view's
 	"validatorSetSize":           "393c775422214e528015d9833602d1ee7b6a58e4e5da45c2f339d604f4aae919",
 }
 

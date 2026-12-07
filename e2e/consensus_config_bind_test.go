@@ -38,7 +38,7 @@ import (
 func cfgBindArgs(store, seed string, extra ...string) []string {
 	args := []string{
 		"-listen", "127.0.0.1:0", "-store", store,
-		"-validator", "-objective=false", "-min-rep", "100", "-quorum", "1",
+		"-validator", "-min-rep", "0", "-quorum", "0",
 		"-bond", "8M", "-min-bond-floor", "0",
 		"-capacity", "1G", "-mdns=false", "-id-seed", seed, // seeds 4841-4844: unique across e2e
 	}
@@ -120,7 +120,7 @@ func TestDaemonRefusesToStartOnADivergentConsensusConfig(t *testing.T) {
 	d := startDaemon(t, "cfgbind-refuse", cfgBindArgs(store, "4844", "-bond-label-k", "32")...)
 	d.waitFor(t, regexp.MustCompile(`consensus config: REFUSING TO START`), 30*time.Second)
 	d.waitFor(t, regexp.MustCompile(`^\s*-bond-label-k: this node has 32, the chain's genesis commits 64$`), 10*time.Second)
-	err = d.cmd.Wait()
+	err = d.wait()
 	var ee *exec.ExitError
 	if !errors.As(err, &ee) || ee.ExitCode() != 1 {
 		t.Fatalf("the daemon must EXIT on a divergent consensus config, not warn and serve: err=%v\n--- output ---\n%s", err, d.out.dump())

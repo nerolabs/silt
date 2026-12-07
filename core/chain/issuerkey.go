@@ -69,15 +69,15 @@ package chain
 // divergence. See
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
-// issuerKeyRegDomain separates the registration signature from every other ed25519
+// issuerKeyRegDomain separates the registration signature from every other hybrid
 // signature a validator makes, so a block signature or an attestation can never be
 // replayed as a key registration.
 const issuerKeyRegDomain = "silt/demand/issuerkey/v1"
@@ -88,8 +88,8 @@ var (
 	// committed state outside the committed root.
 	ErrIssuerKeyEra = errors.New("chain: demand-issuer key registration requires a v5 block (the era-3 leaf set does not commit it)")
 
-	// ErrIssuerKeySig rejects a registration whose ed25519 signature does not verify
-	// under its own declared public key, or whose key is not a well-formed ed25519
+	// ErrIssuerKeySig rejects a registration whose hybrid signature does not verify
+	// under its own declared public key, or whose key is not a well-formed hybrid
 	// key. The record is self-verifying, like an Equivocation.
 	ErrIssuerKeySig = errors.New("chain: demand-issuer key registration signature does not verify")
 
@@ -116,7 +116,7 @@ var (
 // Additive on the wire: a block with no registrations omits the field entirely and
 // hashes exactly as before.
 type IssuerKeyReg struct {
-	// Pub is the issuer's ed25519 IDENTITY public key. IssuerID =
+	// Pub is the issuer's hybrid IDENTITY public key. IssuerID =
 	// sha256(Pub).
 	Pub []byte `cbor:"1,keyasint"`
 	// Epoch is the epoch this key signs demand withdrawals for.
@@ -124,7 +124,7 @@ type IssuerKeyReg struct {
 	// Fingerprint is sha256(blindtoken.MarshalPub(key_Epoch)) — the RSA blind-signing
 	// public key's commitment. See demand.KeyFingerprint.
 	Fingerprint ports.Hash `cbor:"3,keyasint"`
-	// Sig is Pub's ed25519 signature over issuerKeyRegMsg.
+	// Sig is Pub's hybrid signature over issuerKeyRegMsg.
 	Sig []byte `cbor:"4,keyasint"`
 }
 
@@ -151,10 +151,10 @@ func issuerKeyRegMsg(id ports.NodeID, epoch uint64, fp ports.Hash) []byte {
 // SignIssuerKeyReg builds a signed registration binding key_epoch's fingerprint to
 // priv's identity. The issuer side of the binding; the verifier side is
 // VerifyIssuerKeyReg.
-func SignIssuerKeyReg(priv ed25519.PrivateKey, epoch uint64, fp ports.Hash) IssuerKeyReg {
-	pub := append([]byte(nil), priv.Public().(ed25519.PublicKey)...)
+func SignIssuerKeyReg(priv *hybridsig.PrivateKey, epoch uint64, fp ports.Hash) IssuerKeyReg {
+	pub := append([]byte(nil), priv.Public()...)
 	r := IssuerKeyReg{Pub: pub, Epoch: epoch, Fingerprint: fp}
-	r.Sig = ed25519.Sign(priv, issuerKeyRegMsg(r.IssuerID(), epoch, fp))
+	r.Sig = priv.Sign(IssuerKeySigDomain, issuerKeyRegMsg(r.IssuerID(), epoch, fp))
 	return r
 }
 
@@ -162,10 +162,10 @@ func SignIssuerKeyReg(priv ed25519.PrivateKey, epoch uint64, fp ports.Hash) Issu
 // signed. It says nothing about epoch range or bonding — those are chain context and
 // live in validateIssuerKeys.
 func VerifyIssuerKeyReg(r IssuerKeyReg) bool {
-	if len(r.Pub) != ed25519.PublicKeySize || len(r.Sig) != ed25519.SignatureSize {
+	if len(r.Pub) != hybridsig.PublicKeySize || len(r.Sig) != hybridsig.SignatureSize {
 		return false
 	}
-	return ed25519.Verify(r.Pub, issuerKeyRegMsg(r.IssuerID(), r.Epoch, r.Fingerprint), r.Sig)
+	return hybridsig.Verify(r.Pub, IssuerKeySigDomain, issuerKeyRegMsg(r.IssuerID(), r.Epoch, r.Fingerprint), r.Sig)
 }
 
 // issuerKeyPrePublish is how many epochs AHEAD of the block's own epoch a

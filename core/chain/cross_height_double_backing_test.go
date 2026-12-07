@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -33,7 +33,7 @@ import (
 // spans do not surround). See.
 
 // f7Block builds a block at height on prev, proposed by prop and attested by atts.
-func f7Block(prop ed25519.PrivateKey, height uint64, prev ports.Hash, e ports.Entry, atts ...ed25519.PrivateKey) Block {
+func f7Block(prop *hybridsig.PrivateKey, height uint64, prev ports.Hash, e ports.Entry, atts ...*hybridsig.PrivateKey) Block {
 	b := Block{Version: 1, Height: height, Prev: prev, Entries: []ports.Entry{e}}
 	Sign(&b, prop)
 	for _, a := range atts {
@@ -95,7 +95,7 @@ func TestHonestReorgFollowerNotSlashed(t *testing.T) {
 // carrying its extra attestation is abandoned on reconcile.
 func TestObjectiveForkChoiceNeutralizesDoubleBacker(t *testing.T) {
 	prop := key(1)
-	vals := []ed25519.PrivateKey{key(2), key(3), key(4), key(5)}
+	vals := []*hybridsig.PrivateKey{key(2), key(3), key(4), key(5)}
 	v := vals[0] // the double-backer
 
 	c, g := objectiveChain(prop, vals, func(ports.NodeID) int64 { return 0 })

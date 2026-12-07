@@ -24,13 +24,13 @@ package chain
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"slices"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -127,24 +127,24 @@ func (e BondInit) proofDigest() ports.Hash {
 }
 
 // NewBondInitCommit builds a signed Commit for layer j's root.
-func NewBondInitCommit(signer ed25519.PrivateKey, chainID ports.Hash, size int64, layer uint32, root ports.Hash) BondInit {
-	e := BondInit{Validator: append([]byte(nil), signer.Public().(ed25519.PublicKey)...), Size: size, Layer: layer, Root: root}
-	e.Sig = ed25519.Sign(signer, e.signingBytes(chainID))
+func NewBondInitCommit(signer *hybridsig.PrivateKey, chainID ports.Hash, size int64, layer uint32, root ports.Hash) BondInit {
+	e := BondInit{Validator: append([]byte(nil), signer.Public()...), Size: size, Layer: layer, Root: root}
+	e.Sig = signer.Sign(BondInitSigDomain, e.signingBytes(chainID))
 	return e
 }
 
 // NewBondInitProveRevealing builds a strict network's signed Prove: NewBondInitProve plus the
 // layer root its Commit committed to.
-func NewBondInitProveRevealing(signer ed25519.PrivateKey, chainID ports.Hash, size int64, layer uint32, root ports.Hash, proof []byte) BondInit {
-	e := BondInit{Validator: append([]byte(nil), signer.Public().(ed25519.PublicKey)...), Size: size, Layer: layer, Proof: proof, RevealRoot: root}
-	e.Sig = ed25519.Sign(signer, e.signingBytes(chainID))
+func NewBondInitProveRevealing(signer *hybridsig.PrivateKey, chainID ports.Hash, size int64, layer uint32, root ports.Hash, proof []byte) BondInit {
+	e := BondInit{Validator: append([]byte(nil), signer.Public()...), Size: size, Layer: layer, Proof: proof, RevealRoot: root}
+	e.Sig = signer.Sign(BondInitSigDomain, e.signingBytes(chainID))
 	return e
 }
 
 // NewBondInitProve builds a signed Prove for layer j: the layer proof for its draw's challenge.
-func NewBondInitProve(signer ed25519.PrivateKey, chainID ports.Hash, size int64, layer uint32, proof []byte) BondInit {
-	e := BondInit{Validator: append([]byte(nil), signer.Public().(ed25519.PublicKey)...), Size: size, Layer: layer, Proof: proof}
-	e.Sig = ed25519.Sign(signer, e.signingBytes(chainID))
+func NewBondInitProve(signer *hybridsig.PrivateKey, chainID ports.Hash, size int64, layer uint32, proof []byte) BondInit {
+	e := BondInit{Validator: append([]byte(nil), signer.Public()...), Size: size, Layer: layer, Proof: proof}
+	e.Sig = signer.Sign(BondInitSigDomain, e.signingBytes(chainID))
 	return e
 }
 
@@ -275,11 +275,11 @@ type bondInitEnv struct {
 // at height h whose parent is prev, and returns the record after it. It is the ONLY definition of
 // the transition.
 func bondInitNext(env bondInitEnv, rec BondInitRec, exists bool, e BondInit, h uint64, prev ports.Hash) (BondInitRec, error) {
-	if len(e.Validator) != ed25519.PublicKeySize {
+	if len(e.Validator) != hybridsig.PublicKeySize {
 		return rec, refusedAs(BondInitPermanent, fmt.Errorf("%w: no valid validator key", ErrBondInit))
 	}
 	id := e.ValidatorID()
-	if !env.shed && !ed25519.Verify(ed25519.PublicKey(e.Validator), e.signingBytes(env.chainID), e.Sig) {
+	if !env.shed && !hybridsig.Verify(e.Validator, BondInitSigDomain, e.signingBytes(env.chainID), e.Sig) {
 		return rec, refusedAs(BondInitPermanent, fmt.Errorf("%w: validator %s signature", ErrBondInit, id))
 	}
 	if e.Layer >= StackLayers {

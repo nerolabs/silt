@@ -18,18 +18,29 @@ can't. Until Aslan's genesis is created, AE Laboratories' network is the test ne
   a bigger bond takes the smallest one's seat.
 - **AE Laboratories' launch validators are required until the hand-off.** They stop being required
   once Aslan holds 2 TiB of bonded storage outside them, spread over enough operators, for the
-  window its genesis sets. After that they stay, with bonds sized so their total is under a third
-  of the validators' weight: they help keep the chain running but cannot commit or block alone.
-  That AE Laboratories bonds only as launch validators is a promise; the chain cannot check who
-  runs a node.
+  window its genesis sets. After that they stay, and the chain counts them at under a third of
+  the validators' weight, however much they bond: they help keep the chain running but cannot
+  commit or block alone. It can't see other identities anyone runs, AE Laboratories included; that
+  AE Laboratories runs no others is a promise.
+- **The hand-off also needs 3 of AE Laboratories' 5 launch validators bonded.** Until the hand-off,
+  the founders' anchors decide what enters the chain; a network hands off when its founders let it.
+  silt makes that visible on chain; it can't force it.
 
 ## What the hand-off bar does and does not buy
 
 The 2 TiB bar is reachable by a crowd in weeks, so it is also reachable by one well-funded person
 alone, for roughly €80–100 a month of disk and a couple of days of sealing. After the hand-off,
-whoever holds more than a third of the validators' weight can stall Aslan, and whoever holds more
-than two-thirds can also censor it. Censoring includes holding back AE Laboratories' issuer-key
-registrations, which stops publishing when the current key expires. They cannot publish, change a file, or change Aslan's rules: the genesis fixes those.
+every safety figure here is in counted weight: each bond at its size, except AE Laboratories'
+launch validators, counted together at under a third. Whoever holds more than a third of the
+counted weight can stall Aslan, and whoever holds more than two-thirds can also censor it. Capping
+AE Laboratories' count raises everyone else's share: if AE Laboratories bonds as much as all other
+validators together, a group holding just over half of the other validators' bonds can stall
+Aslan, where it would otherwise need two-thirds of them. Censoring means leaving AE Laboratories'
+publishes out of the blocks they commit: each publish is an entry carrying AE Laboratories' token
+and issuer endorsements, and a group holding more than two-thirds can commit blocks without it.
+There is no key registration to hold back: Aslan's genesis pins AE Laboratories' publish keys, and
+they do not expire. Censors cannot publish, change a file, or change Aslan's rules: the genesis
+fixes those.
 Because a bigger bond takes the smallest seat, holding the validator set costs about 32 times
 the largest honest bond, and at least the bar.
 

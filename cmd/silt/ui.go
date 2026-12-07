@@ -543,6 +543,9 @@ type chainInfo struct {
 	// this node stalled at an era boundary it has not been upgraded for. Always
 	// present, so a zero count reads as "none seen", not "not computed".
 	ForeignFormat node.ForeignFormat `json:"foreignFormat"`
+	// OtherValidator is another validator a trusted validator has refused blocks from: a trusted
+	// network runs one validator, so a non-zero count means a second one is running. Always present.
+	OtherValidator node.OtherValidator `json:"otherValidator"`
 	// Following is true on a non-voting replica (a repair judge that is not a
 	// validator). SelfBonded is whether this replica shows this node's own bond
 	// committed at the bond floor and unslashed: the bond a false repair claim it made
@@ -552,6 +555,10 @@ type chainInfo struct {
 	// VersionFloor is the maintainers' version-floor advisory in force and this node's release
 	// against it; absent until one is committed.
 	VersionFloor *node.VersionFloorStatus `json:"versionFloor,omitempty"`
+	// Publishing is whether this network takes a publish yet: the issuer signatures a publish
+	// token needs and how many validators can issue so far. Always present; needed 0 means
+	// publishes carry no token.
+	Publishing node.PublishingReadiness `json:"publishing"`
 }
 
 // statusInfo is the GET /api/status document. It is a NAMED type because it is cached:
@@ -1036,8 +1043,9 @@ func (s *uiServer) computeStatus(now time.Time) *statusInfo {
 		if ch := s.nd.Chain(); ch != nil {
 			era := ch.EraState()
 			out.Chain = &chainInfo{Height: ch.Len(), Entries: ch.EntryCount(),
-				HeadVersion: era.Census.HeadVersion, Era: era, ForeignFormat: s.nd.ForeignFormat(),
+				HeadVersion: era.Census.HeadVersion, Era: era, ForeignFormat: s.nd.ForeignFormat(), OtherValidator: s.nd.OtherValidator(),
 				Following: s.nd.ChainFollower(), SelfBonded: ch.BondQualified(s.nd.ID())}
+			out.Chain.Publishing, _ = s.nd.PublishingReadiness()
 			if vf, ok := s.nd.VersionFloor(); ok {
 				out.Chain.VersionFloor = &vf
 			}
@@ -1718,9 +1726,26 @@ func (s *uiServer) apiPublish(w http.ResponseWriter, r *http.Request) {
 			done()
 			return
 		}
-		e.nd.DistributeFrom(e.nd.Store(), entry, m, func(p int, derr error) {
-			placed, distErr, staged = p, derr, entry
-			done()
+		distribute := func(entry ports.Entry) {
+			e.nd.DistributeFrom(e.nd.Store(), entry, m, func(p int, derr error) {
+				placed, distErr, staged = p, derr, entry
+				done()
+			})
+		}
+		// A closed-publishing network takes the entry only with k of its pinned issuers'
+		// endorsements; k is the token's quorum, which the token was gathered for.
+		issuers, chainID, closed := genesisEndorsers(e)
+		if !closed || tok == nil {
+			distribute(entry)
+			return
+		}
+		e.nd.AcquireEndorsements(entry, chainID, issuers, len(tok.Sigs), func(endorsed ports.Entry, eerr error) {
+			if eerr != nil {
+				opErr = fmt.Errorf("issuer endorsements: %w", eerr)
+				done()
+				return
+			}
+			distribute(endorsed)
 		})
 	})
 	if rerr != nil {
@@ -2141,19 +2166,22 @@ func (s *uiServer) apiAdvisory(w http.ResponseWriter, r *http.Request) {
 // canonical signers from it; one that does not asks the validators behind its registry.
 func (s *uiServer) publishToken(e *ephemeral, run func(fn func(done func())) error) (*ports.PublishToken, error) {
 	k := 0
+	follower := false
 	var signers []ports.NodeID
 	s.onLoop(func() {
 		if ch := s.nd.Chain(); ch != nil {
-			if k = ch.TokenQuorum(); k > 0 {
+			k, follower = ch.TokenQuorum(), s.nd.ChainFollower()
+			if k > 0 && !follower {
 				signers = ch.CanonicalIssuers(canonicalIssuers)
 			}
 		}
 	})
-	// A chain replica that is not a validator's (an -economy follower, which judges repair
-	// claims) reports quorum 0: only a validator sets the token requirement on its chain. That 0
-	// is "this replica was not told", not "the network requires none", so it asks the network,
-	// as a node with no chain does. Trusting it published token-less and the validators refused.
-	if k == 0 && len(s.registryValidators) > 0 {
+	// The quorum is committed in the genesis, so every chain replica knows it, an -economy follower
+	// included. A follower still asks the network for the signers: it votes in no round, so it
+	// holds no route to the validators it would name, and the validators behind its registry are
+	// the ones its publish client can reach. A node with no chain asks for the quorum too.
+	if (k == 0 || follower) && len(s.registryValidators) > 0 {
+		own := k
 		if err := run(func(done func()) {
 			e.nd.FetchPublishRequirementsFromAny(s.registryValidators, func(canon []ports.NodeID, q int, ferr error) {
 				if ferr == nil {
@@ -2163,6 +2191,9 @@ func (s *uiServer) publishToken(e *ephemeral, run func(fn func(done func())) err
 			})
 		}); err != nil {
 			return nil, err
+		}
+		if follower {
+			k = own // this node's own committed quorum, never a peer's claim
 		}
 		// On a closed-publishing network this node's own chain names the signers, from its genesis;
 		// a peer's list never replaces it.
@@ -2174,6 +2205,22 @@ func (s *uiServer) publishToken(e *ephemeral, run func(fn func(done func())) err
 	}
 	if k == 0 {
 		return nil, nil
+	}
+	// The publish client is chainless, so it is told which network to bind the token to: this
+	// node's own chain when it holds one, else the genesis the peers serve. With neither it blinds
+	// nothing (node.ErrNoNetworkIdentity).
+	var own ports.Hash
+	s.onLoop(func() {
+		if ch := s.nd.Chain(); ch != nil {
+			own = ch.ChainID()
+		}
+	})
+	netID, known := own, own != (ports.Hash{})
+	if !known && e.networkOK {
+		netID, known = e.network.ID, true
+	}
+	if err := declareNetworkIdentity(run, e.nd, netID, known); err != nil {
+		return nil, err
 	}
 	var tok *ports.PublishToken
 	var aerr error

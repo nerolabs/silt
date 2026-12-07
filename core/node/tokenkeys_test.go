@@ -27,17 +27,14 @@ type tokenRig struct {
 
 func newTokenRig(t *testing.T) *tokenRig {
 	t.Helper()
-	r := &tokenRig{witnessableSwarm: witnessableValidators(t), keys: map[ports.NodeID]*rsa.PrivateKey{}}
-	for _, nd := range r.nodes {
-		k, err := rsa.GenerateKey(rand.Reader, 2048)
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.keys[nd.ID()] = k
-		nd.EnableTokenIssuer(rand.Reader, k)
-		nd.Chain().RequireTokens(1, nd.IssuerKeyOrFetch)
+	// The swarm's genesis commits a token quorum of 1 and makes every validator an issuer. Its
+	// validators built their chain on known keys; from here each checks tokens as a daemon does,
+	// through its own node, which holds no other validator's key yet.
+	s := witnessableValidatorsWith(t, &swarmTokens{})
+	for _, nd := range s.nodes {
+		nd.Chain().SetIssuerKeyFetch(nd.IssuerKeyOrFetch)
 	}
-	return r
+	return &tokenRig{witnessableSwarm: s, keys: s.tok.keys}
 }
 
 // entry is a publish entry carrying a token signed by signer under its current issuer key.
@@ -46,7 +43,8 @@ func (r *tokenRig) entry(t *testing.T, label string, signer ports.NodeID) ports.
 	e := mkEntry(label)
 	serial := sha256.Sum256([]byte("token-rig/" + label))
 	key := r.keys[signer]
-	blinded, secret, err := blindtoken.Blind(rand.Reader, &key.PublicKey, serial[:])
+	cid := blindtoken.ChainID(r.server.Chain().ChainID())
+	blinded, secret, err := blindtoken.Blind(rand.Reader, &key.PublicKey, cid, serial[:])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +52,7 @@ func (r *tokenRig) entry(t *testing.T, label string, signer ports.NodeID) ports.
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig, err := blindtoken.Unblind(&key.PublicKey, serial[:], blindSig, secret)
+	sig, err := blindtoken.Unblind(&key.PublicKey, cid, serial[:], blindSig, secret)
 	if err != nil {
 		t.Fatal(err)
 	}

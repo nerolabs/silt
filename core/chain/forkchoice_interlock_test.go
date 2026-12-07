@@ -1,7 +1,6 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -599,7 +599,7 @@ func heavier(lhs, rhs *Chain) bool {
 // o3tEra2Block builds an era-2 block at height h on prev with entry tag, proposer keys[0]
 // (round-scoped self-prepare + count-neutral self-precommit), and prepare+precommit signatures
 // from the given non-proposer signers, all at round. CommitRound = round.
-func o3tEra2Block(keys []ed25519.PrivateKey, signers []ed25519.PrivateKey, h uint64, prev ports.Hash, tag byte, round uint64) *Block {
+func o3tEra2Block(keys []*hybridsig.PrivateKey, signers []*hybridsig.PrivateKey, h uint64, prev ports.Hash, tag byte, round uint64) *Block {
 	b := &Block{Version: BlockVersionRounds, Height: h, Prev: prev, Entries: []ports.Entry{entry(tag)}}
 	Sign(b, keys[0])
 	b.CommitRound = round
@@ -629,12 +629,12 @@ func o3tEra2Block(keys []ed25519.PrivateKey, signers []ed25519.PrivateKey, h uin
 func TestCertificateVariantNeverRanksHeavier(t *testing.T) {
 	arms := []struct {
 		name    string
-		variant func(keys []ed25519.PrivateKey, g *Block) *Block
+		variant func(keys []*hybridsig.PrivateKey, g *Block) *Block
 	}{
-		{"same-round-extra-precommit", func(keys []ed25519.PrivateKey, g *Block) *Block {
+		{"same-round-extra-precommit", func(keys []*hybridsig.PrivateKey, g *Block) *Block {
 			return o3tEra2Block(keys, keys[1:4], 1, g.Hash(), 9, 0)
 		}},
-		{"different-round-certificate", func(keys []ed25519.PrivateKey, g *Block) *Block {
+		{"different-round-certificate", func(keys []*hybridsig.PrivateKey, g *Block) *Block {
 			return o3tEra2Block(keys, keys[1:3], 1, g.Hash(), 9, 1)
 		}},
 	}
@@ -697,9 +697,9 @@ func TestCertificateVariantNeverRanksHeavier(t *testing.T) {
 // -byzantine-quorum=false with Quorum below bftThreshold(N): 7 anchors, Quorum 1,
 // ByzantineQuorum off. Every valid genesis-rooted fork is admitted, so the RANKING itself is
 // observable — the posture the research says T makes replica-independent for the first time.
-func o3tNoFinalityWorld(t *testing.T) (*Chain, []ed25519.PrivateKey, *Block) {
+func o3tNoFinalityWorld(t *testing.T) (*Chain, []*hybridsig.PrivateKey, *Block) {
 	t.Helper()
-	keys := make([]ed25519.PrivateKey, 7)
+	keys := make([]*hybridsig.PrivateKey, 7)
 	anchors := map[ports.NodeID]bool{}
 	for i := range keys {
 		keys[i] = key(int64(12000 + i))

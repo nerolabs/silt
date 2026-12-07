@@ -7,11 +7,11 @@ package node
 // A validator that does not propose submits its steps for a proposer to carry (stackedsubmit.go).
 
 import (
-	"crypto/ed25519"
 	"fmt"
 
 	"github.com/nerolabs/silt/core/bond"
 	"github.com/nerolabs/silt/core/chain"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -37,7 +37,7 @@ func StackedVerifiers() (
 // EnableStackedBond seals this node's stacked plot: every layer, into stores. All layers are kept
 // until the chain binds the final root (each layer's proof needs it and the one below), then the
 // lower layers are dropped. The final layer becomes the node's bond (n.bond).
-func (n *Node) EnableStackedBond(signer ed25519.PrivateKey, size int64, stores bond.LayerStores) (reloaded bool, err error) {
+func (n *Node) EnableStackedBond(signer *hybridsig.PrivateKey, size int64, stores bond.LayerStores) (reloaded bool, err error) {
 	if n.signer == nil {
 		n.signer = signer
 	}
@@ -203,7 +203,7 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 	}
 	id := n.chain.ChainID()
 	strict := n.chain.StrictPayloads()
-	pub := n.signer.Public().(ed25519.PublicKey)
+	pub := n.signer.Public()
 	// committed is what the chain records for layer j's root until its Prove lands: on a strict
 	// network a commitment to it, revealed by the Prove.
 	committed := func(j int) ports.Hash {

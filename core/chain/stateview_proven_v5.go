@@ -103,6 +103,8 @@ type provenView struct {
 	// predicate is the box's half of P13a — the O(payload) witness recompute of the
 	// StateRoot. nil = not wired: P13a stalls with ErrRecomputeGated.
 	predicate func(b *Block) error
+	// keys caches proven frozen-key reads across the blocks of one epoch (frozenKeyCache).
+	keys *FrozenKeyCache
 }
 
 var _ StateView = provenView{}
@@ -288,6 +290,22 @@ func (v provenView) Slashed(id ports.NodeID) (bool, Availability) {
 func (v provenView) ByRoot(r ports.Hash) (bool, Availability) { return v.presenceOf(tagByRoot, r[:]) }
 
 func (v provenView) Spent(serial []byte) (bool, Availability) { return v.presenceOf(tagSpent, serial) }
+
+// FrozenKey resolves the epochKey[id] leaf against the parent's committed StateRoot. The value is
+// what the leaf proof binds, and it is used only if it also hashes to id; a value that does not is
+// a witness the box cannot anchor, and the caller stalls on it.
+func (v provenView) FrozenKey(id ports.NodeID) ([]byte, Availability) {
+	if v.keys != nil {
+		if k, av, ok := v.keys.get(v, id); ok {
+			return k, av
+		}
+	}
+	k, av := v.resolveLeaf(tagEpochKey, id[:])
+	if v.keys != nil && av != NoWitness {
+		v.keys.put(v, id, k, av)
+	}
+	return k, av
+}
 
 func (v provenView) Revoked(r ports.Hash) (bool, Availability) {
 	return v.presenceOf(tagRevoked, r[:])
@@ -611,4 +629,12 @@ func (v provenView) DrawOf(ms uint64) (BeaconDraw, bool, Availability) {
 
 func (v provenView) VerifyPossession(root ports.Hash, size int64, nonce uint64, answer []byte) bool {
 	return v.verifyPossession != nil && v.verifyPossession(root, size, nonce, answer)
+}
+
+func (v provenView) PublishKeyLeaf(tag string, rawKey []byte) ([]byte, Availability) {
+	switch tag {
+	case tagPublishKey, tagPublishKeyPrev, tagPublishKeyOwner:
+		return v.resolveLeaf(tag, rawKey)
+	}
+	return nil, NoWitness
 }

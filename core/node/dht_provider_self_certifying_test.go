@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -86,8 +85,8 @@ func TestAcceptAnnounceRejectsForgeryAndThirdPartyClaims(t *testing.T) {
 	// The attacker forges a record CLAIMING to be the victim but signs with its own
 	// key — the pubkey no longer hashes to the claimed ID, so verify fails.
 	forged := ports.ProviderRecord{Key: key, ID: victim.NodeID()}
-	forged.PubKey = []byte(attacker.Signer().Public().(ed25519.PublicKey))
-	forged.Sig = ed25519.Sign(attacker.Signer(), ports.ProviderSigningBytes(key, victim.NodeID(), 0))
+	forged.PubKey = []byte(attacker.Signer().Public())
+	forged.Sig = attacker.Signer().Sign(ports.ProviderSigDomain, ports.ProviderSigningBytes(key, victim.NodeID(), 0))
 	if _, ok := storer.acceptAnnounce(key, victim.NodeID(), &forged); ok {
 		t.Fatal("a record whose pubkey doesn't hash to its claimed ID must be rejected")
 	}

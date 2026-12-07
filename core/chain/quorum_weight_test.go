@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -33,12 +33,12 @@ func TestMatureQuorumCheapMemberCaptureRefused(t *testing.T) {
 	const sybilDomain = uint64(0x5ceb11)
 
 	h := make([]ports.NodeID, 4)
-	hk := make([]ed25519.PrivateKey, 4)
+	hk := make([]*hybridsig.PrivateKey, 4)
 	for i := range hk {
 		hk[i] = key(int64(9500 + i))
 		h[i] = idOf(hk[i])
 	}
-	sk := make([]ed25519.PrivateKey, 9)
+	sk := make([]*hybridsig.PrivateKey, 9)
 	s := make([]ports.NodeID, 9)
 	for i := range sk {
 		sk[i] = key(int64(9600 + i))
@@ -118,11 +118,11 @@ func TestMatureQuorumHonestWeightCommitsDespiteCheapHeadcount(t *testing.T) {
 	const minBond = int64(1) << 20
 	const sybilDomain = uint64(0x5ceb11)
 
-	hk := make([]ed25519.PrivateKey, 4)
+	hk := make([]*hybridsig.PrivateKey, 4)
 	for i := range hk {
 		hk[i] = key(int64(9700 + i))
 	}
-	sk := make([]ed25519.PrivateKey, 8)
+	sk := make([]*hybridsig.PrivateKey, 8)
 	for i := range sk {
 		sk[i] = key(int64(9800 + i))
 	}

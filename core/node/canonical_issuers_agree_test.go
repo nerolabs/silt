@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
@@ -20,7 +19,7 @@ func TestIssuerListNeedsTwoValidatorsToAgree(t *testing.T) {
 	sched := simclock.New()
 	net := simnet.New(sched, 1, simnet.DefaultConfig())
 	pub := func(id *identity.Identity) []byte {
-		return append([]byte(nil), id.Signer().Public().(ed25519.PublicKey)...)
+		return append([]byte(nil), id.Signer().Public()...)
 	}
 	honestA, honestB, liar := identity.FromSeed(881), identity.FromSeed(882), identity.FromSeed(883)
 	heavy, light := identity.FromSeed(884), identity.FromSeed(885)

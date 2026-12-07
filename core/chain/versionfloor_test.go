@@ -1,25 +1,25 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
 	"github.com/nerolabs/silt/core/advisory"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
 // testMaintainers are three fixed maintainer keys; a chain configured with them at threshold 2
 // admits an advisory two of them sign.
-func testMaintainers() ([]ed25519.PrivateKey, [][]byte) {
-	var privs []ed25519.PrivateKey
+func testMaintainers() ([]*hybridsig.PrivateKey, [][]byte) {
+	var privs []*hybridsig.PrivateKey
 	var pubs [][]byte
 	for i := 0; i < 3; i++ {
-		seed := make([]byte, ed25519.SeedSize)
+		seed := make([]byte, hybridsig.SeedSize)
 		seed[0], seed[1] = 0x4d, byte(i+1)
-		p := ed25519.NewKeyFromSeed(seed)
+		p := hybridsig.NewKeyFromSeed(seed)
 		privs = append(privs, p)
-		pubs = append(pubs, p.Public().(ed25519.PublicKey))
+		pubs = append(pubs, p.Public())
 	}
 	return privs, pubs
 }

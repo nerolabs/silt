@@ -68,8 +68,10 @@ type StateRootRotateScalar struct {
 type StateRootRotateMember struct {
 	// ID is the frozen member's id.
 	ID ports.NodeID
-	// Weight is the member's qualified weight (bonded size) = the epochSet[id] leaf value. It must
-	// equal the box's reconstructed post-qualified weight for this id (the freeze copies qualified).
+	// Weight is the member's RAW qualified weight (bonded size). It must equal the box's
+	// reconstructed post-qualified weight for this id (the freeze copies qualified). The epochSet
+	// leaf the freeze writes is the COUNTED weight, which the box derives from these with
+	// countedWeights; for a frozen member leaving the set (PriorEpochSet) it is the prior leaf value.
 	Weight int64
 	// RegVersion is the committed regVersion[id] (the tally readiness signal). Absent (RegVersionKnown
 	// false) ⇒ counts as 0 toward every tally.
@@ -170,6 +172,7 @@ func (c *Chain) rotateOps(
 	qualWrites map[ports.NodeID][]byte,
 	regVerWrites map[ports.NodeID]uint8,
 	everMature bool,
+	handOffAllowed bool,
 ) ([]statehash.FoldOp, error) {
 	rw := w.Rotate
 	if rw == nil {
@@ -207,6 +210,13 @@ func (c *Chain) rotateOps(
 	if !everMature {
 		// Pre-latch boundary: ONLY epochStart is written. No freeze, no tallies. (The tagEverMature write
 		// is class M's, not P's — and on a pre-latch boundary there is no crossing, so M emits nothing.)
+		return ops, nil
+	}
+	if !handOffAllowed {
+		// rotateEpoch's hand-off check: latched, not yet handed off, and a strict majority of the
+		// genesis anchors is not in the set this boundary would freeze. The hand-off waits; only
+		// epochStart is written. handOffAllowed is the entry's anchored pre-matureEpoch OR its
+		// anchor-majority check over the anchored post-qualified set.
 		return ops, nil
 	}
 
@@ -248,6 +258,9 @@ func (c *Chain) rotateOps(
 		return nil, fmt.Errorf("%w: rotate member set does not match the reconstructed post-qualified set (freeze source mismatch)",
 			ErrRecomputeStateRootDigest)
 	}
+	// The frozen leaf holds COUNTED weight, as rotateEpoch freezes it: the anchored raw weights
+	// through the node's own countedWeights, own-cfg anchors.
+	weightByID = countedWeights(c.cfg.Anchors, weightByID)
 
 	// epochSetRoot digest: reconstruct over the frozen id-set.
 	byTag := make(map[string]*StateRootDigestWitness, len(w.DigestPreSets))

@@ -4,7 +4,6 @@ package node
 // records the measurement that refuted it.
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"testing"
@@ -16,6 +15,7 @@ import (
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/core/demand"
+	"github.com/nerolabs/silt/core/hybridsig"
 )
 
 // (REFUTED). Two epoch clocks run in this system:
@@ -43,7 +43,7 @@ func TestChainPruneBandNeverUndercutsTheKeysetWindow(t *testing.T) {
 	nd.SetLedger(credit.New(50_000, 500_000))
 	nd.EnableChain(c, ident.Signer())
 
-	minted := []ed25519.PrivateKey{ident.Signer()}
+	minted := []*hybridsig.PrivateKey{ident.Signer()}
 	maxSkew := uint64(0)
 	for i := 0; i < 10*c3EpochBlocks; i++ {
 		c3Mint(t, c, minted)
@@ -108,18 +108,18 @@ func TestEchoedEpochWithAnotherEpochsKeyIsStillADenial(t *testing.T) {
 
 	// A token honestly withdrawn for epoch 0 under the shared key.
 	serial, _ := blindtokenSerial(t)
-	blinded, secret, err := demand.Withdraw(rand.Reader, &keyA.PublicKey, 0, serial)
+	blinded, secret, err := demand.Withdraw(rand.Reader, &keyA.PublicKey, testNet, 0, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok, uerr := demand.Unblind(&keyA.PublicKey, 0, serial, demand.SignWithdrawal(rand.Reader, keyA, blinded), secret)
+	tok, uerr := demand.Unblind(&keyA.PublicKey, testNet, 0, serial, demand.SignWithdrawal(rand.Reader, keyA, testNet, blinded), secret)
 	if uerr != nil {
 		t.Fatal(uerr)
 	}
 
 	// The re-dating attempt: can the epoch-0 token be read as an epoch-1 token, so a
 	// guard entry swept at epoch 0's expiry leaves a still-verifying token?
-	if e, ok := ks.VerifyInWindow(1, tok); !ok || e != 0 {
+	if e, ok := ks.VerifyInWindow(testNet, 1, tok); !ok || e != 0 {
 		t.Fatalf("setup: the epoch-0 token must verify AT EPOCH 0 (got ok=%v e=%d)", ok, e)
 	}
 	t.Logf("REFUTED: under ONE key committed for epochs 0 and 1, an epoch-0 token " +

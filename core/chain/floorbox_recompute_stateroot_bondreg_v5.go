@@ -2,11 +2,11 @@ package chain
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/binary"
 	"fmt"
 	"sort"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -41,7 +41,7 @@ import (
 // never a witness scalar:
 // 1. canonicalBondRegs(b.BondRegs) — the same-id last-writer canonicalization (chain.go),
 // So the derived per-id winner is order-free and identical to apply.
-// 2. per-reg screens: len==ed25519 size, Size>=MinBondBytes, !slashed[id] (from the anchored
+// 2. per-reg screens: len==hybrid key size, Size>=MinBondBytes, !slashed[id] (from the anchored
 // pre-slashed set, and the per-root displacement branch (proof-beats-declaration) read from
 // the committed bondRootOwner/bondRootProven leaves (per-key witnesses).
 // 3. the surviving winners drive the per-member write-set + the bonded/qualified/dueBucket deltas.
@@ -304,7 +304,7 @@ func (c *Chain) stateRootBondRegWriteSet(
 	}
 
 	for _, r := range canonicalBondRegs(b.BondRegs) {
-		if len(r.Validator) != ed25519.PublicKeySize {
+		if len(r.Validator) != hybridsig.PublicKeySize {
 			continue // apply's malformed guard
 		}
 		if r.Size < c.cfg.MinBondBytes {

@@ -42,6 +42,7 @@ import (
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/core/demand"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -114,7 +115,9 @@ func TestInboundReceiptsCostOHardnessChecksNotOPerMessage(t *testing.T) {
 	// Warm: the band's first admission. This is the O(distinct keys) cost the design
 	// allows — hardness AT ADMISSION.
 	before := blindtoken.ValidatePubHardnessRuns()
+	admitStart := time.Now()
 	nd.handleDeliveryOpen(peer, c3GarbageOpen(nd.id))
+	hardnessRun := time.Since(admitStart) / band // one hardness run, measured here (~3.3 ms on a desktop)
 	admission := blindtoken.ValidatePubHardnessRuns() - before
 	// NON-VACUITY, and it is the load-bearing half of this gate: the first message must
 	// pay EXACTLY one hardness run per band key. If it paid zero the fixture would not
@@ -156,14 +159,30 @@ func TestInboundReceiptsCostOHardnessChecksNotOPerMessage(t *testing.T) {
 	// measures the detector, not the path — the same reason `TestValidatePubCostBudget`
 	// sits behind `//go:build !race`. The cost is still LOGGED under both builds so a
 	// human reads it. B-9 re-derivation: the stand-in is a WELL-FORMED open with a
-	// garbage anchor, and the per-open cost of that is one ed25519 verify plus at most
-	// W+1 RSA verifies ("≤ W+1 modexps for a garbage open" — cheap refusals BEFORE
-	// RSA, RSA under the SELF keyset only). At ~30 µs per RSA-2048 verify and ~60 µs for
-	// ed25519 that is well under a millisecond; the retired one-byte frame's 100 µs
-	// budget measured decode-only shape and is not this path's number. Hardness (~3.3 ms
-	// per run) would still blow this by 3× per band key, so the budget keeps its teeth
-	// against the property it guards.
-	budget := time.Duration(band+1)*60*time.Microsecond + 400*time.Microsecond
+	// garbage anchor, and the per-open cost of that is ONE HYBRID VERIFY (the durable
+	// fetcher's Ed25519 + ML-DSA-44 signature over the open commitment) plus at most W+1
+	// RSA verifies ("≤ W+1 modexps for a garbage open" — cheap refusals BEFORE RSA, RSA
+	// under the SELF keyset only).
+	//
+	// REPRICED 6 Dec 2026 FOR HYBRID SIGNATURES. The budget was (W+1) × 60 µs + 400 µs = 760 µs,
+	// sized for "W+1 RSA verifies + one ed25519" at fixed desktop prices. The open is now signed
+	// with a hybrid key, and the GitHub runner (the coverage build of `go test`) measured
+	// 1.25-1.33 ms per message on the unchanged path, so the fixed figure no longer described
+	// the work. The same shape is now priced from THIS machine and THIS build, measured in-process
+	// just before the batch: budget = 2 × ((W+1) × one RSA-2048 verify + one hybrid verify) + 400 µs,
+	// the old margin (each verify at about twice its price, plus the same 400 µs slack). Measured on
+	// an Apple-silicon desktop: RSA-2048 verify ~30 µs, hybrid verify ~67 µs (ML-DSA-44 ~43 µs +
+	// Ed25519 ~23 µs), so the budget is ~890 µs against a path cost of ~270 µs/message; a runner
+	// that is k times slower raises both alike. The claim is unchanged: the cost is O(hardness
+	// checks), not O(per message). The teeth are checked, not assumed: one hardness run, measured
+	// at the admission above, must exceed the budget, or the budget could not see a per-message
+	// hardness run at all.
+	rsaVerify, hybridVerify := c3VerifyCosts(t, testNet)
+	budget := 2*(time.Duration(band+1)*rsaVerify+hybridVerify) + 400*time.Microsecond
+	if !raceEnabled && hardnessRun <= budget {
+		t.Fatalf("GATE VACUOUS: one hardness run (%v) does not exceed the per-message budget (%v = 2 × (%d × RSA %v + hybrid %v) + 400µs), so the budget could not see a per-message hardness run",
+			hardnessRun, budget, band+1, rsaVerify, hybridVerify)
+	}
 	// A shared CI runner's neighbours only ever slow a measurement. On a miss the same
 	// batch is timed again, up to twice more, keeping the best: a real per-message hardness run
 	// (~3.3 ms) misses every time, a noisy neighbour does not. The hardness COUNT stays checked.
@@ -181,14 +200,14 @@ func TestInboundReceiptsCostOHardnessChecksNotOPerMessage(t *testing.T) {
 		}
 	}
 	if perMsg > budget && !raceEnabled {
-		t.Fatalf("inbound MsgDeliveryOpen cost %v/message over %d messages (budget %v = T-7's ≤ W+1 RSA verifies + one ed25519). "+
+		t.Fatalf("inbound MsgDeliveryOpen cost %v/message over %d messages (budget %v = 2 × (%d RSA verifies at %v + one hybrid verify at %v) + 400µs; one hardness run %v). "+
 			"The C-3 design puts hardness at admission and SHAPE + T-7 ONLY on this path.",
-			perMsg, messages, budget)
+			perMsg, messages, budget, band+1, rsaVerify, hybridVerify, hardnessRun)
 	}
 	t.Logf("R1 CLOSED: %d-epoch band. Hardness runs = %d at the band's first admission, "+
-		"then 0 across %d further inbound receipts. Cost %v/message (budget %v, "+
-		"asserted only without -race; race=%v).",
-		band, admission, messages, perMsg, budget, raceEnabled)
+		"then 0 across %d further inbound receipts. Cost %v/message (budget %v from RSA %v and hybrid %v; "+
+		"one hardness run %v; asserted only without -race; race=%v).",
+		band, admission, messages, perMsg, budget, rsaVerify, hybridVerify, hardnessRun, raceEnabled)
 }
 
 // TestADifferentCommittedKeyStillPaysFullAdmission is the memo's teeth-check: the
@@ -258,4 +277,57 @@ func c3GarbageOpen(server ports.NodeID) ports.Message {
 	open := demand.SignSessionOpen(peer.Signer(), server, []demand.Token{{Serial: serial, Sig: make([]byte, 256)}})
 	blob, _ := open.Marshal()
 	return ports.Message{Kind: ports.MsgDeliveryOpen, Data: blob}
+}
+
+// c3VerifyCosts measures, on this machine and under this build, one RSA-2048 blind-token verify and
+// one hybrid (Ed25519 + ML-DSA-44) verify: the two kinds of work a garbage delivery open may cost.
+// Each is the fastest of several batches, since a shared runner's neighbours only ever slow one.
+func c3VerifyCosts(t *testing.T, net ports.Hash) (rsaVerify, hybridVerify time.Duration) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	iss := blindtoken.NewIssuer(rand.Reader, key)
+	serial, _ := blindtoken.NewSerial(rand.Reader)
+	blinded, secret, err := blindtoken.Blind(rand.Reader, iss.Public(), net, serial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bs, _ := iss.Issue(net, func() error { return nil }, blinded)
+	sig, err := blindtoken.Unblind(iss.Public(), net, serial, bs, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, priv, err := hybridsig.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := []byte("silt delivery open commitment")
+	hsig := priv.Sign("silt/delivery/open/v1", msg)
+	best := func(f func()) time.Duration {
+		const n = 40
+		min := time.Duration(1 << 62)
+		for batch := 0; batch < 3; batch++ {
+			start := time.Now()
+			for i := 0; i < n; i++ {
+				f()
+			}
+			if d := time.Since(start) / n; d < min {
+				min = d
+			}
+		}
+		return min
+	}
+	rsaVerify = best(func() {
+		if !blindtoken.Verify(iss.Public(), net, serial, sig) {
+			t.Fatal("calibration: the RSA signature must verify")
+		}
+	})
+	hybridVerify = best(func() {
+		if !hybridsig.Verify(pub, "silt/delivery/open/v1", msg, hsig) {
+			t.Fatal("calibration: the hybrid signature must verify")
+		}
+	})
+	return rsaVerify, hybridVerify
 }

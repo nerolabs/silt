@@ -169,10 +169,11 @@ func coldAuditorClasses() []coldAuditorClass {
 // table does not drive it. The coverage meta-test requires the union to be EXACTLY Block's
 // exported fields, so a new payload field reddens rather than silently escaping the suite.
 var coldAuditorUndriven = map[string]string{
-	"Reveal":        "the init-challenge beacon's designee reveal: never populated alone (it rides a block whose proposer is the height's round-0 designee on a stacked network); its validity is v5ValidateBeacon over the view and its writes are class BC, both driven through a floor box over a live beacon network by core/node TestAFloorBoxAcceptsAStackedInitialization",
-	"OnionTip":      "the init-challenge beacon's onion tip: carried by a proposer's first block on a stacked network, never alone; validity v5ValidateBeacon, writes class BC, driven by core/node TestAFloorBoxAcceptsAStackedInitialization",
-	"Timestamp":     "the proposer's clock on a beacon network: carried by every beacon block, never alone; read only to open draws and keep it non-decreasing (v5ValidateBeacon over the view, writes class BC), driven by core/node TestAFloorBoxAcceptsAStackedInitialization",
-	"TakedownAuths": "rides the revocations and unrevocations classes, which populate it (one authority per takedown); it is never populated alone, and a block carrying it with no takedown is refused structurally (checkTakedownAuthority) before any state read",
+	"Reveal":               "the init-challenge beacon's designee reveal: never populated alone (it rides a block whose proposer is the height's round-0 designee on a stacked network); its validity is v5ValidateBeacon over the view and its writes are class BC, both driven through a floor box over a live beacon network by core/node TestAFloorBoxAcceptsAStackedInitialization",
+	"OnionTip":             "the init-challenge beacon's onion tip: carried by a proposer's first block on a stacked network, never alone; validity v5ValidateBeacon, writes class BC, driven by core/node TestAFloorBoxAcceptsAStackedInitialization",
+	"Timestamp":            "the proposer's clock on a beacon network: carried by every beacon block, never alone; read only to open draws and keep it non-decreasing (v5ValidateBeacon over the view, writes class BC), driven by core/node TestAFloorBoxAcceptsAStackedInitialization",
+	"LastCommitSigsDigest": "the carrier's storage (shed) form only: validateCarrier refuses any block carrying it on every live path — the two node disk-write paths, the accept composition and the box's recompute entry — before any state read, so no class can drive it into acceptance (TestTheShedCarrierIsNeverLive); TestAShedBlockHashesExactlyAsItDidWhole and TestAShedBlocksAlteredBodyFailsItsHash drive its hash behaviour",
+	"TakedownAuths":        "rides the revocations and unrevocations classes, which populate it (one authority per takedown); it is never populated alone, and a block carrying it with no takedown is refused structurally (checkTakedownAuthority) before any state read",
 	// The Height row is written the way it is because its FIRST version was the coverage hole this
 	// list exists to prevent. It said "P1 binds it to the box's OWN head before any other read",
 	// which is measurably false — the budget check, the recovery decision and the pruned refusal all
@@ -184,7 +185,14 @@ var coldAuditorUndriven = map[string]string{
 		"BEFORE the composition the door reads three things — budget, recovery boundary, pruned — and none " +
 		"of them may key on it: the recovery decision keys on head.NextHeight, driven both directions by " +
 		"TestColdAuditor_TheBoundaryPostureIsThePositionOfTheBoxNotTheClaimOfTheBlock",
-	"Prev":        "position, not a payload class; bound to the box's own head at P1 (same gate)",
+	"Prev": "position, not a payload class; bound to the box's own head at P1 (same gate)",
+	// PublishKeys IS a payload class (class PK). It is driven through the real door by its own
+	// suite rather than this table's arms, which run on networks that take no registrations:
+	"PublishKeys": "class PK runs only on a strict network that pins no issuer keys, which none of this table's worlds is " +
+		"(a registration elsewhere is refused at P8d before any state read). Driven through NewBox and the door to Accept " +
+		"by commitAndBox in TestATokenCountsOnlyUnderACommittedKey, TestARotatedKeyCountsThroughItsOverlapOnly and " +
+		"TestEachPossessionCheckRefusesOnItsOwn, and to refusal on both paths by TestARegistrationHasOneAdmissibleForm; " +
+		"its writes by the leaf-diff scenario publish-key-rotation",
 	"Proposer":    "identity, not a payload class; NewBox refuses a parent whose proposer signature does not verify, and the proposer screens run in the composition",
 	"ProposerSig": "the signature over the class payloads above; every arm here re-signs after forging, so it is exercised by all of them",
 	"Version":     "the class SELECTOR, not a class: TestFloorBox_SubV5BlockRejectedAtTheDoor drives every sub-v5 version, and an above-era version, to Reject through the door",
@@ -788,10 +796,16 @@ func TestColdAuditor_TheKnobIsGoneFromTheTypeSystem(t *testing.T) {
 	//	 config-bearing chain holds no blocks on the deployment target (the fold-file
 	//	 pin denies `blocks` by name for exactly that reason).
 	//
+	//	KeyCache a CACHE of proven frozen-key reads (FrozenKeyCache), opaque to the driver: its only
+	//	 constructor is empty and only the box fills it, from reads it Resolved. Membership is
+	//	 keyed by the parent's PROVEN epochKeyRoot, which fixes the id set, and every key is
+	//	 re-checked against its id on use. nil is no cache. No value of it changes a verdict;
+	//	 the worst it can be is empty.
+	//
 	// What this pin exists to keep out is the RECOVERY DIRECTIVE: a field that could tell the
 	// box to PROCEED past an ambiguous boundary. That is the widening direction and no entry
 	// above is in it.
-	anchors := map[string]bool{"BudgetBytes": true, "ChainID": true}
+	anchors := map[string]bool{"BudgetBytes": true, "ChainID": true, "KeyCache": true}
 	ct := reflect.TypeOf(BoxConfig{})
 	for i := 0; i < ct.NumField(); i++ {
 		if !anchors[ct.Field(i).Name] {

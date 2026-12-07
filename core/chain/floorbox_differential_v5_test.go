@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
-	"github.com/nerolabs/silt/core/advisory"
 	"testing"
 
+	"github.com/nerolabs/silt/core/advisory"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/manifest"
 	"github.com/nerolabs/silt/core/repairproof"
 	"github.com/nerolabs/silt/ports"
@@ -44,7 +44,7 @@ func TestFloorBoxAndFullNodeReturnTheSameVerdicts(t *testing.T) {
 
 	// A false-repair slash proof against a validator: the claim names leaf 3 of a toy object
 	// as a shard it does not commit (or, for the forged accusation, as the one it does).
-	falseRepair := func(f structFixture, culprit ed25519.PrivateKey, truthful bool) Equivocation {
+	falseRepair := func(f structFixture, culprit *hybridsig.PrivateKey, truthful bool) Equivocation {
 		leaves := []ports.Hash{ports.HashBytes([]byte("a")), ports.HashBytes([]byte("b")), ports.HashBytes([]byte("c")), ports.HashBytes([]byte("d"))}
 		pr, _ := manifest.Prove(leaves, 3)
 		c := repairproof.RepairClaim{Root: manifest.MerkleRoot(leaves), LeafIndex: 3, ShardID: ports.ChunkID(ports.HashBytes([]byte("never committed")))}

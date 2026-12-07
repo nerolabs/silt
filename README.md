@@ -30,7 +30,7 @@ git clone https://github.com/nerolabs/silt && cd silt
 
 That starts a small silt network on your own machine — three validators and a storage node, on
 loopback only — and prints the address of the web UI and the commands to publish and fetch. Ctrl-C
-stops it. You need Go 1.26.5 or newer to build it from source; there are no binary releases.
+stops it. You need Go 1.27.2 or newer to build it from source; there are no binary releases.
 
 ## Break it
 
@@ -103,7 +103,8 @@ Three properties shape everything else:
 - **Capabilities, not infrastructure.** Store, relay, registry, validate, caretake
   are capabilities *any node can offer*, never special nodes baked into the binary.
   No node is load-bearing by design. On a young network the launch validators are, until
-  the hand-off its genesis defines.
+  the hand-off its genesis defines. Until the hand-off, the founders' anchors decide what enters the chain; a network hands off when its founders let it. silt makes that visible on chain; it can't force it. The hand-off also needs a strict majority of
+  the anchors bonded; a running node's status prints how many are.
 - **The naming boundary.** silt core resolves *hashes*, never *names*. Turning an
   opaque root into human meaning — names, descriptions, curation — is a separate
   resolver layer, and core carries zero meaning. A link guarantees the bytes it
@@ -200,7 +201,7 @@ a security property, not a courtesy.
 
 ## Build
 
-Requires Go 1.26.5 or newer. No cgo, no native toolkit.
+Requires Go 1.27.2 or newer. No cgo, no native toolkit.
 
 ```sh
 go build ./cmd/silt                 # single binary at ./silt
@@ -244,6 +245,10 @@ silt daemon -join -bootstrap ID@ADDR [-expect-network TAG] [-store DIR] [-capaci
 # the same, as a validator (the bond defaults to the network's floor: 256 MiB on a new network)
 silt daemon -join -bootstrap ID@ADDR -validator
 
+# on a network older than 30 days, add a recent checkpoint: on nodes you trust, run
+#   silt chain-status          # prints  checkpoint:   HEIGHT:HASH
+silt daemon -join -bootstrap ID@ADDR -ws-checkpoint HEIGHT:HASH
+
 # create a new network: see docs/NETWORKS.md
 silt daemon -network-name "NAME" -validator -anchors ID,ID,ID -attesters ID,ID -persistent-peers ID@HOST:4001,...
 ```
@@ -281,7 +286,7 @@ Run `silt help` for the full flag surface.
 Two documents govern this repository:
 
 - [`docs/NETWORKS.md`](docs/NETWORKS.md) — create a new silt network with its own name and rules,
-  and join one in a single step.
+  and join one in a single step. Like every proof-of-stake chain, joining needs a recent checkpoint from sources you trust; any node prints one.
 - [`docs/TENETS.md`](docs/TENETS.md) — the mission, what silt is, how it is built and
   tested, the bright lines, and the three tiers that say which decisions are
   immutable.
