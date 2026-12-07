@@ -22,7 +22,7 @@ package e2e
 // above genesis mints nothing: on the sibling paid-lane fixture, booted on its exact argv,
 // `silt chain-status` reports "no chain yet (0 blocks)" and the daemon's own banner reports
 // "head v2 at height 0" and "era-4 (v5): DARK". The same measurement on a
-// topology that DOES commit (the TestBondEarnedStandingCommitsOverTCP argv, stores kept)
+// topology that DOES commit (the TestObjectiveConsensusCommitsOverTCP argv, stores kept)
 // reports "head version: v5" and "era-4 (v5): ACTIVE — first v5 block at height 1". So the
 // activation default discharges the era-4 FORMAT only on fixtures that commit; on THIS one
 // it discharges nothing.

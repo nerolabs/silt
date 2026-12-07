@@ -76,8 +76,8 @@ esac
 # about RPC retry" per its own comment), so a dropped packet under netem flakes it.
 # The bootstrap-retry FIX is in the clean e2e suite (bootstrap_test.go);
 # netem-hardening that specific race is tracked, not faked green here.
-ADVERSARIAL='TestEquivocatorSlashedOverTCP|TestPartitionHealsToHeavierForkOverTCP|TestForgedBlockRejectedOverTCP|TestLowBondProposerRejectedOverTCP'
-SUBSTRATE='TestObjectiveConsensusCommitsOverTCP|TestBondEarnedStandingCommitsOverTCP|TestPublishCommitFetchOverTCP'
+ADVERSARIAL='TestEquivocatorSlashedOverTCP|TestPartitionHealsToHeavierForkOverTCP|TestForgedBlockRejectedOverTCP|TestLowBondProposerRejectedObjectiveOverTCP'
+SUBSTRATE='TestObjectiveConsensusCommitsOverTCP|TestPublishCommitFetchOverTCP'
 # recovery — bit-perfect or an explicit failure, and crash recovery with no human:
 #  an unplaceable publish (full swarm, and holders that stop answering) names what
 #  it could not place and registers nothing; a validator killed at its own proposal

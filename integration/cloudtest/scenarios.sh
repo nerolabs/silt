@@ -579,7 +579,7 @@ flow_care_link() {
 }
 
 # ── Flow 4: become a validator (earned standing, not rubber-stamp) ──────────────
-# LOCAL_PROOF: go test ./e2e -run TestBondEarnedStandingCommitsOverTCP -count=1
+# LOCAL_PROOF: go test ./e2e -run TestObjectiveConsensusCommitsOverTCP -count=1
 flow_become_validator() {
   flow_evidence_nodes val-b val-c val-d
   local n ok=1 bad=""
@@ -1802,7 +1802,7 @@ print(','.join(n['nodeid'] for name,n in t['nodes'].items()
 }
 
 # ── adversarial: forged-block + low-bond proposals rejected ────────────────
-# LOCAL_PROOF: go test ./e2e -run 'TestForgedBlockRejectedOverTCP|TestLowBondProposerRejectedOverTCP|TestLowBondProposerRejectedObjectiveOverTCP' -count=1
+# LOCAL_PROOF: go test ./e2e -run 'TestForgedBlockRejectedOverTCP|TestLowBondProposerRejectedObjectiveOverTCP' -count=1
 adv_proposal_reject() {
   require_nodes "184-forged-block" major adversary || return
   local ida; ida="$(node_field val-a nodeid)"

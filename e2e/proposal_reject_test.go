@@ -44,30 +44,6 @@ func TestForgedBlockRejectedOverTCP(t *testing.T) {
 	f.waitFor(t, regexp.MustCompile(`forge-block proposal correctly REJECTED by `+idA), 30*time.Second)
 }
 
-// TestLowBondProposerRejectedOverTCP: an UNDER-BONDED validator (a tiny bond, far below
-// the min-rep bar) proposes a correctly-signed, well-formed block; the honest target
-// refuses to attest because the proposer is not a qualified bonded validator — over
-// real TCP.
-func TestLowBondProposerRejectedOverTCP(t *testing.T) {
-	if testing.Short() {
-		t.Skip("e2e spawns processes; skipped under -short")
-	}
-	idA := identity.FromSeed(8003).NodeID().String()
-
-	a := startDaemon(t, "A(honest)", rejectVal(t.TempDir(), "-id-seed", "8003")...)
-	pa := a.waitFor(t, rePeer, 20*time.Second)
-	bootA := pa[1] + "@" + pa[2]
-
-	// L holds only a 128 KiB bond — earns standing far below the -min-rep 100 bar, so it
-	// is not a qualified proposer. Its block is otherwise valid and correctly signed, so
-	// the ONLY reason for refusal is its insufficient bond.
-	l := startDaemon(t, "L(low-bond)", rejectVal(t.TempDir(),
-		"-bootstrap", bootA, "-bond", "128K", "-lowbond-propose", idA, "-id-seed", "8004")...)
-	l.waitFor(t, reBootstrap, 20*time.Second)
-
-	l.waitFor(t, regexp.MustCompile(`lowbond-propose proposal correctly REJECTED by `+idA), 30*time.Second)
-}
-
 // TestLowBondProposerRejectedObjectiveOverTCP is the low-bond drill under objective
 // consensus, the posture the field runs. An honest validator refuses to start with a
 // bond below -min-bond, so the adversary flag -lowbond-propose lifts that start-up
