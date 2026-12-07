@@ -123,6 +123,13 @@ var genesisFlags = []genesisFlag{
 	}, sameSet},
 	{"strict-payloads", func(p *chain.ConsensusParams) (string, bool) { return strconv.FormatBool(p.StrictPayloads), true }, sameString},
 	{"require-tokens", func(p *chain.ConsensusParams) (string, bool) { return gitoa(p.TokenQuorum), true }, sameString},
+	// The publish-key windows: committed only by a genesis that takes registrations.
+	{"publish-key-rotation-blocks", func(p *chain.ConsensusParams) (string, bool) {
+		return gitoa(p.PublishKeyRotationBlocks), p.PublishKeyRotationBlocks > 0
+	}, sameString},
+	{"publish-key-overlap-blocks", func(p *chain.ConsensusParams) (string, bool) {
+		return gitoa(p.PublishKeyOverlapBlocks), p.PublishKeyOverlapBlocks > 0
+	}, sameString},
 	{"entry-bytes-cap", func(p *chain.ConsensusParams) (string, bool) {
 		// Only a strict genesis commits the ceiling; one without the field (no strict payloads)
 		// leaves the flag alone, and the daemon commits nothing for it.
@@ -169,6 +176,9 @@ func joinNetwork(fs *flag.FlagSet, storeDir, bootstrap, expect string) (ports.Ha
 		if len(expect) < 12 || !strings.HasPrefix(id.String(), expect) {
 			return none, "", nil, fmt.Errorf("-join: the peers serve %s, not the expected network [%s]", display, expect)
 		}
+	}
+	if len(g.PublishKeys) > 0 {
+		return none, "", nil, fmt.Errorf("-join: %s: %w", display, chain.ErrGenesisPublishKeys)
 	}
 	if g.Height != 0 || g.Params == nil {
 		return none, "", nil, fmt.Errorf("-join: %s has a genesis that commits no rules (it predates committed parameters); join it with its founder's flags instead", display)

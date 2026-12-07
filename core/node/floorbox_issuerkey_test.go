@@ -18,8 +18,9 @@ import (
 // validator is a token issuer with its own RSA key, and every entry carries a token signed by one
 // of them (signer). A nil *swarmTokens is a network without tokens, whose entries carry none.
 type swarmTokens struct {
-	keys   map[ports.NodeID]*rsa.PrivateKey
-	signer ports.NodeID
+	keys    map[ports.NodeID]*rsa.PrivateKey
+	signer  ports.NodeID
+	chainID blindtoken.ChainID // the network's chain id, which every token is bound to
 }
 
 // issue gives each validator an issuer key; ids[1] signs the swarm's tokens.
@@ -54,7 +55,7 @@ func (tk *swarmTokens) entry(t *testing.T, label string) ports.Entry {
 	}
 	serial := sha256.Sum256([]byte("swarm-token/" + label))
 	key := tk.keys[tk.signer]
-	blinded, secret, err := blindtoken.Blind(rand.Reader, &key.PublicKey, serial[:])
+	blinded, secret, err := blindtoken.Blind(rand.Reader, &key.PublicKey, tk.chainID, serial[:])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +63,7 @@ func (tk *swarmTokens) entry(t *testing.T, label string) ports.Entry {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig, err := blindtoken.Unblind(&key.PublicKey, serial[:], blindSig, secret)
+	sig, err := blindtoken.Unblind(&key.PublicKey, tk.chainID, serial[:], blindSig, secret)
 	if err != nil {
 		t.Fatal(err)
 	}

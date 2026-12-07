@@ -146,12 +146,12 @@ func TestATokenStaleAcrossABoundaryRecoversByRefetchingIssuers(t *testing.T) {
 		tok := &ports.PublishToken{Serial: serial}
 		for _, id := range signers[:2] {
 			iss := blindtoken.NewIssuer(rand.Reader, issuers[id])
-			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), serial)
+			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), c.ChainID(), serial)
 			if err != nil {
 				t.Fatal(err)
 			}
-			blindSig, _ := iss.Issue(func() error { return nil }, blinded)
-			sig, err := blindtoken.Unblind(iss.Public(), serial, blindSig, secret)
+			blindSig, _ := iss.Issue(c.ChainID(), func() error { return nil }, blinded)
+			sig, err := blindtoken.Unblind(iss.Public(), c.ChainID(), serial, blindSig, secret)
 			if err != nil {
 				t.Fatal(err)
 			}

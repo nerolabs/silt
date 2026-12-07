@@ -54,6 +54,7 @@ const (
 	o3tClassIssuerKeySig       o3tVerifyClass = "issuerkey-sig"         // issuerKeyRegMsg(...)
 	o3tClassCuratorSig         o3tVerifyClass = "curator-sig"           // TakedownSigBytes(chainID, op, root)
 	o3tClassEndorsementSig     o3tVerifyClass = "endorsement-sig"       // endorsementMsg(chainID, EntryHash(e))
+	o3tClassPublishKeySig      o3tVerifyClass = "publishkey-sig"        // publishKeyRegMsg(chainID, key)
 	o3tClassRoundChangeSig     o3tVerifyClass = "roundchange-sig"       // core/node: the view-change envelope, rc.sigBytes
 	o3tClassRelayOpenSig       o3tVerifyClass = "relay-open-sig"        // core/node: the relay-open commitment
 	o3tClassDeliverySessionSig o3tVerifyClass = "delivery-session-sig"  // the durable fetcher's signature over the delivery session open/fund commitment
@@ -105,6 +106,8 @@ var o3tVerifyAllowlist = map[o3tVerifySite]o3tVerifyRow{
 		Why: "BondInit (stacked-plot initialization step) signature over e.signingBytes(chainID): a payload signature, like BondReg's, not an attestation"},
 	{"chain", "issuerkey.go", "VerifyIssuerKeyReg"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassIssuerKeySig},
 		Why: "IssuerKey registration signature over issuerKeyRegMsg(id, epoch, fp)"},
+	{"chain", "publishkey.go", "checkPublishKeys"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassPublishKeySig},
+		Why: "a publish-key registration's hybrid signature over publishKeyRegMsg(chainID, SHA-256(key)), domain silt/publish-key/v1; a payload signature, not an attestation. Shared by the node's validatePublishKeys and the floor box's v5ValidatePublishKeys"},
 	{"chain", "endorse.go", "VerifyEndorsement"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassEndorsementSig},
 		Why: "a token issuer's endorsement of a publish entry over endorsementMsg(chainID, EntryHash(e)), domain silt/endorse/v1; a payload signature, not an attestation. Shared by the node's ValidateEntry and the floor box's v5ValidateEntry (checkEndorsements), and by a publisher checking what it gathered"},
 	{"chain", "curator.go", "verify"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassCuratorSig},
