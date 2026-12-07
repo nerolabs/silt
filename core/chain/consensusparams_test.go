@@ -131,7 +131,7 @@ func TestParamsOnlyOnGenesis(t *testing.T) {
 // restarting on a chain already joined. And the refusal must be DIAGNOSABLE — naming the field —
 // which is the reason values are committed rather than a digest.
 func TestRestartWithAnEditedFlagIsRefused(t *testing.T) {
-	cfg := Config{Quorum: 3, MinBond: 1 << 20, ByzantineQuorum: true}
+	cfg := Config{Quorum: 3, MinBond: 1 << 20, ByzantineQuorum: true, StackedActivationHeight: 1}
 	c := New(cfg, func(ports.NodeID) int64 { return 0 })
 	c.SetBondVerifier(objectiveVerify)
 	p := ParamsFromConfig(cfg, 64)

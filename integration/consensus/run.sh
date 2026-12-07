@@ -130,7 +130,7 @@ echo "== P0 negative control: a lone unqualified validator must REFUSE to commit
 # publish against its registry must NOT commit.
 NEG_OUT=$(docker run --rm silt-consensus \
   sh -c 'mkdir -p /data
-    silt daemon -stacked-activation-height=0 -id-seed 9001 -listen 127.0.0.1:4001 -serve-registry 127.0.0.1:4003 -store /data \
+    silt daemon -draw-window=5 -id-seed 9001 -listen 127.0.0.1:4001 -serve-registry 127.0.0.1:4003 -store /data \
       -validator -objective=false -min-rep 100 -quorum 1 -attesters '"$ID_A"' -bond 8M -bond-audit 1s \
       -capacity 1G -log info >/data/neg.log 2>&1 &
     for i in $(seq 1 30); do grep -q "^registry:" /data/neg.log && break; sleep 1; done

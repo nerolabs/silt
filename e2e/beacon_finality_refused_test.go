@@ -25,7 +25,6 @@ func beaconFinalityArgs(store, seed string, extra ...string) []string {
 		"-listen", "127.0.0.1:0", "-store", store, "-validator",
 		"-min-bond", "256K", "-min-bond-floor", "0", "-mature-validators", "2",
 		"-anchors", idA + "," + idB, "-quorum", "1",
-		"-stacked-activation-height", "1",
 		"-bond", "1M", "-capacity", "1G", "-mdns=false", "-id-seed", seed,
 	}
 	return append(args, extra...)

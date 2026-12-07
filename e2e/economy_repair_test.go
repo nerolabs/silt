@@ -388,7 +388,10 @@ func repairEconomyOnTheWire(t *testing.T, forge bool) {
 	// lost: C1 emits no claim while its own replica shows it unbonded, and C2 pays no
 	// claimant its replica does not show bonded.
 	var bondedAt int
-	for deadline := time.Now().Add(120 * time.Second); ; {
+	// Polls for C1's own bond: stacked init at a 5 s draw window, about 2 min measured for a joining
+	// validator and 91 s for three anchors (Try silt, 6 Dec 2026, after the drain fix); 5 min for
+	// margin.
+	for deadline := time.Now().Add(5 * time.Minute); ; {
 		c1 := getStatus(t, caretakers[0].base, caretakers[0].token)
 		if c1.Chain != nil && c1.Chain.SelfBonded {
 			bondedAt = c1.Chain.Height

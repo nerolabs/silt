@@ -19,6 +19,7 @@ import (
 	"sort"
 
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -736,3 +737,77 @@ func (n *Node) logCreditGuardRefusal(err error) {
 // IsNoChainAnswer reports whether err is a peer's answer that it holds no chain (and so no
 // publish requirements), as opposed to a failure to reach it.
 func IsNoChainAnswer(err error) bool { return errors.Is(err, errNoCanonicalIssuers) }
+
+// maxPrefetchSigners bounds the issuer keys one submission may make this node fetch: a token
+// carries at most a few signatures, and a forged one must not fan out into many requests.
+const maxPrefetchSigners = 16
+
+// PrefetchTokenIssuerKeys fetches the issuer key of every signer of e's token this node has not
+// learned yet, then calls done. The chain's token check (IssuerKeyOrFetch) cannot count a
+// signature whose key is still being fetched, and a consensus round simply verifies it next
+// round; a publish has one try, so its submission waits for the fetch instead of being refused
+// "1 of 2" while it is in flight.
+//
+// Anyone can submit an entry, so the fetches are bounded: only for a signer whose signature could
+// count (chain.TokenSignerMayCount: a qualified attester, or a genesis issuer on a closed network),
+// never for an arbitrary ID a token names; at most maxPrefetchSigners per submission; and a signer
+// asked within issuerKeyRetry is not asked again, whether that fetch is in flight or failed, so a
+// signer that does not answer costs one request budget per window, not one per submission.
+func (n *Node) PrefetchTokenIssuerKeys(e ports.Entry, done func()) {
+	n.prefetchTokenSigners([]*ports.PublishToken{e.Token}, done)
+}
+
+// PrefetchBlockTokenIssuerKeys is PrefetchTokenIssuerKeys over every token a proposed block carries,
+// under the same bounds (maxPrefetchSigners for the whole block). An attester calls it before it
+// judges a proposal, so a token signer it has not met yet costs a fetch, not a round.
+func (n *Node) PrefetchBlockTokenIssuerKeys(b *chain.Block, done func()) {
+	n.prefetchTokenSigners(blockTokens(b), done)
+}
+
+func (n *Node) prefetchTokenSigners(toks []*ports.PublishToken, done func()) {
+	if n.chain == nil {
+		done()
+		return
+	}
+	now := n.clock.Now()
+	var missing []ports.NodeID
+	seen := map[ports.NodeID]bool{}
+	for _, tok := range toks {
+		if tok == nil {
+			continue
+		}
+		for _, s := range tok.Sigs {
+			if len(missing) >= maxPrefetchSigners {
+				break
+			}
+			v := s.Validator
+			if seen[v] || n.IssuerKeyOf(v) != nil || !n.chain.TokenSignerMayCount(v) {
+				continue
+			}
+			seen[v] = true
+			if at, ok := n.issuerKeyAsked[v]; ok && now < at.Add(issuerKeyRetry) {
+				continue // asked recently: in flight, or it failed
+			}
+			if len(n.issuerKeyAsked) >= maxIssuerKeyAsked {
+				continue
+			}
+			missing = append(missing, v)
+		}
+	}
+	if len(missing) == 0 {
+		done()
+		return
+	}
+	pending := len(missing)
+	for _, v := range missing {
+		n.issuerKeyAsked[v] = now
+		n.FetchIssuerKey(v, func(err error) {
+			if err == nil {
+				delete(n.issuerKeyAsked, v)
+			}
+			if pending--; pending == 0 {
+				done()
+			}
+		})
+	}
+}

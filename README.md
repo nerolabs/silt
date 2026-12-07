@@ -248,6 +248,12 @@ silt daemon -join -bootstrap ID@ADDR -validator
 silt daemon -network-name "NAME" -validator -anchors ID,ID,ID -attesters ID,ID -persistent-peers ID@HOST:4001,...
 ```
 
+Becoming a validator takes up to about 2 days. Storing, serving, publishing and fetching start
+immediately. A validator's bond is proved on chain in four steps, and each step's challenge comes
+from a draw that opens at most once per draw window (12 hours by default). The window bounds how
+much bond setup can add to the chain, however many validators are setting up at once. Every new
+validator also holds its storage for that time before it counts.
+
 Work against a real swarm, and inspect:
 
 ```sh

@@ -401,73 +401,9 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 			n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false, NeedBody: true})
 			return true
 		}
-		if verr := n.chain.ValidateProposal(b); verr != nil {
-			if errors.Is(verr, chain.ErrWrongParent) && n.parkProposal(from, msg, b.Height) {
-				return true // answered when the parent lands or the hold expires
-			}
-			n.logf(ports.LogDebug, "gather/prepare: REJECTED (ValidateProposal)", "from", from, "height", b.Height, "bytes", len(msg.Data), "regs", len(b.BondRegs), "reason", verr)
-			n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
-			return true
-		}
-		if ts, now, ahead := n.timestampAhead(b); ahead {
-			n.logf(ports.LogInfo, "gather/prepare: REFUSED (timestamp ahead of this node's clock)", "from", from, "height", b.Height, "timestamp", ts, "now", now)
-			n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
-			return true
-		}
-		rs := n.roundsFor()
-		if b.Height == rs.Height {
-			rs.Armed = true // a verified proposal for the working height arms the round clock
-			// A round > 0 needs its new-view certificate, and the certificate
-			// FORCES the proposer's value: re-propose the highest carried lock
-			// or (only if none was carried) fresh. A proposer that ignores the
-			// forced value is refused — that refusal is what carries a
-			// potentially-committed value forward.
-			forced, nerr := n.newViewFor(b.Height, env.Round, env.NewView)
-			if nerr != nil {
-				n.logf(ports.LogDebug, "gather/prepare: REFUSED (new-view certificate)", "from", from, "height", b.Height, "round", env.Round, "reason", nerr)
-				n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
-				return true
-			}
-			// synchronizer ingredient (b), second face: a VALID new-view
-			// certificate for a round above ours is quorum-grade proof the
-			// network is there — jump before attesting, so our round state
-			// (and our subsequent round-changes) track the frontier instead
-			// of climbing to it one timeout at a time.
-			if env.Round > rs.Round {
-				n.advanceToRound(rs, env.Round, "new-view")
-			}
-			if forced != nil && forced.Hash != b.Hash() {
-				n.logf(ports.LogInfo, "gather/prepare: REFUSED — proposal ignores the new-view's carried lock (safety)", "from", from, "height", b.Height, "round", env.Round)
-				n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
-				return true
-			}
-			// Defensive lock rule (Tendermint's belt over PBFT's braces): if WE
-			// hold a lock on a different value and this proposal's certificate
-			// does not carry a lock at least as high, refuse — our own lock is
-			// evidence of a possibly-committed value the certificate missed.
-			if rs.Lock != nil && rs.Lock.Hash != b.Hash() && (forced == nil || forced.Round < rs.Lock.Round) {
-				n.logf(ports.LogInfo, "gather/prepare: REFUSED — locked on a different value the new-view does not supersede ", "from", from, "height", b.Height, "round", env.Round, "lock_round", rs.Lock.Round)
-				n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
-				return true
-			}
-		}
-		// Never equivocate within a slot: the mark is (height, round, phase)-
-		// scoped and made durable BEFORE the
-		// prepare leaves. A different block at a HIGHER round is honest — the
-		// liveness escape; at the SAME (h, r, prepare) it is refused.
-		if !n.signAllowedAt(b.Height, env.Round, chain.PhasePrepare, b.Hash()) {
-			n.logf(ports.LogDebug, "gather/prepare: REFUSED (already signed this slot)", "from", from, "height", b.Height, "round", env.Round)
-			n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
-			return true
-		}
-		if !n.recordSign(b.Height, env.Round, chain.PhasePrepare, b.Hash()) {
-			n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
-			return true
-		}
-		att := chain.AttestAt(b, n.signer, env.Round, chain.PhasePrepare, n.chainID())
-		raw, _ := attEncode(att)
-		n.logf(ports.LogDebug, "gather/prepare: PREPARED", "from", from, "height", b.Height, "round", env.Round, "bytes", len(msg.Data), "regs", len(b.BondRegs))
-		n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: true, Data: raw})
+		// Learn the block's token signers' issuer keys before judging it (bounded, as a submission
+		// does), so a signer this node has not met yet costs a fetch rather than a round.
+		n.PrefetchBlockTokenIssuerKeys(b, func() { n.judgeProposal(from, msg, env, b) })
 	case ports.MsgPrepareQC:
 		// PRECOMMIT phase: a verified prepare-QC for (h, r) IS the POL —
 		// lock on its value (monotone by round, persisted with the mark) and
@@ -632,7 +568,14 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		if err != nil {
 			n.noteUndecodable(from, "commit", err)
 		}
-		ok := err == nil && n.chain.Append(*b) == nil
+		ok := false
+		if err == nil {
+			aerr := n.chain.Append(*b)
+			// A token this node could not check yet only delays adoption (sync catches up); reading
+			// it re-checks a cached issuer key a signature failed under.
+			_ = n.tokenCheckOutcome(aerr, blockTokens(b)...)
+			ok = aerr == nil
+		}
 		if ok {
 			n.Stats.BlocksCommitted++
 			n.releaseDrainAt(b.Height)
@@ -875,19 +818,100 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		} else if e, err := entryDecode(msg.Data); err != nil {
 			n.logf(ports.LogInfo, "entry submit REFUSED (decode)", "from", from, "bytes", len(msg.Data), "err", err)
 			n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: false, Data: []byte(err.Error())})
-		} else if verr := n.chain.ValidateEntry(e); verr != nil {
-			_, next := n.chain.Head()
-			n.logf(ports.LogInfo, "entry submit REFUSED", "from", from, "root", e.Root, "next_height", next, "err", verr)
-			n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: false, Data: []byte(verr.Error())})
 		} else {
-			n.queuePendingEntry(e)
-			n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: true})
-			n.maybeProposeAtRound() // a designee that already holds its round certificate proposes now
+			// Learn the token's signers' keys before checking it, as the registry does
+			// (PrefetchTokenIssuerKeys): a signature under a key still being fetched would not count.
+			n.PrefetchTokenIssuerKeys(e, func() {
+				if verr := n.ValidateEntrySubmission(e); verr != nil {
+					_, next := n.chain.Head()
+					n.logf(ports.LogInfo, "entry submit REFUSED", "from", from, "root", e.Root, "next_height", next, "err", verr)
+					n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: false, Data: []byte(verr.Error())})
+					return
+				}
+				n.queuePendingEntry(e)
+				n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: true})
+				n.maybeProposeAtRound() // a designee that already holds its round certificate proposes now
+			})
 		}
 	default:
 		return false
 	}
 	return true
+}
+
+// judgeProposal is the PREPARE phase's verdict on proposal b, once its token signers' keys have
+// been fetched: validate, check the round's certificate and locks, then sign and reply.
+func (n *Node) judgeProposal(from ports.NodeID, msg ports.Message, env proposeEnv, b *chain.Block) {
+	if verr := n.chain.ValidateProposal(b); verr != nil {
+		if errors.Is(verr, chain.ErrWrongParent) && n.parkProposal(from, msg, b.Height) {
+			return // answered when the parent lands or the hold expires
+		}
+		// A token this node could not check yet is refused for this round only (no evidence, no
+		// penalty); reading it here re-checks a cached key a signature failed under.
+		verr = n.tokenCheckOutcome(verr, blockTokens(b)...)
+		n.logf(ports.LogDebug, "gather/prepare: REJECTED (ValidateProposal)", "from", from, "height", b.Height, "bytes", len(msg.Data), "regs", len(b.BondRegs), "reason", verr)
+		n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
+		return
+	}
+	if ts, now, ahead := n.timestampAhead(b); ahead {
+		n.logf(ports.LogInfo, "gather/prepare: REFUSED (timestamp ahead of this node's clock)", "from", from, "height", b.Height, "timestamp", ts, "now", now)
+		n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
+		return
+	}
+	rs := n.roundsFor()
+	if b.Height == rs.Height {
+		rs.Armed = true // a verified proposal for the working height arms the round clock
+		// A round > 0 needs its new-view certificate, and the certificate
+		// FORCES the proposer's value: re-propose the highest carried lock
+		// or (only if none was carried) fresh. A proposer that ignores the
+		// forced value is refused — that refusal is what carries a
+		// potentially-committed value forward.
+		forced, nerr := n.newViewFor(b.Height, env.Round, env.NewView)
+		if nerr != nil {
+			n.logf(ports.LogDebug, "gather/prepare: REFUSED (new-view certificate)", "from", from, "height", b.Height, "round", env.Round, "reason", nerr)
+			n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
+			return
+		}
+		// synchronizer ingredient (b), second face: a VALID new-view
+		// certificate for a round above ours is quorum-grade proof the
+		// network is there — jump before attesting, so our round state
+		// (and our subsequent round-changes) track the frontier instead
+		// of climbing to it one timeout at a time.
+		if env.Round > rs.Round {
+			n.advanceToRound(rs, env.Round, "new-view")
+		}
+		if forced != nil && forced.Hash != b.Hash() {
+			n.logf(ports.LogInfo, "gather/prepare: REFUSED — proposal ignores the new-view's carried lock (safety)", "from", from, "height", b.Height, "round", env.Round)
+			n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
+			return
+		}
+		// Defensive lock rule (Tendermint's belt over PBFT's braces): if WE
+		// hold a lock on a different value and this proposal's certificate
+		// does not carry a lock at least as high, refuse — our own lock is
+		// evidence of a possibly-committed value the certificate missed.
+		if rs.Lock != nil && rs.Lock.Hash != b.Hash() && (forced == nil || forced.Round < rs.Lock.Round) {
+			n.logf(ports.LogInfo, "gather/prepare: REFUSED — locked on a different value the new-view does not supersede ", "from", from, "height", b.Height, "round", env.Round, "lock_round", rs.Lock.Round)
+			n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
+			return
+		}
+	}
+	// Never equivocate within a slot: the mark is (height, round, phase)-
+	// scoped and made durable BEFORE the
+	// prepare leaves. A different block at a HIGHER round is honest — the
+	// liveness escape; at the SAME (h, r, prepare) it is refused.
+	if !n.signAllowedAt(b.Height, env.Round, chain.PhasePrepare, b.Hash()) {
+		n.logf(ports.LogDebug, "gather/prepare: REFUSED (already signed this slot)", "from", from, "height", b.Height, "round", env.Round)
+		n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
+		return
+	}
+	if !n.recordSign(b.Height, env.Round, chain.PhasePrepare, b.Hash()) {
+		n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: false})
+		return
+	}
+	att := chain.AttestAt(b, n.signer, env.Round, chain.PhasePrepare, n.chainID())
+	raw, _ := attEncode(att)
+	n.logf(ports.LogDebug, "gather/prepare: PREPARED", "from", from, "height", b.Height, "round", env.Round, "bytes", len(msg.Data), "regs", len(b.BondRegs))
+	n.reply(from, msg, ports.Message{Kind: ports.MsgAttestReply, OK: true, Data: raw})
 }
 
 func replyKind(k ports.MsgKind) ports.MsgKind {
@@ -1041,7 +1065,9 @@ func (n *Node) appendExtension(window []chain.Block) (appended int, ext bool, er
 	}
 	for ; i < len(window); i++ {
 		if aerr := n.chain.Append(window[i]); aerr != nil {
-			return appended, true, aerr
+			// The sweep drops this peer until the next one; a token this node could not check
+			// yet (a key missing or stale here) is re-checked before then.
+			return appended, true, n.tokenCheckOutcome(aerr, blockTokens(&window[i])...)
 		}
 		appended++
 		n.Stats.ChainSyncSuffixAppends++
@@ -1133,11 +1159,14 @@ func (n *Node) ValidateEntryProposal(e ports.Entry) error {
 // THIS node may propose. A validator outside the current epoch's set (one that bonded after the
 // boundary froze it, say) still accepts publishes and passes them on; refusing them stalled a
 // field network whose only registry was such a node.
+//
+// A token it could not check yet, because a signer's issuer key is not held here or is being
+// re-checked, is answered ErrTokenSignerKeysUnavailable (retry), never as a short or forged token.
 func (n *Node) ValidateEntrySubmission(e ports.Entry) error {
 	if n.chain == nil {
 		return ErrNoChain
 	}
-	return n.chain.ValidateEntry(e)
+	return n.tokenCheckOutcome(n.chain.ValidateEntry(e), e.Token)
 }
 
 // ProposeRevocation runs consensus on a TAKEDOWN: an append-only block that records curators'
@@ -1201,7 +1230,11 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 	}
 	// A stacked plot's next initialization step (stackedbond.go): proposing carries it, as
 	// proposing carries the node's own registration.
-	if step, ok := n.ownBondInitStep(b.Height); ok {
+	// It is checked as it is folded, as the mempool checks entries: a step this node's own chain
+	// refuses would refuse the whole proposal at its local pre-check, every time this node is the
+	// designee, so it is left out (ownStepCarried says why and what happens to it) and the block
+	// goes out without it.
+	if step, ok := n.ownBondInitStep(b.Height); ok && n.ownStepCarried(step, b) {
 		b.BondInits = append(b.BondInits, step)
 	}
 	// And peers' steps: a validator that does not propose yet submits its own (stackedsubmit.go).

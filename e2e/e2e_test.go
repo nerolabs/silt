@@ -89,6 +89,26 @@ func (b *lineBuffer) find(re *regexp.Regexp) []string {
 	return nil
 }
 
+// findAll returns every line's submatches for re, in order.
+func (b *lineBuffer) findAll(re *regexp.Regexp) [][]string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out [][]string
+	for _, ln := range b.lines {
+		if m := re.FindStringSubmatch(ln); m != nil {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// snapshot returns a copy of every complete line so far.
+func (b *lineBuffer) snapshot() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.lines...)
+}
+
 func (b *lineBuffer) dump() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -106,10 +126,11 @@ type daemon struct {
 func startDaemon(t *testing.T, name string, args ...string) *daemon {
 	t.Helper()
 	out := &lineBuffer{}
-	// The daemon's defaults are a new network's safe rules (stacked bonds, a 30M-squaring init
-	// VDF). The e2e networks predate them and bond in seconds, so they opt out unless a test sets
-	// the flag itself (a later flag wins).
-	pre := []string{"daemon", "-stacked-activation-height=0"}
+	// Every network bonds through stacked initialization, whose challenge draws open once per draw
+	// window (12 hours by default). The e2e networks use a 5-second window so a validator bonds in
+	// minutes; a test that needs another sets the flag itself (a later flag wins). It is genesis
+	// config, so every daemon of one network must carry the same value.
+	pre := []string{"daemon", "-draw-window=5"}
 	cmd := exec.Command(siltBin, append(pre, args...)...)
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {
@@ -119,6 +140,7 @@ func startDaemon(t *testing.T, name string, args ...string) *daemon {
 	t.Cleanup(func() {
 		cmd.Process.Kill()
 		cmd.Wait()
+		saveFailedDaemonLogs(t, d)
 	})
 	return d
 }
@@ -928,5 +950,24 @@ func TestPublishCommitFetchOverTCP(t *testing.T) {
 	}
 	if elapsed > ceiling {
 		t.Fatalf("the retrieval succeeded after %.3fs, past its own %.3fs ceiling: the client is\nnot enforcing the bound it reports", elapsed, ceiling)
+	}
+}
+
+var reNodeLog = regexp.MustCompile(`log: \w+ and above → (\S+)`)
+
+// saveFailedDaemonLogs, when the test failed and SILT_E2E_LOG_DIR is set, writes the daemon's
+// output and its node log (a file in its store) there. It runs from the daemon's own cleanup,
+// which comes before the cleanup that deletes a store the test created earlier.
+func saveFailedDaemonLogs(t *testing.T, d *daemon) {
+	dir := os.Getenv("SILT_E2E_LOG_DIR")
+	if dir == "" || !t.Failed() {
+		return
+	}
+	name := filepath.Join(dir, strings.ReplaceAll(t.Name(), "/", "_")+"-"+strings.NewReplacer("/", "_", " ", "_", "(", "", ")", "").Replace(d.name))
+	_ = os.WriteFile(name+".log", []byte(d.out.dump()), 0o644)
+	if m := d.out.find(reNodeLog); m != nil {
+		if raw, err := os.ReadFile(m[1]); err == nil {
+			_ = os.WriteFile(name+".debug.log", raw, 0o644)
+		}
 	}
 }
