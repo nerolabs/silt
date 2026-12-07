@@ -269,6 +269,13 @@ func (n *Node) mintAdversaryBlock(height uint64, prev ports.Hash, tag string, be
 	// fork block it never committed), so it keeps its blocks as they were.
 	if beacon {
 		n.foldBeacon(b)
+		// The roots are computed over the block as applied, and the beacon fields apply under the
+		// proposer (its onion) and the carried certificate seats its signers, so both are set
+		// before the roots exactly as proposeBlockAt sets them.
+		b.Proposer = append([]byte(nil), n.signer.Public()...)
+		if b.Version >= chain.BlockVersionWitnessable {
+			b.LastCommit = n.chain.HeadCarrier()
+		}
 	}
 	switch {
 	case b.Version >= chain.BlockVersionWitnessable:
