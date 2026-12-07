@@ -287,6 +287,9 @@ var (
 	reFreeload  = regexp.MustCompile(`freeload: ON`)
 	reArchive   = regexp.MustCompile(`archive: ON`)
 	reRefuse    = regexp.MustCompile(`refusing to start`)
+	// rePublishingOpen is a daemon's line for a network that names enough token issuers to take a
+	// publish (cmd/silt publishingLine).
+	rePublishingOpen = regexp.MustCompile(`^publishing: open`)
 )
 
 // TestFreeloadRoleSeparation: a daemon started with -freeload announces the
@@ -759,6 +762,13 @@ func TestObjectiveConsensusCommitsOverTCP(t *testing.T) {
 	if err := os.WriteFile(src, want, 0o644); err != nil {
 		t.Fatal(err)
 	}
+
+	// The network takes no publish until it names as many token issuers as a token needs
+	// signatures: here both anchors, so B's bond (and publish key) must be committed first. That
+	// is the network starting up, not the publish under test, so it is waited for on its own
+	// condition, A's "publishing: open" line, before the publish window starts. Under delay it
+	// alone can outlast the window (nightly-netem's loss arm, 5 and 6 Dec).
+	a.waitFor(t, rePublishingOpen, 3*time.Minute)
 
 	// Publish → a real objective quorum commit (A proposes + self-registers its
 	// bond, B attests as a launch anchor). Retry a few rounds while B joins.
