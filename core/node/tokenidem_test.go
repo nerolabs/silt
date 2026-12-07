@@ -11,6 +11,7 @@ import (
 	"github.com/nerolabs/silt/adapters/simclock"
 	"github.com/nerolabs/silt/adapters/simnet"
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/ports"
 )
@@ -32,7 +33,7 @@ func TestTokenIssueRetryIdempotent_LegacyFee(t *testing.T) {
 	start := ledger.Balance(durable)
 
 	ts, _ := blindtoken.NewSerial(rand.Reader)
-	tblind, tsecret, err := blindtoken.Blind(rand.Reader, pub, ts)
+	tblind, tsecret, err := blindtoken.Blind(rand.Reader, pub, nd.chainID(), ts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +51,7 @@ func TestTokenIssueRetryIdempotent_LegacyFee(t *testing.T) {
 	if charged := start - ledger.Balance(durable); charged != fee {
 		t.Fatalf("a retried issuance must charge the fee ONCE: charged %d, want %d", charged, fee)
 	}
-	if sig := mustUnblindToken(t, pub, ts, retry.Data, tsecret); !blindtoken.Verify(pub, ts, sig) {
+	if sig := mustUnblindToken(t, nd.chainID(), pub, ts, retry.Data, tsecret); !blindtoken.Verify(pub, nd.chainID(), ts, sig) {
 		t.Fatal("the deduped signature must still verify")
 	}
 }
@@ -68,7 +69,7 @@ func TestTokenIssueRetryIdempotent_CreditPath(t *testing.T) {
 	ledger.Register(durable)
 
 	cs, _ := blindtoken.NewSerial(rand.Reader)
-	cblind, csecret, err := blindtoken.BlindCredit(rand.Reader, pub, 0, cs)
+	cblind, csecret, err := blindtoken.BlindCredit(rand.Reader, pub, nd.chainID(), 0, cs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,10 +77,10 @@ func TestTokenIssueRetryIdempotent_CreditPath(t *testing.T) {
 	if !mint.OK {
 		t.Fatal("credit mint should succeed")
 	}
-	credit := ports.PublishCredit{Serial: cs, Sig: mustUnblindCredit(t, pub, cs, mint.Data, csecret)}
+	credit := ports.PublishCredit{Serial: cs, Sig: mustUnblindCredit(t, nd.chainID(), pub, cs, mint.Data, csecret)}
 
 	ts, _ := blindtoken.NewSerial(rand.Reader)
-	tblind, _, err := blindtoken.Blind(rand.Reader, pub, ts)
+	tblind, _, err := blindtoken.Blind(rand.Reader, pub, nd.chainID(), ts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +98,7 @@ func TestTokenIssueRetryIdempotent_CreditPath(t *testing.T) {
 
 	// A DIFFERENT blinded serial on the (now spent) credit is a real double-spend.
 	ts2, _ := blindtoken.NewSerial(rand.Reader)
-	tblind2, _, _ := blindtoken.Blind(rand.Reader, pub, ts2)
+	tblind2, _, _ := blindtoken.Blind(rand.Reader, pub, nd.chainID(), ts2)
 	if r := nd.answerTokenRequest(durable, ports.Message{Data: tblind2, Credit: &credit}); r.OK {
 		t.Fatal("a fresh blinded serial on a spent credit must still be refused")
 	}
@@ -119,13 +120,21 @@ func TestTokenIssueDedupExpires(t *testing.T) {
 		t.Fatal(err)
 	}
 	nd.EnableTokenIssuer(rand.Reader, key)
+	// An issuer must know its network: it holds a chain.
+	c := chain.New(chain.Config{Quorum: 1}, func(ports.NodeID) int64 { return 1 << 30 })
+	g := chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{{Root: ports.HashBytes([]byte("dedup-net"))}}}
+	chain.Sign(&g, id.Signer())
+	if err := c.AppendGenesis(g); err != nil {
+		t.Fatal(err)
+	}
+	nd.EnableChain(c, id.Signer())
 	pub := &key.PublicKey
 	durable := identity.FromSeed(2).NodeID()
 	ledger.Register(durable)
 	start := ledger.Balance(durable)
 
 	ts, _ := blindtoken.NewSerial(rand.Reader)
-	tblind, _, err := blindtoken.Blind(rand.Reader, pub, ts)
+	tblind, _, err := blindtoken.Blind(rand.Reader, pub, nd.chainID(), ts)
 	if err != nil {
 		t.Fatal(err)
 	}

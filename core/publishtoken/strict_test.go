@@ -30,17 +30,17 @@ func TestVerifyStrictRefusesWhatVerifySkips(t *testing.T) {
 	rng := mrand.New(mrand.NewSource(3))
 	serial, _ := blindtoken.NewSerial(rng)
 	iss := blindtoken.NewIssuer(rand.Reader, key)
-	blinded, secret, err := blindtoken.Blind(rng, iss.Public(), serial)
+	blinded, secret, err := blindtoken.Blind(rng, iss.Public(), testChainID, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bs, _ := iss.Issue(func() error { return nil }, blinded)
-	sig, err := blindtoken.Unblind(iss.Public(), serial, bs, secret)
+	bs, _ := iss.Issue(testChainID, func() error { return nil }, blinded)
+	sig, err := blindtoken.Unblind(iss.Public(), testChainID, serial, bs, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
 	good := ports.PublishToken{Serial: serial, Sigs: []ports.TokenSig{{Validator: v, Sig: sig}}}
-	if err := VerifyStrict(good, 1, 4, issuerKey, qualified); err != nil {
+	if err := VerifyStrict(testChainID, good, 1, 4, issuerKey, qualified); err != nil {
 		t.Fatalf("an honest one-signature token must pass: %v", err)
 	}
 	cases := map[string]ports.PublishToken{
@@ -48,16 +48,16 @@ func TestVerifyStrictRefusesWhatVerifySkips(t *testing.T) {
 		"repeated signer": {Serial: serial, Sigs: []ports.TokenSig{good.Sigs[0], good.Sigs[0]}},
 	}
 	for name, tok := range cases {
-		if err := VerifyStrict(tok, 1, 4, issuerKey, qualified); err == nil {
+		if err := VerifyStrict(testChainID, tok, 1, 4, issuerKey, qualified); err == nil {
 			t.Fatalf("%s: must be refused", name)
 		}
 	}
 	unknown := ports.PublishToken{Serial: serial, Sigs: []ports.TokenSig{good.Sigs[0], {Validator: ports.NodeID{0x02}, Sig: []byte("not yet checkable")}}}
-	if err := VerifyStrict(unknown, 1, 4, issuerKey, qualified); err != nil {
+	if err := VerifyStrict(testChainID, unknown, 1, 4, issuerKey, qualified); err != nil {
 		t.Fatalf("a signer whose key this node lacks is skipped, not refused: %v", err)
 	}
 	over := ports.PublishToken{Serial: serial, Sigs: []ports.TokenSig{good.Sigs[0], good.Sigs[0]}}
-	if err := VerifyStrict(over, 1, 1, issuerKey, qualified); !errors.Is(err, ErrBadSig) {
+	if err := VerifyStrict(testChainID, over, 1, 1, issuerKey, qualified); !errors.Is(err, ErrBadSig) {
 		t.Fatalf("more signatures than the cap must be refused: %v", err)
 	}
 }

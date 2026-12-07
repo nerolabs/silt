@@ -69,16 +69,16 @@ func pkReg(t *testing.T, f structFixture, id *hybridsig.PrivateKey, k *rsa.Priva
 }
 
 // pkToken is a one-signature token by signer under key k.
-func pkToken(t *testing.T, signer ports.NodeID, k *rsa.PrivateKey) *ports.PublishToken {
+func pkToken(t *testing.T, net ports.Hash, signer ports.NodeID, k *rsa.PrivateKey) *ports.PublishToken {
 	t.Helper()
 	serial, _ := blindtoken.NewSerial(rand.Reader)
 	iss := blindtoken.NewIssuer(rand.Reader, k)
-	blinded, secret, err := blindtoken.Blind(rand.Reader, iss.Public(), serial)
+	blinded, secret, err := blindtoken.Blind(rand.Reader, iss.Public(), net, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bs, _ := iss.Issue(func() error { return nil }, blinded)
-	sig, err := blindtoken.Unblind(iss.Public(), serial, bs, secret)
+	bs, _ := iss.Issue(net, func() error { return nil }, blinded)
+	sig, err := blindtoken.Unblind(iss.Public(), net, serial, bs, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,20 +113,24 @@ func TestATokenCountsOnlyUnderACommittedKey(t *testing.T) {
 	if got, ok := f.c.CommittedPublishKey(idOf(signer)); !ok || string(got) != string(blindtoken.MarshalPub(&k.PublicKey)) {
 		t.Fatal("the registered key must be committed")
 	}
-	good := pkBlock(t, f, func(b *Block) { b.Entries = []ports.Entry{pkTokenEntry(150, pkToken(t, idOf(signer), k))} })
+	good := pkBlock(t, f, func(b *Block) {
+		b.Entries = []ports.Entry{pkTokenEntry(150, pkToken(t, f.c.ChainID(), idOf(signer), k))}
+	})
 	assertHonestTwinAccepts(t, f.c, good)
 	commitAndBox(t, f, good)
 
 	stray := rsaKey(t)
 	strayBlock := pkBlock(t, f, func(b *Block) {
-		b.Entries = []ports.Entry{pkTokenEntry(151, pkToken(t, idOf(signer), stray))}
+		b.Entries = []ports.Entry{pkTokenEntry(151, pkToken(t, f.c.ChainID(), idOf(signer), stray))}
 	})
 	pkBothRefuse(t, f, "a token under a key never registered (cold cache)", strayBlock, nil)
 	// A validator whose cache holds the uncommitted key (it fetched it from the signer) refuses it
 	// too: the committed rule never reads the cache. And it still accepts the committed key's token.
 	f.c.SetIssuerKeyFetch(func(ports.NodeID) *rsa.PublicKey { return &stray.PublicKey })
 	pkBothRefuse(t, f, "a token under a key never registered (warm cache holding it)", strayBlock, nil)
-	assertHonestTwinAccepts(t, f.c, pkBlock(t, f, func(b *Block) { b.Entries = []ports.Entry{pkTokenEntry(152, pkToken(t, idOf(signer), k))} }))
+	assertHonestTwinAccepts(t, f.c, pkBlock(t, f, func(b *Block) {
+		b.Entries = []ports.Entry{pkTokenEntry(152, pkToken(t, f.c.ChainID(), idOf(signer), k))}
+	}))
 }
 
 // TestARotatedKeyCountsThroughItsOverlapOnly: after a rotation at h, a token under the old key
@@ -137,17 +141,23 @@ func TestARotatedKeyCountsThroughItsOverlapOnly(t *testing.T) {
 	k1, k2 := rsaKey(t), rsaKey(t)
 	commitAndBox(t, f, pkBlock(t, f, func(b *Block) { b.PublishKeys = []PublishKeyReg{pkReg(t, f, signer, k1)} }))
 	for i := 0; i < 3; i++ { // filler, each paying with a token under k1
-		commitAndBox(t, f, pkBlock(t, f, func(b *Block) { b.Entries = []ports.Entry{pkTokenEntry(byte(170+i), pkToken(t, idOf(signer), k1))} }))
+		commitAndBox(t, f, pkBlock(t, f, func(b *Block) {
+			b.Entries = []ports.Entry{pkTokenEntry(byte(170+i), pkToken(t, f.c.ChainID(), idOf(signer), k1))}
+		}))
 	}
 	_, h := f.c.Head()
 	commitAndBox(t, f, pkBlock(t, f, func(b *Block) { b.PublishKeys = []PublishKeyReg{pkReg(t, f, signer, k2)} })) // rotation at h
-	commitAndBox(t, f, pkBlock(t, f, func(b *Block) { b.Entries = []ports.Entry{pkTokenEntry(160, pkToken(t, idOf(signer), k2))} }))
-	commitAndBox(t, f, pkBlock(t, f, func(b *Block) { b.Entries = []ports.Entry{pkTokenEntry(161, pkToken(t, idOf(signer), k1))} })) // h+2 = h+overlap
+	commitAndBox(t, f, pkBlock(t, f, func(b *Block) {
+		b.Entries = []ports.Entry{pkTokenEntry(160, pkToken(t, f.c.ChainID(), idOf(signer), k2))}
+	}))
+	commitAndBox(t, f, pkBlock(t, f, func(b *Block) {
+		b.Entries = []ports.Entry{pkTokenEntry(161, pkToken(t, f.c.ChainID(), idOf(signer), k1))}
+	})) // h+2 = h+overlap
 	if _, next := f.c.Head(); next != h+3 {
 		t.Fatalf("rig: the next block must be h+3, got %d (h=%d)", next, h)
 	}
 	pkBothRefuse(t, f, "the old key after its overlap", pkBlock(t, f, func(b *Block) {
-		b.Entries = []ports.Entry{pkTokenEntry(162, pkToken(t, idOf(signer), k1))}
+		b.Entries = []ports.Entry{pkTokenEntry(162, pkToken(t, f.c.ChainID(), idOf(signer), k1))}
 	}), nil)
 }
 
@@ -285,7 +295,7 @@ func TestARotatedOutKeyIsFreedAfterItsOverlap(t *testing.T) {
 		if i > 0 {
 			for j := 0; j < 3; j++ {
 				commitAndBox(t, f, pkBlock(t, f, func(b *Block) {
-					b.Entries = []ports.Entry{pkTokenEntry(byte(190+3*i+j), pkToken(t, idOf(y), keys[i-1]))}
+					b.Entries = []ports.Entry{pkTokenEntry(byte(190+3*i+j), pkToken(t, f.c.ChainID(), idOf(y), keys[i-1]))}
 				}))
 			}
 		}
@@ -323,10 +333,12 @@ func publishKeyWorld(t *testing.T) (*Chain, []probe) {
 	k1, k2 := testRSAKey(t, 21), testRSAKey(t, 22)
 	commitAndBox(t, f, pkBlock(t, f, func(b *Block) { b.PublishKeys = []PublishKeyReg{pkReg(t, f, signer, k1)} }))
 	for i := 0; i < 3; i++ {
-		commitAndBox(t, f, pkBlock(t, f, func(b *Block) { b.Entries = []ports.Entry{pkTokenEntry(byte(210+i), pkToken(t, idOf(signer), k1))} }))
+		commitAndBox(t, f, pkBlock(t, f, func(b *Block) {
+			b.Entries = []ports.Entry{pkTokenEntry(byte(210+i), pkToken(t, f.c.ChainID(), idOf(signer), k1))}
+		}))
 	}
 	commitAndBox(t, f, pkBlock(t, f, func(b *Block) { b.PublishKeys = []PublishKeyReg{pkReg(t, f, signer, k2)} }))
-	tok1, tok2 := pkToken(t, idOf(signer), k1), pkToken(t, idOf(signer), k2)
+	tok1, tok2 := pkToken(t, f.c.ChainID(), idOf(signer), k1), pkToken(t, f.c.ChainID(), idOf(signer), k2)
 	steal := pkReg(t, f, f.keys[2], k2)
 	// A snapshot-booted chain holds no blocks, so its own head reads height 0: every probe asks
 	// at the world's real next height, which is inside k1's overlap.
@@ -338,7 +350,7 @@ func publishKeyWorld(t *testing.T) (*Chain, []probe) {
 			detect: []string{field},
 			ask: func(c *Chain) string {
 				signers := c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualifiedAt(v, next) })
-				return verdict(c.cfg.verifyToken(*tok, c.cfg.TokenQuorum, c.issuerKey, signers, next, chainPublishKeys{c}))
+				return verdict(c.cfg.verifyToken(chainID, *tok, c.cfg.TokenQuorum, c.issuerKey, signers, next, chainPublishKeys{c}))
 			},
 		}
 	}

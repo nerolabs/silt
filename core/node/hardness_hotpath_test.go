@@ -177,7 +177,7 @@ func TestInboundReceiptsCostOHardnessChecksNotOPerMessage(t *testing.T) {
 	// checks), not O(per message). The teeth are checked, not assumed: one hardness run, measured
 	// at the admission above, must exceed the budget, or the budget could not see a per-message
 	// hardness run at all.
-	rsaVerify, hybridVerify := c3VerifyCosts(t)
+	rsaVerify, hybridVerify := c3VerifyCosts(t, testNet)
 	budget := 2*(time.Duration(band+1)*rsaVerify+hybridVerify) + 400*time.Microsecond
 	if !raceEnabled && hardnessRun <= budget {
 		t.Fatalf("GATE VACUOUS: one hardness run (%v) does not exceed the per-message budget (%v = 2 × (%d × RSA %v + hybrid %v) + 400µs), so the budget could not see a per-message hardness run",
@@ -282,7 +282,7 @@ func c3GarbageOpen(server ports.NodeID) ports.Message {
 // c3VerifyCosts measures, on this machine and under this build, one RSA-2048 blind-token verify and
 // one hybrid (Ed25519 + ML-DSA-44) verify: the two kinds of work a garbage delivery open may cost.
 // Each is the fastest of several batches, since a shared runner's neighbours only ever slow one.
-func c3VerifyCosts(t *testing.T) (rsaVerify, hybridVerify time.Duration) {
+func c3VerifyCosts(t *testing.T, net ports.Hash) (rsaVerify, hybridVerify time.Duration) {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -290,12 +290,12 @@ func c3VerifyCosts(t *testing.T) (rsaVerify, hybridVerify time.Duration) {
 	}
 	iss := blindtoken.NewIssuer(rand.Reader, key)
 	serial, _ := blindtoken.NewSerial(rand.Reader)
-	blinded, secret, err := blindtoken.Blind(rand.Reader, iss.Public(), serial)
+	blinded, secret, err := blindtoken.Blind(rand.Reader, iss.Public(), net, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bs, _ := iss.Issue(func() error { return nil }, blinded)
-	sig, err := blindtoken.Unblind(iss.Public(), serial, bs, secret)
+	bs, _ := iss.Issue(net, func() error { return nil }, blinded)
+	sig, err := blindtoken.Unblind(iss.Public(), net, serial, bs, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +320,7 @@ func c3VerifyCosts(t *testing.T) (rsaVerify, hybridVerify time.Duration) {
 		return min
 	}
 	rsaVerify = best(func() {
-		if !blindtoken.Verify(iss.Public(), serial, sig) {
+		if !blindtoken.Verify(iss.Public(), net, serial, sig) {
 			t.Fatal("calibration: the RSA signature must verify")
 		}
 	})

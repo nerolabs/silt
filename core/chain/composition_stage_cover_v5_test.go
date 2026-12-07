@@ -525,7 +525,7 @@ func TestStageCover_ArmC_ReverseCover(t *testing.T) {
 var nodeBodyDigests = map[string]string{
 	"admitAdvisory":              "fcf57befb907d0e6d87c85df06bfddfedd20d2bc325d1db2abb71c00141c8952",
 	"validateVersionFloor":       "6676aa0ede6c5f5ec26537cb5344e970f952ba4905a8fa5bce7d8d1438f19219",
-	"ValidateEntry":              "3bd5672813c2e2e7cf2e7dc530932e9975f5660fdfde9e476f47c504bc4318a9", // 2026-12-06 publish keys: the token rule takes the inclusion height (the next height) and the committed keys, as v5ValidateEntry (v.Head().NextHeight, viewPublishKeys)
+	"ValidateEntry":              "7a94f041b9bd91c48b15db814fa7a0b20759768821ab5dbe6e6d9527d99e6841", // 2026-12-06 token binding: the token rule takes this chain's ID (c.ChainID()), as v5ValidateEntry takes the view's (v.Head().ChainID)
 	"RequiredQuorum":             "c3a413ba707abae6cfdd40806fe5c195a79a2c4a7e4fa2939d8ee1cb92257454",
 	"ValidateProposal":           "c49ee7966bcb8ef3bcc10ce63a650d2f24769e813ce0d2ea77ab53661de93cbf", // 2026-12-06 publish keys: validatePublishKeys after validateIssuerKeys, and P5 counts PublishKeys, as ValidateProposalV5
 	"attesterQualifiedAt":        "fd5de208dcecba70d1fcaf32172ef185c20b12020413ba7fff0ddd04fef3723f",
@@ -554,7 +554,7 @@ var nodeBodyDigests = map[string]string{
 	"validateIssuerKeys":         "7dc3c8cf2152278f91089dff4443040520d084ee5d025e208e5cb1a98f4eb19c",
 	"validatePublishKeys":        "ba41dd82cdd7346629175eb21f6d20af3ca288f17fe07a3c6c57ec741dd873f1", // shared checkPublishKeys over the node's maps, as v5ValidatePublishKeys over a StateView
 	"validateSlashes":            "3a15ba218c1b3e7d2ff7add9b42daabe178972c2598b6723ea4d56a53de6bd3a",
-	"validateTakedowns":          "d3a6d3f2085142c940660407ce3c6aabbe25e1aeef1efe4093d5b4e69cf3af18", // 2026-12-06 publish keys: the fee token is checked at b.Height against the committed keys, as v5ValidateTakedowns
+	"validateTakedowns":          "91c8ced391b2d4ee1e340de74e2b578c471510366433d937fe27253d6eb1fd6f", // 2026-12-06 token binding: the fee token is checked against this chain's ID, as v5ValidateTakedowns takes the view's
 	"validatorSetSize":           "393c775422214e528015d9833602d1ee7b6a58e4e5da45c2f339d604f4aae919",
 }
 

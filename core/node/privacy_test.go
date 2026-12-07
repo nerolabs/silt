@@ -10,6 +10,7 @@ import (
 	"github.com/nerolabs/silt/adapters/simclock"
 	"github.com/nerolabs/silt/adapters/simnet"
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/ports"
 )
@@ -33,6 +34,14 @@ func newIssuerNode(t *testing.T, fee int64) (*Node, *credit.Ledger, *rsa.Private
 		t.Fatal(err)
 	}
 	nd.EnableTokenIssuer(rand.Reader, key)
+	// Every token kind is bound to its network, so an issuer must know one: it holds a chain.
+	c := chain.New(chain.Config{Quorum: 1}, func(ports.NodeID) int64 { return 1 << 30 })
+	g := chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{{Root: ports.HashBytes([]byte("issuer-net"))}}}
+	chain.Sign(&g, id.Signer())
+	if err := c.AppendGenesis(g); err != nil {
+		t.Fatal(err)
+	}
+	nd.EnableChain(c, id.Signer())
 	return nd, ledger, key
 }
 
@@ -49,7 +58,7 @@ func TestCreditDecouplesFeeFromPublish(t *testing.T) {
 
 	// MINT: a normal, charged token request blinded in the CREDIT domain.
 	cs, _ := blindtoken.NewSerial(rand.Reader)
-	cblind, csecret, err := blindtoken.BlindCredit(rand.Reader, pub, 0, cs)
+	cblind, csecret, err := blindtoken.BlindCredit(rand.Reader, pub, nd.chainID(), 0, cs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,8 +66,8 @@ func TestCreditDecouplesFeeFromPublish(t *testing.T) {
 	if !mint.OK {
 		t.Fatal("mint (a charged credit request) should succeed")
 	}
-	credit := ports.PublishCredit{Serial: cs, Sig: mustUnblindCredit(t, pub, cs, mint.Data, csecret)}
-	if !blindtoken.VerifyCredit(pub, 0, credit.Serial, credit.Sig) {
+	credit := ports.PublishCredit{Serial: cs, Sig: mustUnblindCredit(t, nd.chainID(), pub, cs, mint.Data, csecret)}
+	if !blindtoken.VerifyCredit(pub, nd.chainID(), 0, credit.Serial, credit.Sig) {
 		t.Fatal("minted credit must verify under the credit domain")
 	}
 	if charged := start - ledger.Balance(durable); charged != fee {
@@ -68,7 +77,7 @@ func TestCreditDecouplesFeeFromPublish(t *testing.T) {
 
 	// PUBLISH: spend the credit for a publish token — NO further debit.
 	ts, _ := blindtoken.NewSerial(rand.Reader)
-	tblind, tsecret, err := blindtoken.Blind(rand.Reader, pub, ts)
+	tblind, tsecret, err := blindtoken.Blind(rand.Reader, pub, nd.chainID(), ts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +85,7 @@ func TestCreditDecouplesFeeFromPublish(t *testing.T) {
 	if !pubReply.OK {
 		t.Fatal("publishing with a valid credit should succeed")
 	}
-	if tsig := mustUnblindToken(t, pub, ts, pubReply.Data, tsecret); !blindtoken.Verify(pub, ts, tsig) {
+	if tsig := mustUnblindToken(t, nd.chainID(), pub, ts, pubReply.Data, tsecret); !blindtoken.Verify(pub, nd.chainID(), ts, tsig) {
 		t.Fatal("the issued publish token must verify under the token domain")
 	}
 	if ledger.Balance(durable) != afterMint {
@@ -86,7 +95,7 @@ func TestCreditDecouplesFeeFromPublish(t *testing.T) {
 
 	// DOUBLE-SPEND: the same credit cannot buy a second token.
 	ts2, _ := blindtoken.NewSerial(rand.Reader)
-	tblind2, _, _ := blindtoken.Blind(rand.Reader, pub, ts2)
+	tblind2, _, _ := blindtoken.Blind(rand.Reader, pub, nd.chainID(), ts2)
 	if r := nd.answerTokenRequest(durable, ports.Message{Data: tblind2, Credit: &credit}); r.OK {
 		t.Fatal("F4 regression: a spent credit was accepted a second time (double-spend)")
 	}
@@ -103,21 +112,21 @@ func TestCreditAndTokenDomainsAreDistinct(t *testing.T) {
 	pub := &key.PublicKey
 	serial, _ := blindtoken.NewSerial(rand.Reader)
 
-	cb, cs, _ := blindtoken.BlindCredit(rand.Reader, pub, 0, serial)
-	csig := mustUnblindCredit(t, pub, serial, mustSignBlinded(t, key, cb), cs)
-	if !blindtoken.VerifyCredit(pub, 0, serial, csig) {
+	cb, cs, _ := blindtoken.BlindCredit(rand.Reader, pub, testNet, 0, serial)
+	csig := mustUnblindCredit(t, testNet, pub, serial, mustSignBlinded(t, key, cb), cs)
+	if !blindtoken.VerifyCredit(pub, testNet, 0, serial, csig) {
 		t.Fatal("a credit signature must verify as a credit")
 	}
-	if blindtoken.Verify(pub, serial, csig) {
+	if blindtoken.Verify(pub, testNet, serial, csig) {
 		t.Fatal("a credit signature must NOT verify as a publish token")
 	}
 
-	tb, ts, _ := blindtoken.Blind(rand.Reader, pub, serial)
-	tsig := mustUnblindToken(t, pub, serial, mustSignBlinded(t, key, tb), ts)
-	if !blindtoken.Verify(pub, serial, tsig) {
+	tb, ts, _ := blindtoken.Blind(rand.Reader, pub, testNet, serial)
+	tsig := mustUnblindToken(t, testNet, pub, serial, mustSignBlinded(t, key, tb), ts)
+	if !blindtoken.Verify(pub, testNet, serial, tsig) {
 		t.Fatal("a token signature must verify as a token")
 	}
-	if blindtoken.VerifyCredit(pub, 0, serial, tsig) {
+	if blindtoken.VerifyCredit(pub, testNet, 0, serial, tsig) {
 		t.Fatal("a token signature must NOT verify as a credit")
 	}
 }
@@ -133,7 +142,7 @@ func TestForgedCreditRefused(t *testing.T) {
 
 	forged := ports.PublishCredit{Serial: mustSerial(t), Sig: []byte("not a real signature")}
 	ts := mustSerial(t)
-	tblind, _, _ := blindtoken.Blind(rand.Reader, pub, ts)
+	tblind, _, _ := blindtoken.Blind(rand.Reader, pub, nd.chainID(), ts)
 	if r := nd.answerTokenRequest(durable, ports.Message{Data: tblind, Credit: &forged}); r.OK {
 		t.Fatal("F4 regression: a forged credit was accepted")
 	}
@@ -153,7 +162,7 @@ func TestNoCreditChargesLegacy(t *testing.T) {
 	before := ledger.Balance(durable)
 
 	ts := mustSerial(t)
-	tblind, _, _ := blindtoken.Blind(rand.Reader, pub, ts)
+	tblind, _, _ := blindtoken.Blind(rand.Reader, pub, nd.chainID(), ts)
 	if r := nd.answerTokenRequest(durable, ports.Message{Data: tblind}); !r.OK {
 		t.Fatal("a legacy uncredited request should succeed")
 	}
@@ -173,18 +182,18 @@ func mustSerial(t *testing.T) []byte {
 
 // mustUnblindCredit / mustUnblindToken keep these tests reading as flows now that the
 // unblind step runs the RFC 9474 §4.4 Finalize verification.
-func mustUnblindCredit(t *testing.T, pub *rsa.PublicKey, serial, blindSig, secret []byte) []byte {
+func mustUnblindCredit(t *testing.T, net ports.Hash, pub *rsa.PublicKey, serial, blindSig, secret []byte) []byte {
 	t.Helper()
-	sig, err := blindtoken.UnblindCredit(pub, 0, serial, blindSig, secret)
+	sig, err := blindtoken.UnblindCredit(pub, net, 0, serial, blindSig, secret)
 	if err != nil {
 		t.Fatalf("unblind credit: %v", err)
 	}
 	return sig
 }
 
-func mustUnblindToken(t *testing.T, pub *rsa.PublicKey, serial, blindSig, secret []byte) []byte {
+func mustUnblindToken(t *testing.T, net ports.Hash, pub *rsa.PublicKey, serial, blindSig, secret []byte) []byte {
 	t.Helper()
-	sig, err := blindtoken.Unblind(pub, serial, blindSig, secret)
+	sig, err := blindtoken.Unblind(pub, net, serial, blindSig, secret)
 	if err != nil {
 		t.Fatalf("unblind token: %v", err)
 	}

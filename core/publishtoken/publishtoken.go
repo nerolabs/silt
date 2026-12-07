@@ -34,7 +34,9 @@ var (
 // qualified, count ≥ k. A signature that is present but forged fails the whole
 // token (a liar); an unknown or unqualified validator's signature simply
 // doesn't count.
-func Verify(tok ports.PublishToken, k int, issuerKey func(ports.NodeID) *rsa.PublicKey, qualified func(ports.NodeID) bool) error {
+//
+// chainID is the verifier's own network: a token signed for any other network does not verify.
+func Verify(chainID ports.Hash, tok ports.PublishToken, k int, issuerKey func(ports.NodeID) *rsa.PublicKey, qualified func(ports.NodeID) bool) error {
 	seen := make(map[ports.NodeID]bool)
 	valid := 0
 	for _, s := range tok.Sigs {
@@ -45,7 +47,7 @@ func Verify(tok ports.PublishToken, k int, issuerKey func(ports.NodeID) *rsa.Pub
 		if pub == nil || !qualified(s.Validator) {
 			continue // unknown or unqualified issuer — ignored, not fatal
 		}
-		if !blindtoken.Verify(pub, tok.Serial, s.Sig) {
+		if !blindtoken.Verify(pub, chainID, tok.Serial, s.Sig) {
 			return fmt.Errorf("%w: validator %s", ErrBadSig, s.Validator)
 		}
 		seen[s.Validator] = true
@@ -63,7 +65,7 @@ func Verify(tok ports.PublishToken, k int, issuerKey func(ports.NodeID) *rsa.Pub
 // Verify skips it: both depend on what one node has fetched or when it looks, so refusing them
 // would refuse honest tokens on some nodes and not others. The caller bounds who may sign at all
 // (a closed-publishing network's issuer list).
-func VerifyStrict(tok ports.PublishToken, k, maxSigs int, issuerKey func(ports.NodeID) *rsa.PublicKey, qualified func(ports.NodeID) bool) error {
+func VerifyStrict(chainID ports.Hash, tok ports.PublishToken, k, maxSigs int, issuerKey func(ports.NodeID) *rsa.PublicKey, qualified func(ports.NodeID) bool) error {
 	if len(tok.Serial) != blindtoken.SerialSize {
 		return fmt.Errorf("%w: serial of %d bytes", ErrBadSig, len(tok.Serial))
 	}
@@ -77,5 +79,5 @@ func VerifyStrict(tok ports.PublishToken, k, maxSigs int, issuerKey func(ports.N
 		}
 		seen[s.Validator] = true
 	}
-	return Verify(tok, k, issuerKey, qualified)
+	return Verify(chainID, tok, k, issuerKey, qualified)
 }

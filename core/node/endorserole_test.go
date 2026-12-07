@@ -63,19 +63,19 @@ func newClosedNet(t *testing.T) closedNet {
 }
 
 // token is a valid 2-of-2 publish token from the pinned issuers.
-func (cn closedNet) token(t *testing.T, seed int64) *ports.PublishToken {
+func (cn closedNet) token(t *testing.T, net ports.Hash, seed int64) *ports.PublishToken {
 	t.Helper()
 	rng := mrand.New(mrand.NewSource(seed))
 	serial, _ := blindtoken.NewSerial(rng)
 	tok := &ports.PublishToken{Serial: serial}
 	for _, nd := range []*Node{cn.a, cn.b} {
 		iss := blindtoken.NewIssuer(rand.Reader, cn.rsaKeys[nd.ID()])
-		blinded, secret, err := blindtoken.Blind(rng, iss.Public(), serial)
+		blinded, secret, err := blindtoken.Blind(rng, iss.Public(), net, serial)
 		if err != nil {
 			t.Fatal(err)
 		}
-		bs, _ := iss.Issue(func() error { return nil }, blinded)
-		sig, err := blindtoken.Unblind(iss.Public(), serial, bs, secret)
+		bs, _ := iss.Issue(net, func() error { return nil }, blinded)
+		sig, err := blindtoken.Unblind(iss.Public(), net, serial, bs, secret)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -112,7 +112,7 @@ func (cn closedNet) gatherOn(t *testing.T, chainID ports.Hash, e ports.Entry) (p
 func TestAPublisherGathersKEndorsementsFromThePinnedIssuers(t *testing.T) {
 	cn := newClosedNet(t)
 	e := ports.Entry{Root: ports.HashBytes([]byte("closed-publish")), ManifestChunks: []ports.ChunkID{ports.HashBytes([]byte("m"))}, FileSize: 4096}
-	e.Token = cn.token(t, 1)
+	e.Token = cn.token(t, cn.chainID, 1)
 
 	if err := cn.a.Chain().ValidateEntry(e); !errors.Is(err, chain.ErrEndorsement) {
 		t.Fatalf("rig: the bare entry must need endorsements, got %v", err)

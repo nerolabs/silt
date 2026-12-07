@@ -112,6 +112,11 @@ start unless the result hashes to the network's identity.
   the flag and the committed value.
 - The genesis is saved in the store, so restarts need no peer.
 
+A validator or follower started with `-bootstrap` but without `-join` builds its genesis from its
+own flags. If its peers serve a different genesis, it refuses to start and names both networks,
+rather than run alone on a network of one. Use `-join`, or point `-bootstrap` at peers of its own
+network. A peer that serves no genesis, such as a storage node, is not a mismatch.
+
 Like every proof-of-stake chain, joining needs a recent checkpoint from sources you trust; any node prints one. On a network older
 than the weak-subjectivity period (30 days), take the checkpoint from `silt chain-status` on several
 nodes you trust and pass it with `-ws-checkpoint`:

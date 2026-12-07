@@ -85,14 +85,14 @@ func csBootIssuer(t *testing.T, seed int64, publishKey, committed *rsa.PrivateKe
 // csMintCredit: a DURABLE requester buys ONE publish credit through the shipped
 // handler (a fee-charged token request blinded in the CREDIT domain). Returns the
 // credit and the fee burned on this ledger.
-func csMintCredit(t *testing.T, iss *Node, ledger *credit.Ledger, publishPub *rsa.PublicKey, durable ports.NodeID) (ports.PublishCredit, int64) {
+func csMintCredit(t *testing.T, net ports.Hash, iss *Node, ledger *credit.Ledger, publishPub *rsa.PublicKey, durable ports.NodeID) (ports.PublishCredit, int64) {
 	t.Helper()
 	before := ledger.Balance(durable)
 	cserial, err := blindtoken.NewSerial(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	blinded, secret, err := blindtoken.BlindCredit(rand.Reader, publishPub, 0, cserial)
+	blinded, secret, err := blindtoken.BlindCredit(rand.Reader, publishPub, net, 0, cserial)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func csMintCredit(t *testing.T, iss *Node, ledger *credit.Ledger, publishPub *rs
 	if !rep.OK {
 		t.Fatal("credit mint refused")
 	}
-	sig, err := blindtoken.UnblindCredit(publishPub, 0, cserial, rep.Data, secret)
+	sig, err := blindtoken.UnblindCredit(publishPub, net, 0, cserial, rep.Data, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,13 +109,13 @@ func csMintCredit(t *testing.T, iss *Node, ledger *credit.Ledger, publishPub *rs
 
 // csWithdraw spends cr for a demand token under the committed epoch-0 key through the
 // shipped wire handler. ok=false is a refusal (OK=false, no token).
-func csWithdraw(t *testing.T, iss *Node, from ports.NodeID, committedPub *rsa.PublicKey, cr *ports.PublishCredit) (demand.Token, bool) {
+func csWithdraw(t *testing.T, net ports.Hash, iss *Node, from ports.NodeID, committedPub *rsa.PublicKey, cr *ports.PublishCredit) (demand.Token, bool) {
 	t.Helper()
 	serial, err := blindtoken.NewSerial(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	blinded, secret, err := demand.Withdraw(rand.Reader, committedPub, 0, serial)
+	blinded, secret, err := demand.Withdraw(rand.Reader, committedPub, net, 0, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func csWithdraw(t *testing.T, iss *Node, from ports.NodeID, committedPub *rsa.Pu
 	if !reply.OK {
 		return demand.Token{}, false
 	}
-	tok, err := demand.Unblind(committedPub, 0, serial, reply.Data, secret)
+	tok, err := demand.Unblind(committedPub, net, 0, serial, reply.Data, secret)
 	if err != nil {
 		t.Fatalf("unblind: %v", err)
 	}
@@ -172,18 +172,18 @@ func TestCreditSpentSurvivesIssuerRestart(t *testing.T) {
 	eph := identity.FromSeed(csEphSeed).NodeID()
 
 	iss, ledger := csBootIssuer(t, csIssuerSeed, publishKey, committed, store)
-	cr, burned := csMintCredit(t, iss, ledger, &publishKey.PublicKey, durable)
+	cr, burned := csMintCredit(t, iss.chainID(), iss, ledger, &publishKey.PublicKey, durable)
 	if burned != 50_000 {
 		t.Fatalf("credit mint: durable identity burned %d, want exactly one fee 50000", burned)
 	}
-	tok1, ok := csWithdraw(t, iss, eph, &committed.PublicKey, &cr)
+	tok1, ok := csWithdraw(t, iss.chainID(), iss, eph, &committed.PublicKey, &cr)
 	if !ok {
 		t.Fatal("first credit-paid withdrawal refused")
 	}
 	if got := ledger.Balance(eph); got != 500_000 {
 		t.Fatalf("ephemeral was charged on the pre-restart ledger: balance %d, want the 500000 grant untouched", got)
 	}
-	if _, ok := csWithdraw(t, iss, eph, &committed.PublicKey, &cr); ok {
+	if _, ok := csWithdraw(t, iss.chainID(), iss, eph, &committed.PublicKey, &cr); ok {
 		t.Fatal("in-process double-spend was ACCEPTED (the in-memory guard itself is broken)")
 	}
 	if n, has := csStoreHas(t, store, cr.Serial); !has {
@@ -197,7 +197,7 @@ func TestCreditSpentSurvivesIssuerRestart(t *testing.T) {
 		t.Errorf("after LoadCreditSpent the restarted issuer's creditSpent does not hold the spent serial "+
 			"(store has %d entries)", func() int { n, _ := csStoreHas(t, store, cr.Serial); return n }())
 	}
-	tok2, ok := csWithdraw(t, iss2, eph, &committed.PublicKey, &cr)
+	tok2, ok := csWithdraw(t, iss2.chainID(), iss2, eph, &committed.PublicKey, &cr)
 	if ok {
 		t.Fatalf("RED (a review §2.1): the restarted issuer honoured the SAME credit again — a second demand "+
 			"token with a distinct serial (tok1=%x… tok2=%x…). One 50000 burn now funds two conserved payouts "+
@@ -215,8 +215,8 @@ func TestCreditSpentSurvivesIssuerRestart(t *testing.T) {
 
 	// Anti-over-correction: a FRESH credit still buys a token on the restarted issuer,
 	// and its spend lands in the store beside the first.
-	cr2, _ := csMintCredit(t, iss2, ledger2, &publishKey.PublicKey, durable)
-	if _, ok := csWithdraw(t, iss2, eph, &committed.PublicKey, &cr2); !ok {
+	cr2, _ := csMintCredit(t, iss2.chainID(), iss2, ledger2, &publishKey.PublicKey, durable)
+	if _, ok := csWithdraw(t, iss2.chainID(), iss2, eph, &committed.PublicKey, &cr2); !ok {
 		t.Fatal("over-correction: the restarted issuer refused a fresh, unspent credit")
 	}
 	if n, has := csStoreHas(t, store, cr2.Serial); !has || n != 2 {
@@ -248,7 +248,7 @@ func TestCreditSpentStoreFailureRefusesTheWithdrawal(t *testing.T) {
 	eph := identity.FromSeed(csEphSeed).NodeID()
 
 	iss, ledger := csBootIssuer(t, csIssuerSeed, publishKey, committed, store)
-	cr, _ := csMintCredit(t, iss, ledger, &publishKey.PublicKey, durable)
+	cr, _ := csMintCredit(t, iss.chainID(), iss, ledger, &publishKey.PublicKey, durable)
 	key := creditSpentKey(cr.Epoch, cr.Serial)
 
 	injected := errors.New("injected: credit-spent store append failed")
@@ -273,7 +273,7 @@ func TestCreditSpentStoreFailureRefusesTheWithdrawal(t *testing.T) {
 	}
 
 	// Through the shipped wire handler: no token while the store fails.
-	if _, ok := csWithdraw(t, iss, eph, &committed.PublicKey, &cr); ok {
+	if _, ok := csWithdraw(t, iss.chainID(), iss, eph, &committed.PublicKey, &cr); ok {
 		t.Fatal("RED: the wire handler issued a demand token although the credit-spent store's Append fails")
 	}
 	if n, _ := csStoreHas(t, store, cr.Serial); n != 0 {
@@ -282,7 +282,7 @@ func TestCreditSpentStoreFailureRefusesTheWithdrawal(t *testing.T) {
 
 	// The store heals: the same credit spends exactly once.
 	store.fail = nil
-	if _, ok := csWithdraw(t, iss, eph, &committed.PublicKey, &cr); !ok {
+	if _, ok := csWithdraw(t, iss.chainID(), iss, eph, &committed.PublicKey, &cr); !ok {
 		t.Fatal("after the store healed the still-unspent credit was refused")
 	}
 	if n, has := csStoreHas(t, store, cr.Serial); !has || n != 1 {
@@ -291,7 +291,7 @@ func TestCreditSpentStoreFailureRefusesTheWithdrawal(t *testing.T) {
 	if !iss.creditSpent[key] {
 		t.Fatal("the healed spend did not mark the credit spent in memory")
 	}
-	if _, ok := csWithdraw(t, iss, eph, &committed.PublicKey, &cr); ok {
+	if _, ok := csWithdraw(t, iss.chainID(), iss, eph, &committed.PublicKey, &cr); ok {
 		t.Fatal("the healed credit was spent TWICE")
 	}
 }
@@ -332,9 +332,9 @@ func TestCreditSpentCapRefusesNeverEvicts(t *testing.T) {
 	if got := len(iss.creditSpent); got != maxCreditSpent-1 {
 		t.Errorf("after load creditSpent holds %d, want %d (the store's contents)", got, maxCreditSpent-1)
 	}
-	crA, _ := csMintCredit(t, iss, ledger, &publishKey.PublicKey, durable)
-	crB, _ := csMintCredit(t, iss, ledger, &publishKey.PublicKey, durable)
-	if _, ok := csWithdraw(t, iss, eph, &committed.PublicKey, &crA); !ok {
+	crA, _ := csMintCredit(t, iss.chainID(), iss, ledger, &publishKey.PublicKey, durable)
+	crB, _ := csMintCredit(t, iss.chainID(), iss, ledger, &publishKey.PublicKey, durable)
+	if _, ok := csWithdraw(t, iss.chainID(), iss, eph, &committed.PublicKey, &crA); !ok {
 		t.Fatal("the spend that fills the last slot was refused (cap is off by one, or the guard refuses below the cap)")
 	}
 	if n, has := csStoreHas(t, store, crA.Serial); !has || n != maxCreditSpent {
@@ -353,7 +353,7 @@ func TestCreditSpentCapRefusesNeverEvicts(t *testing.T) {
 	if !errors.Is(err, errCreditGuardFull) {
 		t.Errorf("the cap refusal is not the named reason: got %v, want errors.Is errCreditGuardFull", err)
 	}
-	if _, ok := csWithdraw(t, iss, eph, &committed.PublicKey, &crB); ok {
+	if _, ok := csWithdraw(t, iss.chainID(), iss, eph, &committed.PublicKey, &crB); ok {
 		t.Fatal("RED: the wire handler issued a token for a new credit at the cap")
 	}
 	if iss.creditSpent[creditSpentKey(0, crB.Serial)] {
@@ -369,7 +369,7 @@ func TestCreditSpentCapRefusesNeverEvicts(t *testing.T) {
 			t.Errorf("padded record %d (sample %d) is no longer held in memory — evicted", s, i)
 		}
 	}
-	if _, ok := csWithdraw(t, iss, eph, &committed.PublicKey, &crA); ok {
+	if _, ok := csWithdraw(t, iss.chainID(), iss, eph, &committed.PublicKey, &crA); ok {
 		t.Fatal("RED: a RECORDED credit was honoured at the cap — the record was evicted")
 	}
 
@@ -379,10 +379,10 @@ func TestCreditSpentCapRefusesNeverEvicts(t *testing.T) {
 	if got := len(iss2.creditSpent); got != maxCreditSpent {
 		t.Errorf("after a restart at the cap creditSpent holds %d, want %d", got, maxCreditSpent)
 	}
-	if _, ok := csWithdraw(t, iss2, eph, &committed.PublicKey, &crA); ok {
+	if _, ok := csWithdraw(t, iss2.chainID(), iss2, eph, &committed.PublicKey, &crA); ok {
 		t.Fatal("RED: after a restart the recorded credit crA was honoured")
 	}
-	if _, ok := csWithdraw(t, iss2, eph, &committed.PublicKey, &crB); ok {
+	if _, ok := csWithdraw(t, iss2.chainID(), iss2, eph, &committed.PublicKey, &crB); ok {
 		t.Fatal("RED: after a restart the cap no longer refuses the new credit crB")
 	}
 	if n, _ := csStoreHas(t, store, crA.Serial); n != maxCreditSpent {
@@ -423,8 +423,8 @@ func TestCreditSpentDiskStoreIsASecondFileBesidePaidSerials(t *testing.T) {
 	if err := ledger.LoadPaidSerials(); err != nil {
 		t.Fatal(err)
 	}
-	cr, _ := csMintCredit(t, iss, ledger, &publishKey.PublicKey, durable)
-	if _, ok := csWithdraw(t, iss, eph, &committed.PublicKey, &cr); !ok {
+	cr, _ := csMintCredit(t, iss.chainID(), iss, ledger, &publishKey.PublicKey, durable)
+	if _, ok := csWithdraw(t, iss.chainID(), iss, eph, &committed.PublicKey, &cr); !ok {
 		t.Fatal("first spend refused")
 	}
 	if n, has := csStoreHas(t, cs, cr.Serial); !has || n != 1 {
@@ -456,7 +456,7 @@ func TestCreditSpentDiskStoreIsASecondFileBesidePaidSerials(t *testing.T) {
 	}
 	defer cs2.Close()
 	iss2, _ := csBootIssuer(t, csIssuerSeed, publishKey, committed, cs2)
-	if _, ok := csWithdraw(t, iss2, eph, &committed.PublicKey, &cr); ok {
+	if _, ok := csWithdraw(t, iss2.chainID(), iss2, eph, &committed.PublicKey, &cr); ok {
 		t.Fatal("RED: after a re-open of creditspent.log the restarted issuer honoured the spent credit")
 	}
 }

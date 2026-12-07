@@ -85,17 +85,17 @@ func newGuardFullRig(t *testing.T) *guardFullRig {
 		obj: ports.HashBytes([]byte("guardfull-object"))}
 }
 
-func (r *guardFullRig) token(t *testing.T) demand.Token {
+func (r *guardFullRig) token(t *testing.T, net ports.Hash) demand.Token {
 	t.Helper()
 	serial := make([]byte, 32)
 	if _, err := rand.Read(serial); err != nil {
 		t.Fatal(err)
 	}
-	blinded, secret, err := demand.Withdraw(rand.Reader, &r.key.PublicKey, 0, serial)
+	blinded, secret, err := demand.Withdraw(rand.Reader, &r.key.PublicKey, net, 0, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok, uerr := demand.Unblind(&r.key.PublicKey, 0, serial, demand.SignWithdrawal(rand.Reader, r.key, blinded), secret)
+	tok, uerr := demand.Unblind(&r.key.PublicKey, net, 0, serial, demand.SignWithdrawal(rand.Reader, r.key, net, blinded), secret)
 	if uerr != nil {
 		t.Fatal(uerr)
 	}
@@ -131,7 +131,7 @@ func TestGuardFullOpenLogsTheWarnMarker(t *testing.T) {
 	// OPEN at a guard full of live entries.
 	r.ledger.refuse = true
 	r.nd.handle(fid, ports.Message{Kind: ports.MsgDeliveryOpen, Ephemeral: true,
-		Data: wireBlob(t, demand.SignSessionOpen(r.fetcher.Signer(), r.server.NodeID(), []demand.Token{r.token(t)}))})
+		Data: wireBlob(t, demand.SignSessionOpen(r.fetcher.Signer(), r.server.NodeID(), []demand.Token{r.token(t, r.nd.chainID())}))})
 	kv, lvl, ok := r.lg.last(guardFullMarker)
 	if !ok {
 		t.Fatalf("no %q line on a guard-full OPEN refusal: the paid-serial guard filling with live entries is "+
@@ -149,13 +149,13 @@ func TestGuardFullOpenLogsTheWarnMarker(t *testing.T) {
 
 	// FUND at a guard full of live entries: a live session first, then the guard fills.
 	r.ledger.refuse = false
-	sess, oerr := r.nd.OpenDeliverySession(fid, demand.SignSessionOpen(r.fetcher.Signer(), r.server.NodeID(), []demand.Token{r.token(t)}))
+	sess, oerr := r.nd.OpenDeliverySession(fid, demand.SignSessionOpen(r.fetcher.Signer(), r.server.NodeID(), []demand.Token{r.token(t, r.nd.chainID())}))
 	if oerr != nil {
 		t.Fatalf("setup: open with the guard free: %v", oerr)
 	}
 	r.ledger.refuse = true
 	r.nd.handle(fid, ports.Message{Kind: ports.MsgDeliveryFund, Ephemeral: true,
-		Data: wireBlob(t, demand.SignSessionFund(r.fetcher.Signer(), r.server.NodeID(), sess.handle, []demand.Token{r.token(t)}))})
+		Data: wireBlob(t, demand.SignSessionFund(r.fetcher.Signer(), r.server.NodeID(), sess.handle, []demand.Token{r.token(t, r.nd.chainID())}))})
 	kv, _, ok = r.lg.last(guardFullMarker)
 	if !ok || kv["step"] != "fund" || kv["serial_guard_refusals"] != int64(2) {
 		t.Fatalf("guard-full FUND refusal: marker present=%v step=%v serial_guard_refusals=%v, want fund / 2", ok, kv["step"], kv["serial_guard_refusals"])
@@ -178,7 +178,7 @@ func TestPreAuthSettleRefusalIsNotAWarn(t *testing.T) {
 	r.nd.handle(stranger.NodeID(), ports.Message{Kind: ports.MsgDeliverySettle, Ephemeral: true,
 		Data: wireBlob(t, demand.AckSession(stranger.Signer(), 777, []byte("no such commitment"), r.obj, r.server.NodeID(), 1))})
 	// (b) Another fetcher's live session (not the project).
-	sess, oerr := r.nd.OpenDeliverySession(fid, demand.SignSessionOpen(r.fetcher.Signer(), r.server.NodeID(), []demand.Token{r.token(t)}))
+	sess, oerr := r.nd.OpenDeliverySession(fid, demand.SignSessionOpen(r.fetcher.Signer(), r.server.NodeID(), []demand.Token{r.token(t, r.nd.chainID())}))
 	if oerr != nil {
 		t.Fatalf("setup: open: %v", oerr)
 	}
