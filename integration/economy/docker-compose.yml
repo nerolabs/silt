@@ -11,8 +11,9 @@
 # client acquires a token from -token-quorum validators and publishes carrying
 # it (unlinkable). run.sh drives the token/credit path and the controls.
 #
-# NodeIDs are deterministic from -id-seed, so the bootstrap/attester wiring can
-# be hard-coded (seed 1 -> 171e68…, seed 2 -> 49a396…). node.sh stamps each
+# NodeIDs are deterministic from -id-seed: run.sh derives them with `silt id` from
+# this build and passes them in as VAL1_ID / VAL2_ID (hard-coded IDs went stale
+# when the identity scheme changed). node.sh stamps each
 # container's own IP via -advertise so peers can dial it back on the flat net.
 
 networks:
@@ -36,11 +37,11 @@ services:
       - -listen=0.0.0.0:4001
       - -store=/data
       - -validator
-      - -anchors=171e68f02e6f66bf9ff65c13c75d9b2b492c2f40ed61e06507cb8b227c3970d5,49a396496b0973f889ae30bf6f546ef366c535c2b13f6be4f91791cf42375fbd   # val1, val2: the objective launch set
+      - -anchors=${VAL1_ID:-unset},${VAL2_ID:-unset}   # val1, val2: the objective launch set
       - -mature-validators=3
       - -min-bond=1M
       - -min-bond-floor=0
-      - -attesters=171e68f02e6f66bf9ff65c13c75d9b2b492c2f40ed61e06507cb8b227c3970d5
+      - -attesters=${VAL1_ID:-unset}
       - -require-tokens=1
       - -bond=8M
       - -bond-audit=1s
@@ -66,18 +67,18 @@ services:
       - -serve-registry=0.0.0.0:4003
       - -store=/data
       - -validator
-      - -anchors=171e68f02e6f66bf9ff65c13c75d9b2b492c2f40ed61e06507cb8b227c3970d5,49a396496b0973f889ae30bf6f546ef366c535c2b13f6be4f91791cf42375fbd   # val1, val2: the objective launch set
+      - -anchors=${VAL1_ID:-unset},${VAL2_ID:-unset}   # val1, val2: the objective launch set
       - -mature-validators=3
       - -min-bond=1M
       - -min-bond-floor=0
-      - -attesters=49a396496b0973f889ae30bf6f546ef366c535c2b13f6be4f91791cf42375fbd
+      - -attesters=${VAL2_ID:-unset}
       - -require-tokens=1
       - -bond=8M
       - -bond-audit=1s
       - -capacity=1G
       - -mdns=false
       - -log=info
-      - -bootstrap=49a396496b0973f889ae30bf6f546ef366c535c2b13f6be4f91791cf42375fbd@10.80.0.12:4001
+      - -bootstrap=${VAL2_ID:-unset}@10.80.0.12:4001
     networks:
       econ:
         ipv4_address: 10.80.0.11
@@ -98,8 +99,8 @@ services:
       - -capacity=1G
       - -mdns=false
       - -log=info
-      - -bootstrap=171e68f02e6f66bf9ff65c13c75d9b2b492c2f40ed61e06507cb8b227c3970d5@10.80.0.11:4001
-      - -registry=171e68f02e6f66bf9ff65c13c75d9b2b492c2f40ed61e06507cb8b227c3970d5@https://10.80.0.11:4003
+      - -bootstrap=${VAL1_ID:-unset}@10.80.0.11:4001
+      - -registry=${VAL1_ID:-unset}@https://10.80.0.11:4003
     networks:
       econ:
         ipv4_address: 10.80.0.20
@@ -120,8 +121,8 @@ services:
       - -freeload
       - -mdns=false
       - -log=info
-      - -bootstrap=171e68f02e6f66bf9ff65c13c75d9b2b492c2f40ed61e06507cb8b227c3970d5@10.80.0.11:4001
-      - -registry=171e68f02e6f66bf9ff65c13c75d9b2b492c2f40ed61e06507cb8b227c3970d5@https://10.80.0.11:4003
+      - -bootstrap=${VAL1_ID:-unset}@10.80.0.11:4001
+      - -registry=${VAL1_ID:-unset}@https://10.80.0.11:4003
     networks:
       econ:
         ipv4_address: 10.80.0.30

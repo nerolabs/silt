@@ -22,11 +22,6 @@ dc() { docker compose -p economy "$@"; }
 cleanup() { [ "${KEEP:-0}" = 1 ] || dc down -v >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-VAL1_ID=171e68f02e6f66bf9ff65c13c75d9b2b492c2f40ed61e06507cb8b227c3970d5
-VAL2_ID=49a396496b0973f889ae30bf6f546ef366c535c2b13f6be4f91791cf42375fbd
-PEERS="$VAL1_ID@10.80.0.11:4001,$VAL2_ID@10.80.0.12:4001"
-REG="$VAL1_ID@https://10.80.0.11:4003"
-
 pass=1
 fail() { echo "FAIL: $*"; pass=0; }
 
@@ -34,6 +29,15 @@ echo "== build the silt binary on the host (linux/$(go env GOARCH)) and the imag
 ( cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH="$(go env GOARCH)" go build -trimpath -o integration/economy/silt ./cmd/silt ) \
   || { echo "FAIL: host (linux) build"; exit 1; }
 docker build -q -t silt-economy . >/dev/null || { echo "FAIL: image build"; exit 1; }
+# The validators' NodeIDs are derived from their -id-seed by THIS build (the identity scheme has
+# changed before, and hardcoded IDs went stale), so learn them with `silt id` in a container.
+sid() { docker run --rm silt-economy silt id -id-seed "$1" 2>/dev/null | grep -oE '[0-9a-f]{64}' | head -1; }
+VAL1_ID=$(sid 1); VAL2_ID=$(sid 2)
+[ -n "$VAL1_ID" ] && [ -n "$VAL2_ID" ] || { echo "FAIL: could not derive the validators' NodeIDs"; exit 1; }
+export VAL1_ID VAL2_ID
+echo "  val1=$VAL1_ID  val2=$VAL2_ID"
+PEERS="$VAL1_ID@10.80.0.11:4001,$VAL2_ID@10.80.0.12:4001"
+REG="$VAL1_ID@https://10.80.0.11:4003"
 # The linux binary above runs in the container; the sim (CLAIM a) runs on the
 # HOST, so also build a host-native binary for it (not committed; scratch temp).
 SIM_BIN=$(mktemp -t silt-economy-sim.XXXXXX)
