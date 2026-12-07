@@ -3815,9 +3815,6 @@ func committedTokenQuorum(flag int, set bool, issuers int, objective bool, ancho
 	return q, nil
 }
 
-// handOffHeldLine is the on-chain answer to "why hasn't this network handed off?" while its genesis
-// anchors govern: how many of them hold a qualified bond, of the strict majority the hand-off needs.
-// Empty once the network has handed off, or when it has no anchors.
 // publishingLine is the daemon's publishing-readiness line for r (r.Needed > 0).
 func publishingLine(r node.PublishingReadiness) string {
 	if r.Open {
@@ -3826,6 +3823,9 @@ func publishingLine(r node.PublishingReadiness) string {
 	return fmt.Sprintf("publishing: not open yet — this network needs %d issuer signature(s); only %d validator(s) can issue so far. It opens once %d validators can issue (anchors bonded and, where keys are committed on chain, their publish keys committed)", r.Needed, r.Issuers, r.Needed)
 }
 
+// handOffHeldLine is the on-chain answer to "why hasn't this network handed off?" while its genesis
+// anchors govern: how many of them hold a qualified bond, of the strict majority the hand-off needs.
+// Empty once the network has handed off, or when it has no anchors.
 func handOffHeldLine(ch *chain.Chain) string {
 	bonded, anchors := ch.AnchorsBonded()
 	if anchors == 0 || ch.HandedOff() {
