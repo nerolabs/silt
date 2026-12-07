@@ -33,7 +33,7 @@ func TestReEncodedBlindCannotBypassTheIssuanceDedup(t *testing.T) {
 	start := ledger.Balance(durable)
 
 	serial, _ := blindtoken.NewSerial(rand.Reader)
-	blinded, _, err := blindtoken.Blind(rand.Reader, pub, serial)
+	blinded, _, err := blindtoken.Blind(rand.Reader, pub, testNet, serial)
 	if err != nil {
 		t.Fatal(err)
 	}

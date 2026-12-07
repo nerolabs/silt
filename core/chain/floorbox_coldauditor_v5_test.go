@@ -182,7 +182,14 @@ var coldAuditorUndriven = map[string]string{
 		"BEFORE the composition the door reads three things — budget, recovery boundary, pruned — and none " +
 		"of them may key on it: the recovery decision keys on head.NextHeight, driven both directions by " +
 		"TestColdAuditor_TheBoundaryPostureIsThePositionOfTheBoxNotTheClaimOfTheBlock",
-	"Prev":        "position, not a payload class; bound to the box's own head at P1 (same gate)",
+	"Prev": "position, not a payload class; bound to the box's own head at P1 (same gate)",
+	// PublishKeys IS a payload class (class PK). It is driven through the real door by its own
+	// suite rather than this table's arms, which run on networks that take no registrations:
+	"PublishKeys": "class PK runs only on a strict network that pins no issuer keys, which none of this table's worlds is " +
+		"(a registration elsewhere is refused at P8d before any state read). Driven through NewBox and the door to Accept " +
+		"by commitAndBox in TestATokenCountsOnlyUnderACommittedKey, TestARotatedKeyCountsThroughItsOverlapOnly and " +
+		"TestEachPossessionCheckRefusesOnItsOwn, and to refusal on both paths by TestARegistrationHasOneAdmissibleForm; " +
+		"its writes by the leaf-diff scenario publish-key-rotation",
 	"Proposer":    "identity, not a payload class; NewBox refuses a parent whose proposer signature does not verify, and the proposer screens run in the composition",
 	"ProposerSig": "the signature over the class payloads above; every arm here re-signs after forging, so it is exercised by all of them",
 	"Version":     "the class SELECTOR, not a class: TestFloorBox_SubV5BlockRejectedAtTheDoor drives every sub-v5 version, and an above-era version, to Reject through the door",

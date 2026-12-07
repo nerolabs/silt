@@ -43,7 +43,7 @@ import (
 // nodeStageFiles are the files the node's stage list is derived over arm A step 1. A stage
 // that moves to another file must be added here, or arm A reddens on the missing FuncDecl —
 // that is the intended failure.
-var nodeStageFiles = []string{"chain.go", "era3validity.go", "issuerkey.go", "carrier.go", "versionfloor.go"}
+var nodeStageFiles = []string{"chain.go", "era3validity.go", "issuerkey.go", "carrier.go", "versionfloor.go", "publishkey.go"}
 
 // compositionFiles are the files the composition's calls are derived over. The composition index
 // is built over these PLUS nodeStageFiles, so the one DIRECT call into the node's files
@@ -376,8 +376,8 @@ func TestStageCover_ArmA_DerivedCallCover(t *testing.T) {
 	if !callsViewMethod(comp.decls["ValidateProposalV5"].Body, "CommittedRoots") {
 		t.Fatal("SOURCE GATE: arm A — ValidateProposalV5 does not call v.CommittedRoots(b): the substituted step is not wired")
 	}
-	if len(nodeStages) != 25 {
-		t.Fatalf("SOURCE GATE: arm A — nodeStages has %d rows; the rule table has 25", len(nodeStages))
+	if len(nodeStages) != 26 {
+		t.Fatalf("SOURCE GATE: arm A — nodeStages has %d rows; the rule table has 26", len(nodeStages))
 	}
 }
 
@@ -421,7 +421,7 @@ func callsViewMethod(body *ast.BlockStmt, method string) bool {
 // legacy Ed25519 arm (legacyEd) beside the hybrid verify. For a v5 block legacyEd is false and
 // keyWidthOK admits the hybrid width only, so the v5 path is unchanged against ValidateProposalV5
 // (P3), which is hybrid only; re-derived line by line, no mirror change.
-const nodeAcceptPathDigest = "2bc8973431c4d220ce03ec56acdfcf349a1ef70623e08ac4617022efdbdbe185"
+const nodeAcceptPathDigest = "3455eb66f7c83cf275e029b2ca07a5a4278054b1e854c33d1bc982cba0b633fb"
 
 // TestStageCover_ArmB_NodeBodyDigest is a CHANGE DETECTOR, not a cover proof.
 // Ablation: add `&& true` to the P5 clause chain in ValidateProposal ⇒ RED.
@@ -525,9 +525,9 @@ func TestStageCover_ArmC_ReverseCover(t *testing.T) {
 var nodeBodyDigests = map[string]string{
 	"admitAdvisory":              "fcf57befb907d0e6d87c85df06bfddfedd20d2bc325d1db2abb71c00141c8952",
 	"validateVersionFloor":       "6676aa0ede6c5f5ec26537cb5344e970f952ba4905a8fa5bce7d8d1438f19219",
-	"ValidateEntry":              "1f0fb0abcf8ed031f821c109a104df9abbdb8e9a61ebef92992690a32b12e272", // 2026-12-06 endorsements: checkEndorsements last, as v5ValidateEntry; the token quorum is the committed cfg.TokenQuorum, which p.TokenQuorum reads too
+	"ValidateEntry":              "7a94f041b9bd91c48b15db814fa7a0b20759768821ab5dbe6e6d9527d99e6841", // 2026-12-06 token binding: the token rule takes this chain's ID (c.ChainID()), as v5ValidateEntry takes the view's (v.Head().ChainID)
 	"RequiredQuorum":             "c3a413ba707abae6cfdd40806fe5c195a79a2c4a7e4fa2939d8ee1cb92257454",
-	"ValidateProposal":           "cc6a532b9fe92665dd5609edb1e96c1f23f869e8767685092e227dea26344953", // 2026-12-05 hybrid: legacy arm, v5 unchanged
+	"ValidateProposal":           "c49ee7966bcb8ef3bcc10ce63a650d2f24769e813ce0d2ea77ab53661de93cbf", // 2026-12-06 publish keys: validatePublishKeys after validateIssuerKeys, and P5 counts PublishKeys, as ValidateProposalV5
 	"attesterQualifiedAt":        "fd5de208dcecba70d1fcaf32172ef185c20b12020413ba7fff0ddd04fef3723f",
 	"collectQuorumSigs":          "b2c47034354382e9e07510c316fb9d3620945044e74272398c111f534e13843e", // 2026-12-05 hybrid: keyWidthOK(v5) = hybrid width, as v5CollectQuorumSigs
 	"effectiveEpochSet":          "8da6023fc1b8b0e5482b8f8c275ad9d93a7db8edf304750fdd15e6bfca4d292a",
@@ -552,8 +552,9 @@ var nodeBodyDigests = map[string]string{
 	"validateEra3Version":        "1ff98cdc43e91fb10dc080c41a0c788beb6b8ddc06a87461a7fceea55fe4dc0b",
 	"validateEra4Version":        "9a1a52aa6d4d5182afddeae6b3b3da3fb6b1b93e1a517b6b026c687afd33edac",
 	"validateIssuerKeys":         "7dc3c8cf2152278f91089dff4443040520d084ee5d025e208e5cb1a98f4eb19c",
+	"validatePublishKeys":        "ba41dd82cdd7346629175eb21f6d20af3ca288f17fe07a3c6c57ec741dd873f1", // shared checkPublishKeys over the node's maps, as v5ValidatePublishKeys over a StateView
 	"validateSlashes":            "3a15ba218c1b3e7d2ff7add9b42daabe178972c2598b6723ea4d56a53de6bd3a",
-	"validateTakedowns":          "3cfda9a9609a89275897c732659a13ea04cfd6702b8b83ccdc88ce6b6b7213e5", // 2026-12-06: the fee-token quorum is the committed cfg.TokenQuorum, which v5ValidateTakedowns reads as p.TokenQuorum
+	"validateTakedowns":          "91c8ced391b2d4ee1e340de74e2b578c471510366433d937fe27253d6eb1fd6f", // 2026-12-06 token binding: the fee token is checked against this chain's ID, as v5ValidateTakedowns takes the view's
 	"validatorSetSize":           "393c775422214e528015d9833602d1ee7b6a58e4e5da45c2f339d604f4aae919",
 }
 

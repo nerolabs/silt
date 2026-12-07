@@ -37,15 +37,15 @@ func mkToken(t *testing.T, rng *mrand.Rand, serial []byte, signers []validator) 
 	t.Helper()
 	tok := ports.PublishToken{Serial: serial}
 	for _, v := range signers {
-		blinded, secret, err := blindtoken.Blind(rng, v.pub, serial)
+		blinded, secret, err := blindtoken.Blind(rng, v.pub, testChainID, serial)
 		if err != nil {
 			t.Fatal(err)
 		}
-		blindSig, err := v.iss.Issue(func() error { return nil }, blinded)
+		blindSig, err := v.iss.Issue(testChainID, func() error { return nil }, blinded)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sig, uerr := blindtoken.Unblind(v.pub, serial, blindSig, secret)
+		sig, uerr := blindtoken.Unblind(v.pub, testChainID, serial, blindSig, secret)
 		if uerr != nil {
 			t.Fatal(uerr)
 		}
@@ -74,7 +74,7 @@ func TestQuorumTokenVerifies(t *testing.T) {
 	rng := mrand.New(mrand.NewSource(1))
 	serial, _ := blindtoken.NewSerial(rng)
 	tok := mkToken(t, rng, serial, vs[:3])
-	if err := Verify(tok, 3, keyLookup(vs), all); err != nil {
+	if err := Verify(testChainID, tok, 3, keyLookup(vs), all); err != nil {
 		t.Fatalf("3 distinct validators at k=3 should verify: %v", err)
 	}
 }
@@ -85,7 +85,7 @@ func TestTooFewSignaturesFail(t *testing.T) {
 	rng := mrand.New(mrand.NewSource(2))
 	serial, _ := blindtoken.NewSerial(rng)
 	tok := mkToken(t, rng, serial, vs[:2])
-	if err := Verify(tok, 3, keyLookup(vs), all); !errors.Is(err, ErrInsufficientSigs) {
+	if err := Verify(testChainID, tok, 3, keyLookup(vs), all); !errors.Is(err, ErrInsufficientSigs) {
 		t.Fatalf("2 sigs at k=3 must fail; got %v", err)
 	}
 }
@@ -97,7 +97,7 @@ func TestForgedValidatorSigFails(t *testing.T) {
 	serial, _ := blindtoken.NewSerial(rng)
 	tok := mkToken(t, rng, serial, vs[:3])
 	tok.Sigs[0].Sig = []byte{1, 2, 3}
-	if err := Verify(tok, 3, keyLookup(vs), all); !errors.Is(err, ErrBadSig) {
+	if err := Verify(testChainID, tok, 3, keyLookup(vs), all); !errors.Is(err, ErrBadSig) {
 		t.Fatalf("a forged validator signature must fail the token; got %v", err)
 	}
 }
@@ -110,13 +110,13 @@ func TestUnqualifiedAndDuplicateDontCount(t *testing.T) {
 
 	tok := mkToken(t, rng, serial, vs[:3])
 	notV2 := func(id ports.NodeID) bool { return id != vs[2].id }
-	if err := Verify(tok, 3, keyLookup(vs), notV2); !errors.Is(err, ErrInsufficientSigs) {
+	if err := Verify(testChainID, tok, 3, keyLookup(vs), notV2); !errors.Is(err, ErrInsufficientSigs) {
 		t.Fatalf("an unqualified validator's sig must not count; got %v", err)
 	}
 
 	tok2 := mkToken(t, rng, serial, []validator{vs[0], vs[1]})
 	tok2.Sigs = append(tok2.Sigs, tok2.Sigs[0]) // duplicate vs[0]
-	if err := Verify(tok2, 3, keyLookup(vs), all); !errors.Is(err, ErrInsufficientSigs) {
+	if err := Verify(testChainID, tok2, 3, keyLookup(vs), all); !errors.Is(err, ErrInsufficientSigs) {
 		t.Fatalf("a duplicated validator sig must not reach quorum; got %v", err)
 	}
 }

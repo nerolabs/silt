@@ -53,14 +53,16 @@ var ErrNoSigner = errors.New("node: no signing identity (SetSigner) — cannot s
 // denial, not a fingerprint.
 //
 // done fires once with the token or an error.
+//
+// chainID is the parent's too: the network the token is bound to. An ephemeral node knows none.
 func (n *Node) AcquireDemandTokenWithCredit(rng io.Reader, issuer ports.NodeID, issuerPub *rsa.PublicKey,
-	epoch uint64, credit ports.PublishCredit, done func(demand.Token, error)) {
+	chainID ports.Hash, epoch uint64, credit ports.PublishCredit, done func(demand.Token, error)) {
 	if issuerPub == nil {
 		done(demand.Token{}, ErrNoIssuerKey)
 		return
 	}
 	c := credit // the issuer spends this instead of charging `from` (tokenChargeFor)
-	n.withdrawDemandToken(rng, issuer, issuerPub, epoch, &c, func(t demand.Token, _ uint64, err error) {
+	n.withdrawDemandToken(rng, issuer, issuerPub, chainID, epoch, &c, func(t demand.Token, _ uint64, err error) {
 		done(t, err)
 	})
 }

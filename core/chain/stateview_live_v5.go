@@ -239,3 +239,7 @@ func (v liveView) VerifyLayer(pk []byte, size int64, layers, layer int, root, be
 func (v liveView) VerifyPossession(root ports.Hash, size int64, nonce uint64, answer []byte) bool {
 	return v.c.verifyPossession != nil && v.c.verifyPossession(root, size, nonce, answer)
 }
+
+func (v liveView) PublishKeyLeaf(tag string, rawKey []byte) ([]byte, Availability) {
+	return v.c.publishKeyLeafLive(tag, rawKey)
+}

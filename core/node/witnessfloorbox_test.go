@@ -14,6 +14,7 @@ import (
 	"github.com/nerolabs/silt/adapters/memstore"
 	"github.com/nerolabs/silt/adapters/simclock"
 	"github.com/nerolabs/silt/adapters/simnet"
+	"github.com/nerolabs/silt/core/blindtoken"
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/ports"
@@ -121,6 +122,9 @@ func witnessableValidatorsWith(t *testing.T, tok *swarmTokens) witnessableSwarm 
 		}
 		if err := ch.AppendGenesis(*g); err != nil {
 			t.Fatalf("genesis: %v", err)
+		}
+		if tok != nil {
+			tok.chainID = blindtoken.ChainID(ch.ChainID()) // every token is bound to this network
 		}
 		if ch.MintVersion(1) != chain.BlockVersionWitnessable {
 			t.Fatalf("FIXTURE VACUOUS: height 1 must mint v%d, mints v%d — a sub-v5 chain never enters "+

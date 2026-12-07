@@ -249,13 +249,13 @@ func (k *Keyset) Prune(current uint64) {
 // issued" — the rejection happens BEFORE any credit path, which is what makes the
 // close purely subtractive (nothing is minted; the anchor spend at open only ever
 // refuses).
-func (k *Keyset) VerifyInWindow(current uint64, t Token) (epoch uint64, ok bool) {
+func (k *Keyset) VerifyInWindow(chainID ports.Hash, current uint64, t Token) (epoch uint64, ok bool) {
 	if len(t.Serial) == 0 {
 		return 0, false
 	}
 	e := current
 	for {
-		if pub := k.keys[e]; pub != nil && blindtoken.VerifyDemand(pub, e, t.Serial, t.Sig) {
+		if pub := k.keys[e]; pub != nil && blindtoken.VerifyDemand(pub, chainID, e, t.Serial, t.Sig) {
 			return e, true
 		}
 		if e == 0 || current-e >= k.window {
@@ -278,13 +278,13 @@ func (k *Keyset) VerifyInWindow(current uint64, t Token) (epoch uint64, ok bool)
 // It also refuses a signature that verifies in the DEMAND domain: the domains are
 // distinct FDH inputs under one key (blindtoken relayAnchorDomain), so a demand token
 // offered as an anchor fails at every pair — one fee, one lane.
-func (k *Keyset) VerifyAnchorInWindow(current uint64, t Token) (epoch uint64, ok bool) {
+func (k *Keyset) VerifyAnchorInWindow(chainID ports.Hash, current uint64, t Token) (epoch uint64, ok bool) {
 	if len(t.Serial) == 0 {
 		return 0, false
 	}
 	e := current
 	for {
-		if pub := k.keys[e]; pub != nil && blindtoken.VerifyRelayAnchor(pub, e, t.Serial, t.Sig) {
+		if pub := k.keys[e]; pub != nil && blindtoken.VerifyRelayAnchor(pub, chainID, e, t.Serial, t.Sig) {
 			return e, true
 		}
 		if e == 0 || current-e >= k.window {
