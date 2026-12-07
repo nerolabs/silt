@@ -65,7 +65,7 @@ echo "########## PHASE 0 — NEGATIVE: bond below -min-bond-floor earns nothing 
 # validator that silently earns nothing (M0 F1/F2 anti-release).
 FLOOR_OUT=$(dc run --rm --no-deps -T \
   honest silt daemon -draw-window=5 -id-seed=1 -listen=0.0.0.0:4001 -store=/data \
-  -validator -min-bond=1M -mature-validators=3 -require-tokens=0 -anchors="$HONEST_ID,$PEER_ID" -quorum=1 \
+  -validator -min-bond=4M -mature-validators=3 -require-tokens=0 -anchors="$HONEST_ID,$PEER_ID" -quorum=1 \
   -bond=16M -min-bond-floor=64M -bond-audit=1s -bond-ttl=0 -capacity=1G -log=info 2>&1)
 FLOOR_RC=$?
 echo "  exit code: $FLOOR_RC (nonzero = refused to run)"
@@ -86,7 +86,7 @@ dc up -d honest peer >/dev/null 2>&1 || { echo "FAIL: compose up"; exit 1; }
 # line on stdout (the daemon prints it the instant Seal returns).
 sealed=0
 for _ in $(seq 1 600); do
-  if dc logs honest 2>&1 | grep -q "bond: sealed a .* storage bond"; then sealed=1; break; fi
+  if dc logs honest 2>&1 | grep -q "bond: sealed a .* bond"; then sealed=1; break; fi
   sleep 0.1
 done
 t1=$(date +%s.%N)
@@ -95,13 +95,13 @@ if [ "$sealed" = 1 ]; then
 else
   echo "FAIL: honest never sealed a bond"; dc logs honest | tail -20; pass=0; PLOT_WALL="n/a"
 fi
-echo "  seal line: $(dc logs honest 2>&1 | grep -m1 'bond: sealed a .* storage bond')"
+echo "  seal line: $(dc logs honest 2>&1 | grep -m1 'bond: sealed a .* bond')"
 
-# On-disk plot size: the persisted plot is a single <nodeid>.plot file under
-# <store>/plot (adapters/diskplot). This IS the resident cost C1 charges.
+# On-disk plot size: a stacked bond persists its layers as <store>/plot/stack-<id>/layer-N.bin
+# (adapters/diskplot/stack.go). Their sum IS the resident cost C1 charges.
 sleep 2
-PLOT_BYTES=$(dc exec -T honest sh -c 'stat -c %s /data/plot/*.plot 2>/dev/null | head -1' | tr -d '\r\n ')
-PLOT_HUMAN=$(dc exec -T honest sh -c 'du -h /data/plot/*.plot 2>/dev/null | cut -f1' | tr -d '\r\n ')
+PLOT_BYTES=$(dc exec -T honest sh -c 'stat -c %s /data/plot/stack-*/layer-*.bin 2>/dev/null | awk "{s+=\$1} END{print s+0}"' | tr -d '\r\n ')
+PLOT_HUMAN=$(dc exec -T honest sh -c 'du -ch /data/plot/stack-*/layer-*.bin 2>/dev/null | tail -1 | cut -f1' | tr -d '\r\n ')
 echo "  on-disk plot: ${PLOT_BYTES:-?} bytes (${PLOT_HUMAN:-?}) for a $BOND_SIZE bond"
 echo "  plot wall-clock (up→sealed, incl. container/daemon start): ${PLOT_WALL}s"
 
@@ -188,7 +188,7 @@ else
   echo "    refusal below is therefore UNATTRIBUTED this run (cannot rule out a reject-all honest)."; gap2=1
 fi
 # honest + peer are still up (the two launch anchors). Bring up the adversary: a
-# 4K-"bonded" validator outside the launch set that proposes a well-formed block to
+# 1M-bonded validator (under the 4M -min-bond) outside the launch set that proposes a well-formed block to
 # honest anyway. Before the hand-off only an anchor proposes, so honest refuses it.
 dc --profile adversary up -d adversary >/dev/null 2>&1
 # The adversary ALWAYS prints "⚠ ADVERSARY: -lowbond-propose set" on start, then

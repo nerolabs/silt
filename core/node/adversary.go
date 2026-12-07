@@ -149,7 +149,7 @@ func (n *Node) ProposeBadBlock(target ports.NodeID, forge bool, done func(refuse
 			return
 		}
 		prev, height := n.chain.Head()
-		b, berr := n.mintAdversaryBlock(height, prev, "badproposal")
+		b, berr := n.mintAdversaryBlock(height, prev, "badproposal", true)
 		if berr != nil {
 			done(false, berr)
 			return
@@ -213,7 +213,7 @@ func (n *Node) ProposeGoodBlock(target ports.NodeID, done func(accepted bool, er
 			return
 		}
 		prev, height := n.chain.Head()
-		b, berr := n.mintAdversaryBlock(height, prev, "goodproposal")
+		b, berr := n.mintAdversaryBlock(height, prev, "goodproposal", true)
 		if berr != nil {
 			done(false, berr)
 			return
@@ -255,12 +255,20 @@ func (n *Node) ProposeGoodBlock(target ports.NodeID, done func(accepted bool, er
 // only with a less legible error. Signing is LAST — every field the preimage folds must
 // already be in place. A caller that wants a FORGERY corrupts the signature after this
 // returns, so the forgery is the only thing wrong with the block.
-func (n *Node) mintAdversaryBlock(height uint64, prev ports.Hash, tag string) (*chain.Block, error) {
+func (n *Node) mintAdversaryBlock(height uint64, prev ports.Hash, tag string, beacon bool) (*chain.Block, error) {
 	b := &chain.Block{
 		Version: n.chain.MintVersion(height),
 		Height:  height,
 		Prev:    prev,
 		Entries: []ports.Entry{advEntry(tag)},
+	}
+	// The proposal drills carry the beacon fields an honest proposal carries (proposeBlockAt folds
+	// them before the roots). Without them a drill block above the beacon's activation is refused
+	// for its timestamp, and a drill would pass, or its positive control fail, for a reason the
+	// drill is not about. The double-sign drill builds blocks off the live head (Z sits above a
+	// fork block it never committed), so it keeps its blocks as they were.
+	if beacon {
+		n.foldBeacon(b)
 	}
 	switch {
 	case b.Version >= chain.BlockVersionWitnessable:
@@ -344,12 +352,12 @@ func (n *Node) Equivocate(honestX, honestYZ ports.NodeID, done func(error)) {
 		// extending the pinned base, so both are minted against the state this chain
 		// holds now. Z is NOT built here — it extends Y, and Y's post-apply state does
 		// not exist until Y is placed (see the zDone leg).
-		x, xerr := n.mintAdversaryBlock(height, prev, "X")
+		x, xerr := n.mintAdversaryBlock(height, prev, "X", false)
 		if xerr != nil {
 			done(xerr)
 			return
 		}
-		y, yerr := n.mintAdversaryBlock(height, prev, "Y")
+		y, yerr := n.mintAdversaryBlock(height, prev, "Y", false)
 		if yerr != nil {
 			done(yerr)
 			return
@@ -391,7 +399,7 @@ func (n *Node) Equivocate(honestX, honestYZ ports.NodeID, done func(error)) {
 				return
 			}
 			prev, height := n.chain.Head()
-			z, zerr := n.mintAdversaryBlock(height, prev, "Z")
+			z, zerr := n.mintAdversaryBlock(height, prev, "Z", false)
 			if zerr != nil {
 				done(zerr)
 				return

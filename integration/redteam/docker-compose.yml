@@ -258,7 +258,7 @@ services:
   # The forger and the low-bond proposer each send ONE crafted proposal to H3 and
   # report whether H3 refused it. Mirrors e2e/proposal_reject_test.go:
   #  forger: -forge-block idH3 (corrupted proposer signature)
-  #  lowbond: -bond 128K -lowbond-propose idH3 (not a launch anchor, under-bonded)
+  #  lowbond: -bond 1M -lowbond-propose idH3 (not a launch anchor, under-bonded)
   h3:
     <<: *honest
     profiles: [propose]
@@ -272,7 +272,7 @@ services:
       - -store=/data
       - -validator
       - -objective
-      - -min-bond=1M
+      - -min-bond=4M
       - -min-bond-floor=0
       - -mature-validators=3
       - -require-tokens=0
@@ -304,7 +304,7 @@ services:
       - -store=/data
       - -validator
       - -objective
-      - -min-bond=1M
+      - -min-bond=4M
       - -min-bond-floor=0
       - -mature-validators=3
       - -require-tokens=0
@@ -334,7 +334,7 @@ services:
       - -store=/data
       - -validator
       - -objective
-      - -min-bond=1M
+      - -min-bond=4M
       - -min-bond-floor=0
       - -mature-validators=3
       - -require-tokens=0
@@ -342,11 +342,12 @@ services:
       - -quorum=1
       - -lowbond-propose=${ID_H3:-unset}
       - -bootstrap=${ID_H3:-unset}@10.110.0.31:4001
-      # A tiny 128K bond under the 1M -min-bond, and not a launch anchor: before the
-      # hand-off only anchors propose, so H3 refuses it as "not a launch anchor".
-      # The proposal is otherwise well-formed and correctly signed. -lowbond-propose
-      # lifts the start-up -min-bond refusal for this adversary alone.
-      - -bond=128K
+      # A 1M bond under the 4M -min-bond (a stacked bond is a whole number of MiB),
+      # and not a launch anchor: before the hand-off only anchors propose, so H3
+      # refuses it as "not a launch anchor". The proposal is otherwise well-formed
+      # and correctly signed. -lowbond-propose lifts the start-up -min-bond refusal
+      # for this adversary alone.
+      - -bond=1M
       - -min-bond-floor=0
       - -bond-audit=1s
       - -capacity=1G
@@ -373,7 +374,7 @@ services:
       - -store=/data
       - -validator
       - -objective
-      - -min-bond=1M
+      - -min-bond=4M
       - -min-bond-floor=0
       - -mature-validators=3
       - -require-tokens=0

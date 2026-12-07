@@ -44,7 +44,7 @@ services:
       - -listen=0.0.0.0:4001
       - -store=/data
       - -validator
-      - -min-bond=1M
+      - -min-bond=4M
       - -mature-validators=3
       - -require-tokens=0
       - -anchors=${HONEST_ID:-unset},${PEER_ID:-unset}
@@ -76,7 +76,7 @@ services:
       - -listen=0.0.0.0:4001
       - -store=/data
       - -validator
-      - -min-bond=1M
+      - -min-bond=4M
       - -mature-validators=3
       - -require-tokens=0
       - -anchors=${HONEST_ID:-unset},${PEER_ID:-unset}
@@ -104,7 +104,7 @@ services:
       bond:
         ipv4_address: 10.100.0.11
 
-  # NEGATIVE control: an UNDER-BONDED validator (a 4K "plot", under the 1M
+  # NEGATIVE control: an UNDER-BONDED validator (a 1M plot, under the 4M
   # -min-bond) outside the launch set that tries to propose to honest anyway
   # (-lowbond-propose, which also lifts the start-up -min-bond refusal for this
   # adversary alone). honest refuses it before attesting, as "not a launch
@@ -121,13 +121,13 @@ services:
       - -listen=0.0.0.0:4001
       - -store=/data
       - -validator
-      - -min-bond=1M
+      - -min-bond=4M
       - -mature-validators=3
       - -require-tokens=0
       - -anchors=${HONEST_ID:-unset},${PEER_ID:-unset}
       - -quorum=1
       - -bootstrap=${HONEST_ID:-unset}@10.100.0.10:4001
-      - -bond=4K
+      - -bond=1M   # a stacked bond is a whole number of MiB; 1M is under the 4M -min-bond
       - -min-bond-floor=0
       - -bond-audit=1s
       - -bond-ttl=0
