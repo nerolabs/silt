@@ -920,7 +920,13 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 // judgeProposal is the PREPARE phase's verdict on proposal b, once its token signers' keys have
 // been fetched: validate, check the round's certificate and locks, then sign and reply.
 func (n *Node) judgeProposal(from ports.NodeID, msg ports.Message, env proposeEnv, b *chain.Block) {
-	if verr := n.chain.ValidateProposal(b); verr != nil {
+	verr := n.chain.ValidateProposal(b)
+	if verr == nil {
+		// A trusted validator signs no proposal another validator made; asked only once the
+		// block's own checks passed, so a forged block names no one.
+		verr = n.chain.ForeignProposer(b)
+	}
+	if verr != nil {
 		n.noteOtherValidator(verr, "proposal")
 		if errors.Is(verr, chain.ErrWrongParent) && n.parkProposal(from, msg, b.Height) {
 			return // answered when the parent lands or the hold expires

@@ -24,6 +24,7 @@ type otherRig struct {
 	bID   ports.NodeID
 	block chain.Block
 	acks  []bool
+	votes []bool
 	lg    *levelCaptureLog
 }
 
@@ -55,8 +56,11 @@ func newOtherRig(t *testing.T, sole, forge bool) *otherRig {
 	}
 	r := &otherRig{sched: sched, n: nd, peer: net.Endpoint(b.NodeID()), bID: b.NodeID(), block: blk, lg: lg}
 	r.peer.SetHandler(func(_ ports.NodeID, msg ports.Message) {
-		if msg.Kind == ports.MsgCommitAck {
+		switch msg.Kind {
+		case ports.MsgCommitAck:
 			r.acks = append(r.acks, msg.OK)
+		case ports.MsgAttestReply:
+			r.votes = append(r.votes, msg.OK)
 		}
 	})
 	return r
@@ -121,5 +125,40 @@ func TestTrustedValidatorReportsAnotherValidatorAndKeepsItsChain(t *testing.T) {
 	}
 	if ab.n.OtherValidator().Count != 0 {
 		t.Fatal("ablation: a replica without the setting reported another validator")
+	}
+}
+
+func (r *otherRig) propose() {
+	_ = r.peer.Send(r.n.ID(), ports.Message{Kind: ports.MsgProposeBlock, RID: 99, Data: chain.Encode(&r.block)})
+	r.sched.Run()
+}
+
+// A trusted validator signs no proposal another validator made: the proposal passes the
+// network's own checks (ValidateProposal), and the node then refuses it as another validator's
+// and reports it. A forged proposal is refused and reports no one. Ablation: without the
+// sole-proposer setting the same proposal is attested.
+func TestTrustedValidatorSignsNoProposalFromAnotherValidator(t *testing.T) {
+	r := newOtherRig(t, true, false)
+	r.propose()
+	if len(r.votes) != 1 || r.votes[0] {
+		t.Fatalf("replies %v, want one refusal", r.votes)
+	}
+	if o := r.n.OtherValidator(); o.Count != 1 || o.Via != "proposal" || o.ID != fmt.Sprintf("%x", r.bID[:]) {
+		t.Fatalf("OtherValidator = %+v, want one refusal via proposal naming %x", o, r.bID[:])
+	}
+
+	f := newOtherRig(t, true, true)
+	f.propose()
+	if len(f.votes) != 1 || f.votes[0] {
+		t.Fatalf("forged: replies %v, want one refusal", f.votes)
+	}
+	if o := f.n.OtherValidator(); o.Count != 0 {
+		t.Fatalf("a forged proposal reported another validator: %+v", o)
+	}
+
+	ab := newOtherRig(t, false, false)
+	ab.propose()
+	if len(ab.votes) != 1 || !ab.votes[0] {
+		t.Fatalf("ablation: without the sole-proposer setting the proposal must be attested, replies %v", ab.votes)
 	}
 }

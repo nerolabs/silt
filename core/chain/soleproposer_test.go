@@ -35,7 +35,8 @@ func (s *soleWorld) by(signer *hybridsig.PrivateKey, prev ports.Hash, h uint64, 
 }
 
 // A trusted validator's replica takes no block another validator proposed, by any path: not a
-// proposal it would sign, not a committed block, and not a taller fork offered to Reconcile. The
+// proposal it would sign (ForeignProposer, asked after ValidateProposal), not a committed block,
+// and not a taller fork offered to Reconcile. The
 // refusal names the other proposer. Positive controls: its own block appends, and the same taller
 // fork IS adopted by a replica without the setting (the ablation: drop the refusal and the reorg
 // happens).
@@ -55,7 +56,11 @@ func TestSoleProposerRefusesAnotherValidatorsBlockByEveryPath(t *testing.T) {
 			t.Fatalf("%s: names %s, want the other validator %s", path, fe.Proposer, otherID)
 		}
 	}
-	assertForeign("ValidateProposal", s.c.ValidateProposal(o1))
+	// ValidateProposal is the network's rule and stays clean; the node asks ForeignProposer after it.
+	if err := s.c.ValidateProposal(o1); err != nil {
+		t.Fatalf("setup: the other validator's block must pass the network's own checks: %v", err)
+	}
+	assertForeign("ForeignProposer", s.c.ForeignProposer(o1))
 	assertForeign("Append", s.c.Append(*o1))
 	if s.c.Len() != 1 {
 		t.Fatalf("a refused block was applied: len %d, want 1", s.c.Len())
@@ -64,6 +69,9 @@ func TestSoleProposerRefusesAnotherValidatorsBlockByEveryPath(t *testing.T) {
 	own := s.by(s.prop, s.g.Hash(), 1, 1)
 	if err := s.c.ValidateProposal(own); err != nil {
 		t.Fatalf("control: own proposal refused: %v", err)
+	}
+	if err := s.c.ForeignProposer(own); err != nil {
+		t.Fatalf("control: own proposal reported as another validator's: %v", err)
 	}
 	if err := s.c.Append(*own); err != nil {
 		t.Fatalf("control: own block refused: %v", err)
@@ -117,7 +125,10 @@ func TestSoleProposerForgedBlockNamesNoOne(t *testing.T) {
 	}
 
 	signed := s.by(s.other, s.g.Hash(), 1, 21)
-	if err := s.c.ValidateProposal(signed); !errors.Is(err, ErrForeignProposer) {
+	if err := s.c.ValidateProposal(signed); err != nil {
+		t.Fatalf("control: the correctly signed block must pass the network's checks: %v", err)
+	}
+	if err := s.c.ForeignProposer(signed); !errors.Is(err, ErrForeignProposer) {
 		t.Fatalf("control: the correctly signed block gave %v, want ErrForeignProposer", err)
 	}
 }

@@ -3822,13 +3822,6 @@ func (c *Chain) Blocks(from uint64) []Block {
 // signing: ancestry, proposer signature and reputation, and that every
 // entry is well-formed and new.
 func (c *Chain) ValidateProposal(b *Block) error {
-	if err := c.validateProposal(b); err != nil {
-		return err
-	}
-	return c.foreignProposer(b) // after the block's own checks, so a forged block names no one
-}
-
-func (c *Chain) validateProposal(b *Block) error {
 	// era-4 (v5) — THE ONE ACCEPT COMPOSITION, proposal entry (v5-ONLY: BOTH node entry
 	// points dispatch, so the attester signs under the rule the committer accepts under).
 	// The era-1/era-2 body below is BYTE-UNTOUCHED. Both non-Accept outcomes REFUSE:
