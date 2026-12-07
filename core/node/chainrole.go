@@ -1710,6 +1710,10 @@ func (n *Node) gatherTwoPhase(b *chain.Block, attesters, broadcast []ports.NodeI
 	if q := n.chain.ConfigQuorum(); q > quorum {
 		quorum = q
 	}
+	// The operator's floor is node policy (chain.GatherFloor): dropped in a mature epoch, where the
+	// frozen-weight rule is the bar, and capped before the hand-off at what the governing set can
+	// supply. RequiredQuorum below is validity and is never capped.
+	quorum = n.chain.GatherFloor(quorum, b.Height, b.ProposerID())
 	if req := n.chain.RequiredQuorum(); req > quorum {
 		quorum = req
 	}
