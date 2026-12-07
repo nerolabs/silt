@@ -15,8 +15,10 @@
 #  NEGATIVE a shortcut is rejected:
 #  (1) a bond below -min-bond-floor earns NO standing — the daemon
 #  fails closed at startup with the real refusal string;
-#  (2) an UNDER-BONDED validator's proposal is REFUSED by an honest
-#  peer before it will attest (-lowbond-propose over the wire).
+#  (2) an UNDER-BONDED validator outside the launch set has its proposal
+#  REFUSED by an honest anchor before it will attest, as "not a launch
+#  anchor" (-lowbond-propose over the wire; the reason is read from the
+#  honest anchor's own journal).
 #
 # Usage:./run.sh build, run all phases, tear down; exit 0 = PASS
 #  BOND_SIZE=128M ./run.sh bigger bond (longer plot, more disk — the point)
@@ -44,11 +46,12 @@ docker build -q -t silt-bond . >/dev/null || { echo "FAIL: docker build"; exit 1
 # the deterministic NodeIDs (H(pubkey) of a fixed -id-seed) before launch.
 sid() { dc run --rm --no-deps -T honest silt id -id-seed "$1" 2>/dev/null | tr -d '\r\n '; }
 echo "== learn the deterministic validator NodeIDs (silt id in a container) =="
-HONEST_ID=$(sid 1); PEER_ID=$(sid 2)
-[ -n "$HONEST_ID" ] && [ -n "$PEER_ID" ] || { echo "FAIL: could not derive NodeIDs"; exit 1; }
+HONEST_ID=$(sid 1); PEER_ID=$(sid 2); ADV_ID=$(sid 9)
+[ -n "$HONEST_ID" ] && [ -n "$PEER_ID" ] && [ -n "$ADV_ID" ] || { echo "FAIL: could not derive NodeIDs"; exit 1; }
 export HONEST_ID PEER_ID
 echo "  honest id: $HONEST_ID"
 echo "  peer   id: $PEER_ID"
+echo "  adversary id: $ADV_ID"
 
 pass=1
 gap2=0   # PHASE 2 (low-bond negative control) undeliverable → a harness gap, not a FAIL
@@ -62,7 +65,7 @@ echo "########## PHASE 0 — NEGATIVE: bond below -min-bond-floor earns nothing 
 # validator that silently earns nothing (M0 F1/F2 anti-release).
 FLOOR_OUT=$(dc run --rm --no-deps -T \
   honest silt daemon -draw-window=5 -id-seed=1 -listen=0.0.0.0:4001 -store=/data \
-  -validator -objective=false -min-rep=100 -quorum=1 \
+  -validator -min-bond=1M -mature-validators=3 -require-tokens=0 -anchors="$HONEST_ID,$PEER_ID" -quorum=1 \
   -bond=16M -min-bond-floor=64M -bond-audit=1s -bond-ttl=0 -capacity=1G -log=info 2>&1)
 FLOOR_RC=$?
 echo "  exit code: $FLOOR_RC (nonzero = refused to run)"
@@ -184,9 +187,9 @@ else
   echo "  POSITIVE-2: GAP — peer could not DELIVER a well-formed proposal to honest (connect race); the low-bond"
   echo "    refusal below is therefore UNATTRIBUTED this run (cannot rule out a reject-all honest)."; gap2=1
 fi
-# honest + peer are still up (real qualified validators). Bring up the adversary:
-# a 4K-"bonded" validator that proposes a well-formed block to honest anyway. An
-# honest validator refuses to attest a proposer without a qualifying bond.
+# honest + peer are still up (the two launch anchors). Bring up the adversary: a
+# 4K-"bonded" validator outside the launch set that proposes a well-formed block to
+# honest anyway. Before the hand-off only an anchor proposes, so honest refuses it.
 dc --profile adversary up -d adversary >/dev/null 2>&1
 # The adversary ALWAYS prints "⚠ ADVERSARY: -lowbond-propose set" on start, then
 # retries ProposeBadBlock until it can DIAL honest; only then does it print the
@@ -214,10 +217,18 @@ if [ "$armed" = 1 ]; then
   done
 fi
 echo "  adversary armed=$armed; verdict: ${ADV_VERDICT:-<none delivered>}"
-if echo "$ADV_VERDICT" | grep -q "correctly REJECTED"; then
-  echo "  NEGATIVE-2: PASS (under-bonded proposal refused before attest)"
+# The adversary sees only OK:false, so its verdict cannot say WHY. honest's journal
+# (-log=debug) records the reason on every refusal, and it must be the launch-set rule:
+# the drill builds its block at honest's head (it waits for that), so a wrong parent
+# cannot be it.
+ADV_REASON=$(dc exec -T honest sh -c "grep -E 'gather/prepare: REJECTED \\(ValidateProposal\\)' /data/debug.log 2>/dev/null" | grep -F "$ADV_ID" | tail -1 | tr -d '\r')
+echo "  honest's recorded reason: ${ADV_REASON:-<none>}"
+if echo "$ADV_VERDICT" | grep -q "correctly REJECTED" && ! echo "$ADV_REASON" | grep -q "is not a launch anchor"; then
+  echo "  NEGATIVE-2: FAIL (honest refused the proposal, but not as 'not a launch anchor': the refusal is incidental, not the defence)"; pass=0
+elif echo "$ADV_VERDICT" | grep -q "correctly REJECTED"; then
+  echo "  NEGATIVE-2: PASS (under-bonded proposal from outside the launch set refused before attest, as 'not a launch anchor')"
 elif echo "$ADV_VERDICT" | grep -q "UNEXPECTEDLY ACCEPTED"; then
-  echo "  NEGATIVE-2: FAIL (under-bonded proposal ACCEPTED over the wire — real C1 breach)"; dc logs adversary | tail -15; pass=0
+  echo "  NEGATIVE-2: FAIL (a proposal from outside the launch set was ACCEPTED over the wire — real C1 breach)"; dc logs adversary | tail -15; pass=0
 else
   echo "  NEGATIVE-2: GAP — the adversary could not DELIVER a proposal to honest within 150s"
   echo "    (armed=$armed, undeliverable ⟺ no verdict). The low-bond refusal is UNTESTED here, not failed,"

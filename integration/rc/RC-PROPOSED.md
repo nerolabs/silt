@@ -329,7 +329,9 @@ objective-only. Scenario 1b now drives the committed slash on an objective four-
 (the cloud sheet's `184-equivocation-island` shape); the full suite passed twice in a row on a
 clean e2-standard-8. Scenario 1's premise window was widened from 90 to 240 s after a measured
 2-in-8 miss rate that was the same on the previous base and on main — a pre-existing flake,
-not a regression. `retention` failed once inside the full sweep under load and passes 3 of 3
+not a regression. *(7 Dec 2026: reputation mode is removed. `redteam` runs objective
+throughout, and its equivocation scenario is now the island, which asserts that the slash
+commits; the `-objective=false` seats are gone.)* `retention` failed once inside the full sweep under load and passes 3 of 3
 alone; its sweep budget is 900 s.
 
 *Done:* fresh clone, no credentials, no committed binary → the suite runner builds from
@@ -767,7 +769,9 @@ both, and a slash-only block is not empty so this cannot arm a proposal with not
 equivocation seats run `-objective=false`, and the drain that carries a queued proof is gated on
 `Objective()` in its first line — so there the proof can never ride, fix or no fix. That is a
 property of the DRILL, not the product, and the right answer was not to convert a suite whose other
-scenarios depend on the subjective posture. The cloud sheet already runs a contained equivocation
+scenarios depend on the subjective posture. *(7 Dec 2026: superseded. Reputation mode is removed,
+so the suite was converted: every redteam topology now runs objective launch anchors, and the
+island is its equivocation scenario.)* The cloud sheet already runs a contained equivocation
 ISLAND that is `-objective` with four anchors and its own genesis, and it already asserted the slash
 FIRED. It now also asserts what the history COMMITTED.
 

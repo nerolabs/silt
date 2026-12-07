@@ -10,6 +10,7 @@ package node
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 
 	"github.com/fxamacker/cbor/v2"
@@ -142,21 +143,54 @@ func (n *Node) ProposeBadBlock(target ports.NodeID, forge bool, done func(refuse
 		done(false, ErrNoChain)
 		return
 	}
-	prev, height := n.chain.Head()
-	b, berr := n.mintAdversaryBlock(height, prev, "badproposal")
-	if berr != nil {
-		done(false, berr)
-		return
-	}
-	if forge && len(b.ProposerSig) > 0 {
-		b.ProposerSig[0] ^= 0xFF // corrupt the signature so ValidateProposal's verify fails
-	}
-	n.request(target, ports.Message{Kind: ports.MsgProposeBlock, Data: chain.Encode(b)}, func(resp ports.Message, err error) {
-		if err != nil {
-			done(false, err)
+	n.atTargetHead(target, func(herr error) {
+		if herr != nil {
+			done(false, herr)
 			return
 		}
-		done(!resp.OK, nil) // OK:false = refused to attest = the defence held
+		prev, height := n.chain.Head()
+		b, berr := n.mintAdversaryBlock(height, prev, "badproposal")
+		if berr != nil {
+			done(false, berr)
+			return
+		}
+		if forge && len(b.ProposerSig) > 0 {
+			b.ProposerSig[0] ^= 0xFF // corrupt the signature so ValidateProposal's verify fails
+		}
+		n.request(target, ports.Message{Kind: ports.MsgProposeBlock, Data: chain.Encode(b)}, func(resp ports.Message, err error) {
+			if err != nil {
+				done(false, err)
+				return
+			}
+			done(!resp.OK, nil) // OK:false = refused to attest = the defence held
+		})
+	})
+}
+
+// ErrNotAtTargetHead is returned by the proposal drills while this node's head differs from the
+// target's. The caller retries; this node's chain sync closes the gap meanwhile.
+var ErrNotAtTargetHead = errors.New("node: adversary drill: this node's head is not the target's yet")
+
+// atTargetHead calls then(nil) once this node's head is the target's, so a drill's block is built
+// at the target's head. A block built anywhere else is refused for its parent, which would let a
+// drill pass on a refusal that has nothing to do with the fault under test.
+func (n *Node) atTargetHead(target ports.NodeID, then func(error)) {
+	n.request(target, ports.Message{Kind: ports.MsgGetChainHead}, func(resp ports.Message, err error) {
+		if err != nil {
+			then(err)
+			return
+		}
+		var theirs ports.Hash
+		if resp.Kind != ports.MsgChainHeadReply || !resp.OK || len(resp.Data) != len(theirs) {
+			then(ErrNotAtTargetHead)
+			return
+		}
+		copy(theirs[:], resp.Data)
+		if ours, _ := n.chain.Head(); ours != theirs {
+			then(ErrNotAtTargetHead)
+			return
+		}
+		then(nil)
 	})
 }
 
@@ -173,18 +207,24 @@ func (n *Node) ProposeGoodBlock(target ports.NodeID, done func(accepted bool, er
 		done(false, ErrNoChain)
 		return
 	}
-	prev, height := n.chain.Head()
-	b, berr := n.mintAdversaryBlock(height, prev, "goodproposal")
-	if berr != nil {
-		done(false, berr)
-		return
-	}
-	n.request(target, ports.Message{Kind: ports.MsgProposeBlock, Data: chain.Encode(b)}, func(resp ports.Message, err error) {
-		if err != nil {
-			done(false, err)
+	n.atTargetHead(target, func(herr error) {
+		if herr != nil {
+			done(false, herr)
 			return
 		}
-		done(resp.OK, nil) // OK:true = attested = the target accepts a well-formed, bonded proposal
+		prev, height := n.chain.Head()
+		b, berr := n.mintAdversaryBlock(height, prev, "goodproposal")
+		if berr != nil {
+			done(false, berr)
+			return
+		}
+		n.request(target, ports.Message{Kind: ports.MsgProposeBlock, Data: chain.Encode(b)}, func(resp ports.Message, err error) {
+			if err != nil {
+				done(false, err)
+				return
+			}
+			done(resp.OK, nil) // OK:true = attested = the target accepts a well-formed, bonded proposal
+		})
 	})
 }
 

@@ -1646,11 +1646,11 @@ flow_equivocation_island() {
   #  ledger evicting alone is not F2, which is the whole point of queuing the proof
   #  for on-chain recording.
   #
-  #  THE ISLAND IS THE RIGHT PLACE AND integration/redteam IS NOT. The drain that
-  #  carries a queued proof is gated on Objective() in its first line, and redteam's
-  #  equivocation seats run -objective=false, so there the proof can never ride
-  #  whatever the product does. The island is -objective with four anchors, so a
-  #  proposal can actually carry it.
+  #  THE ISLAND IS THE RIGHT PLACE. The drain that carries a queued proof is gated
+  #  on Objective() in its first line, and the island is -objective with four
+  #  anchors, so a proposal can actually carry it. (integration/redteam now runs
+  #  this same island shape as its equivocation scenario: reputation mode, where
+  #  its old seats ran, is removed.)
   #
   #  The wait is bounded and its failure is SEPARATED from the detection above, so a
   #  committed-set miss can never be read as "the slash did not fire".
