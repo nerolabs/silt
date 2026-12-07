@@ -630,17 +630,20 @@ func TestChainRevocationCommitsOverTCP(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e spawns processes; skipped under -short")
 	}
-	// Objective consensus: three launch anchors, so a commit takes two of them (a real quorum), and
-	// C, the revoker, is an anchor too: before the hand-off only anchors propose. Tokens are not
-	// under test here, so the founder opts out of them (-require-tokens 0).
+	// Objective consensus: four launch anchors, so a commit takes three of them (n−f with f = 1),
+	// and C, the revoker, is an anchor too: before the hand-off only anchors propose. Four, not
+	// three: C restarts below, and at three anchors f = 0, so every anchor must sign and the chain
+	// stops while C is down. With four, A, B and D keep committing through C's restart. Tokens are
+	// not under test here, so the founder opts out of them (-require-tokens 0).
 	idA0 := identity.FromSeed(3001).NodeID().String()
 	idB := identity.FromSeed(3002).NodeID().String()
 	idC := identity.FromSeed(3003).NodeID().String()
-	revAnchors := idA0 + "," + idB + "," + idC
+	idD := identity.FromSeed(3004).NodeID().String()
+	revAnchors := idA0 + "," + idB + "," + idC + "," + idD
 	a := startDaemon(t, "A",
 		"-listen", "127.0.0.1:0", "-store", t.TempDir(),
 		"-serve-registry", "127.0.0.1:0", "-validator",
-		"-anchors", revAnchors, "-mature-validators", "3", "-require-tokens", "0", "-attesters", idB+","+idC,
+		"-anchors", revAnchors, "-mature-validators", "5", "-require-tokens", "0", "-attesters", idB+","+idC+","+idD,
 		"-min-bond", "1M", "-min-bond-floor", "0", "-bond", "8M", "-bond-audit", "1s",
 		"-capacity", "1G", "-mdns=false", "-id-seed", "3001")
 	peer := a.waitFor(t, rePeer, 20*time.Second)
@@ -651,17 +654,24 @@ func TestChainRevocationCommitsOverTCP(t *testing.T) {
 	b := startDaemon(t, "B",
 		"-listen", "127.0.0.1:0", "-store", t.TempDir(),
 		"-bootstrap", bootstrapA, "-validator",
-		"-anchors", revAnchors, "-mature-validators", "3", "-require-tokens", "0", "-attesters", idA+","+idC,
+		"-anchors", revAnchors, "-mature-validators", "5", "-require-tokens", "0", "-attesters", idA+","+idC+","+idD,
 		"-min-bond", "1M", "-min-bond-floor", "0", "-bond", "8M", "-bond-audit", "1s",
 		"-capacity", "1G", "-mdns=false", "-id-seed", "3002")
 	b.waitFor(t, reBootstrap, 20*time.Second)
-	// C runs from the start, so all three anchors commit the publish; it restarts on its own store
+	d := startDaemon(t, "D",
+		"-listen", "127.0.0.1:0", "-store", t.TempDir(),
+		"-bootstrap", bootstrapA, "-validator",
+		"-anchors", revAnchors, "-mature-validators", "5", "-require-tokens", "0", "-attesters", idA+","+idB+","+idC,
+		"-min-bond", "1M", "-min-bond-floor", "0", "-bond", "8M", "-bond-audit", "1s",
+		"-capacity", "1G", "-mdns=false", "-id-seed", "3004")
+	d.waitFor(t, reBootstrap, 20*time.Second)
+	// C runs from the start, so all four anchors commit the publish; it restarts on its own store
 	// below with the root to revoke.
 	storeC := t.TempDir()
 	cArgs := func(extra ...string) []string {
 		return append([]string{"-listen", "127.0.0.1:0", "-store", storeC,
 			"-bootstrap", bootstrapA, "-validator",
-			"-anchors", revAnchors, "-mature-validators", "3", "-require-tokens", "0", "-attesters", idA + "," + idB,
+			"-anchors", revAnchors, "-mature-validators", "5", "-require-tokens", "0", "-attesters", idA + "," + idB + "," + idD,
 			"-min-bond", "1M", "-min-bond-floor", "0", "-bond", "8M", "-bond-audit", "1s",
 			"-capacity", "1G", "-mdns=false", "-id-seed", "3003"}, extra...)
 	}
@@ -709,7 +719,7 @@ func TestChainRevocationCommitsOverTCP(t *testing.T) {
 
 	reRevoked := regexp.MustCompile(`proposed on-chain revocation of ` + h.Root.String())
 	c.waitFor(t, reRevoked, 60*time.Second)
-	_ = b
+	_, _ = b, d
 }
 
 // TestObjectiveConsensusCommitsOverTCP is the e2e tier for objective fork-choice

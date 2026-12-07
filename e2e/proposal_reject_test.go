@@ -93,3 +93,36 @@ func TestLowBondProposerRejectedObjectiveOverTCP(t *testing.T) {
 	waitForInLog(t, filepath.Join(storeA, "debug.log"),
 		regexp.MustCompile(`gather/prepare: REJECTED \(ValidateProposal\).*is not a launch anchor`), 30*time.Second)
 }
+
+// TestGoodProposalDrillIsAcceptedOnAnAdvancedChain: the drills' positive control (-goodpropose)
+// must be attested by an honest anchor at any height, not only at the genesis. A drill block is
+// built the way an honest proposal is (beacon fields, proposer and carried certificate before the
+// roots); without that its committed state root disagrees with the target's once the chain carries
+// onions and certificates, the target refuses it, and the reject drills it vouches for lose their
+// control. Two anchors commit past height 12, then B restarts as the -goodpropose drill.
+func TestGoodProposalDrillIsAcceptedOnAnAdvancedChain(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e spawns processes; skipped under -short")
+	}
+	idA := identity.FromSeed(8901).NodeID().String()
+	idB := identity.FromSeed(8902).NodeID().String()
+	storeB := t.TempDir()
+	objective := func(store, seed string, extra ...string) []string {
+		return append([]string{"-listen", "127.0.0.1:0", "-store", store, "-validator",
+			"-min-bond", "4M", "-min-bond-floor", "0", "-mature-validators", "3", "-require-tokens", "0",
+			"-anchors", idA + "," + idB, "-quorum", "1", "-bond", "8M", "-bond-audit", "1s",
+			"-capacity", "1G", "-mdns=false", "-id-seed", seed}, extra...)
+	}
+	a := startDaemon(t, "A(anchor)", objective(t.TempDir(), "8901", "-attesters", idB)...)
+	pa := a.waitFor(t, rePeer, 20*time.Second)
+	boot := idA + "@" + pa[2]
+	b0 := startDaemon(t, "B(anchor)", objective(storeB, "8902", "-attesters", idA, "-bootstrap", boot)...)
+	a.waitFor(t, regexp.MustCompile(`committed block 1[2-9] `), 240*time.Second)
+	b0.cmd.Process.Kill()
+	_ = b0.wait()
+	b := startDaemon(t, "B(goodpropose)", objective(storeB, "8902", "-attesters", idA, "-bootstrap", boot, "-goodpropose", idA)...)
+	m := b.waitFor(t, regexp.MustCompile(`goodpropose proposal (ACCEPTED|UNEXPECTEDLY REJECTED) by `+idA), 150*time.Second)
+	if m[1] != "ACCEPTED" {
+		t.Fatalf("the honest anchor refused the drill's well-formed proposal on an advanced chain: %q", m[0])
+	}
+}
