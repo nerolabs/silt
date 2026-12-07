@@ -66,6 +66,7 @@ type witnessableSwarm struct {
 	head   ports.Hash
 	net    *simnet.Network
 	sched  *simclock.Scheduler
+	nodes  []*Node // every validator, server and second included
 }
 
 func witnessableValidators(t *testing.T) witnessableSwarm {
@@ -176,7 +177,7 @@ func witnessableValidators(t *testing.T) witnessableSwarm {
 	}
 
 	return witnessableSwarm{
-		server: nodes[0], second: nodes[1], vals: all, box: boxNode, cold: cold,
+		server: nodes[0], second: nodes[1], vals: all, box: boxNode, cold: cold, nodes: nodes,
 		parent: parent, cand: mintCandidate(t, c, ids, "the-candidate"),
 		head: head, net: net, sched: sched,
 	}

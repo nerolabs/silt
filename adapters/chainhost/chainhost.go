@@ -8,6 +8,7 @@ package chainhost
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -110,6 +111,10 @@ func (h *Host) Publish(ctx context.Context, e ports.Entry) error {
 // guillotined the ~1.5 MB genesis round; the client polls Lookup until the entry commits.
 // Only the slow gather is async — every refusal is still synchronous. nil = accepted.
 func (h *Host) PublishAsync(_ context.Context, e ports.Entry) error {
+	// Learn the token's signers' issuer keys first: the check below cannot count a signature
+	// whose key this node has not fetched yet, and a publish has one try. A timeout here only
+	// means the check runs with what was learned.
+	_ = h.onLoop(func(done func()) { h.Node.PrefetchTokenIssuerKeys(e, done) })
 	var vErr error
 	forwarded := false
 	err := h.onLoop(func(done func()) {
@@ -131,6 +136,10 @@ func (h *Host) PublishAsync(_ context.Context, e ports.Entry) error {
 		}
 		if verr := validate(e); verr != nil {
 			vErr = fmt.Errorf("%w: %w", ports.ErrEntryRefused, verr)
+			if errors.Is(verr, node.ErrTokenSignerKeysUnavailable) {
+				// Not a refusal: this validator could not check the token yet. The client retries.
+				vErr = fmt.Errorf("%w: %w", ports.ErrEntryRetryLater, verr)
+			}
 			done() // a synchronous refusal — the client gets the reason
 			return
 		}

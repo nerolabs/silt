@@ -132,6 +132,13 @@ func TestVersionFloorOverTCP(t *testing.T) {
 		return strings.Join(hs, "\n")
 	}
 
+	// Every validator bonds before the floor is raised, the old node included: once the floor is
+	// enforced, the upgraded validators refuse the old node's consensus messages, its stacked
+	// initialization steps among them, so a bond still initializing then would never complete.
+	// Four stacked bonds at the e2e draw window: about 91 s for three anchors and 2 min for a joiner
+	// (Try silt, 6 Dec 2026); 5 min for margin.
+	a.waitFor(t, regexp.MustCompile(`chain: saved .* bonded=4 `), 5*time.Minute)
+
 	// Content published while every node is current, so the old node holds some of it.
 	src := filepath.Join(t.TempDir(), "payload.bin")
 	if err := os.WriteFile(src, []byte(strings.Repeat("the old node still serves this. ", 4096)), 0o644); err != nil {

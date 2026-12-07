@@ -31,8 +31,7 @@ services:
     command:
       - silt
       - daemon
-      - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
-      - -stack-init-vdf-delay=1000
+      - -draw-window=5   # a 5-second draw window: this harness's stacked bonds initialize in minutes
       - -id-seed=2
       - -listen=0.0.0.0:4001
       - -store=/data
@@ -60,8 +59,7 @@ services:
     command:
       - silt
       - daemon
-      - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
-      - -stack-init-vdf-delay=1000
+      - -draw-window=5   # a 5-second draw window: this harness's stacked bonds initialize in minutes
       - -id-seed=1
       - -listen=0.0.0.0:4001
       - -serve-registry=0.0.0.0:4003
@@ -91,8 +89,7 @@ services:
     command:
       - silt
       - daemon
-      - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
-      - -stack-init-vdf-delay=1000
+      - -draw-window=5   # a 5-second draw window: this harness's stacked bonds initialize in minutes
       - -id-seed=10
       - -listen=0.0.0.0:4001
       - -store=/data
@@ -114,8 +111,7 @@ services:
     command:
       - silt
       - daemon
-      - -stacked-activation-height=0   # single-layer bonds: this harness bonds in seconds (R3-7)
-      - -stack-init-vdf-delay=1000
+      - -draw-window=5   # a 5-second draw window: this harness's stacked bonds initialize in minutes
       - -id-seed=11
       - -listen=0.0.0.0:4001
       - -store=/data

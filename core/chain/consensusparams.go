@@ -1,6 +1,7 @@
 package chain
 
 import (
+	"errors"
 	"fmt"
 	"github.com/nerolabs/silt/core/advisory"
 	"sort"
@@ -137,8 +138,9 @@ type ConsensusParams struct {
 	// StackedActivationHeight is the stacked-plot (bond v6) activation height (Config). omitempty:
 	// a genesis that does not set it encodes exactly as before, so no existing chain id changes.
 	StackedActivationHeight uint64 `cbor:"23,keyasint,omitempty"`
-	// StackInitVDFDelay is the stacked-plot init challenge VDF delay (Config). omitempty, as key 23.
-	StackInitVDFDelay uint64 `cbor:"24,keyasint,omitempty"`
+	// Key 24 is retired: it carried StackInitVDFDelay, the squarings of the RSA-2048 VDF a stacked
+	// layer's challenge came from. The challenge now comes from the init-challenge beacon
+	// (beacon.go), which has no delay parameter. Never reuse the number.
 	// TokenIssuers closes publishing to these identities, sorted (Config). omitempty, as key 23.
 	TokenIssuers []ports.NodeID `cbor:"25,keyasint,omitempty"`
 	// MaxBonded caps the non-anchor bonded set (Config). omitempty, as key 23.
@@ -147,6 +149,9 @@ type ConsensusParams struct {
 	StrictPayloads bool `cbor:"27,keyasint,omitempty"`
 	// TokenIssuerKeys pins the issuers' publish keys, sorted by ID (Config). omitempty, as key 23.
 	TokenIssuerKeys []TokenIssuerKey `cbor:"28,keyasint,omitempty"`
+	// DrawWindowSeconds is the init-challenge draw window T (Config). omitempty: 0 means the
+	// default, so a genesis that does not set it keeps its encoding and chain id.
+	DrawWindowSeconds uint64 `cbor:"29,keyasint,omitempty"`
 }
 
 // TokenIssuerKey is one pinned publish key: the issuer and its blindtoken.MarshalPub bytes.
@@ -230,11 +235,11 @@ func ParamsFromConfig(cfg Config, bondLabelSamples int) ConsensusParams {
 		MatureBondedBytes:       cfg.MatureBondedBytes,
 		MatureWindowBlocks:      cfg.MatureWindowBlocks,
 		StackedActivationHeight: cfg.StackedActivationHeight,
-		StackInitVDFDelay:       cfg.StackInitVDFDelay,
 		TokenIssuers:            SortedIDs(cfg.TokenIssuers),
 		MaxBonded:               cfg.MaxBonded,
 		StrictPayloads:          cfg.StrictPayloads,
 		TokenIssuerKeys:         SortedIssuerKeys(cfg.TokenIssuerKeys),
+		DrawWindowSeconds:       cfg.DrawWindowSeconds,
 	}
 }
 
@@ -262,10 +267,10 @@ func (p ConsensusParams) Diff(q ConsensusParams) []string {
 	add("era3-activation-height", p.Era3ActivationHeight, q.Era3ActivationHeight)
 	add("era4-activation-height", p.Era4ActivationHeight, q.Era4ActivationHeight)
 	add("stacked-activation-height", p.StackedActivationHeight, q.StackedActivationHeight)
-	add("stack-init-vdf-delay", p.StackInitVDFDelay, q.StackInitVDFDelay)
 	add("-token-issuers", p.TokenIssuers, q.TokenIssuers)
 	add("-max-bonded", p.MaxBonded, q.MaxBonded)
 	add("-strict-payloads", p.StrictPayloads, q.StrictPayloads)
+	add("-draw-window", p.DrawWindowSeconds, q.DrawWindowSeconds)
 	add("-token-issuer-keys", fmt.Sprintf("%x", p.TokenIssuerKeys), fmt.Sprintf("%x", q.TokenIssuerKeys))
 	add("-allow-publisher", p.AllowPublisher, q.AllowPublisher)
 	add("-bond-label-k", p.BondLabelSamples, q.BondLabelSamples)
@@ -296,6 +301,23 @@ func validateParamsPlacement(b *Block) error {
 		return fmt.Errorf("%w: height %d", ErrParamsNotOnGenesis, b.Height)
 	}
 	return nil
+}
+
+// ErrSingleLayerBonds is a committed genesis for an objective network whose bonds are not stacked
+// from height 1.
+var ErrSingleLayerBonds = errors.New("chain: an objective network's bonds are stacked plots from height 1; single-layer (v5) bonds were removed from the launch era")
+
+// singleLayerGenesis reports whether a committed genesis founds an objective network (MinBond > 0)
+// on single-layer bonds: stacked bonds off (activation 0) or deferred (activation > 1, which
+// would open a single-layer window). The MFL Council removed that path from the launch era
+// (5 Dec 2026): every network this binary mints or joins is stacked from height 1. A genesis
+// without committed params (in-process fixtures) is not a network anyone can join, and is not
+// checked here.
+func singleLayerGenesis(p *ConsensusParams) bool { return SingleLayerGenesis(p) }
+
+// SingleLayerGenesis is singleLayerGenesis, for -join to refuse before it adopts a genesis.
+func SingleLayerGenesis(p *ConsensusParams) bool {
+	return p != nil && p.MinBond > 0 && p.StackedActivationHeight != 1
 }
 
 // ErrParamsDiverge is a local configuration that contradicts the chain's committed params.

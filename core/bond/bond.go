@@ -66,8 +66,10 @@
 package bond
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math/bits"
 	"slices"
@@ -80,13 +82,37 @@ import (
 // EncodeAnswer / DecodeAnswer serialize a challenge answer for the wire
 // (MsgBondReply carries it in Message.Data). CBOR is the codec the chain
 // already uses.
-func EncodeAnswer(a Answer) ([]byte, error) { return cbor.Marshal(a) }
+func EncodeAnswer(a Answer) ([]byte, error) { return answerEncMode.Marshal(a) }
 
+// DecodeAnswer reads an answer and refuses any but its one canonical encoding: an unknown key
+// (keys 4 to 6 are retired), or bytes that are not exactly what EncodeAnswer produces for the value
+// they decode to. One answer has one encoding, so whatever commits to an answer by digest commits
+// to the answer and not to a choice of encodings.
 func DecodeAnswer(b []byte) (Answer, error) {
 	var a Answer
-	err := answerDecMode.Unmarshal(b, &a)
-	return a, err
+	if err := answerDecMode.Unmarshal(b, &a); err != nil {
+		return Answer{}, err
+	}
+	canon, err := answerEncMode.Marshal(a)
+	if err != nil {
+		return Answer{}, err
+	}
+	if !bytes.Equal(canon, b) {
+		return Answer{}, errNonCanonicalAnswer
+	}
+	return a, nil
 }
+
+var errNonCanonicalAnswer = errors.New("bond: answer is not in its canonical encoding")
+
+// answerEncMode is the canonical encoding (CBOR core deterministic): sorted keys, shortest forms.
+var answerEncMode = func() cbor.EncMode {
+	em, err := cbor.CoreDetEncOptions().EncMode()
+	if err != nil {
+		panic(err) // static options; cannot fail
+	}
+	return em
+}()
 
 // answerDecMode refuses an answer carrying a field Answer does not define. Keys 4 to 6 once
 // carried a VDF output, proof and delay; an answer that still sends them is from a format this

@@ -65,7 +65,10 @@ var (
 	// ErrEntryRefused wraps a validator's refusal of an entry it checked (a bad token, an
 	// unknown issuer, a malformed entry): a refusal with a reason, not unavailability.
 	ErrEntryRefused = errors.New("entry refused")
-	ErrStoreFull    = errors.New("store capacity exhausted")
+	// ErrEntryRetryLater means a validator could not check the entry yet (a token signer's
+	// issuer key it does not hold, say): not a refusal, and the same entry may succeed on retry.
+	ErrEntryRetryLater = errors.New("entry not checked yet; retry")
+	ErrStoreFull       = errors.New("store capacity exhausted")
 )
 
 // ChunkStore is anywhere chunks can live: an in-memory map, a directory

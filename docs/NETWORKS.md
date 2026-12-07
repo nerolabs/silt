@@ -76,12 +76,17 @@ The genesis cannot be edited. Changing a network's rules means creating a new ne
    The tag must be the same on every anchor.
 
    With the default rules, each validator's storage bond is a **stacked bond**. It is what stops any
-   identity claiming more storage than it holds by more than about 5%. On first start, each anchor
-   seals its bond before blocks commit, then proves it on chain layer by layer. In a test of three
-   anchors on one desktop machine with the default rules, the first block committed after 30
-   seconds (`chain: committed block 1`) and all three anchors were bonded after two and a half
-   minutes. On a small shared-core cloud machine (2 GB, half a core) expect about 40 minutes:
-   11 to seal, then about 7 for each layer's challenge.
+   identity claiming more storage than it holds by more than about 4%. On first start, each anchor
+   seals its bond before blocks commit (about 11 minutes on a small shared-core cloud machine with
+   2 GB and half a core), then proves it on chain in four layers. Each layer's challenge comes from
+   the validators' own proposals in a draw that opens at most once per draw window (`-draw-window`,
+   a genesis setting, 12 hours by default). A retry after a failed initialization reseals the plot.
+
+   **Becoming a validator takes up to about 2 days. Storing, serving, publishing and fetching start
+   immediately.** The anchors propose, attest and sign publish tokens from the first block, before
+   their own bonds complete (within a day and a half of genesis). The window bounds how much bond
+   setup can add to the chain, however many validators are setting up at once, and every new
+   validator holds its storage for that time before it counts.
 
 5. **Publish the joining command and the tag.** Give people this, with your values filled in:
 
@@ -97,8 +102,8 @@ The genesis cannot be edited. Changing a network's rules means creating a new ne
    not propose blocks yet, so it hands each initialization step to the validators it syncs with,
    and whichever proposes next carries it. They accept its first step once their bond audit (every
    minute by default) has seen it hold a plot of that size. After that, each of the four layers
-   waits on a challenge computation (a VDF): about 20 seconds on a desktop core, about 7 minutes
-   on a small shared-core cloud machine.
+   waits for the next draw window's challenge draw: up to about 2 days in all at the default
+   window.
 
 ## How joining works
 

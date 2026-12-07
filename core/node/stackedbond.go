@@ -7,13 +7,11 @@ package node
 // A validator that does not propose submits its steps for a proposer to carry (stackedsubmit.go).
 
 import (
-	"bytes"
 	"crypto/ed25519"
-	"sync"
+	"fmt"
 
 	"github.com/nerolabs/silt/core/bond"
 	"github.com/nerolabs/silt/core/chain"
-	"github.com/nerolabs/silt/core/vdf"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -22,12 +20,12 @@ const stackSealWindow = 256 << 20
 
 // StackedVerifiers returns the chain's v6 verifiers (core/bond), for SetStackedVerifiers.
 func StackedVerifiers() (
-	func(pk []byte, size int64, layers int, attempt uint64, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool,
+	chain.LayerVerifier,
 	func(root ports.Hash, size int64, nonce uint64, answer []byte) bool,
 ) {
-	layer := func(pk []byte, size int64, layers int, attempt uint64, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, delay uint64, k int, proof []byte) bool {
+	layer := func(pk []byte, size int64, layers int, attempt uint64, layer int, root, below, chal ports.Hash, k int, proof []byte) bool {
 		p, err := bond.DecodeLayerProof(proof)
-		return err == nil && bond.VerifyLayerWithVDF(pk, size, layers, attempt, layer, root, below, chalInput, vdfY, vdfPi, k, p, vdf.Default(), delay)
+		return err == nil && bond.VerifyLayer(pk, size, layers, attempt, layer, root, below, chal, k, p)
 	}
 	possession := func(root ports.Hash, size int64, nonce uint64, answer []byte) bool {
 		a, err := bond.DecodeAnswer(answer)
@@ -189,6 +187,9 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 	if n.stacked == nil || n.chain == nil || n.signer == nil || !n.chain.StackedActiveAt(h) || n.chain.IsSlashed(n.id) {
 		return chain.BondInit{}, false
 	}
+	if n.ownStepParked() {
+		return chain.BondInit{}, false // refused as not yet valid at its last fold, and the head has not moved
+	}
 	sp := n.stacked
 	if n.stackedBound() {
 		if build {
@@ -222,6 +223,9 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 			n.startStackReseal(want)
 			return chain.BondInit{}, false
 		}
+		if n.ownStepSuppressedAs(0, false) {
+			return chain.BondInit{}, false
+		}
 		return commit(0)
 	}
 	if !ok || rec.Done() {
@@ -243,39 +247,29 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 	}
 	if rec.Proved {
 		if j+1 < chain.StackLayers {
+			if n.ownStepSuppressedAs(uint32(j+1), false) {
+				return chain.BondInit{}, false
+			}
 			return commit(j + 1)
 		}
 		return chain.BondInit{}, false
 	}
-	// The challenge VDF: delay squarings over the committed input. A real network's delay is
-	// about a minute, which must never run on the event loop (the node could neither attest nor
-	// sync meanwhile), so it runs on a background worker and the step is due only once it is done.
-	// A small delay (tests, sims) runs inline, which keeps them deterministic.
-	vp := vdf.Default()
-	in := chain.StackChallengeInput(rec.ChalSeed, n.id, rec.Layer, rec.Root)
-	delay := n.chain.StackInitVDFDelay()
-	var vo vdf.Proof
-	if delay <= stackVDFInlineMax {
-		if !build {
-			return chain.BondInit{}, true
-		}
-		var err error
-		if vo, err = vdf.Eval(vp, in, delay); err != nil {
-			n.logf(ports.LogWarn, "stacked bond: challenge VDF failed", "layer", j, "err", err)
-			return chain.BondInit{}, false
-		}
-	} else {
-		var ready bool
-		if vo, ready = n.stackVDFResult(in, delay); !ready {
-			return chain.BondInit{}, false // the worker is still squaring; it wakes the loop when done
-		}
-		if !build {
-			return chain.BondInit{}, true
-		}
+	// The challenge: the closing value of the beacon draw the Commit fixed (chain beacon.go).
+	// Until that draw closes the step is not due; proposers move the beacon meanwhile.
+	ms, closed := n.chain.DrawOf(rec.ChalDraw)
+	if !closed || n.ownStepSuppressedAs(uint32(j), true) {
+		return chain.BondInit{}, false
 	}
-	p, err := sp.ProveLayer(j, bond.LayerChallenge(vp, vo.Y), chain.StackInitK)
+	if !build {
+		return chain.BondInit{}, true
+	}
+	p, err := sp.ProveLayer(j, chain.InitChallenge(ms.R, n.id, rec.Attempt, rec.Layer, rec.Root), chain.StackInitK)
 	if err != nil {
-		n.logf(ports.LogWarn, "stacked bond: cannot prove layer", "layer", j, "err", err)
+		// The plot no longer matches its seal (a damaged layer file, say): the step is due and can
+		// never be built from it, so the node re-derives the plot. Sealing is deterministic, so a
+		// reseal for the recorded attempt brings back the roots the chain recorded.
+		n.logf(ports.LogWarn, "stacked bond: cannot prove layer; resealing the plot for the recorded attempt", "layer", j, "attempt", rec.Attempt, "err", err)
+		n.startStackReseal(rec.Attempt)
 		return chain.BondInit{}, false
 	}
 	raw, err := bond.EncodeLayerProof(p)
@@ -283,9 +277,9 @@ func (n *Node) bondInitStep(h uint64, build bool) (chain.BondInit, bool) {
 		return chain.BondInit{}, false
 	}
 	if strict {
-		return chain.NewBondInitProveRevealing(n.signer, id, sp.Size, uint32(j), sp.Roots[j], raw, vo.Y, vo.Pi), true
+		return chain.NewBondInitProveRevealing(n.signer, id, sp.Size, uint32(j), sp.Roots[j], raw), true
 	}
-	return chain.NewBondInitProve(n.signer, id, sp.Size, uint32(j), raw, vo.Y, vo.Pi), true
+	return chain.NewBondInitProve(n.signer, id, sp.Size, uint32(j), raw), true
 }
 
 // dropStackedLowerLayers releases every layer below the final once the chain has bound it.
@@ -333,6 +327,7 @@ const stackedStepDelay = 100 * ports.Millisecond
 // height's designee proposes between sweeps (proposeDrain's early rule), so this adds no race.
 func (n *Node) offerStackedStep() {
 	n.prunePeerBondInits()
+	n.offerBeaconWork()
 	if n.stacked == nil || n.chain == nil {
 		return
 	}
@@ -360,46 +355,190 @@ func (n *Node) offerStackedStep() {
 	})
 }
 
-// stackVDFInlineMax is the largest init VDF delay run inline on the event loop: milliseconds.
-const stackVDFInlineMax = 1 << 16
+// beaconPace is how long after a commit the round-0 designee offers a beacon-only proposal. It is
+// the ceiling on the rate of blocks the empty-block exception produces: at most one per 5 s,
+// 17,280 a day, and then only while a layer this node counts as work (beaconWorkDue) is waiting.
+// An honest initialization waits about two draws per layer, so at 37 equal validators (a draw
+// closes after about 15 heights) its four layers take at most about 10 minutes of beacon-only
+// blocks.
+const beaconPace = 5 * ports.Second
 
-// stackVDFJob is the background challenge VDF for one committed layer. The worker writes the
-// result under mu; the loop reads it.
-type stackVDFJob struct {
-	mu    sync.Mutex
-	input []byte
-	delay uint64
-	done  bool
-	out   vdf.Proof
-	err   error
+// offerBeaconWork runs after every commit: while a committed layer waits for its challenge draw
+// and beaconWorkDue counts it, the next height's round-0 designee offers a proposal beaconPace
+// later instead of at the next sync sweep, so the draw closes in minutes rather than many sweeps.
+// A proposer-loop rule of the same kind as offerPeerWork: policy, not validity (chain beacon.go).
+// Later rounds' designees are reached by the round machinery as for any other work.
+func (n *Node) offerBeaconWork() {
+	if n.chain == nil || n.signer == nil || n.beaconArmed {
+		return
+	}
+	_, h := n.chain.Head()
+	if !n.beaconWorkDue(h) {
+		n.logf(ports.LogDebug, "beacon: no work-free proposal due", "height", h, "awaiting", n.chain.BeaconAwaiting(h),
+			"work_free_now", n.chain.BeaconWorkFreeAt(h, n.nowSeconds()), "counted_layer", n.countedLayerWaiting())
+		n.armDrawBoundary(h)
+		return
+	}
+	// The turn is the current round's designee, the same seat the proposer drain measures from
+	// (drainDistance). Arming only the round-0 designee once the height's round had advanced left
+	// the round's designee unarmed and the round-0 designee's own drain declining, so the height
+	// waited for a sync sweep.
+	round := n.roundsFor().Round
+	if d, ok := n.chain.DesignatedProposer(h, round); !ok || d != n.id {
+		n.logf(ports.LogDebug, "beacon: work-free proposal due, not this node's turn", "height", h, "round", round, "designee", d)
+		return
+	}
+	n.logf(ports.LogDebug, "beacon: offering a work-free proposal", "height", h, "round", round, "in", beaconPace)
+	n.beaconArmed = true
+	n.clock.AfterFunc(beaconPace, func() {
+		n.beaconArmed = false
+		if n.bondDrainInFlight {
+			// A drain is still in flight: offer again after another pace instead of dropping the
+			// offer, which left the height to the next sync sweep.
+			n.offerBeaconWork()
+			return
+		}
+		if _, now := n.chain.Head(); now != h {
+			// A block landed while the offer was armed, and that commit's own offer was absorbed
+			// by the armed flag: offer again for the new height rather than wait for a sweep.
+			n.offerBeaconWork()
+			return
+		}
+		n.proposeDrain(true)
+	})
 }
 
-// stackVDFResult returns the challenge VDF for (input, delay) if the background worker has
-// finished it, starting the worker if this is a new input. When it finishes, the worker wakes the
-// event loop (clock.AfterFunc, the same marshalling the relay authorizer uses) to offer the step.
-func (n *Node) stackVDFResult(input []byte, delay uint64) (vdf.Proof, bool) {
-	if j := n.stackVDF; j != nil && j.delay == delay && bytes.Equal(j.input, input) {
-		j.mu.Lock()
-		defer j.mu.Unlock()
-		if !j.done {
-			return vdf.Proof{}, false
-		}
-		if j.err != nil {
-			n.stackVDF = nil // retried on the next check
-			n.logf(ports.LogWarn, "stacked bond: challenge VDF failed", "err", j.err)
-			return vdf.Proof{}, false
-		}
-		return j.out, true
+// beaconWorkDue reports whether moving the beacon at h is work this node should propose for: the
+// chain admits a work-free block while any committed layer awaits its draw (validity), but this
+// node spends proposals on it only for a layer of its own, or of an identity whose plot its bond
+// audit has proved at the committed size (the same gate admitPeerBondInit applies to a starting
+// commit). A stranger's throwaway Layer-0 commit, backed by no audited plot, keeps no honest
+// proposer making empty blocks (MFL Council confirmation read, 5 Dec 2026). Policy, not validity.
+func (n *Node) beaconWorkDue(h uint64) bool {
+	if n.chain == nil || !n.chain.BeaconWorkFreeAt(h, n.nowSeconds()) {
+		return false
 	}
-	j := &stackVDFJob{input: append([]byte(nil), input...), delay: delay}
-	n.stackVDF = j
-	n.logf(ports.LogInfo, "stacked bond: computing the layer challenge VDF in the background", "squarings", delay)
-	go func() {
-		out, err := vdf.Eval(vdf.Default(), j.input, j.delay)
-		j.mu.Lock()
-		j.out, j.err, j.done = out, err, true
-		j.mu.Unlock()
-		n.clock.AfterFunc(0, n.offerStackedStep)
-	}()
-	return vdf.Proof{}, false
+	return n.countedLayerWaiting()
+}
+
+// countedLayerWaiting reports whether some waiting layer counts as this node's proposer work.
+func (n *Node) countedLayerWaiting() bool {
+	pb, audited := n.ledger.(provenBonds)
+	if !audited {
+		pb = nil
+	}
+	return beaconWorkFor(n.id, n.chain.AwaitingInits(), pb)
+}
+
+// beaconWorkFor is beaconWorkDue's rule over its inputs: some awaiting layer is self's, a
+// governing launch anchor's (genesis vouches for it; no one has audited a launch anchor's first
+// plot), or an identity's whose audited plot covers the committed size. A nil auditor audits
+// nothing.
+func beaconWorkFor(self ports.NodeID, awaiting []chain.AwaitingInit, audit provenBonds) bool {
+	for _, w := range awaiting {
+		if w.ID == self || w.Anchor || (audit != nil && audit.ProvenBondBytes(w.ID) >= w.Size) {
+			return true
+		}
+	}
+	return false
+}
+
+// armDrawBoundary wakes this node at the next draw-window boundary when a layer it counts is
+// waiting for a draw that has not opened yet: on an idle chain nothing else makes a block at the
+// boundary, and the boundary block is the one that opens the draw.
+func (n *Node) armDrawBoundary(h uint64) {
+	if n.drawBoundaryArmed {
+		return
+	}
+	at, ok := n.chain.NextDrawOpensAt()
+	if !ok || !n.chain.BeaconAwaiting(h) || !n.countedLayerWaiting() {
+		return
+	}
+	wait := ports.Duration(0)
+	if now := n.nowSeconds(); at > now {
+		wait = ports.Duration(at-now) * ports.Second
+	}
+	n.drawBoundaryArmed = true
+	n.logf(ports.LogDebug, "beacon: waking at the next draw-window boundary", "height", h, "opens_at", at, "wait", wait)
+	n.clock.AfterFunc(wait+stackedStepDelay, func() {
+		n.drawBoundaryArmed = false
+		n.offerBeaconWork()
+	})
+}
+
+// ownStepKey is the state this node's own initialization step is derived from: its committed
+// record and the plot it holds (a reseal installs a new plot, so it changes the key).
+func (n *Node) ownStepKey() string {
+	rec, ok := n.chain.BondInitOf(n.id)
+	return fmt.Sprintf("%v %d %v %x %d %d %x %p", ok, rec.Layer, rec.Proved, rec.Root, rec.CommitHeight, rec.CooldownUntil, rec.Final, n.stacked)
+}
+
+// ownStepParked reports whether this node's own step was refused as not yet valid at a fold and
+// the head has not moved since. It clears a park the chain has moved past.
+func (n *Node) ownStepParked() bool {
+	if n.ownStepParkedAt == (ports.Hash{}) {
+		return false
+	}
+	if head, _ := n.chain.Head(); head == n.ownStepParkedAt {
+		return true
+	}
+	n.ownStepParkedAt = ports.Hash{}
+	return false
+}
+
+// ownStepSuppressedAs reports whether the own step (layer, prove) is the one refused as stale or
+// permanent under the record and plot this node holds now. It clears a suppression whose state has
+// changed.
+func (n *Node) ownStepSuppressedAs(layer uint32, prove bool) bool {
+	if n.ownStepSuppressed == "" {
+		return false
+	}
+	if n.ownStepKey() != n.ownStepSuppressed {
+		n.ownStepSuppressed = ""
+		return false
+	}
+	return n.ownStepSuppressedStep.layer == layer && n.ownStepSuppressedStep.prove == prove
+}
+
+// suppressOwnStep records step as refused under the current record and plot.
+func (n *Node) suppressOwnStep(step chain.BondInit) {
+	n.ownStepSuppressed = n.ownStepKey()
+	n.ownStepSuppressedStep.layer, n.ownStepSuppressedStep.prove = step.Layer, step.IsProve()
+}
+
+// ownStepCarried checks this node's own initialization step for block b, as the mempool checks an
+// entry at its fold, and reports whether b may carry it. A refused step is left out, so the block
+// still goes out, and handled by its class (chain.BondInitRefusalClass):
+//   - transient (its draw not closed, its own commit block, a cooldown): parked until the head moves;
+//   - stale (out of order, expired, or a proof that does not answer its challenge): dropped and
+//     re-derived from the current record; a proof that fails in order means the plot no longer
+//     matches its seal, so the plot is resealed for the recorded attempt (sealing is deterministic,
+//     so the roots the chain recorded come back);
+//   - permanent (below the floor, malformed, slashed): dropped, logged once, and not built again
+//     while the record and plot stay as they are.
+func (n *Node) ownStepCarried(step chain.BondInit, b *chain.Block) bool {
+	err := n.chain.ValidateBondInitStep(step, b.Height, b.Prev)
+	if err == nil {
+		return true
+	}
+	switch chain.BondInitRefusalClass(err) {
+	case chain.BondInitTransient:
+		n.ownStepParkedAt = b.Prev
+		n.logf(ports.LogDebug, "stacked bond: own step parked until the chain moves", "layer", step.Layer, "prove", step.IsProve(), "err", err)
+	case chain.BondInitStale:
+		n.suppressOwnStep(step)
+		n.ownInitSubmitRaw = nil // peers get the re-derived step, not this one
+		rec, ok := n.chain.BondInitOf(n.id)
+		reseal := ok && step.IsProve() && !rec.Proved && rec.Layer == step.Layer
+		n.logf(ports.LogInfo, "stacked bond: own step is stale; re-deriving it", "layer", step.Layer, "prove", step.IsProve(), "reseal", reseal, "err", err)
+		if reseal {
+			n.startStackReseal(rec.Attempt)
+		}
+	default:
+		if !n.ownStepSuppressedAs(step.Layer, step.IsProve()) {
+			n.logf(ports.LogInfo, "stacked bond: own step can never be valid; not carried", "layer", step.Layer, "prove", step.IsProve(), "err", err)
+		}
+		n.suppressOwnStep(step)
+	}
+	return false
 }

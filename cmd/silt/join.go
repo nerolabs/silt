@@ -104,8 +104,6 @@ var genesisFlags = []genesisFlag{
 	{"maintainer-threshold", func(p *chain.ConsensusParams) (string, bool) { return gitoa(p.MaintainerThreshold), true }, sameString},
 	{"mature-bonded", func(p *chain.ConsensusParams) (string, bool) { return gitoa(p.MatureBondedBytes), true }, sameSize},
 	{"mature-window", func(p *chain.ConsensusParams) (string, bool) { return gitoa(p.MatureWindowBlocks), true }, sameString},
-	{"stacked-activation-height", func(p *chain.ConsensusParams) (string, bool) { return gitoa(p.StackedActivationHeight), true }, sameString},
-	{"stack-init-vdf-delay", func(p *chain.ConsensusParams) (string, bool) { return gitoa(p.StackInitVDFDelay), true }, sameString},
 	{"token-issuers", func(p *chain.ConsensusParams) (string, bool) {
 		ids := make([]string, len(p.TokenIssuers))
 		for i, a := range p.TokenIssuers {
@@ -122,6 +120,9 @@ var genesisFlags = []genesisFlag{
 		return strings.Join(pairs, ","), true
 	}, sameSet},
 	{"strict-payloads", func(p *chain.ConsensusParams) (string, bool) { return strconv.FormatBool(p.StrictPayloads), true }, sameString},
+	{"draw-window", func(p *chain.ConsensusParams) (string, bool) {
+		return strconv.FormatUint(p.DrawWindowSeconds, 10), true
+	}, sameString},
 }
 
 // joinNetwork reads the network's genesis (saved, else from a peer), checks it against
@@ -166,6 +167,10 @@ func joinNetwork(fs *flag.FlagSet, storeDir, bootstrap, expect string) (ports.Ha
 	}
 	if g.Height != 0 || g.Params == nil {
 		return none, "", nil, fmt.Errorf("-join: %s has a genesis that commits no rules (it predates committed parameters); join it with its founder's flags instead", display)
+	}
+	if chain.SingleLayerGenesis(g.Params) {
+		return none, "", nil, fmt.Errorf("-join: %s: %w. This release joins networks whose bonds are stacked from height 1; "+
+			"a network founded on single-layer bonds is joined with the release its operators name", display, chain.ErrSingleLayerBonds)
 	}
 
 	// An operator may still type a genesis flag, but only one that agrees with the network.

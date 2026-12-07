@@ -13,7 +13,6 @@ import (
 	"github.com/nerolabs/silt/core/bond"
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
-	"github.com/nerolabs/silt/core/vdf"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -87,9 +86,13 @@ func stackedFixtureWith(t *testing.T, bondSize int64, strict bool) (*chain.Chain
 	g := &chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{mkEntry("genesis-stacked")}}
 	chain.Sign(g, aid.Signer())
 	cfg := chain.Config{Quorum: 1, MinBond: 128 << 10, Anchors: anchors, AnchorQuorum: 1, MatureValidators: 99,
-		StackedActivationHeight: 1, Era3ActivationHeight: 1, Era4ActivationHeight: 1, StrictPayloads: strict}
+		StackedActivationHeight: 1, Era3ActivationHeight: 1, Era4ActivationHeight: 1, StrictPayloads: strict, ByzantineQuorum: true, DrawWindowSeconds: 5}
 
-	nd := New(aid.NodeID(), DefaultConfig(), sched, net.Endpoint(aid.NodeID()), memstore.New())
+	ncfg := DefaultConfig()
+	if stackedFixtureOfflinePeer {
+		ncfg.RequestTimeout = 20 * ports.Second // a send to the offline peer takes this long to give up
+	}
+	nd := New(aid.NodeID(), ncfg, sched, net.Endpoint(aid.NodeID()), memstore.New())
 	nd.SetLedger(credit.New(50_000, 0))
 	lg := &levelCaptureLog{}
 	nd.SetLogger(lg)
@@ -105,7 +108,7 @@ func stackedFixtureWith(t *testing.T, bondSize int64, strict bool) (*chain.Chain
 	nd.EnableObjectiveChain()
 	// A second, unbonded anchor: the peer the stacked validator syncs with (the drain runs on a
 	// sync sweep, and a real validator always has peers).
-	peer := New(bid.NodeID(), DefaultConfig(), sched, net.Endpoint(bid.NodeID()), memstore.New())
+	peer := New(bid.NodeID(), ncfg, sched, net.Endpoint(bid.NodeID()), memstore.New())
 	peer.SetLedger(credit.New(50_000, 0))
 	pch := chain.New(cfg, func(ports.NodeID) int64 { return 0 })
 	if err := pch.AppendGenesis(*g); err != nil {
@@ -115,10 +118,27 @@ func stackedFixtureWith(t *testing.T, bondSize int64, strict bool) (*chain.Chain
 	peer.EnableObjectiveChain()
 	peer.Bootstrap([]ports.NodeID{aid.NodeID()}, func() {})
 	sched.Run()
-	nd.StartChainSync([]ports.NodeID{bid.NodeID()}, nil)
-	peer.StartChainSync([]ports.NodeID{aid.NodeID()}, nil)
+	ndTargets, peerTargets := []ports.NodeID{bid.NodeID()}, []ports.NodeID{aid.NodeID()}
+	if stackedFixtureOfflinePeer {
+		// A validator both sync with that is not running: every commit's broadcast waits out the
+		// request timeout on it.
+		off := identity.FromSeed(9399).NodeID()
+		net.Endpoint(off) // a node the network knows of, and drops every message to: no reply, ever
+		net.Kill(off)
+		ndTargets, peerTargets = append(ndTargets, off), append(peerTargets, off)
+	}
+	nd.StartChainSync(ndTargets, nil)
+	peer.StartChainSync(peerTargets, nil)
 
-	sched.RunUntil(sched.Now().Add(nd.cfg.ChainSyncInterval * 60))
+	// Step in seconds until the bond completes, recording how long it took, then run out the window.
+	start, end := sched.Now(), sched.Now().Add(nd.cfg.ChainSyncInterval*60)
+	stackedFixtureBondedAfter = -1
+	for sched.Now() < end {
+		sched.RunUntil(sched.Now().Add(ports.Second))
+		if r, ok := ch.BondInitOf(aid.NodeID()); ok && r.Done() && stackedFixtureBondedAfter < 0 {
+			stackedFixtureBondedAfter = ports.Duration(sched.Now() - start)
+		}
+	}
 
 	rec, ok := ch.BondInitOf(aid.NodeID())
 	_, h := ch.Head()
@@ -147,48 +167,6 @@ func stackedFixtureWith(t *testing.T, bondSize int64, strict bool) (*chain.Chain
 	}
 	t.Logf("initialized and bonded by head %d", h)
 	return ch, cfg, nd
-}
-
-// wakeClock records AfterFunc calls (the worker's wake-up, from its own goroutine) on a channel.
-type wakeClock struct{ wakes chan struct{} }
-
-func (c *wakeClock) Now() ports.Time { return 0 }
-func (c *wakeClock) AfterFunc(_ ports.Duration, _ func()) func() {
-	c.wakes <- struct{}{}
-	return func() {}
-}
-
-// TestALongInitVDFRunsOffTheEventLoop: a challenge VDF above the inline limit (a real network's
-// is about a minute) is computed by a background worker. The first check starts it and reports
-// not-ready instead of blocking the loop; the worker wakes the loop when done; the next check
-// returns a proof that verifies.
-func TestALongInitVDFRunsOffTheEventLoop(t *testing.T) {
-	sched := simclock.New()
-	net := simnet.New(sched, 1, simnet.DefaultConfig())
-	id := identity.FromSeed(9401)
-	clk := &wakeClock{wakes: make(chan struct{}, 4)}
-	nd := New(id.NodeID(), DefaultConfig(), clk, net.Endpoint(id.NodeID()), memstore.New())
-	input := []byte("a committed layer's challenge input")
-	const delay = stackVDFInlineMax + 1
-	if _, ready := nd.stackVDFResult(input, delay); ready {
-		t.Fatal("a long VDF reported ready at once: it ran on the caller's goroutine")
-	}
-	select {
-	case <-clk.wakes:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the background worker never woke the loop")
-	}
-	out, ready := nd.stackVDFResult(input, delay)
-	if !ready {
-		t.Fatal("the worker finished but the result is not ready")
-	}
-	if !vdf.Verify(vdf.Default(), input, out) || out.T != delay {
-		t.Fatal("the background VDF does not verify")
-	}
-	if _, ready := nd.stackVDFResult([]byte("another layer's input"), delay); ready {
-		t.Fatal("a new input reused the previous layer's VDF")
-	}
-	<-clk.wakes // let the second worker finish before the test exits
 }
 
 // fnClock hands every AfterFunc callback (the reseal worker's wake-up, from its own goroutine) to
@@ -250,5 +228,139 @@ func TestARetryResealsThePlotOffTheEventLoop(t *testing.T) {
 	select {
 	case <-clk.fns: // offerStackedStep may arm nothing without a chain; drain anything it scheduled
 	default:
+	}
+}
+
+type fixedProven map[ports.NodeID]int64
+
+func (f fixedProven) ProvenBondBytes(id ports.NodeID) int64 { return f[id] }
+
+// TestAnUnauditedCommitKeepsNoProposerMakingEmptyBlocks (MFL Council confirmation read, 5 Dec
+// 2026): a layer waiting for its draw is proposer work only if it is this node's own, or this node's
+// bond audit has proved the committing identity's plot at the committed size. A stranger's
+// throwaway commit, with no audited plot behind it, is not. CONTROL: the same stranger, audited at
+// the committed size, is work; audited below it, is not.
+func TestAnUnauditedCommitKeepsNoProposerMakingEmptyBlocks(t *testing.T) {
+	self := identity.FromSeed(9501).NodeID()
+	stranger := identity.FromSeed(9502).NodeID()
+	const size = 256 << 20
+	waiting := []chain.AwaitingInit{{ID: stranger, Size: size}}
+	if beaconWorkFor(self, waiting, nil) || beaconWorkFor(self, waiting, fixedProven{}) {
+		t.Fatal("a stranger's unaudited commit counted as proposer work")
+	}
+	if beaconWorkFor(self, waiting, fixedProven{stranger: size - 1}) {
+		t.Fatal("a stranger audited below its committed size counted as proposer work")
+	}
+	if !beaconWorkFor(self, waiting, fixedProven{stranger: size}) {
+		t.Fatal("CONTROL FAILED: a stranger audited at its committed size is not proposer work")
+	}
+	if !beaconWorkFor(self, []chain.AwaitingInit{{ID: self, Size: size}}, nil) {
+		t.Fatal("this node's own waiting layer is not proposer work")
+	}
+	if !beaconWorkFor(self, []chain.AwaitingInit{{ID: stranger, Size: size, Anchor: true}}, nil) {
+		t.Fatal("a governing launch anchor's waiting layer is not proposer work")
+	}
+}
+
+// TestTheDrainsDesigneeIsTheChainsDesignee: on a beacon network the proposer drain treats as
+// designee exactly the node the chain does (chain.DesignatedProposer): the round-r designee sits
+// at distance 0, every other node at a positive distance. The drain once offset the per-height
+// designee order by the height again, so the real round-0 designee waited for sync sweeps and
+// draws advanced only at the sweep's cadence. CONTROL: without the beacon, the drain keeps its
+// height-keyed rotation over the proposer list.
+func TestTheDrainsDesigneeIsTheChainsDesignee(t *testing.T) {
+	ch, _, _ := stackedFixtureWith(t, 1<<20, false)
+	_, head := ch.Head()
+	for h := head; h < head+4; h++ { // several heights, so a height offset cannot vanish by chance
+		if !ch.BeaconActiveAt(h) {
+			t.Fatal("fixture: the beacon is not active")
+		}
+		order := ch.DesigneeOrder(h)
+		if len(order) < 2 {
+			t.Fatalf("fixture: %d designees, want at least 2", len(order))
+		}
+		for round := uint64(0); round < 2*uint64(len(order)); round++ {
+			want, ok := ch.DesignatedProposer(h, round)
+			if !ok {
+				t.Fatal("no designee")
+			}
+			for self, id := range order {
+				dist := drainDistance(len(order), self, h, round, true)
+				if (id == want) != (dist == 0) {
+					t.Fatalf("height %d round %d: node %d has drain distance %d, chain designee is %v", h, round, self, dist, id == want)
+				}
+			}
+		}
+	}
+	// Control: the height-keyed rotation without the beacon.
+	if drainDistance(4, 3, 10, 1, false) != 0 || drainDistance(4, 0, 10, 1, false) != 1 {
+		t.Fatal("CONTROL FAILED: the non-beacon rotation moved")
+	}
+}
+
+// stackedFixtureOfflinePeer, when set, has stackedFixtureWith add a validator that never runs to both
+// nodes' sync targets, with a 20 s request timeout.
+var stackedFixtureOfflinePeer bool
+
+// stackedFixtureBondedAfter is how long the last stackedFixtureWith run took to bond its validator,
+// in simulated time; -1 if it never did.
+var stackedFixtureBondedAfter ports.Duration = -1
+
+// TestAStackedValidatorBondsWithoutWaitingForSyncSweeps: with the drain and the beacon offer both
+// following the chain's designee for the current round, a validator's four layers advance at the
+// beacon pace and the draw window, not at the 30 s sync sweep. In-process it bonds in about 31 s
+// of simulated time (150 s while the drain named the wrong designee). It must stay under three
+// sync intervals.
+func TestAStackedValidatorBondsWithoutWaitingForSyncSweeps(t *testing.T) {
+	_, _, nd := stackedFixtureWith(t, 1<<20, false)
+	if stackedFixtureBondedAfter < 0 {
+		t.Fatal("the validator never bonded")
+	}
+	if limit := 3 * nd.cfg.ChainSyncInterval; stackedFixtureBondedAfter > limit {
+		t.Fatalf("bonding took %v s of simulated time, over %v s: initialization steps are waiting for sync sweeps",
+			stackedFixtureBondedAfter/ports.Second, limit/ports.Second)
+	}
+	t.Logf("bonded after %v s of simulated time", stackedFixtureBondedAfter/ports.Second)
+}
+
+// TestAnOfflinePeerDoesNotHoldTheNextProposal: with a validator offline, a commit's broadcast to it
+// waits out the request timeout (about 22 s on a daemon). The proposer's drain is released at the
+// local commit, not when that broadcast gives up, and a paced beacon offer that finds a drain in
+// flight re-arms instead of dropping, so a validator still bonds without waiting for sync sweeps.
+// CONTROL: the same run with every peer up.
+func TestAnOfflinePeerDoesNotHoldTheNextProposal(t *testing.T) {
+	stackedFixtureOfflinePeer = true
+	defer func() { stackedFixtureOfflinePeer = false }()
+	_, _, nd := stackedFixtureWith(t, 1<<20, false)
+	offline := stackedFixtureBondedAfter
+	stackedFixtureOfflinePeer = false
+	stackedFixtureWith(t, 1<<20, false)
+	if offline < 0 {
+		t.Fatal("with a peer offline the validator never bonded")
+	}
+	if limit := 3 * nd.cfg.ChainSyncInterval; offline > limit {
+		t.Fatalf("with a peer offline bonding took %v s of simulated time, over %v s (all peers up: %v s)",
+			offline/ports.Second, limit/ports.Second, stackedFixtureBondedAfter/ports.Second)
+	}
+	t.Logf("bonded after %v s with a peer offline, %v s with every peer up", offline/ports.Second, stackedFixtureBondedAfter/ports.Second)
+}
+
+// TestADrainIsReleasedAtItsLocalCommit: the in-flight mark clears when the drained height commits
+// locally, and a finished drain's late callback does not clear a newer drain's mark.
+func TestADrainIsReleasedAtItsLocalCommit(t *testing.T) {
+	n := &Node{}
+	first := n.startDrain(10)
+	n.releaseDrainAt(9)
+	if !n.bondDrainInFlight {
+		t.Fatal("a commit below the drained height released the drain")
+	}
+	n.releaseDrainAt(10)
+	if n.bondDrainInFlight {
+		t.Fatal("the drained height committed locally and the drain is still in flight")
+	}
+	n.startDrain(11)
+	n.endDrain(first) // the first drain's broadcast finishes late
+	if !n.bondDrainInFlight {
+		t.Fatal("a finished drain's late callback cleared a newer drain's mark")
 	}
 }

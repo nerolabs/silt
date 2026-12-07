@@ -16,7 +16,7 @@ package bond
 //
 // Labeling consistency is proved ONCE, layer by layer, at initialization (ProveLayer /
 // VerifyLayer): each layer's root is committed, a challenge is drawn from chain randomness the
-// prover cannot choose, and k nodes are opened with their in-layer parents and their expander
+// prover cannot choose (core/chain's init-challenge beacon), and k nodes are opened with their in-layer parents and their expander
 // parents in the layer below. After that the last layer's root is bound to the identity, and
 // renewals and audits prove possession of it only. Design and review:
 // deploy/redteam-2/R3-7-stacked-plot-design.md.
@@ -31,7 +31,6 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 
-	"github.com/nerolabs/silt/core/vdf"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -280,7 +279,7 @@ type LayerProof struct {
 // only: the seed, the layer, the layer's committed root and the chain challenge. Folding the root
 // in means the root must be fixed before the challenge is known, and folding the challenge in
 // means the prover cannot pick it. (Choosing WHICH chain value is the challenge is the chain's
-// job: one fixed head D blocks after the root is committed.)
+// job: the beacon draw that closes after the root is committed, core/chain beacon.go.)
 //
 // ADVERSARY-SHAPE: capability=ChosenInitChallenge fixture=TestBondInitRefusesOutOfOrderAndEarlyAndForged
 func initTargets(seed []byte, layer int, root, chal ports.Hash, n, k int) []int {
@@ -540,24 +539,6 @@ func DecodeLayerProof(b []byte) (LayerProof, error) {
 	var p LayerProof
 	err := cbor.Unmarshal(b, &p)
 	return p, err
-}
-
-// LayerChallenge derives a layer's initialization challenge from its challenge VDF output, through
-// the canonical value (y and N−y give one challenge, as R3-6 requires of every VDF-derived draw).
-// The prover runs vdf.Eval over the chain's challenge input; the verifier checks the VDF and calls
-// this with the same output, so both derive the same challenge.
-func LayerChallenge(p vdf.Params, y []byte) ports.Hash {
-	return sha256.Sum256(append([]byte("silt/bond/v6/layerchal"), vdf.CanonicalY(p, y)...))
-}
-
-// VerifyLayerWithVDF checks a layer proof whose challenge comes from a VDF of delay squarings over
-// chalInput: the VDF first (sequential work over the committed input), then the layer proof under
-// the challenge derived from its output.
-func VerifyLayerWithVDF(pk []byte, size int64, layers int, attempt uint64, layer int, root, below ports.Hash, chalInput, vdfY, vdfPi []byte, k int, proof LayerProof, p vdf.Params, delay uint64) bool {
-	if delay == 0 || !vdf.Verify(p, chalInput, vdf.Proof{Y: vdfY, Pi: vdfPi, T: delay}) {
-		return false
-	}
-	return VerifyLayer(pk, size, layers, attempt, layer, root, below, LayerChallenge(p, vdfY), k, proof)
 }
 
 // AdoptFinal installs a reloaded final layer (a restart after the chain bound it): the plot then

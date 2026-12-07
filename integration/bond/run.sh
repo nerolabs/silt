@@ -61,7 +61,7 @@ echo "########## PHASE 0 — NEGATIVE: bond below -min-bond-floor earns nothing 
 # A 16M bond under a 64M floor: the daemon must REFUSE to start rather than run a
 # validator that silently earns nothing (M0 F1/F2 anti-release).
 FLOOR_OUT=$(dc run --rm --no-deps -T \
-  honest silt daemon -stacked-activation-height=0 -stack-init-vdf-delay=1000 -id-seed=1 -listen=0.0.0.0:4001 -store=/data \
+  honest silt daemon -draw-window=5 -id-seed=1 -listen=0.0.0.0:4001 -store=/data \
   -validator -objective=false -min-rep=100 -quorum=1 \
   -bond=16M -min-bond-floor=64M -bond-audit=1s -bond-ttl=0 -capacity=1G -log=info 2>&1)
 FLOOR_RC=$?
