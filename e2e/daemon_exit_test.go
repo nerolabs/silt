@@ -1,7 +1,10 @@
 package e2e
 
 import (
+	"fmt"
 	"net"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -65,5 +68,72 @@ func TestADaemonWhoseAddressWasTakenIsRelaunched(t *testing.T) {
 	_, err := held.waitForErr(t, rePeer, 30*time.Second)
 	if err == nil || !strings.Contains(err.Error(), "exited") || held.relaunches != maxBindRelaunches {
 		t.Fatalf("an address held throughout must fail after %d relaunches, naming the exit: relaunches=%d err=%v", maxBindRelaunches, held.relaunches, err)
+	}
+}
+
+// TestAReservedPortSkipsAHeldOneAndADaemonComesUpOnIt: reservePort hands out ports below every
+// ephemeral range, where no outbound connection can borrow one, and skips a port another process
+// holds. Holding the very port it would hand out next, it returns another, and a daemon binds it
+// on its first launch.
+func TestAReservedPortSkipsAHeldOneAndADaemonComesUpOnIt(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e spawns processes; skipped under -short")
+	}
+	heldAddr := fmt.Sprintf("127.0.0.1:%d", peekReservedPort())
+	l, err := net.Listen("tcp", heldAddr)
+	if err != nil {
+		t.Fatalf("setup: could not hold the next reserved port %s: %v", heldAddr, err)
+	}
+	defer l.Close()
+	addr := reservePort(t)
+	if addr == heldAddr {
+		t.Fatalf("reservePort handed out %s, which another listener holds", addr)
+	}
+	_, portStr, _ := net.SplitHostPort(addr)
+	if port, _ := strconv.Atoi(portStr); port >= 32768 {
+		t.Fatalf("reservePort handed out %s, inside an ephemeral range a local dial can borrow", addr)
+	}
+	d := startDaemon(t, "reserved", plainDaemonArgs(t, addr)...)
+	m, err := d.waitForErr(t, rePeer, 30*time.Second)
+	if err != nil || d.relaunches != 0 {
+		t.Fatalf("a daemon on a reserved port must come up on its first launch: relaunches=%d err=%v", d.relaunches, err)
+	}
+	if m[2] != addr {
+		t.Fatalf("the daemon bound %s, not the reserved %s", m[2], addr)
+	}
+}
+
+// TestADaemonThatWarnedOfABindAndExitedOtherwiseIsNotRelaunched: only a startup bind failure (exit
+// status exitStartupBind) is relaunched. A daemon whose pprof server could not bind prints the same
+// "address already in use" text and keeps going; when it then exits for another reason, the wait
+// fails at once, naming that exit. CONTROL: a taken listen address exits with exitStartupBind.
+func TestADaemonThatWarnedOfABindAndExitedOtherwiseIsNotRelaunched(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e spawns processes; skipped under -short")
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	taken := l.Addr().String()
+
+	// The pprof server's bind fails (a warning), then the unpinned registry ref fails startup.
+	d := startDaemon(t, "warned", append(plainDaemonArgs(t, "127.0.0.1:0"),
+		"-debug-addr", taken, "-registry", "https://registry.invalid:4100")...)
+	_, err = d.waitForErr(t, rePeer, 30*time.Second)
+	if d.out.find(regexp.MustCompile(`debug pprof server: .*address already in use`)) == nil {
+		t.Fatalf("setup: the daemon did not print the pprof bind warning before exiting\n%s", d.out.dump())
+	}
+	if err == nil || !strings.Contains(err.Error(), "exit status 1") || d.relaunches != 0 {
+		t.Fatalf("a daemon that exited for another reason after a bind warning must not be relaunched: relaunches=%d err=%v", d.relaunches, err)
+	}
+
+	ctl := startDaemon(t, "taken-listen", plainDaemonArgs(t, taken)...)
+	for !ctl.exitedNow() {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !ctl.exitedOnStartupBind() {
+		t.Fatalf("CONTROL FAILED: a taken listen address must exit with status %d, got %v", exitStartupBind, ctl.exitErr)
 	}
 }
