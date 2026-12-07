@@ -91,6 +91,22 @@ dc logs val2 2>&1 | grep -E 'publish tokens: required' | head -1 | sed 's/^/  va
 echo "== let both validators accrue consensus standing (bond audits) =="
 sleep 16
 
+# The validators run objective launch anchors, where each one's publish (token-issuing) key
+# reaches the chain through the anchors' own blocks: until both are committed a client cannot
+# gather the two token signatures, and every tokened publish fails before it reaches the chain.
+# That is a readiness gap, not a verdict, so each tokened publish below is retried while (and
+# only while) the token gather itself is what failed. Any other outcome is judged as before.
+tokens_not_ready() { grep -qE 'could not gather enough publish-token signatures|no cached publish-credit issuer key|has no committed publish key' "$1"; }
+tokened_add() { # <outfile> <silt swarm add args...>
+  local out=$1 i; shift
+  for i in $(seq 1 24); do
+    dc exec -T holder sh -c "silt swarm add $*" >"$out" 2>&1 || true
+    tokens_not_ready "$out" || return 0
+    sleep 5
+  done
+  echo "  (the validators' publish keys were still not usable after 120s)"
+}
+
 # ─────────────────────────────────────────────────────────────────────────────
 # CLAIM (b) CONTROL 1: a token-less publish is REFUSED (-require-tokens is on). Since 2026-11-26 the
 # client acquires the network's required token by default, so the token-less publish is asked for
@@ -113,7 +129,7 @@ fi
 # ─────────────────────────────────────────────────────────────────────────────
 echo ""
 echo "== CLAIM (b) control 2: an -allow-publisher (durable identity) publish is REFUSED =="
-dc exec -T holder sh -c "silt swarm add /tmp/f0.bin -allow-publisher -peers '$PEERS' -registry '$REG'" >/tmp/econ_addp.out 2>&1 || true
+tokened_add /tmp/econ_addp.out "/tmp/f0.bin -allow-publisher -peers '$PEERS' -registry '$REG'"
 tail -1 /tmp/econ_addp.out | sed 's/^/  /'
 if grep -qiE 'carries a durable Publisher|permanent linkage' /tmp/econ_addp.out; then
   echo "  control 2: PASS — durable-Publisher publish refused (permanent linkage rejected)"
@@ -131,7 +147,7 @@ fi
 echo ""
 echo "== CLAIM (b) positive: a tokened publish (quorum 2) COMMITS with no Publisher =="
 H_BEFORE=$(dc exec -T val1 sh -c 'silt chain-status -store /data' 2>/dev/null | awk '/head height/{print $3}' | tr -d '\r')
-dc exec -T holder sh -c "silt swarm add /tmp/f0.bin -token-quorum 2 -save-token /tmp/tok -peers '$PEERS' -registry '$REG'" >/tmp/econ_add1.out 2>&1 || true
+tokened_add /tmp/econ_add1.out "/tmp/f0.bin -token-quorum 2 -save-token /tmp/tok -peers '$PEERS' -registry '$REG'"
 LINK=$(grep -oE 'silt:v1:[A-Za-z0-9_:-]+' /tmp/econ_add1.out | head -1)
 echo "  link: ${LINK:-<none>}"
 sleep 4
