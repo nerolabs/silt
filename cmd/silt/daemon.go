@@ -1257,8 +1257,7 @@ func cmdDaemon(args []string) error {
 		// reads ONE value — a second copy is how the gather target went path-dependent
 		// once already.
 		if q, quorumDefaulted := effectiveQuorum(quorumSet, *quorum, useObjective, effByz, len(anchorSet)); quorumDefaulted {
-			fmt.Printf("consensus: gather target derived to %d for this untrusted (objective) launch of %d anchor(s) — the shipped default %d would have asked every peer to attest, tolerating NO fault while the published liveness bound is stated at f=1. It never sits below the derived Byzantine bar the commit already demands; set -quorum explicitly to override\n",
-				q, len(anchorSet), *quorum)
+			fmt.Println(derivedQuorumLine(q, len(anchorSet), *quorum))
 			*quorum = q
 		}
 		if useObjective {
@@ -3157,6 +3156,21 @@ func coldStartScaffoldOK(useObjective bool, anchorCount, matureValidators int, w
 // Sized over the LAUNCH SET (the anchors), which is what validatorSetSize itself uses
 // while the network is young; once the network hands off, RequiredQuorum re-sizes over
 // the frozen epoch set at runtime and this default stops mattering.
+// derivedQuorumLine is the start-up line announcing a derived gather target q for a launch of n
+// anchors, where shipped is the -quorum literal it replaces. It states the launch's real fault
+// tolerance f, read back from chain.ByzantineThreshold (a commit needs n−f signers, the proposer and
+// n−f−1 attestations) rather than re-derived here. Below four anchors f is 0 and every anchor must
+// sign, and the line says so plainly rather than implying a tolerance the launch lacks.
+func derivedQuorumLine(q, n, shipped int) string {
+	f := n - 1 - chain.ByzantineThreshold(n)
+	if f < 1 {
+		return fmt.Sprintf("consensus: gather target derived to %d for this untrusted (objective) launch of %d anchor(s): a commit needs the proposer and %d attestation(s), which is every anchor (f = 0). This launch tolerates NO faulty or offline anchor: while any anchor is down, nothing commits. Four anchors are the fewest that tolerate one. Set -quorum explicitly to override",
+			q, n, q)
+	}
+	return fmt.Sprintf("consensus: gather target derived to %d for this untrusted (objective) launch of %d anchor(s): a commit needs the proposer and %d attestation(s), so the launch tolerates f = %d faulty or offline anchor(s). The shipped default %d would have asked every peer to attest and tolerated none. It never sits below the Byzantine bar the commit demands; set -quorum explicitly to override",
+		q, n, q, f, shipped)
+}
+
 func effectiveQuorum(quorumSet bool, explicit int, objectivePath, byzantineSizing bool, anchorCount int) (q int, defaulted bool) {
 	if quorumSet {
 		return explicit, false // an explicit choice always wins, including a raised one
