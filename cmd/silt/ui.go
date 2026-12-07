@@ -555,6 +555,10 @@ type chainInfo struct {
 	// VersionFloor is the maintainers' version-floor advisory in force and this node's release
 	// against it; absent until one is committed.
 	VersionFloor *node.VersionFloorStatus `json:"versionFloor,omitempty"`
+	// Publishing is whether this network takes a publish yet: the issuer signatures a publish
+	// token needs and how many validators can issue so far. Always present; needed 0 means
+	// publishes carry no token.
+	Publishing node.PublishingReadiness `json:"publishing"`
 }
 
 // statusInfo is the GET /api/status document. It is a NAMED type because it is cached:
@@ -1041,6 +1045,7 @@ func (s *uiServer) computeStatus(now time.Time) *statusInfo {
 			out.Chain = &chainInfo{Height: ch.Len(), Entries: ch.EntryCount(),
 				HeadVersion: era.Census.HeadVersion, Era: era, ForeignFormat: s.nd.ForeignFormat(), OtherValidator: s.nd.OtherValidator(),
 				Following: s.nd.ChainFollower(), SelfBonded: ch.BondQualified(s.nd.ID())}
+			out.Chain.Publishing, _ = s.nd.PublishingReadiness()
 			if vf, ok := s.nd.VersionFloor(); ok {
 				out.Chain.VersionFloor = &vf
 			}

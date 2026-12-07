@@ -1074,6 +1074,17 @@ func cmdDaemon(args []string) error {
 	// Assigned in the validator block once the chain exists; a no-op on a
 	// chain-less daemon so the chain-gated call sites below never nil-panic.
 	saveChain := func(string) {}
+	// notePublishing prints the publishing-readiness line when it changes (see publishingLine): at
+	// start-up, and from the commit hooks below. A no-op on a node with no chain or no token quorum.
+	var lastPub *node.PublishingReadiness
+	notePublishing := func() {
+		r, ok := nd.PublishingReadiness()
+		if !ok || r.Needed == 0 || (lastPub != nil && *lastPub == r) {
+			return
+		}
+		lastPub = &r
+		fmt.Println(publishingLine(r))
+	}
 	ledger := credit.New(relaypay.ShippedAnchorFace, 500_000) // the ONE fee constant: publish fee == relay anchor face (k_max derives from it); starter grant so a fresh publisher can pay token fees
 	// The faucet rate limit. An untrusted (objective) validator is rate-limited by default
 	// (DerivedGrantCapacity / DerivedGrantPerHour); an operator who sets either flag owns the
@@ -1641,7 +1652,7 @@ func cmdDaemon(args []string) error {
 				next, why, next-1, head, r.EverMature, r.MatureEpoch, r.ValidatorsSeen, r.Bonded, r.EpochStart, r.EpochSetSize, ch.ReleasedBlocks())
 		}
 		if follow {
-			nd.OnCommit(func(chain.Block) { saveChain("commit") })
+			nd.OnCommit(func(chain.Block) { saveChain("commit"); notePublishing() })
 		}
 	}
 	if ch != nil {
@@ -1966,6 +1977,7 @@ func cmdDaemon(args []string) error {
 			// while regs were landing).
 			fmt.Printf("chain: committed block %d (%d entries, %d bond-regs, %d attestations)\n",
 				b.Height, len(b.Entries), len(b.BondRegs), len(b.Atts))
+			notePublishing()
 			// C2 — no-quiet-capture concentration, from the COMMITTED bond ledger
 			// (not gossip). Operators is the coefficient discounted by the operator
 			// margin M; the training wheels are shed only once it clears the maturity bar.
@@ -2056,6 +2068,13 @@ func cmdDaemon(args []string) error {
 			attesterIDs = append(attesterIDs, aid)
 		}
 	}
+
+	// PUBLISHING READINESS. A network whose publishes carry tokens takes none until it names as many
+	// issuers as a token needs signatures; on a fresh network that waits on the anchors' bonds (and,
+	// where keys are committed on chain, their publish keys). The operator hears when it opens, and
+	// why not yet, at start-up and on each change: the commit hooks above call notePublishing too
+	// (OnCommit holds one hook, so it rides theirs rather than replacing them).
+	notePublishing()
 
 	// ANOTHER VALIDATOR ON A TRUSTED NETWORK. Its blocks are refused (SetSoleProposer above); the
 	// operator hears of it here, on the status page and in debug.log. The node keeps running: a
@@ -3799,6 +3818,14 @@ func committedTokenQuorum(flag int, set bool, issuers int, objective bool, ancho
 // handOffHeldLine is the on-chain answer to "why hasn't this network handed off?" while its genesis
 // anchors govern: how many of them hold a qualified bond, of the strict majority the hand-off needs.
 // Empty once the network has handed off, or when it has no anchors.
+// publishingLine is the daemon's publishing-readiness line for r (r.Needed > 0).
+func publishingLine(r node.PublishingReadiness) string {
+	if r.Open {
+		return fmt.Sprintf("publishing: open — %d validator(s) can issue publish tokens; a publish needs %d issuer signature(s)", r.Issuers, r.Needed)
+	}
+	return fmt.Sprintf("publishing: not open yet — this network needs %d issuer signature(s); only %d validator(s) can issue so far. It opens once %d validators can issue (anchors bonded and, where keys are committed on chain, their publish keys committed)", r.Needed, r.Issuers, r.Needed)
+}
+
 func handOffHeldLine(ch *chain.Chain) string {
 	bonded, anchors := ch.AnchorsBonded()
 	if anchors == 0 || ch.HandedOff() {

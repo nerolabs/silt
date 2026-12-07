@@ -66,6 +66,16 @@
     return "";
   }
 
+  // publishingNotice is a fresh network's reason it takes no publish yet: a token needs more
+  // issuer signatures than validators can issue so far.
+  function publishingNotice(s) {
+    const p = s && s.chain && s.chain.publishing;
+    if (p && p.needed > 0 && !p.open) {
+      return "Publishing is not open yet: this network needs " + p.needed + " issuer signatures and only " + p.issuers + " validators can issue so far. It opens once " + p.needed + " validators can issue (anchors bonded, with their publish keys committed).";
+    }
+    return "";
+  }
+
   // observatoryTotals sums what the observed daemons PUBLISH and counts the ones that
   // withhold, so the bandwidth card can say "N withheld" instead of silently summing zeros.
   function observatoryTotals(live) {
@@ -278,7 +288,7 @@
     el.hidden = !line;
   }
 
-  return { fmtB, fmtDur, withheld, statusCards, prereleaseBanner, otherValidatorWarning, networkLine, showNetwork, observatoryTotals, servedCell, libraryGetCell,
+  return { fmtB, fmtDur, withheld, statusCards, prereleaseBanner, otherValidatorWarning, publishingNotice, networkLine, showNetwork, observatoryTotals, servedCell, libraryGetCell,
     solvencyCell, economyObjects, marginCard, selfFundingCard, washCard, gossipCell,
     tierShareCell, edgeShareCell, WITHHELD_HINT, LINK_WITHHELD_HINT };
 });

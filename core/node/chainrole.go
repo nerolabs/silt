@@ -172,16 +172,9 @@ func (n *Node) CanonicalIssuers(max int) []ports.NodeID {
 // to keep the reply cheap.
 const canonicalIssuerCap = 32
 
-// answerCanonicalIssuers replies with this node's deterministic canonical issuer
-// ORDERING (validators ranked by committed bond, top first) so a chainless
-// publisher can select its publish-token signers by a ledger-derived ranking that
-// is the SAME for every publisher — the signer subset then stops being a
-// per-publisher quasi-identifier. Encoded as concatenated 32-byte
-// NodeIDs. OK=false if this node holds no chain.
-func (n *Node) answerCanonicalIssuers() ports.Message {
-	if n.chain == nil {
-		return ports.Message{Kind: ports.MsgCanonicalIssuersReply, OK: false}
-	}
+// servedIssuers is the canonical issuer list this validator answers a publisher with: the signers
+// to ask for a publish token, in the order to ask them. n.chain must be set.
+func (n *Node) servedIssuers() []ports.NodeID {
 	ids := n.chain.CanonicalIssuers(canonicalIssuerCap)
 	if n.chain.PublishKeysOnChain() {
 		// On a network that commits publish keys a signature counts only under a committed key, so
@@ -200,6 +193,44 @@ func (n *Node) answerCanonicalIssuers() ports.Message {
 		// ID order, are the signers a token can count under, and the same list for every publisher.
 		ids = n.chain.PublishKeyHolders(canonicalIssuerCap)
 	}
+	return ids
+}
+
+// PublishingReadiness is whether this network can take a publish yet: Needed is the token quorum
+// (the issuer signatures a publish must carry; 0 when it needs none) and Issuers how many
+// validators it names to publishers as signers. Open is Issuers >= Needed. A fresh network whose
+// anchors have not yet bonded (and, where keys are committed on chain, committed their publish
+// keys) names fewer issuers than it needs, and refuses every publish until it names enough.
+type PublishingReadiness struct {
+	Needed  int  `json:"needed"`
+	Issuers int  `json:"issuers"`
+	Open    bool `json:"open"`
+}
+
+// PublishingReadiness reads it from this node's chain; ok=false when it holds none.
+func (n *Node) PublishingReadiness() (r PublishingReadiness, ok bool) {
+	if n.chain == nil {
+		return r, false
+	}
+	r.Needed = n.chain.TokenQuorum()
+	if r.Needed > 0 {
+		r.Issuers = len(n.servedIssuers())
+	}
+	r.Open = r.Issuers >= r.Needed
+	return r, true
+}
+
+// answerCanonicalIssuers replies with this node's deterministic canonical issuer
+// ORDERING (validators ranked by committed bond, top first) so a chainless
+// publisher can select its publish-token signers by a ledger-derived ranking that
+// is the SAME for every publisher — the signer subset then stops being a
+// per-publisher quasi-identifier. Encoded as concatenated 32-byte
+// NodeIDs. OK=false if this node holds no chain.
+func (n *Node) answerCanonicalIssuers() ports.Message {
+	if n.chain == nil {
+		return ports.Message{Kind: ports.MsgCanonicalIssuersReply, OK: false}
+	}
+	ids := n.servedIssuers()
 	data := make([]byte, 0, len(ids)*len(ports.Hash{}))
 	for _, id := range ids {
 		data = append(data, id[:]...)
