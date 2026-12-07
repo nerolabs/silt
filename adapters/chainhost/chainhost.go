@@ -8,6 +8,7 @@ package chainhost
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -135,6 +136,10 @@ func (h *Host) PublishAsync(_ context.Context, e ports.Entry) error {
 		}
 		if verr := validate(e); verr != nil {
 			vErr = fmt.Errorf("%w: %w", ports.ErrEntryRefused, verr)
+			if errors.Is(verr, node.ErrTokenSignerKeysUnavailable) {
+				// Not a refusal: this validator could not check the token yet. The client retries.
+				vErr = fmt.Errorf("%w: %w", ports.ErrEntryRetryLater, verr)
+			}
 			done() // a synchronous refusal — the client gets the reason
 			return
 		}

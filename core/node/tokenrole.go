@@ -19,6 +19,7 @@ import (
 	"sort"
 
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -753,29 +754,45 @@ const maxPrefetchSigners = 16
 // asked within issuerKeyRetry is not asked again, whether that fetch is in flight or failed, so a
 // signer that does not answer costs one request budget per window, not one per submission.
 func (n *Node) PrefetchTokenIssuerKeys(e ports.Entry, done func()) {
-	if e.Token == nil || n.chain == nil {
+	n.prefetchTokenSigners([]*ports.PublishToken{e.Token}, done)
+}
+
+// PrefetchBlockTokenIssuerKeys is PrefetchTokenIssuerKeys over every token a proposed block carries,
+// under the same bounds (maxPrefetchSigners for the whole block). An attester calls it before it
+// judges a proposal, so a token signer it has not met yet costs a fetch, not a round.
+func (n *Node) PrefetchBlockTokenIssuerKeys(b *chain.Block, done func()) {
+	n.prefetchTokenSigners(blockTokens(b), done)
+}
+
+func (n *Node) prefetchTokenSigners(toks []*ports.PublishToken, done func()) {
+	if n.chain == nil {
 		done()
 		return
 	}
 	now := n.clock.Now()
 	var missing []ports.NodeID
 	seen := map[ports.NodeID]bool{}
-	for _, s := range e.Token.Sigs {
-		if len(missing) >= maxPrefetchSigners {
-			break
-		}
-		v := s.Validator
-		if seen[v] || n.IssuerKeyOf(v) != nil || !n.chain.TokenSignerMayCount(v) {
+	for _, tok := range toks {
+		if tok == nil {
 			continue
 		}
-		seen[v] = true
-		if at, ok := n.issuerKeyAsked[v]; ok && now < at.Add(issuerKeyRetry) {
-			continue // asked recently: in flight, or it failed
+		for _, s := range tok.Sigs {
+			if len(missing) >= maxPrefetchSigners {
+				break
+			}
+			v := s.Validator
+			if seen[v] || n.IssuerKeyOf(v) != nil || !n.chain.TokenSignerMayCount(v) {
+				continue
+			}
+			seen[v] = true
+			if at, ok := n.issuerKeyAsked[v]; ok && now < at.Add(issuerKeyRetry) {
+				continue // asked recently: in flight, or it failed
+			}
+			if len(n.issuerKeyAsked) >= maxIssuerKeyAsked {
+				continue
+			}
+			missing = append(missing, v)
 		}
-		if len(n.issuerKeyAsked) >= maxIssuerKeyAsked {
-			continue
-		}
-		missing = append(missing, v)
 	}
 	if len(missing) == 0 {
 		done()

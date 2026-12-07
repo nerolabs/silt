@@ -979,6 +979,12 @@ type Node struct {
 	// issuerKeyAsked is when IssuerKeyOrFetch last asked each issuer for its key, so a
 	// validator meeting an unknown signer fetches its key once per backoff, not per check.
 	issuerKeyAsked map[ports.NodeID]ports.Time
+	// issuerKeyRefreshed is when each fetched issuer key was last re-asked after a signature failed
+	// under it (refreshIssuerKey), so a validator that replaced its key is re-learned once per
+	// issuerKeyRefreshEvery, and a forged signature cannot make this node ask on every check.
+	issuerKeyRefreshed map[ports.NodeID]ports.Time
+	// issuerKeyRefreshing is the validators whose issuer key is being re-asked now.
+	issuerKeyRefreshing map[ports.NodeID]bool
 	// writers, when set (-writers), says which peers connect from operator-listed addresses.
 	writers ports.WriterOracle
 	// serveLim bounds what non-writers are served (SetServeLimits, SetServeAddressRate).
@@ -1753,6 +1759,7 @@ func New(id ports.NodeID, cfg Config, clock ports.Clock, tr ports.Transport, sto
 		slashOverCapLogged:  make(map[ports.NodeID]bool),
 		peerIssuerKeys:      make(map[ports.NodeID]*rsa.PublicKey),
 		issuerKeyAsked:      make(map[ports.NodeID]ports.Time),
+		issuerKeyRefreshed:  make(map[ports.NodeID]ports.Time),
 		peerDemandKeys:      make(map[ports.NodeID]*demand.Keyset), // pinned per-epoch demand keysets
 		creditSpent:         make(map[string]bool),
 		tokenIssued:         make(map[string]tokenIssuedEntry),
