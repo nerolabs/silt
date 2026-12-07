@@ -125,6 +125,35 @@ func (h *handOffNet) handOff() (uint64, int) {
 	return head, set
 }
 
+// mark is the number of lines node i has printed so far; waitAfter matches only lines after it.
+func (h *handOffNet) mark(i int) int {
+	h.ds[i].out.mu.Lock()
+	defer h.ds[i].out.mu.Unlock()
+	return len(h.ds[i].out.lines)
+}
+
+// waitAfter waits for a line from node i, printed after mark, that matches re.
+func (h *handOffNet) waitAfter(i, mark int, re *regexp.Regexp, within time.Duration, what string) string {
+	h.t.Helper()
+	deadline := time.Now().Add(within)
+	for {
+		h.ds[i].out.mu.Lock()
+		lines := h.ds[i].out.lines
+		for k := mark; k < len(lines); k++ {
+			if re.MatchString(lines[k]) {
+				ln := lines[k]
+				h.ds[i].out.mu.Unlock()
+				return ln
+			}
+		}
+		h.ds[i].out.mu.Unlock()
+		if time.Now().After(deadline) {
+			h.t.Fatalf("%s: no line matching %s from val%d within %s", what, re, i, within)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
 // advances waits until node i's committed head passes from+by, or fails naming what stalled.
 func (h *handOffNet) advances(i int, from, by uint64, within time.Duration, what string) {
 	h.t.Helper()
@@ -187,27 +216,32 @@ func TestASetThatShrinksBelowTheQuorumFloorKeepsCommitting(t *testing.T) {
 	h := startHandOffNet(t, 7411, 5, 4, 3, ttl, nil)
 	head, set := h.handOff()
 	t.Logf("handed off at head %d with a frozen set of %d", head, set)
+	// The hand-off can freeze the first bonds to land; a later boundary re-freezes once all five
+	// are in. The claim starts from a set of five.
 	if set != 5 {
-		t.Fatalf("premise: all five bond before the hand-off, got a set of %d", set)
+		ln := h.waitAfter(0, 0, regexp.MustCompile(`matureEpoch=true .*epochSet=5 `), 4*time.Minute, "waiting for a set of five")
+		t.Logf("the set re-froze at five: %s", ln)
 	}
-	h.advances(0, head, 2, 3*time.Minute, "after the hand-off")
+	h.advances(0, h.ds[0].headSeen(), 2, 3*time.Minute, "after the hand-off")
 
 	// CONTROL: one anchor down. The weight rule holds, and -quorum 3 still fits (three others live).
 	// A round whose designee is the stopped anchor waits out its timeout, so the chain is slower
 	// here; the claim is that it keeps committing until the stopped anchor's bond lapses and a
 	// boundary re-freezes the set without it.
+	m := h.mark(0)
 	h.ds[3].stop()
-	shrunk := h.ds[0].waitFor(t, regexp.MustCompile(`matureEpoch=true .*epochSet=4 `), 12*time.Minute)
-	t.Logf("first anchor's bond lapsed; the set re-froze at 4 (head %d): %s", h.ds[0].headSeen(), shrunk[0])
+	shrunk := h.waitAfter(0, m, regexp.MustCompile(`matureEpoch=true .*epochSet=4 `), 12*time.Minute, "with one anchor down")
+	t.Logf("first anchor's bond lapsed; the set re-froze at 4 (head %d): %s", h.ds[0].headSeen(), shrunk)
 
 	// THE CLAIM: a second anchor down. The weight rule holds; -quorum 3 is more than the two other
 	// live members can supply. Under the old floor the chain stopped here for good, so the set never
 	// re-froze at three.
+	m = h.mark(0)
 	h.ds[2].stop()
 	at := h.ds[0].headSeen()
 	h.advances(0, at, 2, 6*time.Minute, "with a second anchor down (set of 4, two other members live, -quorum 3)")
-	shrunk = h.ds[0].waitFor(t, regexp.MustCompile(`matureEpoch=true .*epochSet=3 `), 12*time.Minute)
-	t.Logf("second anchor's bond lapsed; the set re-froze at 3 (head %d): %s", h.ds[0].headSeen(), shrunk[0])
+	shrunk = h.waitAfter(0, m, regexp.MustCompile(`matureEpoch=true .*epochSet=3 `), 12*time.Minute, "with a second anchor down")
+	t.Logf("second anchor's bond lapsed; the set re-froze at 3 (head %d): %s", h.ds[0].headSeen(), shrunk)
 	h.advances(0, h.ds[0].headSeen(), 2, 6*time.Minute, "on the set of three")
 }
 
