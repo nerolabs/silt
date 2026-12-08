@@ -49,7 +49,7 @@ match the two by IP and timing. Publish from a different network location than y
 |---|---|---|
 | Privacy | Broken: a node that crashed mid-fetch kept the pieces it was reading, then served them and announced itself as their holder | Fixed: a fetch's working set never enters the hosted store (#967) |
 | Accountability | Broken narrowly: the "first proof binds" rule did not hold in the window after a slow restart | Fixed: the binding holds before the proof index reloads (#970) |
-| Sybil resistance | Broken: the bond proof accepted a plot about 27% smaller than declared, and its VDF output could be re-encoded to re-roll the audit | Fixed: stacked bonds bound the discount to about 5%, and each VDF output has one encoding (#971, #972) |
+| Sybil resistance | Broken: the bond proof accepted a plot about 27% smaller than declared, and its VDF output could be re-encoded to re-roll the audit | Fixed: stacked bonds bound the discount, and the audit's draw has one value (#971, #972). Since then the bond's RSA-2048 VDF was replaced by SHA-256 alone, for post-quantum security; the discount bound is now about 4%, and a new bond takes up to about 2 days to initialize (one challenge draw per 12-hour window, which bounds the archive) |
 
 Every red team so far has been an AI agent given only the repository: Codex in September, then
 two blind Claude passes, in November and on 1 December. The December pass re-tested the November
@@ -252,6 +252,12 @@ silt daemon -join -bootstrap ID@ADDR -ws-checkpoint HEIGHT:HASH
 # create a new network: see docs/NETWORKS.md
 silt daemon -network-name "NAME" -validator -anchors ID,ID,ID -attesters ID,ID -persistent-peers ID@HOST:4001,...
 ```
+
+Becoming a validator takes up to about 2 days. Storing, serving, publishing and fetching start
+immediately. A validator's bond is proved on chain in four steps, and each step's challenge comes
+from a draw that opens at most once per draw window (12 hours by default). The window bounds how
+much bond setup can add to the chain, however many validators are setting up at once. Every new
+validator also holds its storage for that time before it counts.
 
 Work against a real swarm, and inspect:
 

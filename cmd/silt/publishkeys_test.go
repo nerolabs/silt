@@ -49,8 +49,8 @@ func TestTheGenesisCommitsThePublishKeyWindows(t *testing.T) {
 			t.Fatalf("-%s: control: a genesis that commits none must leave the flag alone", f)
 		}
 	}
-	a := chain.ParamsFromConfig(chain.Config{PublishKeyRotationBlocks: 1882, PublishKeyOverlapBlocks: 64}, 0, 0)
-	b := chain.ParamsFromConfig(chain.Config{PublishKeyRotationBlocks: 1882, PublishKeyOverlapBlocks: 32}, 0, 0)
+	a := chain.ParamsFromConfig(chain.Config{PublishKeyRotationBlocks: 1882, PublishKeyOverlapBlocks: 64}, 0)
+	b := chain.ParamsFromConfig(chain.Config{PublishKeyRotationBlocks: 1882, PublishKeyOverlapBlocks: 32}, 0)
 	if d := a.Diff(b); len(d) != 1 || !strings.Contains(d[0], "-publish-key-overlap-blocks") {
 		t.Fatalf("a differing overlap must be named as a genesis disagreement, got %v", d)
 	}

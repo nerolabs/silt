@@ -95,9 +95,9 @@ const (
 	// NOT FIXED HERE and NOT this file's to fix; recorded so the class
 	// doc stops asserting the opposite of what the wiring does.
 	// - tokenQuorum UNBOUND. Nothing in silt makes it uniform; see its row.
-	// - verifyBond Uniform only in the sense that matters: its two divergent
-	// INPUTS (BondLabelSamples, BondVDFDelay) are genesis-covered in
-	// ConsensusParams, and core/node's own divergence gate claims them.
+	// - verifyBond Uniform only in the sense that matters: its divergent
+	// INPUT (BondLabelSamples) is genesis-covered in ConsensusParams, and
+	// core/node's own divergence gate claims it.
 	//
 	// So: injected means injected. Any uniformity claim belongs on the ROW, with
 	// the mechanism that delivers it named.
@@ -170,6 +170,16 @@ var stateClass = map[string]struct {
 		"initialization records by the height their cooldown ends, when sweepInits removes them. " +
 		"Read by `sweepInits` and `reindexInit`. v5 leaf (`tagInitDue`), empty on a network " +
 		"without strict payloads."},
+	"beacon": {committedSet, "the init-challenge beacon's state (beacon.go): the running value R, " +
+		"the open draw and its distinct revealers, the prune floor and the highest draw a " +
+		"Commit awaits. Read by `validateBeacon`, `validateBondInits` (a Commit's ChalDraw) and the " +
+		"empty-block rule. v5 leaf (`tagBeacon`), absent while zero (before stacked initialization)."},
+	"onion": {committedSet, "each proposer's committed hash onion (beacon.go): generation, last " +
+		"reveal and reveals used. Read by `validateBeacon`. v5 leaf (`tagOnion`), empty until " +
+		"stacked initialization is active."},
+	"beaconDraw": {committedSet, "closed beacon draws still inside the prove window (beacon.go). " +
+		"Read by `validateBondInits` (a Prove's challenge) and `validateBeacon` (the prune floor). " +
+		"v5 leaf (`tagBeaconDraw`), empty until stacked initialization is active."},
 	"qualified": {committedSet, "era-4 4b (E-2) — live materialization of `liveQualifiedSet`; " +
 		"the boundary-computation accelerator `rotateEpoch` copies into the frozen `epochSet`. " +
 		"v5-only leaf (`tagQualified`)."},
@@ -267,6 +277,10 @@ var stateClass = map[string]struct {
 	// may claim. The class doc used to add "identical on every replica by configuration",
 	// which is FALSE here and not marginally: the wiring is (*node.Node).IssuerKeyOf,
 	// returning n.peerIssuerKeys[v]. NOT THIS FILE'S TO FIX — recorded, not repaired.
+	"soleProposer": {injected, "replica-local policy set by `SetSoleProposer` on a trusted validator (soleproposer.go): " +
+		"the one proposer this replica takes a block from. Never derived from history, never committed, and not " +
+		"carried by `adopt` because the adopting replica keeps its own."},
+	"soleProposerSet": {injected, "whether `SetSoleProposer` ran; see soleProposer."},
 	"issuerKey": {injected, "injected callback, set by `SetIssuerKeyFetch`. Wired in cmd/silt to (*node.Node).IssuerKeyOf, which answers from a " +
 		"PEER-POPULATED cache (node.peerIssuerKeys), and `ValidateEntry` reads it on the " +
 		"block-validity path. So it is injected AND divergent; this row states that rather " +
@@ -277,9 +291,8 @@ var stateClass = map[string]struct {
 	"verifyPossession": {injected, "injected stacked-plot possession verifier " +
 		"(core/bond.VerifyPossession), set by `SetStackedVerifiers`; uniform like verifyBond."},
 	"verifyBond": {injected, "injected bond verifier, set by `SetBondVerifier`. Uniform in " +
-		"the way that decides verdicts: its two divergent inputs (BondLabelSamples, " +
-		"BondVDFDelay) are carried in ConsensusParams and claimed by core/node's " +
-		"divergence gate."},
+		"the way that decides verdicts: its divergent input (BondLabelSamples) is carried " +
+		"in ConsensusParams and claimed by core/node's divergence gate."},
 
 	// RE-DERIVED 2026-09-11. Both line citations were stale — chain.go is revlog leaf
 	// bytes and retention.go is a doc comment. Symbols instead, so a move cannot
@@ -444,6 +457,9 @@ func populateCommitted(c *Chain) {
 	c.publishKeyOwner = map[ports.Hash]ports.NodeID{{0xCD}: id}
 	c.bondInit = map[ports.NodeID]BondInitRec{id: {Size: 1 << 21, Layer: 2, Root: ports.Hash{0xB1}, Below: ports.Hash{0xB0}, CommitHeight: 7, Proved: true, ProvedHeight: 12}}
 	c.initDue = map[uint64]map[ports.NodeID]struct{}{97: {id: struct{}{}}}
+	c.beacon = BeaconState{R: ports.Hash{0xBE}, Draw: 3, DrawStart: 40, Revealers: []ports.NodeID{id}, DrawFloor: 1, Wanted: 4}
+	c.onion = map[ports.NodeID]OnionState{id: {Gen: 1, Last: ports.Hash{0x0E}, Used: 9}}
+	c.beaconDraw = map[uint64]BeaconDraw{2: {R: ports.Hash{0xA2}, Close: 33}}
 	c.versionFloor = &versionFloorState{Advisory: advisory.Advisory{Seq: 1, Floor: 2, Tier: advisory.TierNotice}, CommittedAt: 3}
 
 	rl := translog.New()

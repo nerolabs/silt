@@ -270,7 +270,7 @@ func TestTheTokenQuorumIsTheGenesisOnly(t *testing.T) {
 			t.Fatalf("CONTROL, %s: an entry with its token and endorsements is accepted by every replica: %v", name, err)
 		}
 	}
-	if p := ParamsFromConfig(validator.c.cfg, 0, 0); p.TokenQuorum != k {
+	if p := ParamsFromConfig(validator.c.cfg, 0); p.TokenQuorum != k {
 		t.Fatalf("the token quorum must be committed in the genesis params, got %d", p.TokenQuorum)
 	}
 }

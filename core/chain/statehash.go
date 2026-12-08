@@ -74,7 +74,13 @@ const (
 	tagBondInit = "bondInit\x00"
 	// tagInitDue (strict-payloads networks only): one leaf per occupied reap height, value the MTH
 	// over the canonical id list, exactly as tagDueBucket.
-	tagInitDue    = "initDue\x00"
+	tagInitDue = "initDue\x00"
+	// The init-challenge beacon (beacon.go): one scalar leaf for its state (absent while zero), one
+	// leaf per proposer with an onion, and one per closed draw still inside the prove window,
+	// keyed by its index as uint64BE. All empty until stacked initialization is active.
+	tagBeacon     = "beacon\x00"
+	tagOnion      = "onion\x00"
+	tagBeaconDraw = "beaconDraw\x00"
 	tagEpochStart = "epochStart\x00"
 	// matureSince (v5 only): ONE scalar leaf, one plus the height that began the current
 	// unbroken run of maturity, 0 while not mature (Chain.matureSince). Always emitted, so the
@@ -269,7 +275,7 @@ var stateRootDigestTagsV5 = []string{
 // to era-3.
 var stateRootTagsV5 = []string{
 	"qualified", "dueBucket", "epochStart", "matureSince", "era4LockedIn", "era4Height", "issuerKeyCommit", "versionFloor", "bondInit", "initDue",
-	"validatorKey", "epochKey", "publishKey", "publishKeyPrev", "publishKeyOwner",
+	"beacon", "onion", "beaconDraw", "validatorKey", "epochKey", "publishKey", "publishKeyPrev", "publishKeyOwner",
 }
 
 // stateRootTags is the set of committedSet field names this file commits, used by
@@ -414,6 +420,16 @@ func (c *Chain) boundedLeavesV5() []statehash.Leaf {
 	// bondInit: one leaf per identity, value = the record's canonical CBOR.
 	for id, rec := range c.bondInit {
 		add(tagBondInit, id[:], encodeBondInitRec(rec))
+	}
+	// The init-challenge beacon: its state (absent while zero), each onion, each closed draw.
+	if !c.beacon.isZero() {
+		add(tagBeacon, nil, encodeCanon(c.beacon))
+	}
+	for id, o := range c.onion {
+		add(tagOnion, id[:], encodeCanon(o))
+	}
+	for ms, m := range c.beaconDraw {
+		add(tagBeaconDraw, drawRawKey(ms), encodeCanon(m))
 	}
 	// initDue: one leaf per occupied reap height (strict networks only; empty elsewhere).
 	for h, ids := range c.initDue {

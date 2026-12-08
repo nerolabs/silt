@@ -41,7 +41,7 @@ func buildLightFixtureWith(t *testing.T, epochBlocks, top uint64, withIssuerKey 
 		anchors[idOf(keys[i])] = true
 	}
 	cfg := withMaintainers(Config{
-		Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true,
+		Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, StackedActivationHeight: 1, // a committed genesis is stacked from height 1
 		Anchors: anchors, AnchorQuorum: 1, MatureValidators: 64, // stays in launch mode
 		// An anchored objective network must run epochs (HandOffNeedsEpochs). With epochs on, keys
 		// freeze at every boundary, genesis included, so every certificate names its signers by id.
@@ -53,7 +53,7 @@ func buildLightFixtureWith(t *testing.T, epochBlocks, top uint64, withIssuerKey 
 	for _, k := range keys {
 		g.BondRegs = append(g.BondRegs, bondReg(k, twoMiB, ports.Hash{}))
 	}
-	p := ParamsFromConfig(cfg, 0, 0)
+	p := ParamsFromConfig(cfg, 0)
 	g.Params = &p
 	Sign(g, keys[0])
 	if err := c.AppendGenesis(*g); err != nil {
@@ -337,7 +337,9 @@ func TestLightHandOffKeyFollowsTheCommitRule(t *testing.T) {
 	keys := []*hybridsig.PrivateKey{key(91100), key(91101)}
 	anchors := map[ports.NodeID]bool{idOf(keys[0]): true, idOf(keys[1]): true}
 	build := func(epochs uint64) error {
-		cfg := withMaintainers(Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true,
+		// Stacked from height 1: the launch line refuses any other objective genesis first
+		// (ErrSingleLayerBonds), so the epochs rule is what decides here.
+		cfg := withMaintainers(Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, StackedActivationHeight: 1,
 			Anchors: anchors, AnchorQuorum: 1, MatureValidators: 64, EpochBlocks: epochs})
 		c := New(cfg, func(ports.NodeID) int64 { return 0 })
 		c.SetBondVerifier(objectiveVerify)
@@ -345,7 +347,7 @@ func TestLightHandOffKeyFollowsTheCommitRule(t *testing.T) {
 		for _, k := range keys {
 			g.BondRegs = append(g.BondRegs, bondReg(k, twoMiB, ports.Hash{}))
 		}
-		p := ParamsFromConfig(cfg, 0, 0)
+		p := ParamsFromConfig(cfg, 0)
 		g.Params = &p
 		Sign(g, keys[0])
 		return c.AppendGenesis(*g)
@@ -381,16 +383,17 @@ func TestLightClientCertifiesPreHandOffHeadsAcrossEpochBoundaries(t *testing.T) 
 		if _, err := f.viaChild(t, x, next); err != nil {
 			t.Fatalf("height %d (epoch %d): a resolved pre-hand-off head must be certified: %v", h, h/eb, err)
 		}
-		// The proposer (keys[0], an anchor) counts with its block signature, so one more anchor makes
-		// two of four: below the majority of three.
+		// The proposer (an anchor) counts with its block signature, so one more anchor makes two of
+		// four: below the majority of three. On the launch line the height's beacon designee
+		// proposes, so the proposer is whichever anchor that is, and the one more is any other.
 		var kept []Attestation
 		for _, a := range f.resolve(t, x, next.LastCommit) {
-			if a.AttesterID() == idOf(f.keys[3]) {
+			if a.AttesterID() != x.ProposerID() && len(kept) == 0 {
 				kept = append(kept, a)
 			}
 		}
-		if x.ProposerID() != idOf(f.keys[0]) || len(kept) == 0 {
-			t.Fatalf("height %d: fixture: the proposer is keys[0] and keys[3] precommitted", h)
+		if !f.c.cfg.Anchors[x.ProposerID()] || len(kept) == 0 {
+			t.Fatalf("height %d: fixture: the proposer is an anchor and another anchor precommitted", h)
 		}
 		if _, err := VerifyLaunchCommittedHead(f.id, f.params, x, kept); !errors.Is(err, ErrLightQuorum) {
 			t.Fatalf("height %d: the proposer and one more anchor must not certify: %v", h, err)

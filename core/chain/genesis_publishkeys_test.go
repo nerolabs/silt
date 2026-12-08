@@ -17,7 +17,7 @@ func TestAGenesisMayNotCarryPublishKeys(t *testing.T) {
 	reg := pkReg(t, f, founder, testRSAKey(t, 31))
 	mk := func(withKeys bool) Block {
 		g := Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
-		p := ParamsFromConfig(Config{StrictPayloads: true, TokenQuorum: 1}, 0, 0)
+		p := ParamsFromConfig(Config{StrictPayloads: true, TokenQuorum: 1}, 0)
 		g.Params = &p
 		if withKeys {
 			g.PublishKeys = []PublishKeyReg{reg}

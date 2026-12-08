@@ -17,14 +17,14 @@ func TestStackedSealTimeMeasure(t *testing.T) {
 	st := newMemLayers(size, true)
 	d0, _ := st.Layer(0)
 	start := time.Now()
-	c0, err := SealLayer(pk, size, 4, 0, nil, d0, sealWindowBytes)
+	c0, err := SealLayer(pk, size, 4, 0, 0, nil, d0, sealWindowBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t0 := time.Since(start)
 	d1, _ := st.Layer(1)
 	start = time.Now()
-	if _, err := SealLayer(pk, size, 4, 1, c0, d1, sealWindowBytes); err != nil {
+	if _, err := SealLayer(pk, size, 4, 0, 1, c0, d1, sealWindowBytes); err != nil {
 		t.Fatal(err)
 	}
 	t1 := time.Since(start)

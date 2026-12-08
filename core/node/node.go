@@ -213,14 +213,6 @@ type Config struct {
 	// discover the rest of the validator set. 0 disables the sparse refresh
 	// (empty-table recovery still runs).
 	BootstrapWellConnected int
-	// BondVDFDelay is the number of sequential squarings a bond proof must
-	// bind (core/vdf) — the "time" in proof-of-space-time: a prover cannot
-	// answer until it has done this much non-parallelisable work over the
-	// fresh challenge, so it cannot have released the pledged space and
-	// re-plotted just-in-time. A tuning knob (Evolving): raise it in a real
-	// deployment for a stronger elapsed-time floor; the modest default keeps
-	// the deterministic sim fast. 0 disables the time binding (space-only).
-	BondVDFDelay uint64
 	// BondMaxAnswerLatency is the reply-deadline on a LIVE bond challenge — the
 	// enforcing leg of the partial-storage-recompute residual. A prover that deleted ε of its plot recomputes
 	// the dropped blocks on demand; recomputed bytes are content-identical to stored
@@ -261,8 +253,8 @@ type Config struct {
 	// recomputes one block's label from its opened DRSample parents, catching a
 	// prover that committed bytes it did not correctly plot for its (identity,
 	// size). Against an ε-short prover the soundness error is ≤ (1-ε)^k. A
-	// per-network EVOLVING knob: prover and verifier must agree (like
-	// BondVDFDelay), so a deployment sets it uniformly. 0 resolves to
+	// per-network EVOLVING knob: prover and verifier must agree, so a
+	// deployment sets it uniformly. 0 resolves to
 	// bond.DefaultLabelSamples (64) — the check is never disabled by leaving it
 	// unset (safe-by-default; sims/tests inherit the full k).
 	BondLabelSamples int
@@ -324,7 +316,6 @@ func DefaultConfig() Config {
 		ChainSyncInterval:      30 * ports.Second,  // catch-up retries so a restart rejoins once bond audits re-establish peer standing
 		BootstrapRetryInterval: 15 * ports.Second,  // isolated-node self-heal: re-join while the table is empty
 		BootstrapWellConnected: 8,                  // keep bucket-refreshing until a node knows ~this many peers (sparse cold-start convergence)
-		BondVDFDelay:           1000,               // modest; a real deployment raises it for a stronger time floor
 		BondLabelSamples:       64,                 // bond.DefaultLabelSamples: labeling-consistency opens per challenge (G2)
 	}
 }
@@ -422,6 +413,9 @@ type Stats struct {
 	RepairFailures     int // repair attempts that couldn't reconstruct (retried next sweep)
 	Dispersals         int // stripes re-spread by the dispersion audit (over-concentrated in a domain)
 	BlocksCommitted    int // chain blocks appended to the local replica
+	// OtherValidatorBlocks counts blocks a trusted validator refused because another validator
+	// proposed them (othervalidator.go).
+	OtherValidatorBlocks int
 	// H7 durability-bounty accounting (this node's own view; ledgers are
 	// per-node-local). RepairClaims: claims this node emitted after placing a
 	// rebuilt shard. BountiesReleased / FalseRepairSlashes: verdicts this node
@@ -621,6 +615,11 @@ type pending struct {
 }
 
 type Node struct {
+	// otherValidator and onOtherValidator report another validator on a trusted network
+	// (othervalidator.go).
+	otherValidator   OtherValidator
+	onOtherValidator func(OtherValidator)
+
 	// onWeakSubjectivity is called once when a sync proves this node is more than the
 	// weak-subjectivity period behind the network with nothing recent it trusts
 	// (chain.ErrWeakSubjectivityGap). The daemon prints the remedy and exits; without it the node
@@ -871,13 +870,27 @@ type Node struct {
 	stackedStepArmed   bool
 	// pendingBondInits: peers' verified initialization steps for this node's next proposals;
 	// ownInitSubmit*: this node's own due step as submitted to peers (stackedsubmit.go).
-	pendingBondInits  []chain.BondInit
+	pendingBondInits []chain.BondInit
+	// ownStepParkedAt is the head at which this node's own initialization step was refused for a
+	// transient reason; the step is not built again until the head moves (ownStepHeld).
+	ownStepParkedAt ports.Hash
+	// ownStepSuppressed is the record-and-plot state (ownStepKey) under which this node's own step
+	// ownStepSuppressedStep was refused as stale or permanent; that step is not built again until
+	// the state changes (a different step derived from the same state is).
+	ownStepSuppressed     string
+	ownStepSuppressedStep struct {
+		layer uint32
+		prove bool
+	}
 	ownInitSubmitKey  string
 	ownInitSubmitRaw  []byte
 	ownInitSubmitAcks map[ports.NodeID]bool
-	ownInitSubmitGen  uint64 // bumped per new step, so a pending retry of an old one stops
-	peerStepArmed     bool   // a prompt proposal is armed for a queued peer step
-	stackVDF          *stackVDFJob
+	ownInitSubmitGen  uint64          // bumped per new step, so a pending retry of an old one stops
+	peerStepArmed     bool            // a prompt proposal is armed for a queued peer step
+	beaconArmed       bool            // a paced beacon-only proposal is armed (offerBeaconWork)
+	drawBoundaryArmed bool            // a wake-up at the next draw-window boundary is armed (armDrawBoundary)
+	onion             *onionChain     // this node's beacon onion, for the generation it last used
+	stackReseal       *stackResealJob // a reseal for a new initialization attempt, sealing in the background
 	peerBonds         map[ports.NodeID]bondInfo
 	// evictionLogged latches the one-time "permanently evicted" warning: once
 	// this node observes its own F2 slash on the committed chain it stops
@@ -1011,6 +1024,12 @@ type Node struct {
 	// issuerKeyAsked is when IssuerKeyOrFetch last asked each issuer for its key, so a
 	// validator meeting an unknown signer fetches its key once per backoff, not per check.
 	issuerKeyAsked map[ports.NodeID]ports.Time
+	// issuerKeyRefreshed is when each fetched issuer key was last re-asked after a signature failed
+	// under it (refreshIssuerKey), so a validator that replaced its key is re-learned once per
+	// issuerKeyRefreshEvery, and a forged signature cannot make this node ask on every check.
+	issuerKeyRefreshed map[ports.NodeID]ports.Time
+	// issuerKeyRefreshing is the validators whose issuer key is being re-asked now.
+	issuerKeyRefreshing map[ports.NodeID]bool
 	// writers, when set (-writers), says which peers connect from operator-listed addresses.
 	writers ports.WriterOracle
 	// serveLim bounds what non-writers are served (SetServeLimits, SetServeAddressRate).
@@ -1266,7 +1285,10 @@ type Node struct {
 	// counts sweeps spent deferring to the designated drain proposer before the
 	// liveness fallback lets this node take over (see maybeProposeBondDrain).
 	bondDrainInFlight bool
-	drainWaitSweeps   int
+	// drainSeq numbers drain proposals and drainHeight is the height the latest one proposed
+	// (startDrain, releaseDrainAt).
+	drainSeq, drainHeight uint64
+	drainWaitSweeps       int
 	// rounds is the per-height round/lock/view-change state (see
 	// core/node/rounds.go). Lazily (re)created for the current working height
 	// by roundsFor; carries the lock (highest witnessed prepare-QC) and the
@@ -1783,6 +1805,7 @@ func New(id ports.NodeID, cfg Config, clock ports.Clock, tr ports.Transport, sto
 		peerIssuerKeys:         make(map[ports.NodeID]*rsa.PublicKey),
 		pendingPeerPublishKeys: make(map[ports.NodeID]chain.PublishKeyReg),
 		issuerKeyAsked:         make(map[ports.NodeID]ports.Time),
+		issuerKeyRefreshed:     make(map[ports.NodeID]ports.Time),
 		peerDemandKeys:         make(map[ports.NodeID]*demand.Keyset), // pinned per-epoch demand keysets
 		creditSpent:            make(map[string]bool),
 		tokenIssued:            make(map[string]tokenIssuedEntry),

@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/nerolabs/silt/adapters/identity"
 )
 
 // TestANamedNetworkIsShownToItsClients: a daemon founds a network named "Aslan: The Silt Demo
@@ -20,23 +18,16 @@ func TestANamedNetworkIsShownToItsClients(t *testing.T) {
 		t.Skip("e2e spawns processes; skipped under -short")
 	}
 	const name = "Aslan: The Silt Demo Network"
-	// Two validators, each the other's attester, so a publish commits (as TestBondEarnedStandingCommitsOverTCP).
-	idA2 := identity.FromSeed(8401).NodeID().String()
-	idB2 := identity.FromSeed(8403).NodeID().String()
+	// One trusted validator (self-commit): what is under test is the network's name, not its quorum.
 	a := startDaemon(t, "A",
 		"-listen", "127.0.0.1:0", "-store", t.TempDir(),
 		"-serve-registry", "127.0.0.1:0", "-validator",
-		"-objective=false", "-min-rep", "100", "-quorum", "1", "-bond", "8M", "-bond-audit", "1s", "-attesters", idB2, "-network-name", name,
+		"-min-rep", "0", "-quorum", "0", "-network-name", name,
 		"-capacity", "1G", "-mdns=false", "-id-seed", "8401")
 	shown := regexp.MustCompile(`network: ` + regexp.QuoteMeta(name) + ` \[[0-9a-f]+\] \(genesis [0-9a-f]{64}\)`)
 	a.waitFor(t, shown, 30*time.Second)
 	peer := a.waitFor(t, rePeer, 20*time.Second)
 	regRef := a.waitFor(t, reRegistry, 20*time.Second)[1]
-	a2 := startDaemon(t, "A2",
-		"-listen", "127.0.0.1:0", "-store", t.TempDir(), "-bootstrap", peer[1]+"@"+peer[2], "-validator",
-		"-objective=false", "-min-rep", "100", "-quorum", "1", "-bond", "8M", "-bond-audit", "1s", "-attesters", idA2, "-network-name", name,
-		"-capacity", "1G", "-mdns=false", "-id-seed", "8403")
-	a2.waitFor(t, reBootstrap, 20*time.Second)
 
 	src := filepath.Join(t.TempDir(), "hello.txt")
 	if err := os.WriteFile(src, []byte("hello, Aslan"), 0o644); err != nil {
@@ -69,7 +60,7 @@ func TestANamedNetworkIsShownToItsClients(t *testing.T) {
 	b := startDaemon(t, "B",
 		"-listen", "127.0.0.1:0", "-store", t.TempDir(),
 		"-serve-registry", "127.0.0.1:0", "-validator",
-		"-objective=false", "-quorum", "1", "-network-name", "Narnia: Some Other Network",
+		"-min-rep", "0", "-quorum", "0", "-network-name", "Narnia: Some Other Network",
 		"-capacity", "1G", "-mdns=false", "-id-seed", "8402")
 	pb := b.waitFor(t, rePeer, 20*time.Second)
 	regB := b.waitFor(t, reRegistry, 20*time.Second)[1]

@@ -300,7 +300,7 @@ func TestDeliveryIdleWindowFloorIsEnforcedAtStartUp(t *testing.T) {
 				"-serve-registry", "127.0.0.1:0", "-validator",
 				"-accept-delivery-receipts", "-epoch-blocks", "8",
 				"-grant-capacity", "256", "-grant-per-hour", "256",
-				"-objective=false", "-min-rep", "100", "-quorum", "1",
+				"-min-rep", "0", "-quorum", "0",
 				"-bond", "8M", "-min-bond-floor", "0",
 				"-capacity", "1G", "-mdns=false", "-id-seed", arm.seed}, arm.extra...)
 			d := startDaemon(t, "r29-idle-"+arm.name, args...)
@@ -342,7 +342,7 @@ func TestDeliveryIdleWindowDefaultBootsThePaidLane(t *testing.T) {
 		"-serve-registry", "127.0.0.1:0", "-validator",
 		"-accept-delivery-receipts", "-epoch-blocks", "8",
 		"-grant-capacity", "256", "-grant-per-hour", "256",
-		"-objective=false", "-min-rep", "100", "-quorum", "1",
+		"-min-rep", "0", "-quorum", "0",
 		"-bond", "8M", "-min-bond-floor", "0",
 		"-capacity", "1G", "-mdns=false", "-id-seed", "4833")
 	line := d.waitFor(t, regexp.MustCompile(`delivery settlement: .*idle window \S+`), 30*time.Second)[0]

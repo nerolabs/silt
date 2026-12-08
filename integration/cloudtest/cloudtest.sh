@@ -340,15 +340,14 @@ wait_ready() {
   done
 }
 
-# wait_stacked_bonded: under STACKED=1 (the release run: stacked bonds, the 30M-squaring init VDF)
-# no block commits until the anchors have sealed their plots, and every validator then walks a
-# layer-by-layer initialization before it is bonded: minutes, where a single-layer bond took
-# seconds. The flows were derived on a fleet whose validators bonded within seconds of boot, so
+# wait_stacked_bonded: every network bonds through stacked initialization. No block commits until
+# the anchors have sealed their plots, and every validator then walks a layer-by-layer
+# initialization, one challenge draw per 5-second draw window, before it is bonded: minutes, where
+# a single-layer bond took seconds. The flows were derived on a fleet whose validators bonded within seconds of boot, so
 # they start from that state: every bonding node (validators, maturers, sybils) bonded on val-a's
 # chain. Same policy as wait_ready: the core validators are required; an opt-in cohort that misses
 # the budget lets the run proceed and its corners GAP honestly.
 wait_stacked_bonded() {
-  [ "${STACKED:-0}" = 1 ] || return 0
   # shellcheck disable=SC1091
   . ./lib.sh
   local n want_core=0 want_all=0 got start budget="${STACKED_READY_BUDGET:-3600}"
@@ -358,7 +357,7 @@ wait_stacked_bonded() {
       maturer|sybil) want_all=$((want_all + 1)) ;;
     esac
   done
-  echo "==> STACKED=1: waiting for stacked bonds to initialize (validators: ${want_core}, with the cohort: ${want_all}; budget ${budget}s)"
+  echo "==> waiting for stacked bonds to initialize (validators: ${want_core}, with the cohort: ${want_all}; budget ${budget}s)"
   start="$(date +%s)"
   while :; do
     got="$(jlog val-a 800 2>/dev/null | grep -oE 'bonded=[0-9]+' | tail -1 | cut -d= -f2)"

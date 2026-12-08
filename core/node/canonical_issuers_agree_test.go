@@ -26,11 +26,13 @@ func TestIssuerListNeedsTwoValidatorsToAgree(t *testing.T) {
 	accomplice := identity.FromSeed(886)
 
 	// serve starts a validator whose chain ranks bonds by sizes; the liar's chain ranks its
-	// accomplice first.
+	// accomplice first. Every replica shares one launch anchor, as a network's replicas do: before
+	// the hand-off the canonical list names it after the bonded validators.
+	anchor := identity.FromSeed(887)
 	serve := func(id *identity.Identity, regs []chain.BondReg) {
 		g := &chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{mkEntry("g")}, BondRegs: regs}
 		chain.Sign(g, id.Signer())
-		cfg := chain.Config{Quorum: 1, MinBond: 1 << 20, Anchors: map[ports.NodeID]bool{id.NodeID(): true}, MatureValidators: 99}
+		cfg := chain.Config{Quorum: 1, MinBond: 1 << 20, Anchors: map[ports.NodeID]bool{anchor.NodeID(): true}, MatureValidators: 99}
 		v := New(id.NodeID(), DefaultConfig(), sched, net.Endpoint(id.NodeID()), memstore.New())
 		ch := chain.New(cfg, func(ports.NodeID) int64 { return 0 })
 		if err := ch.AppendGenesis(*g); err != nil {
@@ -66,7 +68,7 @@ func TestIssuerListNeedsTwoValidatorsToAgree(t *testing.T) {
 
 	// The liar is asked first, and the two honest validators outvote it.
 	got, err := ask(liar.NodeID(), honestA.NodeID(), honestB.NodeID())
-	if err != nil || len(got) != 2 || got[0] != heavy.NodeID() {
+	if err != nil || len(got) != 3 || got[0] != heavy.NodeID() || got[2] != anchor.NodeID() {
 		t.Fatalf("two agreeing validators must settle the list against a liar: %v %v", got, err)
 	}
 
@@ -77,7 +79,7 @@ func TestIssuerListNeedsTwoValidatorsToAgree(t *testing.T) {
 
 	// One honest validator alone (the other asked holds no chain) still answers: an un-synced
 	// validator must not push a publisher into the -peers fallback.
-	if got, err := ask(cID.NodeID(), honestA.NodeID()); err != nil || len(got) != 2 {
+	if got, err := ask(cID.NodeID(), honestA.NodeID()); err != nil || len(got) != 3 {
 		t.Fatalf("a lone chain-holder's answer must be taken: %v %v", got, err)
 	}
 }

@@ -62,8 +62,8 @@ func TestTheGenesisCommitsTheTokenQuorum(t *testing.T) {
 			t.Fatalf("%s: got %d %v, want %d (error %v)", tc.name, got, err, tc.want, tc.wantErr)
 		}
 	}
-	a := chain.ParamsFromConfig(chain.Config{TokenQuorum: 2}, 0, 0)
-	b := chain.ParamsFromConfig(chain.Config{TokenQuorum: 3}, 0, 0)
+	a := chain.ParamsFromConfig(chain.Config{TokenQuorum: 2}, 0)
+	b := chain.ParamsFromConfig(chain.Config{TokenQuorum: 3}, 0)
 	if d := a.Diff(b); len(d) != 1 || !strings.Contains(d[0], "-require-tokens") {
 		t.Fatalf("a differing -require-tokens must be named as a genesis disagreement, got %v", d)
 	}

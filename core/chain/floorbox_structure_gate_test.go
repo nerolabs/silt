@@ -82,12 +82,23 @@ func (f structFixture) mkBlock(t *testing.T, mutate func(*Block)) Block {
 	}
 	curateTakedowns(b, f.c.ChainID()) // a v5 takedown carries its curator's authority
 	setBlockDigests(b)                // an honest v5 proposer commits Answer/Slashes by digest before signing
+	// On a stacked network the init-challenge beacon governs the block: the round-0 designee
+	// proposes, with honest beacon fields (beacon.go).
+	prop := f.keys[0]
+	if f.c.beaconActive(h) {
+		bk := sharedBeaconKeys(f.keys...)
+		if d, ok := bk.designee(f.c, h); ok {
+			prop = d
+		}
+		bk.fill(f.c, b, idOfKey(prop))
+	}
+	b.Proposer = append([]byte(nil), prop.Public()...) // the roots read who proposes
 	state, log, err := f.c.postApplyRoots(*b)
 	if err != nil {
 		t.Fatalf("postApplyRoots: %v", err)
 	}
 	b.StateRoot, b.LogRoot = &state, &log
-	Sign(b, f.keys[0])
+	Sign(b, prop)
 	for _, k := range f.keys {
 		b.PrepareQC = append(b.PrepareQC, AttestAt(b, k, 0, PhasePrepare, f.c.ChainID()))
 		b.Atts = append(b.Atts, AttestAt(b, k, 0, PhasePrecommit, f.c.ChainID()))

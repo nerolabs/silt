@@ -26,7 +26,9 @@ func TestAHandOffNeedsEpochs(t *testing.T) {
 		c := New(Config{Quorum: 1}, func(ports.NodeID) int64 { return 0 })
 		return c.AppendGenesis(paramsGenesis(p, a1))
 	}
-	bad := ConsensusParams{Anchors: anchors, MinBond: 1 << 20, MatureValidators: 3, EpochBlocks: 0}
+	// Stacked from height 1 with the Byzantine quorum: this launch era refuses any other objective
+	// genesis first (ErrSingleLayerBonds, ErrBeaconNeedsFinality), so the epochs rule is what decides.
+	bad := ConsensusParams{Anchors: anchors, MinBond: 1 << 20, MatureValidators: 3, EpochBlocks: 0, StackedActivationHeight: 1, ByzantineQuorum: true}
 	if err := try(bad); !errors.Is(err, ErrHandOffWithoutEpochs) {
 		t.Fatalf("anchors, a hand-off bar and epochs off must be refused at adoption, got %v", err)
 	}
@@ -38,7 +40,7 @@ func TestAHandOffNeedsEpochs(t *testing.T) {
 	if err := try(ok); err != nil {
 		t.Fatalf("CONTROL: the same network with epochs on is accepted: %v", err)
 	}
-	noAnchors := ConsensusParams{MinBond: 1 << 20, MatureValidators: 3, EpochBlocks: 0}
+	noAnchors := ConsensusParams{MinBond: 1 << 20, MatureValidators: 3, EpochBlocks: 0, StackedActivationHeight: 1, ByzantineQuorum: true}
 	if err := try(noAnchors); err != nil {
 		t.Fatalf("CONTROL: epochs off with no anchors to hand off from is accepted: %v", err)
 	}

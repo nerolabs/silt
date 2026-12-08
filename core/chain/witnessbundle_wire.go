@@ -154,6 +154,7 @@ type stateRootWitnessWire struct {
 	BondedSizes    []bondedSizeWire    `cbor:"10,keyasint,omitempty"`
 	InitBuckets    []bucketWire        `cbor:"11,keyasint,omitempty"`
 	FrozenKeys     []frozenKeyWire     `cbor:"12,keyasint,omitempty"`
+	BeaconWeights  []bondedSizeWire    `cbor:"13,keyasint,omitempty"` // 12 is FrozenKeys (the keys-by-ID track)
 }
 
 type frozenKeyWire struct {
@@ -241,6 +242,9 @@ func EncodeStateRootWitness(w StateRootWitness) ([]byte, error) {
 	}
 	for _, bs := range w.BondedSizes {
 		out.BondedSizes = append(out.BondedSizes, bondedSizeWire{ID: bs.ID, Size: bs.Size, Proof: pf(bs.Proof)})
+	}
+	for _, bs := range w.BeaconWeights {
+		out.BeaconWeights = append(out.BeaconWeights, bondedSizeWire{ID: bs.ID, Size: bs.Size, Proof: pf(bs.Proof)})
 	}
 	for _, bk := range w.InitBuckets {
 		out.InitBuckets = append(out.InitBuckets, bucketWire{
@@ -419,6 +423,13 @@ func DecodeStateRootWitness(raw []byte, maxBytes, maxProofBytes int) (StateRootW
 			return StateRootWitness{}, sErr
 		}
 		w.BondedSizes = append(w.BondedSizes, StateRootBondedSize{ID: bs.ID, Size: bs.Size, Proof: sp})
+	}
+	for _, bs := range in.BeaconWeights {
+		sp, sErr := proof(bs.Proof)
+		if sErr != nil {
+			return StateRootWitness{}, sErr
+		}
+		w.BeaconWeights = append(w.BeaconWeights, StateRootBondedSize{ID: bs.ID, Size: bs.Size, Proof: sp})
 	}
 	for _, fk := range in.FrozenKeys {
 		w.FrozenKeys = append(w.FrozenKeys, StateRootFrozenKey{ID: fk.ID, Key: fk.Key})

@@ -302,6 +302,8 @@ func serve(addr string, reg ports.Registry, tlsCfg *tls.Config, opts ...ServeOpt
 				http.Error(w, err.Error(), http.StatusPaymentRequired)
 			case errors.Is(err, ports.ErrPublisherRequired):
 				http.Error(w, err.Error(), http.StatusBadRequest)
+			case errors.Is(err, ports.ErrEntryRetryLater):
+				retryLater(w, err)
 			case errors.Is(err, ports.ErrEntryRefused):
 				http.Error(w, err.Error(), http.StatusUnprocessableEntity) // a reason, not unavailability
 			default:
@@ -318,6 +320,8 @@ func serve(addr string, reg ports.Registry, tlsCfg *tls.Config, opts ...ServeOpt
 			http.Error(w, err.Error(), http.StatusPaymentRequired)
 		case errors.Is(err, ports.ErrPublisherRequired):
 			http.Error(w, err.Error(), http.StatusBadRequest)
+		case errors.Is(err, ports.ErrEntryRetryLater):
+			retryLater(w, err)
 		case errors.Is(err, ports.ErrEntryRefused):
 			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 		default:
@@ -757,4 +761,12 @@ func (c *Client) All(ctx context.Context) ([]ports.Entry, error) {
 		entries = append(entries, e)
 	}
 	return entries, nil
+}
+
+// retryLater answers an entry the validator could not check yet (ports.ErrEntryRetryLater): 503
+// with a Retry-After, which the publish client reads as unavailability and retries, never the 422
+// of a refusal with a reason.
+func retryLater(w http.ResponseWriter, err error) {
+	w.Header().Set("Retry-After", "10")
+	http.Error(w, err.Error(), http.StatusServiceUnavailable)
 }

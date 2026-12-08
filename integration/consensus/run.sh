@@ -117,21 +117,23 @@ pass=1
 fail() { echo "FAIL: $*"; pass=0; }
 
 # ─────────────────────────────────────────────────────────────────────────────
-# P0 — NEGATIVE CONTROL: an unbonded / no-earned-standing validator must REFUSE
-# to commit a publish. We run one lone objective validator (no bonded attester
-# can qualify it), publish, and assert NO "committed block" appears. Proves the
-# write path is EARNED standing, not a rubber-stamp (flow4's negative control).
+# P0 — NEGATIVE CONTROL: a validator outside the launch set must not commit a
+# publish. We run one lone objective validator that is not one of the four launch
+# anchors (before the hand-off only anchors propose, and a commit takes three of
+# them), publish, and assert NO "committed block" appears. Proves the write path
+# is the launch set's quorum, not a rubber-stamp.
 # ─────────────────────────────────────────────────────────────────────────────
 echo ""
 echo "== P0 negative control: a lone unqualified validator must REFUSE to commit =="
 # Fully self-contained throwaway (its OWN loopback-only container, no main
 # topology, no shared network) so it can't couple to or race the four-validator
-# run below. A lone objective validator has no qualified bonded attester, so a
-# publish against its registry must NOT commit.
+# run below. A lone validator outside the launch set can neither propose nor reach
+# the anchors' quorum, so a publish against its registry must NOT commit.
 NEG_OUT=$(docker run --rm silt-consensus \
   sh -c 'mkdir -p /data
-    silt daemon -stacked-activation-height=0 -stack-init-vdf-delay=1000 -id-seed 9001 -listen 127.0.0.1:4001 -serve-registry 127.0.0.1:4003 -store /data \
-      -validator -objective=false -min-rep 100 -quorum 1 -attesters '"$ID_A"' -bond 8M -bond-audit 1s \
+    silt daemon -draw-window=5 -id-seed 9001 -listen 127.0.0.1:4001 -serve-registry 127.0.0.1:4003 -store /data \
+      -validator -anchors '"$ANCHORS"' -mature-validators 99 -min-bond 1M -min-bond-floor 0 -require-tokens 0 \
+      -quorum 1 -attesters '"$ID_A"' -bond 8M -bond-audit 1s \
       -capacity 1G -log info >/data/neg.log 2>&1 &
     for i in $(seq 1 30); do grep -q "^registry:" /data/neg.log && break; sleep 1; done
     grep -q "^registry:" /data/neg.log && echo "---reg-bound---yes" || echo "---reg-bound---no"

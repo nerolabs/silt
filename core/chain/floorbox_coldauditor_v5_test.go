@@ -169,6 +169,9 @@ func coldAuditorClasses() []coldAuditorClass {
 // table does not drive it. The coverage meta-test requires the union to be EXACTLY Block's
 // exported fields, so a new payload field reddens rather than silently escaping the suite.
 var coldAuditorUndriven = map[string]string{
+	"Reveal":               "the init-challenge beacon's designee reveal: never populated alone (it rides a block whose proposer is the height's round-0 designee on a stacked network); its validity is v5ValidateBeacon over the view and its writes are class BC, both driven through a floor box over a live beacon network by core/node TestAFloorBoxAcceptsAStackedInitialization",
+	"OnionTip":             "the init-challenge beacon's onion tip: carried by a proposer's first block on a stacked network, never alone; validity v5ValidateBeacon, writes class BC, driven by core/node TestAFloorBoxAcceptsAStackedInitialization",
+	"Timestamp":            "the proposer's clock on a beacon network: carried by every beacon block, never alone; read only to open draws and keep it non-decreasing (v5ValidateBeacon over the view, writes class BC), driven by core/node TestAFloorBoxAcceptsAStackedInitialization",
 	"LastCommitSigsDigest": "the carrier's storage (shed) form only: validateCarrier refuses any block carrying it on every live path — the two node disk-write paths, the accept composition and the box's recompute entry — before any state read, so no class can drive it into acceptance (TestTheShedCarrierIsNeverLive); TestAShedBlockHashesExactlyAsItDidWhole and TestAShedBlocksAlteredBodyFailsItsHash drive its hash behaviour",
 	"TakedownAuths":        "rides the revocations and unrevocations classes, which populate it (one authority per takedown); it is never populated alone, and a block carrying it with no takedown is refused structurally (checkTakedownAuthority) before any state read",
 	// The Height row is written the way it is because its FIRST version was the coverage hole this

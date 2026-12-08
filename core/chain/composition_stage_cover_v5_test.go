@@ -421,7 +421,9 @@ func callsViewMethod(body *ast.BlockStmt, method string) bool {
 // legacy Ed25519 arm (legacyEd) beside the hybrid verify. For a v5 block legacyEd is false and
 // keyWidthOK admits the hybrid width only, so the v5 path is unchanged against ValidateProposalV5
 // (P3), which is hybrid only; re-derived line by line, no mirror change.
-const nodeAcceptPathDigest = "3455eb66f7c83cf275e029b2ca07a5a4278054b1e854c33d1bc982cba0b633fb"
+// Re-pinned 2026-12-06 (publish keys merged onto the launch stack): the union of the beacon's
+// accept-path changes and validatePublishKeys with its P5 clause; mirrors re-derived above.
+const nodeAcceptPathDigest = "a4633082d24a59611c1e9d86c0ffe31f185d2e863d9e614b87ce27f3bc0a26ea"
 
 // TestStageCover_ArmB_NodeBodyDigest is a CHANGE DETECTOR, not a cover proof.
 // Ablation: add `&& true` to the P5 clause chain in ValidateProposal ⇒ RED.
@@ -527,7 +529,7 @@ var nodeBodyDigests = map[string]string{
 	"validateVersionFloor":       "6676aa0ede6c5f5ec26537cb5344e970f952ba4905a8fa5bce7d8d1438f19219",
 	"ValidateEntry":              "7a94f041b9bd91c48b15db814fa7a0b20759768821ab5dbe6e6d9527d99e6841", // 2026-12-06 token binding: the token rule takes this chain's ID (c.ChainID()), as v5ValidateEntry takes the view's (v.Head().ChainID)
 	"RequiredQuorum":             "c3a413ba707abae6cfdd40806fe5c195a79a2c4a7e4fa2939d8ee1cb92257454",
-	"ValidateProposal":           "c49ee7966bcb8ef3bcc10ce63a650d2f24769e813ce0d2ea77ab53661de93cbf", // 2026-12-06 publish keys: validatePublishKeys after validateIssuerKeys, and P5 counts PublishKeys, as ValidateProposalV5
+	"ValidateProposal":           "d8c257a9f36510fe44cc25f9979a04fbadd015b0b168f736ed980ff3152496e5", // 2026-12-06 integrated: the beacon's P5 exception and validateBeacon, and publish keys' validatePublishKeys and P5 clause; mirrored by v5EmptyBlockRefused, v5ValidateBeacon and v5ValidatePublishKeys
 	"attesterQualifiedAt":        "fd5de208dcecba70d1fcaf32172ef185c20b12020413ba7fff0ddd04fef3723f",
 	"collectQuorumSigs":          "b2c47034354382e9e07510c316fb9d3620945044e74272398c111f534e13843e", // 2026-12-05 hybrid: keyWidthOK(v5) = hybrid width, as v5CollectQuorumSigs
 	"effectiveEpochSet":          "3146481d4f796a2d11f491112c5e7abe25cb4617020a000ca9c66d568de4b958", // 2026-12-06 the 4 Dec rule: the recovery re-base is counted (countedWeights), as v5EffectiveEpochSet

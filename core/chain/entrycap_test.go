@@ -53,12 +53,12 @@ func TestStrictEntryCeilingOnBothPaths(t *testing.T) {
 // TestTheEntryCeilingIsGenesisCommitted: the ceiling is carried in the committed params, so two
 // founders who differ on it mint different networks.
 func TestTheEntryCeilingIsGenesisCommitted(t *testing.T) {
-	p := ParamsFromConfig(Config{StrictPayloads: true, EntryBytesCap: 16 << 10}, 0, 0)
-	q := ParamsFromConfig(Config{StrictPayloads: true, EntryBytesCap: 32 << 10}, 0, 0)
+	p := ParamsFromConfig(Config{StrictPayloads: true, EntryBytesCap: 16 << 10}, 0)
+	q := ParamsFromConfig(Config{StrictPayloads: true, EntryBytesCap: 32 << 10}, 0)
 	if p.EntryBytesCap != 16<<10 || len(p.Diff(q)) == 0 {
 		t.Fatalf("the entry ceiling must be committed and diffed: %+v %v", p.EntryBytesCap, p.Diff(q))
 	}
-	if d := ParamsFromConfig(Config{}, 0, 0); d.EntryBytesCap != 0 {
+	if d := ParamsFromConfig(Config{}, 0); d.EntryBytesCap != 0 {
 		t.Fatal("control: a config without the ceiling commits nothing for it")
 	}
 }

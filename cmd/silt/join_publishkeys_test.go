@@ -18,7 +18,7 @@ func TestJoinRefusesAGenesisCarryingPublishKeys(t *testing.T) {
 	founder := identity.FromSeed(9301)
 	join := func(withKeys bool) error {
 		g := chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{{Root: ports.HashBytes([]byte("join-pk"))}}}
-		p := chain.ParamsFromConfig(chain.Config{StrictPayloads: true, TokenQuorum: 1}, 0, 0)
+		p := chain.ParamsFromConfig(chain.Config{StrictPayloads: true, TokenQuorum: 1}, 0)
 		g.Params = &p
 		if withKeys {
 			g.PublishKeys = []chain.PublishKeyReg{{Validator: founder.Signer().Public(), Key: []byte{1}, PoP: []byte{2}, Sig: []byte{3}}}

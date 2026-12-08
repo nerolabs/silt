@@ -127,8 +127,9 @@ const foldFileGlob = "floorbox_*.go"
 // foldFileFloor is the vacuity floor: the number of non-test floorbox_*.go files measured when the
 // glob was last widened (13 on 2026-09-08). A count below it means the glob drifted from the
 // naming, not that files were deleted — a deletion must lower this number in the same commit.
-// 19 since 6 Dec 2026: floorbox_recompute_stateroot_publishkey_v5.go (class PK).
-const foldFileFloor = 19
+// 19 since 6 Dec 2026: floorbox_recompute_stateroot_publishkey_v5.go (class PK); 20 with the
+// init-challenge beacon's class-BC file on the launch stack.
+const foldFileFloor = 20
 
 // TestFoldFilesReadNoLiveBoxState is the pin. Any `c.<sel>` in a fold file that is neither
 // allowlisted nor a self-dispatch method declared in a fold file reddens it.

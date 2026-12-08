@@ -34,6 +34,11 @@ func TestChainlessReceiptBanksAfterTheHandOff(t *testing.T) {
 	anchors := strings.Join(ids[:anchorsN], ",")
 	var a *daemon
 	var ds []*daemon
+	full := make([][]string, N)
+	stores := make([]string, N)
+	for i := range stores {
+		stores[i] = t.TempDir()
+	}
 	for i := 0; i < N; i++ {
 		var att, persistent []string
 		for j := 0; j < N; j++ {
@@ -44,7 +49,7 @@ func TestChainlessReceiptBanksAfterTheHandOff(t *testing.T) {
 		}
 		args := []string{
 			"-id-seed", fmt.Sprintf("%d", 4911+i),
-			"-listen", port[i], "-advertise", port[i], "-store", t.TempDir(),
+			"-listen", port[i], "-advertise", port[i], "-store", stores[i],
 			"-validator", "-objective",
 			"-min-bond", "1M", "-min-bond-floor", "0", "-bond", "8M",
 			// Hand off as soon as the two joiners bond (the cloud MATURING posture).
@@ -60,11 +65,30 @@ func TestChainlessReceiptBanksAfterTheHandOff(t *testing.T) {
 		} else {
 			args = append(args, "-bootstrap", ids[0]+"@"+port[0])
 		}
+		full[i] = args
+		if i >= anchorsN {
+			// A joiner starts as a plain node (no -validator, no bond): reachable, so the anchors'
+			// gathers and dials to it answer at once, but not yet bonding. It becomes a validator
+			// below, after the anchors have bonded.
+			args = withoutValidatorBond(args)
+		}
 		d := startDaemon(t, fmt.Sprintf("mature-val%d", i), args...)
 		ds = append(ds, d)
 		if i == 0 {
 			a = d
 		}
+	}
+	// The anchors bond before the joiners do. The hand-off freezes the bonded set, and nothing in
+	// its bar requires the anchors' own bonds, so joiners that finished their stacked
+	// initialization first would hand off to a set without the anchors (deploy/pq/HANDOFF-ORDER.md;
+	// TestTheHandOffWaitsForSlowAnchorsAndThenCommits covers that order). This test is about the light
+	// client walking a hand-off, so it fixes the order a healthy launch has. Three anchors at a 5 s
+	// draw window: about 91 s measured (Try silt, 6 Dec 2026, after the drain fix); 5 min for margin.
+	a.waitFor(t, regexp.MustCompile(`chain: saved .* bonded=3 `), 5*time.Minute)
+	for i := anchorsN; i < N; i++ {
+		ds[i].cmd.Process.Kill()
+		ds[i].wait()
+		ds[i] = restartDaemon(t, fmt.Sprintf("mature-val%d", i), full[i]...)
 	}
 	genesis := a.waitFor(t, regexp.MustCompile(`genesis: block ([0-9a-f]{64})`), 60*time.Second)[1]
 	a.waitFor(t, regexp.MustCompile(`delivery receipts: ACCEPTING`), 20*time.Second)
@@ -102,7 +126,10 @@ func TestChainlessReceiptBanksAfterTheHandOff(t *testing.T) {
 	}
 	var out string
 	var first uint64
-	deadline := time.Now().Add(5 * time.Minute)
+	// Polls for a receipt banked after the hand-off, which waits for the two joiners' stacked
+	// bonds: about 2 min measured for a joining validator at a 5 s draw window, its first bond
+	// audit included (Try silt, 6 Dec 2026, after the drain fix); 6 min for margin.
+	deadline := time.Now().Add(6 * time.Minute)
 	for k := 0; ; k++ {
 		publishOne(k)
 		var err error
@@ -137,4 +164,21 @@ func TestChainlessReceiptBanksAfterTheHandOff(t *testing.T) {
 		}
 		time.Sleep(5 * time.Second)
 	}
+}
+
+// withoutValidatorBond returns args without -validator and without -bond and its value: the same
+// node, as a plain storage node.
+func withoutValidatorBond(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "-validator":
+			continue
+		case "-bond":
+			i++ // and its value
+			continue
+		}
+		out = append(out, args[i])
+	}
+	return out
 }

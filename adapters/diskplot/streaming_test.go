@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/nerolabs/silt/core/bond"
-	"github.com/nerolabs/silt/core/vdf"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -90,11 +89,11 @@ func TestStreamedAndResidentPlotsAreTheSameFile(t *testing.T) {
 		t.Fatalf("a plot reloaded for random access re-derives root %x, want %x", reloaded.Root[:8], resident.Root[:8])
 	}
 	const nonce = uint64(77)
-	a, ok := reloaded.AnswerSpaceTime(nonce, vdf.Default(), 300, 8)
+	a, ok := reloaded.AnswerSpaceTime(nonce, 8)
 	if !ok {
 		t.Fatal("a disk-backed plot could not answer a challenge")
 	}
-	if !bond.VerifySpaceTime(key, reloaded.Root, size, nonce, a, vdf.Default(), 300, 8) {
+	if !bond.VerifySpaceTime(key, reloaded.Root, size, nonce, a, 8) {
 		t.Fatal("an answer from a disk-backed plot does not verify against its committed root")
 	}
 }
@@ -129,7 +128,7 @@ func TestACommittedPlotStillAnswers(t *testing.T) {
 	// The challenge must be answerable BEFORE the commit, so a failure after it is
 	// attributable to the commit and not to the seal.
 	const nonce = uint64(31337)
-	if _, ok := c.AnswerSpaceTime(nonce, vdf.Default(), 300, 8); !ok {
+	if _, ok := c.AnswerSpaceTime(nonce, 8); !ok {
 		t.Fatal("GATE VACUOUS: the freshly sealed plot could not answer, so this says nothing about committing")
 	}
 
@@ -137,13 +136,13 @@ func TestACommittedPlotStillAnswers(t *testing.T) {
 		t.Fatalf("CommitBlocks: %v", err)
 	}
 
-	a, ok := c.AnswerSpaceTime(nonce, vdf.Default(), 300, 8)
+	a, ok := c.AnswerSpaceTime(nonce, 8)
 	if !ok {
 		t.Fatal("COMMITTING THE PLOT BROKE THE BOND — the commitment that sealed this plot can no longer read " +
 			"its own blocks, so the node holds a bond it cannot prove. On a real network that is a validator " +
 			"that silently never earns standing.")
 	}
-	if !bond.VerifySpaceTime(key, c.Root, size, nonce, a, vdf.Default(), 300, 8) {
+	if !bond.VerifySpaceTime(key, c.Root, size, nonce, a, 8) {
 		t.Fatal("an answer from a committed plot does not verify against its own root")
 	}
 }

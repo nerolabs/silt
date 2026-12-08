@@ -67,9 +67,22 @@ func rankByCanonical(reachable, canon []ports.NodeID) []ports.NodeID {
 //
 // mark, when non-nil, is called with "keys", "credits" and "sign" as each stage
 // resolves, so a publisher can see which stage its gather time went to.
+// issuersShortError is the publish refusal for a network that needs k issuer signatures and names
+// only n issuers. It wraps node.ErrTokenAcquire, which callers match on.
+func issuersShortError(k, n int) error {
+	return fmt.Errorf("%w: this network needs %d issuer signatures; only %d validators can issue so far (a fresh network opens to publishing once enough anchors have bonded; try again later)", node.ErrTokenAcquire, k, n)
+}
+
 func acquirePublishToken(nd *node.Node, validators []ports.NodeID, k int, mark func(string), cont func(*ports.PublishToken, error)) {
 	if mark == nil {
 		mark = func(string) {}
+	}
+	// A network that names fewer issuers than a token needs signatures takes no publish yet (a fresh
+	// network before its anchors bond, say). Say so before sending anything: asking would only come
+	// back as a bare "could not gather enough signatures".
+	if len(validators) < k {
+		cont(nil, issuersShortError(k, len(validators)))
+		return
 	}
 	// Stage 1: issuer keys, concurrent, best-effort; skip keys already cached. A signer is often
 	// known only by ID — the canonical issuer list names validators, and a publisher that joined
