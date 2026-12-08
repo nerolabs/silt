@@ -126,7 +126,7 @@ func TestPartitionHealsToHeavierForkOverTCP(t *testing.T) {
 
 	// HEAL: restart the minority WITHOUT the partition; it reconnects and catches up.
 	daemons[minority].cmd.Process.Kill()
-	daemons[minority].cmd.Wait()
+	daemons[minority].wait()
 	healed := restartDaemon(t, "val2(healed)", commonArgs(minority, storeC)...)
 	healed.waitFor(t, reBootstrap, 20*time.Second)
 

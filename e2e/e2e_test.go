@@ -99,29 +99,79 @@ type daemon struct {
 	name string
 	cmd  *exec.Cmd
 	out  *lineBuffer
+	// exited closes when the process has exited, and exitErr is then its exit status. A daemon
+	// built outside startDaemon may leave exited nil; waitFor then cannot see an early exit.
+	exited  chan struct{}
+	exitErr error
+	// args is the command line startDaemon launched; nil for a daemon it did not launch, which
+	// waitFor never relaunches.
+	args       []string
+	relaunches int
 }
 
 // startDaemon launches `silt daemon <args>` and streams its output into
 // a lineBuffer. It is killed on test cleanup.
 func startDaemon(t *testing.T, name string, args ...string) *daemon {
 	t.Helper()
+	d := &daemon{name: name, args: args}
+	d.launch(t)
+	return d
+}
+
+// launch starts the process for d.args, with a fresh output buffer, and reaps it in the
+// background so waitFor can see an early exit.
+func (d *daemon) launch(t *testing.T) {
+	t.Helper()
 	out := &lineBuffer{}
 	// The daemon's defaults are a new network's safe rules (stacked bonds, a 30M-squaring init
 	// VDF). The e2e networks predate them and bond in seconds, so they opt out unless a test sets
 	// the flag itself (a later flag wins).
 	pre := []string{"daemon", "-stacked-activation-height=0", "-stack-init-vdf-delay=1000"}
-	cmd := exec.Command(siltBin, append(pre, args...)...)
+	cmd := exec.Command(siltBin, append(pre, d.args...)...)
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {
-		t.Fatalf("start daemon %s: %v", name, err)
+		t.Fatalf("start daemon %s: %v", d.name, err)
 	}
-	d := &daemon{name: name, cmd: cmd, out: out}
+	exited := make(chan struct{})
+	d.cmd, d.out, d.exited, d.exitErr = cmd, out, exited, nil
+	go func() {
+		err := cmd.Wait()
+		d.exitErr = err
+		close(exited)
+	}()
 	t.Cleanup(func() {
 		cmd.Process.Kill()
-		cmd.Wait()
+		<-exited
 	})
-	return d
 }
+
+// wait blocks until the daemon's process has exited and returns its exit status. It replaces
+// cmd.Wait, which the background reaper has already called.
+func (d *daemon) wait() error {
+	if d.exited == nil {
+		return d.cmd.Wait()
+	}
+	<-d.exited
+	return d.exitErr
+}
+
+// exitedNow reports whether the process has exited, without blocking.
+func (d *daemon) exitedNow() bool {
+	if d.exited == nil {
+		return false
+	}
+	select {
+	case <-d.exited:
+		return true
+	default:
+		return false
+	}
+}
+
+// maxBindRelaunches is how many times waitFor relaunches a daemon that exited because its listen
+// address was taken (restartDaemon says how a local dial can briefly take it). Any other exit
+// fails the wait at once.
+const maxBindRelaunches = 2
 
 var (
 	rePeerLine = regexp.MustCompile(`^peer: `)
@@ -157,22 +207,48 @@ func restartDaemon(t *testing.T, name string, args ...string) *daemon {
 		}
 		t.Logf("restart %s: its address was briefly taken (attempt %d of %d), retrying", name, i, attempts)
 		d.cmd.Process.Kill()
-		d.cmd.Wait()
+		d.wait()
 		time.Sleep(time.Duration(i) * 250 * time.Millisecond)
 	}
 }
 
+// waitFor waits for a line matching re. It fails at once, naming the exit, if the daemon exits
+// first, instead of waiting out the timeout on a dead process; a daemon that exited because its
+// listen address was taken is relaunched on the same command line, at most maxBindRelaunches
+// times, each logged.
 func (d *daemon) waitFor(t *testing.T, re *regexp.Regexp, timeout time.Duration) []string {
+	t.Helper()
+	m, err := d.waitForErr(t, re, timeout)
+	if err != nil {
+		t.Fatalf("%v\n--- output ---\n%s", err, d.out.dump())
+	}
+	return m
+}
+
+// waitForErr is waitFor returning its failure instead of failing the test.
+func (d *daemon) waitForErr(t *testing.T, re *regexp.Regexp, timeout time.Duration) ([]string, error) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		if m := d.out.find(re); m != nil {
-			return m
+			return m, nil
+		}
+		if d.exitedNow() {
+			if m := d.out.find(re); m != nil { // printed just before it exited
+				return m, nil
+			}
+			if d.args != nil && d.relaunches < maxBindRelaunches && d.out.find(reBindBusy) != nil {
+				d.relaunches++
+				t.Logf("daemon %s: its listen address was taken (%v); relaunching, %d of %d", d.name, d.exitErr, d.relaunches, maxBindRelaunches)
+				time.Sleep(time.Duration(d.relaunches) * 250 * time.Millisecond)
+				d.launch(t)
+				continue
+			}
+			return nil, fmt.Errorf("daemon %s: exited (%v) while waiting for /%s/", d.name, d.exitErr, re)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Fatalf("daemon %s: timed out waiting for /%s/\n--- output ---\n%s", d.name, re, d.out.dump())
-	return nil
+	return nil, fmt.Errorf("daemon %s: timed out waiting for /%s/", d.name, re)
 }
 
 var (

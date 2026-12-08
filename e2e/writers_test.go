@@ -48,7 +48,7 @@ func TestAReadOnlyJoinerFetchesButCannotPublish(t *testing.T) {
 		}
 	}
 	a.cmd.Process.Kill()
-	a.cmd.Wait()
+	a.wait()
 
 	// The same node, the local address no longer a writer.
 	b := startDaemon(t, "read-only", append(args("192.0.2.1"), "-log", "info")...)

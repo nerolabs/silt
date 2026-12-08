@@ -64,7 +64,7 @@ func TestPaidLanesRefuseToStartWithoutAnEpochClock(t *testing.T) {
 			}
 			// The refusal must be an EXIT, not a warning: wait for the process, bounded.
 			done := make(chan error, 1)
-			go func() { done <- d.cmd.Wait() }()
+			go func() { done <- d.wait() }()
 			select {
 			case err := <-done:
 				if err == nil {
