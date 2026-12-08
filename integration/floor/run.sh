@@ -416,14 +416,22 @@ echo "  ✓ the shed is a property of persisted state, and the box still commits
 
 # ---- leg 6: it validates against witnesses, holding no tree -----------------
 echo "== leg 6: the witness box accepts against witnesses, holding no tree =="
-# THE ANCHOR RULE first: a box whose verdict counts refuses to start without an
-# operator checkpoint.
+# THE ANCHOR RULE first: a box whose verdict counts refuses to start without a checkpoint it
+# chose to trust. This test network is unknown to the release, so with no -ws-checkpoint the box
+# has none: it gets the weak-subjectivity remedy (cmd/silt floorBoxAnchor) and exits 3, the
+# daemon's weak-subjectivity exit. Both are checked: the message names the floor box's rule, and
+# the exit code is the refusal's, not a crash's.
 WS_CHECKPOINT="" dc up -d witnessbox >/dev/null 2>&1
 sleep 8
-dc logs witnessbox 2>&1 | grep -q 'floor-box needs -ws-checkpoint' \
-  || fail "a witness box with no -ws-checkpoint did not refuse to start with the anchor-rule message — $(dc logs witnessbox 2>&1 | tail -5)"
+WB_LOG=$(dc logs witnessbox 2>&1)
+WB_EXIT=$(docker inspect -f '{{.State.ExitCode}} {{.State.Running}}' "$(dc ps -aq witnessbox)" 2>/dev/null)
+echo "$WB_LOG" | grep -q 'refusing to sync: weak subjectivity' \
+  && echo "$WB_LOG" | grep -q 'a floor box anchors on a checkpoint, and this release ships none for this network' \
+  || fail "a witness box with no -ws-checkpoint did not refuse to start with the anchor-rule message — $(echo "$WB_LOG" | tail -5)"
+[ "$WB_EXIT" = "3 false" ] \
+  || fail "a witness box with no -ws-checkpoint did not exit 3 (the weak-subjectivity refusal): exit/running = '${WB_EXIT}'"
 dc rm -sf witnessbox >/dev/null 2>&1
-echo "  ✓ a box with no checkpoint refuses to start"
+echo "  ✓ a box with no checkpoint refuses to start (weak-subjectivity remedy, exit 3)"
 
 # anchor_box <round>: take valA's current head as the checkpoint and (re)start the
 # box on it. The box asks its providers to hold that head while it waits, and

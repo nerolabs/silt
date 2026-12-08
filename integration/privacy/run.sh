@@ -95,7 +95,15 @@ bring_up() { # <dc-fn> <label>
   "$run" up -d valA valB >/dev/null 2>&1 || { fail "$label up"; return 1; }
   await_log "$run" valA 'registry: chain-backed, serving' 40 || { fail "$label valA registry never came up"; return 1; }
   await_log "$run" valB 'bootstrapped \(' 40 || { fail "$label valB never bootstrapped"; return 1; }
-  echo "  letting objective standing accrue (14s)…"; sleep 14
+  # A network whose publishes carry tokens takes none until it names as many issuers as a token
+  # needs signatures: on this objective, strict pair that waits on both validators' bonds and
+  # publish keys, longer than any fixed sleep promised. Wait for valA's own "publishing: open"
+  # line (cmd/silt publishingLine); a chain that needs no token prints no publishing line at all.
+  if "$run" logs valA 2>&1 | grep -q 'publishing: not open yet'; then
+    echo "  waiting for publishing to open (both validators' bonds and publish keys)…"
+    await_log "$run" valA '^(valA[^|]*\| )?publishing: open' 300 || { fail "$label publishing never opened: $("$run" logs valA 2>&1 | grep 'publishing:' | tail -1)"; return 1; }
+    echo "  $("$run" logs valA 2>&1 | grep -o 'publishing: open.*' | tail -1)"
+  fi
 }
 
 # ─────────────────────────────────────────────────────────────────────────────

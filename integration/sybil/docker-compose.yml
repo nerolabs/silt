@@ -73,7 +73,6 @@ services:
       - -quorum=1
       - -min-bond=1M
       - -min-bond-floor=0
-      - -byzantine-quorum=false
       - -attesters=${A2_ID:-x}
       - -bond=8M
       - -bond-audit=1s
@@ -105,7 +104,6 @@ services:
       - -quorum=1
       - -min-bond=1M
       - -min-bond-floor=0
-      - -byzantine-quorum=false
       - -attesters=${A1_ID:-x}
       - -bootstrap=${A1_ID:-x}@10.90.0.2:4001
       - -bond=8M
@@ -135,7 +133,6 @@ services:
       - -quorum=1
       - -min-bond=1M
       - -min-bond-floor=0
-      - -byzantine-quorum=false
       - -attesters=${A1_ID:-x},${A2_ID:-x},${S2_ID:-x}
       - -bootstrap=${A1_ID:-x}@10.90.0.2:4001
       - -bond=8M
@@ -164,7 +161,6 @@ services:
       - -quorum=1
       - -min-bond=1M
       - -min-bond-floor=0
-      - -byzantine-quorum=false
       - -attesters=${A1_ID:-x},${A2_ID:-x},${S1_ID:-x}
       - -bootstrap=${A1_ID:-x}@10.90.0.2:4001
       - -bond=8M
@@ -195,7 +191,6 @@ services:
       - -quorum=1
       - -min-bond=1M
       - -min-bond-floor=0
-      - -byzantine-quorum=false
       - -attesters=${A1_ID:-x},${A2_ID:-x},${S1_ID:-x}
       - -bootstrap=${A1_ID:-x}@10.90.0.2:4001
       - -bond=8M

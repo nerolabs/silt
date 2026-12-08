@@ -141,7 +141,10 @@ IP addresses for 30 days.
 
 Its genesis predates stacked bonds, so join it with silt built at commit
 `2ae72212169570070fb1c93dad64a9e50f965303`, the last commit that can join it. Releases after it use
-stacked bonds from height 1 and join stacked networks only.
+stacked bonds from height 1 and join stacked networks only. They also give every node a new
+identity: from the post-quantum release on, a node's ID is derived from a hybrid (Ed25519 +
+ML-DSA-44) key, so the same seed or stored key yields a different node ID than it did on earlier
+builds. A node can't be upgraded in place from such a build; it comes back as a different node.
 
 ```
 git checkout 2ae72212169570070fb1c93dad64a9e50f965303 && go build -o silt ./cmd/silt
