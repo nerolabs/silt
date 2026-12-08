@@ -56,7 +56,7 @@ func TestDaemonSurvivesACorruptDemandKeyStore(t *testing.T) {
 		"-serve-registry", "127.0.0.1:0", "-validator",
 		"-accept-delivery-receipts", "-delivery-idle-window", "10m", "-epoch-blocks", "8", // a paid lane needs an epoch clock
 		"-grant-capacity", "256", "-grant-per-hour", "256", // and a configured faucet
-		"-objective=false", "-min-rep", "100", "-quorum", "1",
+		"-min-rep", "0", "-quorum", "0",
 		"-bond", "8M", "-min-bond-floor", "0",
 		"-capacity", "1G", "-mdns=false", "-id-seed", "4803")
 

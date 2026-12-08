@@ -56,6 +56,26 @@
     return "";
   }
 
+  // otherValidatorWarning is a trusted validator's report of another validator on its network:
+  // trusted mode runs one validator, and this node refuses the other's blocks.
+  function otherValidatorWarning(s) {
+    const o = s && s.chain && s.chain.otherValidator;
+    if (o && o.count > 0) {
+      return "another validator " + o.id + " is proposing on this network; trusted mode runs one validator. This node refuses its blocks (" + o.count + " so far).";
+    }
+    return "";
+  }
+
+  // publishingNotice is a fresh network's reason it takes no publish yet: a token needs more
+  // issuer signatures than validators can issue so far.
+  function publishingNotice(s) {
+    const p = s && s.chain && s.chain.publishing;
+    if (p && p.needed > 0 && !p.open) {
+      return "Publishing is not open yet: this network needs " + p.needed + " issuer signatures and only " + p.issuers + " validators can issue so far. It opens once " + p.needed + " validators can issue (anchors bonded, with their publish keys committed).";
+    }
+    return "";
+  }
+
   // observatoryTotals sums what the observed daemons PUBLISH and counts the ones that
   // withhold, so the bandwidth card can say "N withheld" instead of silently summing zeros.
   function observatoryTotals(live) {
@@ -268,7 +288,7 @@
     el.hidden = !line;
   }
 
-  return { fmtB, fmtDur, withheld, statusCards, prereleaseBanner, networkLine, showNetwork, observatoryTotals, servedCell, libraryGetCell,
+  return { fmtB, fmtDur, withheld, statusCards, prereleaseBanner, otherValidatorWarning, publishingNotice, networkLine, showNetwork, observatoryTotals, servedCell, libraryGetCell,
     solvencyCell, economyObjects, marginCard, selfFundingCard, washCard, gossipCell,
     tierShareCell, edgeShareCell, WITHHELD_HINT, LINK_WITHHELD_HINT };
 });

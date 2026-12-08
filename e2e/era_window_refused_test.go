@@ -31,7 +31,7 @@ func eraWindowArgs(store, seed string, extra ...string) []string {
 	args := []string{
 		"-listen", "127.0.0.1:0", "-store", store,
 		"-serve-registry", "127.0.0.1:0", "-validator",
-		"-bond", "8M", "-min-bond-floor", "0", "-min-rep", "0",
+		"-bond", "8M", "-min-bond-floor", "0", "-min-rep", "0", "-quorum", "0", // one trusted validator
 		"-capacity", "1G", "-mdns=false", "-id-seed", seed,
 	}
 	return append(args, extra...)

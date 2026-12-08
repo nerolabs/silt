@@ -172,16 +172,9 @@ func (n *Node) CanonicalIssuers(max int) []ports.NodeID {
 // to keep the reply cheap.
 const canonicalIssuerCap = 32
 
-// answerCanonicalIssuers replies with this node's deterministic canonical issuer
-// ORDERING (validators ranked by committed bond, top first) so a chainless
-// publisher can select its publish-token signers by a ledger-derived ranking that
-// is the SAME for every publisher — the signer subset then stops being a
-// per-publisher quasi-identifier. Encoded as concatenated 32-byte
-// NodeIDs. OK=false if this node holds no chain.
-func (n *Node) answerCanonicalIssuers() ports.Message {
-	if n.chain == nil {
-		return ports.Message{Kind: ports.MsgCanonicalIssuersReply, OK: false}
-	}
+// servedIssuers is the canonical issuer list this validator answers a publisher with: the signers
+// to ask for a publish token, in the order to ask them. n.chain must be set.
+func (n *Node) servedIssuers() []ports.NodeID {
 	ids := n.chain.CanonicalIssuers(canonicalIssuerCap)
 	if n.chain.PublishKeysOnChain() {
 		// On a network that commits publish keys a signature counts only under a committed key, so
@@ -200,6 +193,44 @@ func (n *Node) answerCanonicalIssuers() ports.Message {
 		// ID order, are the signers a token can count under, and the same list for every publisher.
 		ids = n.chain.PublishKeyHolders(canonicalIssuerCap)
 	}
+	return ids
+}
+
+// PublishingReadiness is whether this network can take a publish yet: Needed is the token quorum
+// (the issuer signatures a publish must carry; 0 when it needs none) and Issuers how many
+// validators it names to publishers as signers. Open is Issuers >= Needed. A fresh network whose
+// anchors have not yet bonded (and, where keys are committed on chain, committed their publish
+// keys) names fewer issuers than it needs, and refuses every publish until it names enough.
+type PublishingReadiness struct {
+	Needed  int  `json:"needed"`
+	Issuers int  `json:"issuers"`
+	Open    bool `json:"open"`
+}
+
+// PublishingReadiness reads it from this node's chain; ok=false when it holds none.
+func (n *Node) PublishingReadiness() (r PublishingReadiness, ok bool) {
+	if n.chain == nil {
+		return r, false
+	}
+	r.Needed = n.chain.TokenQuorum()
+	if r.Needed > 0 {
+		r.Issuers = len(n.servedIssuers())
+	}
+	r.Open = r.Issuers >= r.Needed
+	return r, true
+}
+
+// answerCanonicalIssuers replies with this node's deterministic canonical issuer
+// ORDERING (validators ranked by committed bond, top first) so a chainless
+// publisher can select its publish-token signers by a ledger-derived ranking that
+// is the SAME for every publisher — the signer subset then stops being a
+// per-publisher quasi-identifier. Encoded as concatenated 32-byte
+// NodeIDs. OK=false if this node holds no chain.
+func (n *Node) answerCanonicalIssuers() ports.Message {
+	if n.chain == nil {
+		return ports.Message{Kind: ports.MsgCanonicalIssuersReply, OK: false}
+	}
+	ids := n.servedIssuers()
 	data := make([]byte, 0, len(ids)*len(ports.Hash{}))
 	for _, id := range ids {
 		data = append(data, id[:]...)
@@ -634,6 +665,7 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		ok := false
 		if err == nil {
 			aerr := n.chain.Append(*b)
+			n.noteOtherValidator(aerr, "commit")
 			// A token this node could not check yet only delays adoption (sync catches up); reading
 			// it re-checks a cached issuer key a signature failed under.
 			_ = n.tokenCheckOutcome(aerr, blockTokens(b)...)
@@ -919,7 +951,14 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 // judgeProposal is the PREPARE phase's verdict on proposal b, once its token signers' keys have
 // been fetched: validate, check the round's certificate and locks, then sign and reply.
 func (n *Node) judgeProposal(from ports.NodeID, msg ports.Message, env proposeEnv, b *chain.Block) {
-	if verr := n.chain.ValidateProposal(b); verr != nil {
+	verr := n.chain.ValidateProposal(b)
+	if verr == nil {
+		// A trusted validator signs no proposal another validator made; asked only once the
+		// block's own checks passed, so a forged block names no one.
+		verr = n.chain.ForeignProposer(b)
+	}
+	if verr != nil {
+		n.noteOtherValidator(verr, "proposal")
 		if errors.Is(verr, chain.ErrWrongParent) && n.parkProposal(from, msg, b.Height) {
 			return // answered when the parent lands or the hold expires
 		}
@@ -1152,6 +1191,7 @@ func (n *Node) appendExtension(window []chain.Block) (appended int, ext bool, er
 	}
 	for ; i < len(window); i++ {
 		if aerr := n.chain.Append(window[i]); aerr != nil {
+			n.noteOtherValidator(aerr, "sync")
 			// The sweep drops this peer until the next one; a token this node could not check
 			// yet (a key missing or stale here) is re-checked before then.
 			return appended, true, n.tokenCheckOutcome(aerr, blockTokens(&window[i])...)
@@ -2450,6 +2490,8 @@ func (n *Node) SyncChain(peers []ports.NodeID, done func(added int, err error)) 
 				n.Stats.ChainSyncForeignGenesis++
 				n.logf(ports.LogWarn, "peer is on a DIFFERENT NETWORK: its genesis is not ours, so no block from it can ever be adopted — the genesis hash commits the consensus-critical config, so check -min-bond, -quorum, -anchors, -epoch-blocks and -bond-label-k against the network you meant to join, and confirm both nodes run the same BUILD",
 					"peer", p, "err", rerr)
+			} else if n.noteOtherValidator(rerr, "reconcile") {
+				diag.lastErr = fmt.Sprintf("not adopted from %x: %v", p[:4], rerr)
 			} else if rerr != nil {
 				diag.lastErr = fmt.Sprintf("not adopted from %x: %v", p[:4], rerr)
 				n.logf(ports.LogDebug, "peer chain not adopted", "peer", p, "err", rerr)
@@ -2673,6 +2715,15 @@ func (n *Node) StartChainSync(seed []ports.NodeID, onCatchUp func(added int)) {
 	n.offerStackedStep()
 }
 
+// chainHeadHash is the replica's head block hash, or zero with no chain.
+func (n *Node) chainHeadHash() ports.Hash {
+	if n.chain == nil || n.chain.Len() == 0 {
+		return ports.Hash{}
+	}
+	h, _ := n.chain.Head()
+	return h
+}
+
 func (n *Node) chainSyncTick() {
 	n.noteVersionFloor()
 	peers := n.syncTargets()
@@ -2680,8 +2731,9 @@ func (n *Node) chainSyncTick() {
 		// A follower only reconciles: it proposes, renews and submits nothing, and a
 		// round change is a signed vote it does not cast.
 		if len(peers) > 0 {
+			was := n.chainHeadHash()
 			n.SyncChain(peers, func(added int, _ error) {
-				if added > 0 && n.chainSyncOnCatchUp != nil {
+				if (added > 0 || n.chainHeadHash() != was) && n.chainSyncOnCatchUp != nil {
 					n.chainSyncOnCatchUp(added)
 				}
 			})
@@ -2690,8 +2742,11 @@ func (n *Node) chainSyncTick() {
 		return
 	}
 	if len(peers) > 0 {
+		was := n.chainHeadHash()
 		n.SyncChain(peers, func(added int, _ error) {
-			if added > 0 && n.chainSyncOnCatchUp != nil {
+			// A changed head is reported even when no block was added: an equal-height reorg
+			// replaces the head without lengthening the chain, and the caller persists on this call.
+			if (added > 0 || n.chainHeadHash() != was) && n.chainSyncOnCatchUp != nil {
 				n.chainSyncOnCatchUp(added)
 			}
 			// Drain pending bond registrations AFTER the reconcile settles, so the

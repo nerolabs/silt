@@ -543,6 +543,9 @@ type chainInfo struct {
 	// this node stalled at an era boundary it has not been upgraded for. Always
 	// present, so a zero count reads as "none seen", not "not computed".
 	ForeignFormat node.ForeignFormat `json:"foreignFormat"`
+	// OtherValidator is another validator a trusted validator has refused blocks from: a trusted
+	// network runs one validator, so a non-zero count means a second one is running. Always present.
+	OtherValidator node.OtherValidator `json:"otherValidator"`
 	// Following is true on a non-voting replica (a repair judge that is not a
 	// validator). SelfBonded is whether this replica shows this node's own bond
 	// committed at the bond floor and unslashed: the bond a false repair claim it made
@@ -552,6 +555,10 @@ type chainInfo struct {
 	// VersionFloor is the maintainers' version-floor advisory in force and this node's release
 	// against it; absent until one is committed.
 	VersionFloor *node.VersionFloorStatus `json:"versionFloor,omitempty"`
+	// Publishing is whether this network takes a publish yet: the issuer signatures a publish
+	// token needs and how many validators can issue so far. Always present; needed 0 means
+	// publishes carry no token.
+	Publishing node.PublishingReadiness `json:"publishing"`
 }
 
 // statusInfo is the GET /api/status document. It is a NAMED type because it is cached:
@@ -1036,8 +1043,9 @@ func (s *uiServer) computeStatus(now time.Time) *statusInfo {
 		if ch := s.nd.Chain(); ch != nil {
 			era := ch.EraState()
 			out.Chain = &chainInfo{Height: ch.Len(), Entries: ch.EntryCount(),
-				HeadVersion: era.Census.HeadVersion, Era: era, ForeignFormat: s.nd.ForeignFormat(),
+				HeadVersion: era.Census.HeadVersion, Era: era, ForeignFormat: s.nd.ForeignFormat(), OtherValidator: s.nd.OtherValidator(),
 				Following: s.nd.ChainFollower(), SelfBonded: ch.BondQualified(s.nd.ID())}
+			out.Chain.Publishing, _ = s.nd.PublishingReadiness()
 			if vf, ok := s.nd.VersionFloor(); ok {
 				out.Chain.VersionFloor = &vf
 			}

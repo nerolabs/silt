@@ -5,26 +5,27 @@
 # no in-process sim, no simulated flags. The adversarial behaviors are the
 # repo's own ADVERSARY / TEST-HARNESS flags (`silt daemon -h`):
 #
-#  -equivocate "idX,idYZ" double-sign at height 1 (honest replicas slash it)
-#  -forge-block <peerID> proposal with a FORGED proposer sig (honest rejects)
-#  -lowbond-propose <peerID> under-bonded proposer (honest refuses to attest)
+#  -equivocate objective  double-sign as a launch anchor (honest anchors slash it,
+#                          and the slash proof rides a committed block)
+#  -forge-block <peerID>   proposal with a FORGED proposer sig (honest rejects)
+#  -lowbond-propose <peerID> a proposer outside the launch set (honest refuses to attest)
 #
-# The honest validators use the earned-bonded-standing recipe the e2e tests and
-# examples/flow4 prove commits over TCP: legacy subjective consensus
-# (-objective=false), -min-rep 100, -quorum 1, a real 8M bond, fast -bond-audit
-# so standing warms in seconds. Adversary/honest IDs are deterministic
-# (-id-seed), so run.sh learns every ID up front with `silt id` and wires the
-# `-attesters` / `-forge-block` / `-lowbond-propose` / `-equivocate` targets.
+# Every topology runs the launch design: objective consensus with a set of launch
+# anchors (-anchors), before the hand-off, where only anchors propose and a commit
+# takes a strict anchor majority. Reputation mode is removed, so there is no other
+# multi-validator mode to run. Adversary/honest IDs are deterministic (-id-seed),
+# so run.sh learns every ID up front with `silt id` and wires the `-anchors` /
+# `-attesters` / `-forge-block` / `-lowbond-propose` targets.
 #
 # run.sh brings services up SELECTIVELY per scenario (compose profiles), so the
-# equivocation topology (H1/H2 + adversary double-signing both) and the
-# forged/low-bond topology (a fresh honest target H3 + one crafted proposal) do
+# equivocation topology (the island: four anchors, one of them double-signing) and
+# the forged/low-bond topology (a fresh honest anchor H3 + crafted proposals) do
 # not cross-contaminate.
 #
 # TWO SEATS ARE PINNED TO THE DECLARED FLOOR SPEC — one core, 2 GiB, no swap:
-# `equiv-x`, the honest detector that has to hold two conflicting chains and
-# reconcile them, and `h3`, the honest target the crafted proposals are aimed
-# at. They are the seats the adversaries actually feed, and they are the seats
+# `isl-a`, an honest island anchor that has to take in the double-signed forks
+# and commit the slash, and `h3`, the honest target the crafted proposals are
+# aimed at. They are the seats the adversaries actually feed, and they are the seats
 # this suite already asserts from, so the attack lands where the assertions are
 # watching. That makes the claim measurable here: silt stays under its memory
 # ceiling on ADVERSARIAL input, not merely on honest consensus traffic.
@@ -37,8 +38,8 @@
 # read rather than a thrash it would have to guess about. `cpuset` and not a CPU
 # quota, because a quota still reports every host core to `nproc` and the Go
 # runtime would size GOMAXPROCS for a box wider than the one that ships. The two
-# pinned seats never run at the same time — run.sh removes the equivocation
-# topology before the proposal topology comes up — so they share `cpuset: "0"`.
+# pinned seats never run at the same time — run.sh removes the island before the
+# proposal topology comes up — so they share `cpuset: "0"`.
 #
 # The soft `-mem-limit=1500M` rides ALONGSIDE the hard ceiling on those seats,
 # because it is part of the floor-box configuration the product ships: the GC
@@ -50,8 +51,7 @@ networks:
     ipam:
       config: [{ subnet: 10.110.0.0/24 }]
 
-# The bond audit (challenge peers, refresh own standing) runs every 1s so
-# earned standing crosses the -min-rep 100 bar within a few seconds — the same
+# The bond audit (challenge peers, refresh own standing) runs every 1s — the same
 # knob the e2e accountability tests use.
 x-honest: &honest
   image: silt-redteam
@@ -59,9 +59,9 @@ x-honest: &honest
 
 services:
   # ── POSITIVE CONTROL — the honest quorum ─────────────────────────────────
-  # H1 and H2 are two honest, mutually-auditing validators. On their own they
-  # earn standing and commit a normal block (positive control: the quorum is
-  # otherwise healthy, so a later rejection is a real defence, not a dead swarm).
+  # H1 and H2 are two honest launch anchors, mutually auditing. Together they
+  # commit a normal block (positive control: the quorum is otherwise healthy, so a
+  # later rejection is a real defence, not a dead swarm).
   # H1 also serves the registry so a publish can commit.
   h1:
     <<: *honest
@@ -75,8 +75,12 @@ services:
       - -serve-registry=0.0.0.0:4003
       - -store=/data
       - -validator
-      - -objective=false
-      - -min-rep=100
+      - -objective
+      - -min-bond=1M
+      - -min-bond-floor=0
+      - -mature-validators=3
+      - -require-tokens=0
+      - -anchors=${ID_H1:-unset},${ID_H2:-unset}
       - -quorum=1
       - -attesters=${ID_H2:-unset}
       - -bond=8M
@@ -99,8 +103,12 @@ services:
       - -advertise=10.110.0.12:4001
       - -store=/data
       - -validator
-      - -objective=false
-      - -min-rep=100
+      - -objective
+      - -min-bond=1M
+      - -min-bond-floor=0
+      - -mature-validators=3
+      - -require-tokens=0
+      - -anchors=${ID_H1:-unset},${ID_H2:-unset}
       - -quorum=1
       - -attesters=${ID_H1:-unset}
       - -bootstrap=${ID_H1:-unset}@10.110.0.11:4001
@@ -113,114 +121,12 @@ services:
       rt:
         ipv4_address: 10.110.0.12
 
-  # ── Scenario 1: EQUIVOCATOR ──────────────────────────────────────────────
-  # The SUBJECTIVE (reputation) double-sign drill, decoupled from the positive
-  # control so the topologies don't cross-contaminate. It is NOT the same drill as
-  # e2e/equivocation_test.go: that one runs OBJECTIVE, 3-of-4, and serves its fork
-  # on GetChain (-equivocate objective), because a BFT commit floor makes a fork
-  # impossible to drive onto a target. This lane drives the forks IN at quorum 1,
-  # which is the only place that placement path is exercised end to end. The
-  # in-process gates are core/node/adversary_era_mint_test.go (placement at the
-  # shipped era) and the three wedge tests beside it.
-  #  equiv-a (adversary, bootstrap ANCHOR): -attesters "idX,idYZ",
-  #  -equivocate "idX,idYZ". Once it has earned standing with BOTH, it
-  #  double-signs — block X onto equiv-x, heavier fork (Y,Z) onto equiv-yz.
-  #  equiv-x (honest DETECTOR): holds A's block X, -attesters idYZ so it SYNCS
-  #  the heavier Y,Z fork from equiv-yz, reconciles, catches A signing
-  #  two blocks at height 1, and SLASHES A.
-  #  equiv-yz (honest recipient of the heavier fork): NO -attesters, so it never
-  #  syncs the X-fork and stays a clean recipient of Y,Z.
-  # equiv-a is the anchor both honest nodes bootstrap off, so A directly
-  # exchanges bond challenges with both and earns standing with each.
-  equiv-a:
-    <<: *honest
-    profiles: [equiv]
-    command:
-      - silt
-      - daemon
-      - -draw-window=5   # a 5-second draw window: this harness's stacked bonds initialize in minutes
-      - -id-seed=6001
-      - -listen=0.0.0.0:4001
-      - -advertise=10.110.0.21:4001
-      - -store=/data
-      - -validator
-      - -objective=false
-      - -min-rep=100
-      - -quorum=1
-      - -attesters=${ID_EQUIV_X:-unset},${ID_EQUIV_YZ:-unset}
-      - -equivocate=${ID_EQUIV_X:-unset},${ID_EQUIV_YZ:-unset}
-      - -bond=8M
-      - -bond-audit=1s
-      - -capacity=1G
-      - -mdns=false
-      - -debug
-    networks:
-      rt:
-        ipv4_address: 10.110.0.21
-
-  equiv-x:
-    <<: *honest
-    profiles: [equiv]
-    command:
-      - silt
-      - daemon
-      - -draw-window=5   # a 5-second draw window: this harness's stacked bonds initialize in minutes
-      - -id-seed=6002
-      - -listen=0.0.0.0:4001
-      - -advertise=10.110.0.22:4001
-      - -store=/data
-      - -validator
-      - -objective=false
-      - -min-rep=100
-      - -quorum=1
-      - -attesters=${ID_EQUIV_YZ:-unset}
-      - -bootstrap=${ID_EQUIV_A:-unset}@10.110.0.21:4001
-      - -bond=8M
-      - -bond-audit=1s
-      - -capacity=1G
-      - -mem-limit=1500M
-      - -mdns=false
-      - -debug
-    cpuset: "0"
-    mem_limit: 2g
-    memswap_limit: 2g
-    networks:
-      rt:
-        ipv4_address: 10.110.0.22
-
-  equiv-yz:
-    <<: *honest
-    profiles: [equiv]
-    command:
-      - silt
-      - daemon
-      - -draw-window=5   # a 5-second draw window: this harness's stacked bonds initialize in minutes
-      - -id-seed=6003
-      - -listen=0.0.0.0:4001
-      - -advertise=10.110.0.23:4001
-      - -store=/data
-      - -validator
-      - -objective=false
-      - -min-rep=100
-      - -quorum=1
-      - -bootstrap=${ID_EQUIV_A:-unset}@10.110.0.21:4001
-      - -bond=8M
-      - -bond-audit=1s
-      - -capacity=1G
-      - -mdns=false
-      - -debug
-    networks:
-      rt:
-        ipv4_address: 10.110.0.23
-
-  # ── Scenario 1b: the COMMITTED complement, on an OBJECTIVE island ────────
-  # The equivocation seats above run -objective=false, and the drain that carries a
-  # queued slash proof into a block runs only on the objective path — so there the
-  # proof can never reach committed state, whatever the product does. This island is
-  # the cloud sheet's 184-equivocation-island shape: four objective launch anchors,
+  # ── Scenario 1: EQUIVOCATION, on an OBJECTIVE island ─────────────────────
+  # The cloud sheet's 184-equivocation-island shape: four objective launch anchors,
   # each attesting the other three, one of them (isl-b) the built-in objective
-  # equivocator. A proposal here can carry the proof, so the replicated eviction (F2)
-  # is driven, not assumed.
+  # equivocator. An honest anchor detects the double-sign and queues the proof, and
+  # the next committed block carries it: the replicated eviction (F2), which is the
+  # path that matters at launch. isl-a is pinned to the floor spec.
   isl-a:
     <<: *honest
     profiles: [island]
@@ -245,7 +151,11 @@ services:
       - -bond-audit=1s
       - -capacity=1G
       - -mdns=false
+      - -mem-limit=1500M
       - -debug
+    cpuset: "0"
+    mem_limit: 2g
+    memswap_limit: 2g
     networks:
       rt:
         ipv4_address: 10.110.0.41
@@ -342,11 +252,13 @@ services:
         ipv4_address: 10.110.0.44
 
   # ── Scenarios 2 & 3: FORGED BLOCK and LOW-BOND PROPOSE ───────────────────
-  # H3 is a fresh honest target (its own store). The forger and the low-bond
-  # proposer each send ONE crafted proposal to H3 and report whether H3 refused
-  # it. Mirrors e2e/proposal_reject_test.go:
+  # H3 is a fresh honest target (its own store), and one of two launch anchors;
+  # goodprop is the other. A commit takes both, so H3 commits nothing while
+  # goodprop is down, and the crafted proposals are judged against H3's genesis.
+  # The forger and the low-bond proposer each send ONE crafted proposal to H3 and
+  # report whether H3 refused it. Mirrors e2e/proposal_reject_test.go:
   #  forger: -forge-block idH3 (corrupted proposer signature)
-  #  lowbond: -bond 128K -lowbond-propose idH3 (under-bonded proposer)
+  #  lowbond: -bond 1M -lowbond-propose idH3 (not a launch anchor, under-bonded)
   h3:
     <<: *honest
     profiles: [propose]
@@ -359,8 +271,12 @@ services:
       - -advertise=10.110.0.31:4001
       - -store=/data
       - -validator
-      - -objective=false
-      - -min-rep=100
+      - -objective
+      - -min-bond=4M
+      - -min-bond-floor=0
+      - -mature-validators=3
+      - -require-tokens=0
+      - -anchors=${ID_H3:-unset},${ID_GOODPROP:-unset}
       - -quorum=1
       - -bond=8M
       - -bond-audit=1s
@@ -387,8 +303,12 @@ services:
       - -advertise=10.110.0.32:4001
       - -store=/data
       - -validator
-      - -objective=false
-      - -min-rep=100
+      - -objective
+      - -min-bond=4M
+      - -min-bond-floor=0
+      - -mature-validators=3
+      - -require-tokens=0
+      - -anchors=${ID_H3:-unset},${ID_GOODPROP:-unset}
       - -quorum=1
       - -forge-block=${ID_H3:-unset}
       - -bootstrap=${ID_H3:-unset}@10.110.0.31:4001
@@ -413,16 +333,21 @@ services:
       - -advertise=10.110.0.33:4001
       - -store=/data
       - -validator
-      - -objective=false
-      - -min-rep=100
+      - -objective
+      - -min-bond=4M
+      - -min-bond-floor=0
+      - -mature-validators=3
+      - -require-tokens=0
+      - -anchors=${ID_H3:-unset},${ID_GOODPROP:-unset}
       - -quorum=1
       - -lowbond-propose=${ID_H3:-unset}
       - -bootstrap=${ID_H3:-unset}@10.110.0.31:4001
-      # A tiny 128K bond, far below the -min-rep 100 bar — the proposal is
-      # otherwise well-formed and correctly signed, so the ONLY reason for
-      # refusal is the insufficient bond. Opt out of the anti-release floor so
-      # the sub-floor bond is accepted onto the plot at all.
-      - -bond=128K
+      # A 1M bond under the 4M -min-bond (a stacked bond is a whole number of MiB),
+      # and not a launch anchor: before the hand-off only anchors propose, so H3
+      # refuses it as "not a launch anchor". The proposal is otherwise well-formed
+      # and correctly signed. -lowbond-propose lifts the start-up -min-bond refusal
+      # for this adversary alone.
+      - -bond=1M
       - -min-bond-floor=0
       - -bond-audit=1s
       - -capacity=1G
@@ -432,9 +357,8 @@ services:
       rt:
         ipv4_address: 10.110.0.33
 
-  # goodprop is the POSITIVE CONTROL (audit): a properly 8M-bonded proposer —
-  # identical to `forger` but with a WELL-FORMED proposal — whose block H3 MUST
-  # accept once its bond earns standing. Gating SCENARIO 2 & 3 on this proves H3
+  # goodprop is the POSITIVE CONTROL (audit): an 8M-bonded launch anchor — with a
+  # WELL-FORMED proposal — whose block H3 MUST accept. Gating SCENARIO 2 & 3 on this proves H3
   # attests a valid bonded block, so its REJECTION of the forged/under-bonded ones
   # is the real defence firing, not a target that refuses everything.
   goodprop:
@@ -449,8 +373,12 @@ services:
       - -advertise=10.110.0.34:4001
       - -store=/data
       - -validator
-      - -objective=false
-      - -min-rep=100
+      - -objective
+      - -min-bond=4M
+      - -min-bond-floor=0
+      - -mature-validators=3
+      - -require-tokens=0
+      - -anchors=${ID_H3:-unset},${ID_GOODPROP:-unset}
       - -quorum=1
       - -goodpropose=${ID_H3:-unset}
       - -bootstrap=${ID_H3:-unset}@10.110.0.31:4001
