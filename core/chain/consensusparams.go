@@ -162,6 +162,9 @@ type ConsensusParams struct {
 	// open network (Config). omitempty, as key 23.
 	PublishKeyRotationBlocks uint64 `cbor:"32,keyasint,omitempty"`
 	PublishKeyOverlapBlocks  uint64 `cbor:"33,keyasint,omitempty"`
+	// SoleProposer names a trusted network's one validator (Config). A pointer so that a genesis
+	// without it omits the key and keeps its hash: a zero array would still be encoded.
+	SoleProposer *ports.NodeID `cbor:"34,keyasint,omitempty"`
 }
 
 // TokenIssuerKey is one pinned publish key: the issuer and its blindtoken.MarshalPub bytes.

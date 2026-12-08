@@ -357,6 +357,12 @@ type Config struct {
 	// and 33, omitempty): a release-changeable consensus number would be a silent fork.
 	PublishKeyRotationBlocks uint64
 	PublishKeyOverlapBlocks  uint64
+	// SoleProposer is a trusted network's one validator. Off objective, when it is set, a block
+	// proposed by anyone else is invalid on every replica (proposerQualifiedAt): a trusted network
+	// needs no attestation and has no finality gate, so without it any key that reaches a node
+	// could propose a block, or a taller fork, and have it accepted. The zero ID means no sole
+	// proposer. Genesis-committed (ConsensusParams key 34, omitempty).
+	SoleProposer ports.NodeID
 	// EntryBytesCap is a strict network's ceiling on one block's publish entries: the sum of their
 	// canonical encodings (EntryBytes). It is what bounds the archive's entry history, since nothing
 	// else does short of the block cap; the proposer's own budget is a local choice a Byzantine

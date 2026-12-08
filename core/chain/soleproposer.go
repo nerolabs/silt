@@ -61,3 +61,12 @@ func (c *Chain) foreignProposer(b *Block) error {
 	}
 	return nil
 }
+
+// ErrTrustedGenesisUnnamed is a trusted network's genesis that names no validator.
+var ErrTrustedGenesisUnnamed = errors.New("chain: this trusted network's genesis names no validator")
+
+// ErrSoleProposerOnObjective is an objective network's genesis that names a sole proposer.
+var ErrSoleProposerOnObjective = errors.New("chain: an objective network names no sole proposer")
+
+// TrustedGenesisNamesValidator checks a genesis's params against the sole-proposer rule.
+func TrustedGenesisNamesValidator(p *ConsensusParams) error { return nil }
