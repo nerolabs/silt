@@ -176,6 +176,11 @@ type Config struct {
 	// a churny swarm re-dial the same corpses at full RequestTimeout every
 	// sweep. 0 disables the negative cache (every provider re-dialed).
 	HolderCooldown ports.Duration
+	// RefusedCooldown is how long a peer whose every path just failed (its port refused the
+	// connection, say) is not dialled again: requests to it fail at once with ErrPeerUnreachable
+	// instead of re-dialling a port that just said no. Any message from it ends the cooldown.
+	// 0 disables it (the request still fails at once; the next one dials again).
+	RefusedCooldown ports.Duration
 	// BondAuditInterval is how often a validator challenges the storage
 	// bonds of the validators it knows, and BondMaxAge is how long a bond
 	// may go un-re-proven before its standing decays — so consensus
@@ -310,6 +315,7 @@ func DefaultConfig() Config {
 		FetchAttempts:       3,
 		FetchBackoff:        200 * ports.Millisecond,
 		HolderCooldown:      30 * ports.Second, // BASE negative-cache cooldown; doubles per consecutive exhaustion up to 16×
+		RefusedCooldown:     5 * ports.Second,  // a refused peer is not re-dialled for this long
 
 		BondAuditInterval:      60 * ports.Second,
 		BondMaxAge:             300 * ports.Second, // ~5 audit intervals unproven → standing lapses
@@ -321,6 +327,11 @@ func DefaultConfig() Config {
 }
 
 var ErrTimeout = errors.New("node: request timed out")
+
+// ErrPeerUnreachable is a request that never reached its peer: the transport found no path to it
+// (every address refused or failed to dial). Unlike a timeout it is known at once, so it is not
+// retried; a lookup moves on to its next peer.
+var ErrPeerUnreachable = errors.New("node: peer unreachable")
 
 // maxDeadHolders bounds the failed-holder negative cache: past this
 // many entries a stamp sweeps out lapsed cooldowns before adding one, so
@@ -404,6 +415,7 @@ type Stats struct {
 	WorkingSetOverflow int
 	QueriesSent        int // DHT + fetch requests issued
 	Timeouts           int
+	Undeliverable      int // requests failed at once: the transport found no path to their peer
 	ChunksServed       int
 	ChunksReceived     int // chunks pushed to us via StoreChunk
 	BytesServed        int64
@@ -600,6 +612,7 @@ type pending struct {
 	cb     func(ports.Message, error)
 	cancel func()
 	to     ports.NodeID
+	kind   ports.MsgKind // the request's kind, to match a dropped frame (onUndeliverable) to it
 	// What this exchange was sized against, kept so its outcome can be observed as a
 	// rate. payload is the EFFECTIVE payload requestTimeoutFor used — which for a
 	// windowed chain fetch is the anticipated reply, not the tiny request — so the
@@ -683,6 +696,9 @@ type Node struct {
 	// cooldown and the repair-tick epoch of its last exhaustion: see
 	// corpse and corpseGated.
 	dead map[ports.NodeID]corpse
+	// refusedUntil holds peers whose every path just failed, until when they are not dialled
+	// (RefusedCooldown). Bounded like dead: entries expire, and the map is swept past maxDeadHolders.
+	refusedUntil map[ports.NodeID]ports.Time
 
 	// repairConfirm counts consecutive sweeps a stripe's repair condition
 	// (missing > slack, or over-exposure) has held — the confirmation
@@ -1777,6 +1793,7 @@ func New(id ports.NodeID, cfg Config, clock ports.Clock, tr ports.Transport, sto
 		pending:                make(map[uint64]*pending),
 		reachable:              make(map[ports.NodeID]ports.Time),
 		dead:                   make(map[ports.NodeID]corpse),
+		refusedUntil:           make(map[ports.NodeID]ports.Time),
 		repairConfirm:          make(map[stripeKey]int),
 		bountyPaid:             make(map[bountyPosKey]bool),
 		lossSeen:               make(map[bountyPosKey]ports.Time),
@@ -1829,6 +1846,9 @@ func New(id ports.NodeID, cfg Config, clock ports.Clock, tr ports.Transport, sto
 	}
 	n.claimantBonded = n.chainBondQualified
 	tr.SetHandler(n.handle)
+	if r, ok := tr.(ports.UndeliverableReporter); ok {
+		r.SetOnUndeliverable(n.onUndeliverable)
+	}
 	return n
 }
 
@@ -2094,7 +2114,17 @@ func (n *Node) requestAttempt(to ports.NodeID, msg ports.Message, attempt int, c
 	// consensus RPC's wait (#3: one signal, one job).
 	discovery := msg.Kind == ports.MsgFindNode || msg.Kind == ports.MsgGetProviders || msg.Kind == ports.MsgAddProvider
 	timeout, payload := n.requestTimeoutFor(to, msg)
-	p := &pending{cb: cb, to: to, sent: n.clock.Now(), payload: payload, replySized: msg.Kind == ports.MsgGetChain}
+	if until, ok := n.refusedUntil[to]; ok {
+		if n.clock.Now() < until {
+			// Every path to this peer failed moments ago: fail now rather than re-dial a port that
+			// just refused. The cooldown is short and any message from the peer ends it.
+			n.Stats.Undeliverable++
+			n.clock.AfterFunc(0, func() { cb(ports.Message{}, fmt.Errorf("%w (to %s, cooling down)", ErrPeerUnreachable, to)) })
+			return
+		}
+		delete(n.refusedUntil, to)
+	}
+	p := &pending{cb: cb, to: to, kind: msg.Kind, sent: n.clock.Now(), payload: payload, replySized: msg.Kind == ports.MsgGetChain}
 	p.cancel = n.clock.AfterFunc(timeout, func() {
 		delete(n.pending, rid)
 		n.Stats.Timeouts++
@@ -2245,6 +2275,7 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 		// peer that is demonstrably back (this is what broke cross-NAT restart survival
 		// when the sweep gate was added).
 		delete(n.dead, from)
+		delete(n.refusedUntil, from) // and the refused cooldown: the peer is back
 	}
 	if msg.CapTotal > 0 {
 		evictPeerInfoIfFull(n.peerCaps, from)
@@ -2680,4 +2711,38 @@ func (n *Node) boundRoot(id ports.ChunkID) (ports.Hash, bool) {
 		return p.Root, true
 	}
 	return ports.Hash{}, false
+}
+
+// onUndeliverable fails the request a dropped frame carried, at once. The transport calls it when
+// every path to the peer failed: a refused port, an address that does not dial. Waiting out the
+// timeout and its retry ladder could only re-send into the same refusal; a node restarting with
+// peers.json entries for peers that are down spent about 20 s doing that before it bootstrapped.
+// A frame that was not one of this node's pending requests (a reply, say) changes nothing. The
+// peer is not dialled again for RefusedCooldown, and leaves the routing table as a peer that
+// timed out does.
+func (n *Node) onUndeliverable(u ports.Undeliverable) {
+	p, ok := n.pending[u.RID]
+	if !ok || p.to != u.To || p.kind != u.Kind {
+		return
+	}
+	p.cancel()
+	delete(n.pending, u.RID)
+	n.Stats.Undeliverable++
+	now := n.clock.Now()
+	if n.cfg.RefusedCooldown > 0 {
+		if len(n.refusedUntil) >= maxDeadHolders {
+			for id, until := range n.refusedUntil {
+				if now >= until {
+					delete(n.refusedUntil, id)
+				}
+			}
+		}
+		n.refusedUntil[u.To] = now.Add(n.cfg.RefusedCooldown)
+	}
+	if u.Kind != ports.MsgBondChallenge && !n.staticPeers[u.To] {
+		n.table.Remove(u.To)
+		delete(n.reachable, u.To)
+	}
+	n.logf(ports.LogDebug, "request failed at once: no path to the peer", "to", u.To, "kind", u.Kind, "err", u.Err)
+	p.cb(ports.Message{}, fmt.Errorf("%w (to %s): %v", ErrPeerUnreachable, u.To, u.Err))
 }
