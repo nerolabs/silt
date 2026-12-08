@@ -369,6 +369,9 @@ func readChainStatus(t *testing.T, bin, store string, at uint64) chainStatus {
 // set governs from that block on.
 var reHandedOff = regexp.MustCompile(`chain: saved \d+ block\(s\) \[\w+\] head=\d+:\S+ \(everMature=true matureEpoch=true `)
 
+// reEpochSetOfFive is a save line once the frozen epoch set holds all five validators.
+var reEpochSetOfFive = regexp.MustCompile(`chain: saved \d+ block\(s\) \[\w+\] head=\d+:\S+ \(everMature=true matureEpoch=true .*epochSet=5 `)
+
 func TestAValidatorActivatedEraKeepsTheCatalog(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e spawns processes; skipped under -short")
@@ -504,9 +507,17 @@ func TestAValidatorActivatedEraKeepsTheCatalog(t *testing.T) {
 	// Measured on the integrated launch stack (6 Dec 2026): 25 s and 26 s after the catalog, at
 	// head 36, in two runs. The 4-minute wait is about ten times that, and the run logs how long
 	// it took so the margin stays visible.
+	//
+	// The test needs the frozen set to be all five: the restarts below take one member away at a
+	// time and expect the rest to carry the chain, and the tally counts the frozen set. The hand-off
+	// can freeze a smaller set on a loaded machine (the first bonds to land, CI 7 Dec 2026: a set of
+	// 2); a later boundary re-freezes once every bond is in. So wait for a save line that shows the
+	// set at five, and log the set the hand-off itself froze.
 	handOffStart := time.Now()
-	ds[0].waitFor(t, reHandedOff, 4*time.Minute)
-	t.Logf("handed off after %s (head %d)", time.Since(handOffStart).Round(time.Second), ds[0].headSeen())
+	first := ds[0].waitFor(t, reHandedOff, 4*time.Minute)
+	t.Logf("handed off after %s (head %d): %s", time.Since(handOffStart).Round(time.Second), ds[0].headSeen(), first[0])
+	ds[0].waitFor(t, reEpochSetOfFive, 4*time.Minute)
+	t.Logf("the frozen set is all five after %s (head %d)", time.Since(handOffStart).Round(time.Second), ds[0].headSeen())
 
 	// Four of five validators restart on the rehearsal binary, one at a time, the registry node
 	// last. While a joiner restarts its third of the counted weight is away and the network

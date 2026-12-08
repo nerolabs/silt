@@ -3777,6 +3777,57 @@ func (c *Chain) EpochBlocks() uint64 { return c.cfg.EpochBlocks }
 // path gathers max(ConfigQuorum, RequiredQuorum) whatever floor its caller passed.
 func (c *Chain) ConfigQuorum() int { return c.cfg.Quorum }
 
+// GatherFloor is the proposer's policy floor for the attestations it gathers on a block at height
+// h, given floor = max(the caller's floor, Config.Quorum). It is node policy, never validity: the
+// gather target is max(GatherFloor, RequiredQuorum), and RequiredQuorum is never capped.
+//
+//   - Non-objective, or -byzantine-quorum=false: floor, unchanged. RequiredQuorum is Config.Quorum
+//     there, so the floor IS the validity bar.
+//   - A mature epoch: 0. The bar is the more-than-two-thirds frozen-weight rule, and the gather
+//     completes the moment it holds. The operator's -quorum used to floor it as well, which cost the
+//     set its fault tolerance (with four members and -quorum 3 every member was needed) and, once
+//     the set shrank below -quorum + 1 through lapses, slashes or evictions, stopped the chain for
+//     good: a stopped chain commits no lapse and seats no new bond. The floor stayed on after the
+//     hand-off only to keep binaries from before RequiredQuorum was derived (8 Sep 2026) in step,
+//     and no network this release can join runs one.
+//   - Objective, before the hand-off: min(floor, supply), supply being the attesters other than the
+//     proposer that could sign at h. A floor above what the governing set can supply can never be
+//     met.
+func (c *Chain) GatherFloor(floor int, h uint64, proposer ports.NodeID) int {
+	if !c.cfg.ByzantineQuorum || !c.objective() {
+		return floor
+	}
+	if c.epochsEnabled() && c.matureEpoch {
+		return 0
+	}
+	supply := 0
+	counted := make(map[ports.NodeID]bool)
+	consider := func(id ports.NodeID) {
+		if id == proposer || counted[id] {
+			return
+		}
+		counted[id] = true
+		if c.attesterQualifiedAt(id, h) {
+			supply++
+		}
+	}
+	for id, isAnchor := range c.cfg.Anchors {
+		if isAnchor {
+			consider(id)
+		}
+	}
+	for id := range c.bonded {
+		consider(id)
+	}
+	for id := range c.epochSet {
+		consider(id)
+	}
+	if floor > supply {
+		return supply
+	}
+	return floor
+}
+
 func (c *Chain) Len() int { return c.blocks.Len() }
 
 // BlockAt returns the committed block at height, which is below Len. A block
