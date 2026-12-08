@@ -502,9 +502,11 @@ type Transport interface {
 	SetHandler(func(from NodeID, msg Message))
 }
 
-// Undeliverable is a frame the transport gave up on before it reached the wire: every way to the
-// peer failed (every address refused or unreachable, and no other lane). RID and Kind are the
-// message's, so the sender can tell which request it was.
+// Undeliverable is a frame the transport gave up on before it reached the wire because the peer's
+// own port refused every connection, and no other lane to it was open: a failure that is final and
+// known at once. (A relay that cannot reach its target, or a dial that times out, is not reported:
+// either may clear within the request's retries.) RID and Kind are the message's, so the sender can
+// tell which request it was.
 type Undeliverable struct {
 	To   NodeID
 	RID  uint64

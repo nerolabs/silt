@@ -46,6 +46,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/fxamacker/cbor/v2"
@@ -906,12 +907,11 @@ func (t *Transport) deliver(to ports.NodeID, pair addrPair, frame []byte, freshD
 			return
 		}
 		t.logf(ports.LogDebug, "no path to peer", "to", to)
-		t.undeliverable(to, tag, errNoPath)
 		return
 	}
 	if freshDial {
-		if t.dialAndWrite(to, pair, frame) == nil {
-			t.lastResort(to, frame, tag)
+		if pc, refused := t.dialAndWrite(to, pair, frame); pc == nil {
+			t.lastResort(to, frame, tag, refused)
 		}
 		return
 	}
@@ -927,12 +927,12 @@ func (t *Transport) deliver(to ports.NodeID, pair addrPair, frame []byte, freshD
 		if call.pc != nil && call.pc.write(frame) == nil {
 			return
 		}
-		t.lastResort(to, frame, tag)
+		t.lastResort(to, frame, tag, call.pc == nil && call.refused)
 		return
 	}
 	defer t.finishDial(to, call)
-	if call.pc = t.dialAndWrite(to, pair, frame); call.pc == nil {
-		t.lastResort(to, frame, tag)
+	if call.pc, call.refused = t.dialAndWrite(to, pair, frame); call.pc == nil {
+		t.lastResort(to, frame, tag, call.refused)
 	}
 }
 
@@ -940,8 +940,9 @@ func (t *Transport) deliver(to ports.NodeID, pair addrPair, frame []byte, freshD
 // live conn while it runs. pc is the conn it produced, or nil if every address
 // failed; it is set before done is closed.
 type dialCall struct {
-	done chan struct{}
-	pc   *peerConn
+	done    chan struct{}
+	pc      *peerConn
+	refused bool // every address dialled was refused by the peer's own port (dialAndWrite)
 }
 
 // joinDial returns the dial in progress to id, or starts one and reports that the
@@ -970,30 +971,46 @@ func (t *Transport) finishDial(id ports.NodeID, call *dialCall) {
 // lastResort tries the control lane for a frame that has no other path, and says
 // so when that fails too. A frame dropped here is the transport's documented loss
 // semantics — the core's timeouts own the retry — but it is never dropped silently.
-func (t *Transport) lastResort(to ports.NodeID, frame []byte, tag frameTag) {
+//
+// refused says every address dialled was refused by the peer's own port: the one failure that is
+// both definitive and known at once. Only then is the frame reported undeliverable, so its request
+// fails now rather than waiting out its ladder. A relay that cannot reach its target yet (a NATed
+// peer that has not re-registered after a restart), a dial that timed out, an address not yet
+// known: each may clear within the request's ladder, so those frames drop as before and the
+// request's retries stay worth having (the cross-NAT restart drill, #69, depends on them).
+func (t *Transport) lastResort(to ports.NodeID, frame []byte, tag frameTag, refused bool) {
 	if t.writeViaCtrlLane(to, frame) {
 		return
 	}
-	t.logf(ports.LogDebug, "every dial to peer failed — frame dropped", "to", to, "bytes", len(frame))
-	t.undeliverable(to, tag, errNoPath)
+	t.logf(ports.LogDebug, "every dial to peer failed — frame dropped", "to", to, "bytes", len(frame), "refused", refused)
+	if refused {
+		t.undeliverable(to, tag, errRefused)
+	}
 }
 
-// errNoPath is the reason a frame is undeliverable: no address of its peer could be dialled, and
-// no lane to it is open.
-var errNoPath = errors.New("tcpnet: every path to the peer failed")
+// errRefused is the reason a frame is undeliverable: every address of its peer refused the
+// connection, and no lane to it is open.
+var errRefused = errors.New("tcpnet: the peer's port refused the connection")
 
 // dialAndWrite dials to, direct address first and then the relay form, adopts the
 // conn, writes frame on it and starts its read loop. It returns the conn, or nil if
 // no address could be dialled or the first write failed.
-func (t *Transport) dialAndWrite(to ports.NodeID, pair addrPair, frame []byte) *peerConn {
+func (t *Transport) dialAndWrite(to ports.NodeID, pair addrPair, frame []byte) (*peerConn, bool) {
 	directFailed := false
+	tried, refused := 0, 0
 	for _, addr := range []string{pair.direct, pair.relay} {
 		if addr == "" {
 			continue
 		}
+		tried++
 		conn, err := t.dialPeer(to, addr)
 		if err != nil {
 			directFailed = directFailed || addr == pair.direct
+			// Only the peer's own port refusing counts: a relay refusing (or failing to reach
+			// its target) says nothing final about the peer.
+			if addr == pair.direct && errors.Is(err, syscall.ECONNREFUSED) {
+				refused++
+			}
 			continue
 		}
 		if directFailed && addr == pair.relay {
@@ -1004,7 +1021,7 @@ func (t *Transport) dialAndWrite(to ports.NodeID, pair addrPair, frame []byte) *
 		t.observeConn(to, conn.RemoteAddr(), viaRelay) // the handshake completed in dialPeer
 		if err := pc.write(frame); err != nil {
 			t.dropConn(to, pc)
-			return nil
+			return nil, false
 		}
 		go t.readLoopWith(conn, viaRelay, pc)
 		if viaRelay {
@@ -1013,11 +1030,11 @@ func (t *Transport) dialAndWrite(to ports.NodeID, pair addrPair, frame []byte) *
 			// fails — this relay conn keeps serving.
 			t.maybeRequestPunch(to)
 		}
-		return pc
+		return pc, false
 	}
 	// Every dial failed. The caller falls back to the control lane, which is still a
 	// path to this peer and beats dropping the frame.
-	return nil
+	return nil, tried > 0 && refused == tried
 }
 
 // writeViaCtrlLane sends a frame down the control lane as a LAST RESORT, and

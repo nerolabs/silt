@@ -136,3 +136,33 @@ func TestALiveButSilentPeerStillGetsItsRetries(t *testing.T) {
 		t.Fatalf("the ladder ended after %v, before its %d attempts could time out", took, cfg.RequestRetries+1)
 	}
 }
+
+// CONTROL: A PEER REACHED ONLY THROUGH A RELAY THAT FAILS IS NOT FAILED AT ONCE.
+//
+// A relay that cannot splice to its target says nothing final about the peer: a NATed peer that
+// has not re-registered after a restart is back within seconds, and the request's retries are what
+// reach it (the cross-NAT restart drill, #69). So that frame drops as before and its request waits
+// out its ladder; only the peer's own port refusing is undeliverable.
+func TestARelayPathThatFailsStillGetsTheRequestsRetries(t *testing.T) {
+	cfg := node.DefaultConfig()
+	cfg.RequestTimeout = ports.Duration(300 * time.Millisecond)
+	cfg.RequestRetries = 1
+	cfg.RequestBackoff = ports.Duration(50 * time.Millisecond)
+	b := startRealNode(t, 7322, cfg)
+	natted := identity.FromSeed(7323).NodeID()
+	relayID := identity.FromSeed(7324).NodeID()
+	b.tr.AddPeer(natted, "relay:"+relayID.String()+"@"+refusedAddr(t))
+
+	var err error
+	b.call(t, 30*time.Second, func(done func()) {
+		b.nd.FetchIssuerKey(natted, func(e error) { err = e; done() })
+	})
+	var undeliverable, timeouts int
+	b.call(t, 5*time.Second, func(done func()) {
+		undeliverable, timeouts = b.nd.Stats.Undeliverable, b.nd.Stats.Timeouts
+		done()
+	})
+	if !errors.Is(err, node.ErrTimeout) || undeliverable != 0 || timeouts != cfg.RequestRetries+1 {
+		t.Fatalf("a relay-only peer whose relay fails must keep its retries: err=%v undeliverable=%d timeouts=%d", err, undeliverable, timeouts)
+	}
+}

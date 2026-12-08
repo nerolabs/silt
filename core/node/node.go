@@ -328,9 +328,9 @@ func DefaultConfig() Config {
 
 var ErrTimeout = errors.New("node: request timed out")
 
-// ErrPeerUnreachable is a request that never reached its peer: the transport found no path to it
-// (every address refused or failed to dial). Unlike a timeout it is known at once, so it is not
-// retried; a lookup moves on to its next peer.
+// ErrPeerUnreachable is a request that never reached its peer: its port refused the connection on
+// every address the transport tried. Unlike a timeout that is known at once, so it is not retried;
+// a lookup moves on to its next peer.
 var ErrPeerUnreachable = errors.New("node: peer unreachable")
 
 // maxDeadHolders bounds the failed-holder negative cache: past this
@@ -2714,7 +2714,7 @@ func (n *Node) boundRoot(id ports.ChunkID) (ports.Hash, bool) {
 }
 
 // onUndeliverable fails the request a dropped frame carried, at once. The transport calls it when
-// every path to the peer failed: a refused port, an address that does not dial. Waiting out the
+// the peer's own port refused every connection (ports.Undeliverable). Waiting out the
 // timeout and its retry ladder could only re-send into the same refusal; a node restarting with
 // peers.json entries for peers that are down spent about 20 s doing that before it bootstrapped.
 // A frame that was not one of this node's pending requests (a reply, say) changes nothing. The
