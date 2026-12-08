@@ -17,7 +17,6 @@ package node
 // own research; it is not this file's to fix.)
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
@@ -36,6 +35,7 @@ import (
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/core/demand"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -53,7 +53,7 @@ func c3Entry(tag string) ports.Entry {
 // c3Chain builds a chain with a REAL epoch clock (every other node fixture runs at
 // EpochBlocks = 0, where the epoch is 0 forever and none of this is reachable),
 // minting v5 from era4At, in legacy mode so block production stays plain.
-func c3Chain(t *testing.T, era4At uint64, genesisSigner ed25519.PrivateKey, regs ...chain.IssuerKeyReg) *chain.Chain {
+func c3Chain(t *testing.T, era4At uint64, genesisSigner *hybridsig.PrivateKey, regs ...chain.IssuerKeyReg) *chain.Chain {
 	t.Helper()
 	c := chain.New(chain.Config{Quorum: 1, EpochBlocks: c3EpochBlocks,
 		Era3ActivationHeight: 1, Era4ActivationHeight: era4At},
@@ -88,7 +88,7 @@ func c3Chain(t *testing.T, era4At uint64, genesisSigner ed25519.PrivateKey, regs
 // c3Mint appends the next block the way ANOTHER validator would: keys[0] proposes,
 // every key plus the fixed attester attests both phases. This is how the chain
 // advances while the node under test is NOT the proposer.
-func c3Mint(t *testing.T, c *chain.Chain, keys []ed25519.PrivateKey, regs ...chain.IssuerKeyReg) {
+func c3Mint(t *testing.T, c *chain.Chain, keys []*hybridsig.PrivateKey, regs ...chain.IssuerKeyReg) {
 	t.Helper()
 	prev, next := c.Head()
 	b := &chain.Block{Height: next, Prev: prev,
@@ -118,14 +118,14 @@ func c3Mint(t *testing.T, c *chain.Chain, keys []ed25519.PrivateKey, regs ...cha
 	}
 }
 
-func c3Advance(t *testing.T, c *chain.Chain, keys []ed25519.PrivateKey, epochs int) {
+func c3Advance(t *testing.T, c *chain.Chain, keys []*hybridsig.PrivateKey, epochs int) {
 	t.Helper()
 	for i := 0; i < epochs*c3EpochBlocks; i++ {
 		c3Mint(t, c, keys)
 	}
 }
 
-func c3Node(t *testing.T, seed int64) (*Node, ed25519.PrivateKey) {
+func c3Node(t *testing.T, seed int64) (*Node, *hybridsig.PrivateKey) {
 	t.Helper()
 	sched := simclock.New()
 	net := simnet.New(sched, 2, simnet.DefaultConfig())
@@ -167,7 +167,7 @@ func c3ProposeErr(nd *Node) error {
 // (core/node/chainrole.go) → RED on the epoch-1 proposal.
 func TestStaleIssuerKeyRegDoesNotMuteTheProposer(t *testing.T) {
 	nd, signer := c3Node(t, 7401)
-	others := []ed25519.PrivateKey{identity.FromSeed(7402).Signer()}
+	others := []*hybridsig.PrivateKey{identity.FromSeed(7402).Signer()}
 	c := c3Chain(t, 1, others[0]) // v5 from height 1
 	nd.EnableChain(c, signer)
 
@@ -209,7 +209,7 @@ func TestStaleIssuerKeyRegDoesNotMuteTheProposer(t *testing.T) {
 // ride the first v5 proposal and mute it.
 func TestStaleIssuerKeyRegPreFlipBoot(t *testing.T) {
 	nd, signer := c3Node(t, 7411)
-	others := []ed25519.PrivateKey{identity.FromSeed(7412).Signer()}
+	others := []*hybridsig.PrivateKey{identity.FromSeed(7412).Signer()}
 	const flipAt = 24 // epoch 3
 	c := c3Chain(t, flipAt, others[0])
 	nd.EnableChain(c, signer)
@@ -270,16 +270,16 @@ func TestPinFollowsTheChainAcrossAReorg(t *testing.T) {
 	forkB := c3Chain(t, 1, signer, chain.SignIssuerKeyReg(signer, 0, demand.KeyFingerprint(&keyB.PublicKey)))
 	nd.EnableChain(forkB, signer)
 
-	tokA, tokB := blindTokenUnder(t, keyA), blindTokenUnder(t, keyB)
+	tokA, tokB := blindTokenUnder(t, testNet, keyA), blindTokenUnder(t, testNet, keyB)
 	ks := nd.DemandIssuerKeyset(nd.ID())
-	if _, ok := ks.VerifyInWindow(0, tokA); ok {
+	if _, ok := ks.VerifyInWindow(testNet, 0, tokA); ok {
 		t.Fatal("after the reorg the redeemer still accepts the ABANDONED fork's key_A — " +
 			"the pin outlived the commitment it was a cache of")
 	}
 	if !nd.pinDemandIssuerKey(nd.ID(), 0, &keyB.PublicKey) {
 		t.Fatal("the canonical key_B was refused")
 	}
-	if _, ok := nd.DemandIssuerKeyset(nd.ID()).VerifyInWindow(0, tokB); !ok {
+	if _, ok := nd.DemandIssuerKeyset(nd.ID()).VerifyInWindow(testNet, 0, tokB); !ok {
 		t.Fatal("pinDemandIssuerKey reported success for the canonical key_B but the " +
 			"keyset does not verify its tokens — a re-pin that changes nothing")
 	}
@@ -396,7 +396,7 @@ func TestCohortKeyIsADenialOnEveryShippedLane(t *testing.T) {
 
 	// Shape 2 — the D3 lane, key AND epoch resolved by the durable parent.
 	gotErr = nil
-	fetcher.AcquireDemandTokenWithCredit(rand.Reader, issuerIdent.NodeID(), pub, epoch,
+	fetcher.AcquireDemandTokenWithCredit(rand.Reader, issuerIdent.NodeID(), pub, testNet, epoch,
 		ports.PublishCredit{}, func(tk demand.Token, err error) { tok, gotErr = tk, err })
 	sched.Run()
 	if gotErr == nil {
@@ -410,19 +410,19 @@ func TestCohortKeyIsADenialOnEveryShippedLane(t *testing.T) {
 	// credit it at the epoch the withdrawal named: (b1) binds the epoch into the
 	// signed message, so the pair (key_A, 0) is the only one that verifies.
 	serial, _ := blindtoken.NewSerial(rand.Reader)
-	blinded, secret, err := demand.Withdraw(rand.Reader, pub, epoch, serial)
+	blinded, secret, err := demand.Withdraw(rand.Reader, pub, testNet, epoch, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The reply is signed under key_B, so the RFC 9474 Finalize check against key_A
 	// refuses it at the client — one door earlier than the keyset.
-	if _, uerr := demand.Unblind(pub, epoch, serial, rawSignBlinded(t, keyB, blinded), secret); uerr == nil {
+	if _, uerr := demand.Unblind(pub, testNet, epoch, serial, rawSignBlinded(t, keyB, blinded), secret); uerr == nil {
 		t.Fatal("Unblind returned a token for a signature made under a DIFFERENT key")
 	}
 	crossTok := demand.Token{Serial: serial,
 		Sig: rawUnblind(t, pub, rawSignBlinded(t, keyB, blinded), secret)}
 	ks := fetcher.DemandIssuerKeyset(issuerIdent.NodeID())
-	if _, ok := ks.VerifyInWindow(0, crossTok); ok {
+	if _, ok := ks.VerifyInWindow(testNet, 0, crossTok); ok {
 		t.Fatal("a signature made under key_B verified in a keyset holding key_A")
 	}
 }
@@ -450,7 +450,7 @@ func TestDemandLaneOutlivesTheWindowAndARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	signer := identity.FromSeed(7421).Signer()
-	others := []ed25519.PrivateKey{identity.FromSeed(7422).Signer()}
+	others := []*hybridsig.PrivateKey{identity.FromSeed(7422).Signer()}
 	c := c3Chain(t, 1, others[0])
 
 	// boot brings a node up against the shared chain and runs one rotation step, the
@@ -516,7 +516,7 @@ func TestDemandLaneOutlivesTheWindowAndARestart(t *testing.T) {
 			t.Fatalf("%s: no COMMITTED key for epoch %d — the schedule did not pre-publish", label, cur)
 		}
 		pub := ks.Key(cur)
-		blinded, secret, err := demand.Withdraw(rand.Reader, pub, cur, serial)
+		blinded, secret, err := demand.Withdraw(rand.Reader, pub, testNet, cur, serial)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -528,11 +528,11 @@ func TestDemandLaneOutlivesTheWindowAndARestart(t *testing.T) {
 		if reply.Height != cur {
 			t.Fatalf("%s: the issuer signed for epoch %d, not the %d asked for", label, reply.Height, cur)
 		}
-		tok, uerr := demand.Unblind(pub, cur, serial, reply.Data, secret)
+		tok, uerr := demand.Unblind(pub, testNet, cur, serial, reply.Data, secret)
 		if uerr != nil {
 			t.Fatalf("%s: unblind: %v", label, uerr)
 		}
-		ep, ok := ks.VerifyInWindow(cur, tok)
+		ep, ok := ks.VerifyInWindow(testNet, cur, tok)
 		if !ok {
 			t.Fatalf("%s: the keyset refused a token it had just issued at epoch %d", label, cur)
 		}

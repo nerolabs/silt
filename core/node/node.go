@@ -12,13 +12,12 @@ package node
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rsa"
 	"errors"
 	"fmt"
-	"github.com/nerolabs/silt/core/advisory"
 	"slices"
 
+	"github.com/nerolabs/silt/core/advisory"
 	"github.com/nerolabs/silt/core/blindtoken"
 	"github.com/nerolabs/silt/core/bond"
 	"github.com/nerolabs/silt/core/chain"
@@ -26,6 +25,7 @@ import (
 	"github.com/nerolabs/silt/core/demand"
 	"github.com/nerolabs/silt/core/denylist"
 	"github.com/nerolabs/silt/core/dht"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/link"
 	"github.com/nerolabs/silt/ports"
 )
@@ -213,14 +213,6 @@ type Config struct {
 	// discover the rest of the validator set. 0 disables the sparse refresh
 	// (empty-table recovery still runs).
 	BootstrapWellConnected int
-	// BondVDFDelay is the number of sequential squarings a bond proof must
-	// bind (core/vdf) — the "time" in proof-of-space-time: a prover cannot
-	// answer until it has done this much non-parallelisable work over the
-	// fresh challenge, so it cannot have released the pledged space and
-	// re-plotted just-in-time. A tuning knob (Evolving): raise it in a real
-	// deployment for a stronger elapsed-time floor; the modest default keeps
-	// the deterministic sim fast. 0 disables the time binding (space-only).
-	BondVDFDelay uint64
 	// BondMaxAnswerLatency is the reply-deadline on a LIVE bond challenge — the
 	// enforcing leg of the partial-storage-recompute residual. A prover that deleted ε of its plot recomputes
 	// the dropped blocks on demand; recomputed bytes are content-identical to stored
@@ -261,8 +253,8 @@ type Config struct {
 	// recomputes one block's label from its opened DRSample parents, catching a
 	// prover that committed bytes it did not correctly plot for its (identity,
 	// size). Against an ε-short prover the soundness error is ≤ (1-ε)^k. A
-	// per-network EVOLVING knob: prover and verifier must agree (like
-	// BondVDFDelay), so a deployment sets it uniformly. 0 resolves to
+	// per-network EVOLVING knob: prover and verifier must agree, so a
+	// deployment sets it uniformly. 0 resolves to
 	// bond.DefaultLabelSamples (64) — the check is never disabled by leaving it
 	// unset (safe-by-default; sims/tests inherit the full k).
 	BondLabelSamples int
@@ -303,8 +295,8 @@ func DefaultConfig() Config {
 		// 2 MiB registration budget then gains ~8 s of transport headroom over the base
 		// RequestTimeout, and one carrying a single ~120 KB registration ~0.5 s.
 		RequestSizeFloorBytesPerSec: 262144,
-		MaxBondRegBytesPerBlock:     2 << 20,  // ~2 MiB/block stays gatherable; ~17 full ~120 KB proofs, or more small renewals
-		MaxEntryBytesPerBlock:       64 << 10, // entries are tens of bytes — 64 KiB admits hundreds/block; reg+entry sum stays WAN-gatherable
+		MaxBondRegBytesPerBlock:     2 << 20,                    // ~2 MiB/block stays gatherable; ~17 full ~120 KB proofs, or more small renewals
+		MaxEntryBytesPerBlock:       chain.DefaultEntryBytesCap, // a strict network's entry ceiling: 3 endorsed or ~40 token-only entries a block; reg+entry sum stays WAN-gatherable
 		Replication:                 3,
 		RepairInterval:              60 * ports.Second,
 		RepairSlack:                 2,
@@ -324,7 +316,6 @@ func DefaultConfig() Config {
 		ChainSyncInterval:      30 * ports.Second,  // catch-up retries so a restart rejoins once bond audits re-establish peer standing
 		BootstrapRetryInterval: 15 * ports.Second,  // isolated-node self-heal: re-join while the table is empty
 		BootstrapWellConnected: 8,                  // keep bucket-refreshing until a node knows ~this many peers (sparse cold-start convergence)
-		BondVDFDelay:           1000,               // modest; a real deployment raises it for a stronger time floor
 		BondLabelSamples:       64,                 // bond.DefaultLabelSamples: labeling-consistency opens per challenge (G2)
 	}
 }
@@ -401,17 +392,30 @@ func evictPeerInfoIfFull[V any](m map[ports.NodeID]V, keep ports.NodeID) {
 
 // Stats are per-node counters the sim reports on.
 type Stats struct {
-	QueriesSent     int // DHT + fetch requests issued
-	Timeouts        int
-	ChunksServed    int
-	ChunksReceived  int // chunks pushed to us via StoreChunk
-	BytesServed     int64
-	Probes          int // shard availability checks (repair loop)
-	Repairs         int // stripes repaired
-	ShardsRebuilt   int // shards reconstructed and re-distributed
-	RepairFailures  int // repair attempts that couldn't reconstruct (retried next sweep)
-	Dispersals      int // stripes re-spread by the dispersion audit (over-concentrated in a domain)
-	BlocksCommitted int // chain blocks appended to the local replica
+	// ServeRefusedRate and ServeRefusedDaily count replies the serve limits refused: pieces,
+	// chain windows and witnesses. Rate counts the per-peer and per-address limits.
+	ServeRefusedRate  int64
+	ServeRefusedDaily int64
+	// ShardsPlaced counts every placement a Distribute landed: a publish's progress, which a
+	// client watches so a large upload is bounded by stalling, not by its size.
+	ShardsPlaced int64
+	// WorkingSetOverflow counts fetched pieces held in memory because the pledge was full
+	// (workingset.go). A node that counts these is fetching with no room in its pledge.
+	WorkingSetOverflow int
+	QueriesSent        int // DHT + fetch requests issued
+	Timeouts           int
+	ChunksServed       int
+	ChunksReceived     int // chunks pushed to us via StoreChunk
+	BytesServed        int64
+	Probes             int // shard availability checks (repair loop)
+	Repairs            int // stripes repaired
+	ShardsRebuilt      int // shards reconstructed and re-distributed
+	RepairFailures     int // repair attempts that couldn't reconstruct (retried next sweep)
+	Dispersals         int // stripes re-spread by the dispersion audit (over-concentrated in a domain)
+	BlocksCommitted    int // chain blocks appended to the local replica
+	// OtherValidatorBlocks counts blocks a trusted validator refused because another validator
+	// proposed them (othervalidator.go).
+	OtherValidatorBlocks int
 	// H7 durability-bounty accounting (this node's own view; ledgers are
 	// per-node-local). RepairClaims: claims this node emitted after placing a
 	// rebuilt shard. BountiesReleased / FalseRepairSlashes: verdicts this node
@@ -527,7 +531,10 @@ type Stats struct {
 	// RepairClaimsDeferred counts claims this judge refused for the claimant's window budget
 	// and asked to be re-sent; RepairClaimsResent counts deferred claims this paramedic re-sent.
 	RepairClaimsDeferred int
-	RepairClaimsResent   int
+	// RepairClaimsJudged counts claims that passed the per-claimant budget and went on to be judged
+	// (deferred ones count when their re-send is judged).
+	RepairClaimsJudged int
+	RepairClaimsResent int
 	// FloorRefused counts consensus messages refused from nodes advertising a release below an
 	// enforced version floor (versionfloor.go).
 	FloorRefused int
@@ -608,6 +615,34 @@ type pending struct {
 }
 
 type Node struct {
+	// otherValidator and onOtherValidator report another validator on a trusted network
+	// (othervalidator.go).
+	otherValidator   OtherValidator
+	onOtherValidator func(OtherValidator)
+
+	// onWeakSubjectivity is called once when a sync proves this node is more than the
+	// weak-subjectivity period behind the network with nothing recent it trusts
+	// (chain.ErrWeakSubjectivityGap). The daemon prints the remedy and exits; without it the node
+	// logs the error and stops syncing.
+	onWeakSubjectivity func(error)
+	wsFatal            bool
+
+	// floorBoxKeys is the frozen-key cache this node's floor boxes share across the blocks of an
+	// epoch (chain.FrozenKeyCache); created on first audit.
+	floorBoxKeys *chain.FrozenKeyCache
+	// floorBoxKeyFetching is the token signers whose issuer keys the floor box is fetching now. It
+	// is the box's own record, so the node's backoff (issuerKeyAsked) never delays the box.
+	floorBoxKeyFetching map[ports.NodeID]bool
+	// floorBoxKeyRechecked is when the floor box last re-asked each signer for its issuer key after
+	// a signature failed under the cached one; floorBoxKeyRecheckEvery bounds it.
+	floorBoxKeyRechecked map[ports.NodeID]ports.Time
+	// floorBoxPending is the block the box could not judge yet for a missing issuer key, and when
+	// that started; floorBoxIssuerKeyWait bounds it.
+	floorBoxPending struct {
+		hash  ports.Hash
+		since ports.Time
+	}
+
 	cfg   Config
 	id    ports.NodeID
 	clock ports.Clock
@@ -715,11 +750,12 @@ type Node struct {
 	lossSeen      map[bountyPosKey]ports.Time
 	lossSeenOrder []bountyPosKey
 
-	// heldBy records, per cared position, the peers this node's last sweep confirmed holding
-	// its bytes — the judge's memory of who held a position before a repair, against which
-	// a claim's "the position was lost" is checked (repairclaim.go priorLoss). Bounded at
-	// maxLossSeen positions, oldest first out.
-	heldBy      map[bountyPosKey]map[ports.NodeID]bool
+	// heldBy records, per cared position, every peer this node's sweeps have confirmed holding
+	// its bytes, with when each was first and last confirmed — the judge's memory of who held a
+	// position before a repair, against which a claim's "the position was lost" is checked
+	// (repairclaim.go priorLoss). Bounded at maxLossSeen positions, oldest first out, and at
+	// maxHoldersPerPos holders per position; a holder unconfirmed for heldByAge ages out.
+	heldBy      map[bountyPosKey]map[ports.NodeID]holderSeen
 	heldByOrder []bountyPosKey
 
 	// sweepEpoch counts repair ticks. A corpse whose ladder exhausted during
@@ -825,8 +861,37 @@ type Node struct {
 	// (nil = none advertised); peerBonds accumulates the bond roots/sizes
 	// peers gossip, which a validator challenges to make consensus standing
 	// cost real held storage. See bondaudit.go.
-	bond      *bond.Commitment
-	peerBonds map[ports.NodeID]bondInfo
+	bond *bond.Commitment
+	// stacked / stackStores: this node's stacked (v6) plot and its layer store, when it bonds
+	// with one (stackedbond.go). n.bond is then the plot's final layer.
+	stacked            *bond.StackedPlot
+	stackStores        bond.LayerStores
+	stackedBoundLogged bool
+	stackedStepArmed   bool
+	// pendingBondInits: peers' verified initialization steps for this node's next proposals;
+	// ownInitSubmit*: this node's own due step as submitted to peers (stackedsubmit.go).
+	pendingBondInits []chain.BondInit
+	// ownStepParkedAt is the head at which this node's own initialization step was refused for a
+	// transient reason; the step is not built again until the head moves (ownStepHeld).
+	ownStepParkedAt ports.Hash
+	// ownStepSuppressed is the record-and-plot state (ownStepKey) under which this node's own step
+	// ownStepSuppressedStep was refused as stale or permanent; that step is not built again until
+	// the state changes (a different step derived from the same state is).
+	ownStepSuppressed     string
+	ownStepSuppressedStep struct {
+		layer uint32
+		prove bool
+	}
+	ownInitSubmitKey  string
+	ownInitSubmitRaw  []byte
+	ownInitSubmitAcks map[ports.NodeID]bool
+	ownInitSubmitGen  uint64          // bumped per new step, so a pending retry of an old one stops
+	peerStepArmed     bool            // a prompt proposal is armed for a queued peer step
+	beaconArmed       bool            // a paced beacon-only proposal is armed (offerBeaconWork)
+	drawBoundaryArmed bool            // a wake-up at the next draw-window boundary is armed (armDrawBoundary)
+	onion             *onionChain     // this node's beacon onion, for the generation it last used
+	stackReseal       *stackResealJob // a reseal for a new initialization attempt, sealing in the background
+	peerBonds         map[ports.NodeID]bondInfo
 	// evictionLogged latches the one-time "permanently evicted" warning: once
 	// this node observes its own F2 slash on the committed chain it stops
 	// submitting renewals forever, and the reason is logged once, not every
@@ -910,7 +975,11 @@ type Node struct {
 	// sender per ChainSyncInterval window, charged BEFORE decode+verify (the
 	// CPU-DoS floor). See allowBondSubmit in bondaudit.go.
 	bondSubmitRate map[ports.NodeID]*challengerRate
-	roundCertRate  map[ports.NodeID]*challengerRate // MsgRoundCert per-sender window budget
+	// bondInitSubmitRate is the separate gate for MsgSubmitBondInit: a joiner's initialization
+	// sends its steps in quick succession, and sharing the registration budget starved the
+	// registration that follows it.
+	bondInitSubmitRate map[ports.NodeID]*challengerRate
+	roundCertRate      map[ports.NodeID]*challengerRate // MsgRoundCert per-sender window budget
 	// porChallengeRate caps the PoR proofs computed per challenger per window —
 	// answering reads the whole shard back and aggregates it on the single loop,
 	// and MsgChallenge is unsigned. See allowPorChallenge for why a refusal is a
@@ -941,6 +1010,38 @@ type Node struct {
 	// can be blinded against and verified across the network.
 	issuerKeyDER   []byte
 	peerIssuerKeys map[ports.NodeID]*rsa.PublicKey
+	// tokenIssuerKey is the private key behind tokenIssuer: on a network that commits publish keys
+	// on chain, this validator signs its own registration's proof of possession with it.
+	tokenIssuerKey *rsa.PrivateKey
+	// ownPublishKeyReg caches this validator's signed registration of its current issuer key.
+	ownPublishKeyReg *chain.PublishKeyReg
+	// pendingPeerPublishKeys are publish-key registrations peers submitted for this node to carry
+	// when it next proposes: one per registrant, latest wins, capped at maxMempool.
+	pendingPeerPublishKeys map[ports.NodeID]chain.PublishKeyReg
+	// learnedPublishKeys are the committed publish keys a chainless publisher learned with the
+	// canonical issuer list two validators agreed on; nil when it learned none.
+	learnedPublishKeys map[ports.NodeID][]byte
+	// issuerKeyAsked is when IssuerKeyOrFetch last asked each issuer for its key, so a
+	// validator meeting an unknown signer fetches its key once per backoff, not per check.
+	issuerKeyAsked map[ports.NodeID]ports.Time
+	// issuerKeyRefreshed is when each fetched issuer key was last re-asked after a signature failed
+	// under it (refreshIssuerKey), so a validator that replaced its key is re-learned once per
+	// issuerKeyRefreshEvery, and a forged signature cannot make this node ask on every check.
+	issuerKeyRefreshed map[ports.NodeID]ports.Time
+	// issuerKeyRefreshing is the validators whose issuer key is being re-asked now.
+	issuerKeyRefreshing map[ports.NodeID]bool
+	// writers, when set (-writers), says which peers connect from operator-listed addresses.
+	writers ports.WriterOracle
+	// serveLim bounds what non-writers are served (SetServeLimits, SetServeAddressRate).
+	serveLim serveLimits
+	// addrKeys says which address a peer connects from, for the per-address serve limit.
+	addrKeys ports.PeerAddressKeyer
+	// heldKeys indexes the placement keys this node holds a coded shard under (holdsKey).
+	heldKeys    map[ports.Hash]bool
+	heldKeysAt  ports.Time
+	heldKeysLen int
+	// manifests holds recently opened manifests for ranged reads (NetGetRange).
+	manifests manifestCache
 	// Prepaid publish credits (M0 privacy D3 / F4). A token request may
 	// carry a prepaid credit this issuer verifies and marks spent INSTEAD OF
 	// charging the requester's durable identity — so the per-publish fee no
@@ -989,6 +1090,13 @@ type Node struct {
 	// only through pinDemandIssuerKey, i.e. only after resolving against the
 	// committed E ↦ key_E binding. See demandkeys.go.
 	peerDemandKeys map[ports.NodeID]*demand.Keyset
+	// light, when set on a node with no chain, resolves issuer keys by light verification from
+	// the network's genesis (lightresolve.go) instead of refusing.
+	light *lightState
+	// epochRecords are this node's epoch-handoff records by boundary height (epochrecords.go),
+	// served to light clients; epochRecordStore keeps them across restarts.
+	epochRecords     map[uint64][]byte
+	epochRecordStore ports.EpochRecordStore
 	// pendingIssuerKeys are signed key commitments staged for inclusion in this
 	// node's next v5 proposal (drained in chainrole.go's propose path).
 	pendingIssuerKeys []chain.IssuerKeyReg
@@ -1074,12 +1182,21 @@ type Node struct {
 	// validator role (M12): the local chain replica and the signing key
 	// (nil = not a validator).
 	chain  *chain.Chain
-	signer ed25519.PrivateKey
+	signer *hybridsig.PrivateKey
 	// witnessProviders caches the SERVING side of the witness seam: one prover over the
 	// committed leaf set, rebuilt only when the head moves. Serving a witness is otherwise
 	// dominated by building that prover, which would let a stranger make this node redo the
 	// work once per request. Single-entry, so the cache itself cannot be grown by a peer.
 	witnessProviders chain.ProviderCache
+	// workingWant and workOverflow hold the pieces an in-flight fetch wants and, when the pledge
+	// is full, the ones held in memory instead (workingset.go).
+	workingWant map[ports.ChunkID]int
+	// workingPulled: pieces a fetch pulled into the scratch store because the node did not host
+	// them. They are READ, not hosted: nothing that answers peers reads the scratch store.
+	workingPulled map[ports.ChunkID]bool
+	workOverflow  map[ports.ChunkID][]byte
+	// scratch holds the working set's pulled pieces, apart from the hosted store (workingset.go).
+	scratch ports.ChunkStore
 	// declaredChainID is the REQUESTER-side network identity an operator declared on a node that
 	// holds no chain (SetNetworkIdentity). It is read ONLY by RequesterChainID, never by chainID —
 	// see core/node/networkidentity.go for why the two must not be collapsed.
@@ -1168,7 +1285,10 @@ type Node struct {
 	// counts sweeps spent deferring to the designated drain proposer before the
 	// liveness fallback lets this node take over (see maybeProposeBondDrain).
 	bondDrainInFlight bool
-	drainWaitSweeps   int
+	// drainSeq numbers drain proposals and drainHeight is the height the latest one proposed
+	// (startDrain, releaseDrainAt).
+	drainSeq, drainHeight uint64
+	drainWaitSweeps       int
 	// rounds is the per-height round/lock/view-change state (see
 	// core/node/rounds.go). Lazily (re)created for the current working height
 	// by roundsFor; carries the lock (highest witnessed prepare-QC) and the
@@ -1533,6 +1653,23 @@ func (n *Node) StartProofReload(done func()) {
 	// Defer even Keys (a full store listing) off the startup path onto the
 	// loop.
 	n.clock.AfterFunc(0, func() {
+		// A store with a metadata index returns every proof's metadata in one sequential read
+		// (ports.ProofMetaIndex): no per-proof reads, so a restart costs seconds, not the
+		// 75 minutes 140k random reads took on a disk-bound host.
+		if mi, ok := n.proofs.(ports.ProofMetaIndex); ok {
+			if metas, err := mi.Metas(); err == nil {
+				for id, m := range metas {
+					n.proofMeta[id] = proofMeta{Root: m.Root, Index: m.Index, Total: m.Total, Column: m.Column}
+				}
+				n.logf(ports.LogInfo, "reloaded storage proofs (index)", "count", len(metas))
+				if done != nil {
+					done()
+				}
+				return
+			} else if !errors.Is(err, ports.ErrNoMetaIndex) {
+				n.logf(ports.LogWarn, "proof metadata index unreadable; reloading proof by proof", "err", err)
+			}
+		}
 		keys, err := n.proofs.Keys()
 		if err != nil {
 			n.logf(ports.LogWarn, "proof reload failed", "err", err)
@@ -1568,6 +1705,16 @@ func (n *Node) reloadProofBatch(keys []ports.ChunkID, from, loaded int, done fun
 	}
 	if loaded > 0 {
 		n.logf(ports.LogInfo, "reloaded storage proofs (lazy)", "count", loaded)
+	}
+	// Record what the slow path learned, so the next restart takes the fast one.
+	if mi, ok := n.proofs.(ports.ProofMetaIndex); ok {
+		metas := make(map[ports.ChunkID]ports.ProofMeta, len(n.proofMeta))
+		for id, m := range n.proofMeta {
+			metas[id] = ports.ProofMeta{Root: m.Root, Index: m.Index, Total: m.Total, Column: m.Column}
+		}
+		if err := mi.WriteMetaIndex(metas); err != nil {
+			n.logf(ports.LogWarn, "writing the proof metadata index failed", "err", err)
+		}
 	}
 	if done != nil {
 		done()
@@ -1620,46 +1767,50 @@ func (n *Node) hostShardLocally(id ports.ChunkID, data []byte, proof *ports.Stor
 
 func New(id ports.NodeID, cfg Config, clock ports.Clock, tr ports.Transport, store ports.ChunkStore) *Node {
 	n := &Node{
-		cfg:                 cfg,
-		id:                  id,
-		clock:               clock,
-		tr:                  tr,
-		store:               store,
-		table:               dht.NewTable(id, cfg.K),
-		provs:               dht.NewProviders(),
-		pending:             make(map[uint64]*pending),
-		reachable:           make(map[ports.NodeID]ports.Time),
-		dead:                make(map[ports.NodeID]corpse),
-		repairConfirm:       make(map[stripeKey]int),
-		bountyPaid:          make(map[bountyPosKey]bool),
-		lossSeen:            make(map[bountyPosKey]ports.Time),
-		heldBy:              make(map[bountyPosKey]map[ports.NodeID]bool),
-		judgeBorrows:        make(map[ports.ChunkID]int),
-		staticPeers:         make(map[ports.NodeID]bool),
-		reachProbes:         make(map[uint64]*reachProbe),
-		proofMeta:           make(map[ports.ChunkID]proofMeta),
-		proofs:              newMemProofs(), // default in-mem backing; daemon injects the bounded disk-backed store
-		peerDomains:         make(map[ports.NodeID]uint64),
-		peerRelease:         make(map[ports.NodeID]uint32),
-		peerBonds:           make(map[ports.NodeID]bondInfo),
-		peerBondRTT:         make(map[ports.NodeID]*latWindow),
-		peerRate:            make(map[ports.NodeID]*peerPath),
-		bondChallengeRate:   make(map[ports.NodeID]*challengerRate),
-		bondSubmitRate:      make(map[ports.NodeID]*challengerRate),
-		roundCertRate:       make(map[ports.NodeID]*challengerRate),
-		porChallengeRate:    make(map[ports.NodeID]*challengerRate),
-		repairClaimRate:     make(map[ports.NodeID]*challengerRate),
-		entrySubmitRate:     make(map[ports.NodeID]*challengerRate),
-		issuerKeySubmitRate: make(map[ports.NodeID]*challengerRate),
-		slashedLocal:        make(map[ports.NodeID]bool),
-		slashQueued:         make(map[ports.NodeID]bool),
-		slashOverCapLogged:  make(map[ports.NodeID]bool),
-		peerIssuerKeys:      make(map[ports.NodeID]*rsa.PublicKey),
-		peerDemandKeys:      make(map[ports.NodeID]*demand.Keyset), // pinned per-epoch demand keysets
-		creditSpent:         make(map[string]bool),
-		tokenIssued:         make(map[string]tokenIssuedEntry),
-		serveLoad:           make(map[ports.ChunkID]int),
-		leases:              make(map[ports.ChunkID]ports.Time),
+		cfg:                    cfg,
+		id:                     id,
+		clock:                  clock,
+		tr:                     tr,
+		store:                  store,
+		table:                  dht.NewTable(id, cfg.K),
+		provs:                  dht.NewProviders(),
+		pending:                make(map[uint64]*pending),
+		reachable:              make(map[ports.NodeID]ports.Time),
+		dead:                   make(map[ports.NodeID]corpse),
+		repairConfirm:          make(map[stripeKey]int),
+		bountyPaid:             make(map[bountyPosKey]bool),
+		lossSeen:               make(map[bountyPosKey]ports.Time),
+		heldBy:                 make(map[bountyPosKey]map[ports.NodeID]holderSeen),
+		judgeBorrows:           make(map[ports.ChunkID]int),
+		staticPeers:            make(map[ports.NodeID]bool),
+		reachProbes:            make(map[uint64]*reachProbe),
+		proofMeta:              make(map[ports.ChunkID]proofMeta),
+		proofs:                 newMemProofs(), // default in-mem backing; daemon injects the bounded disk-backed store
+		peerDomains:            make(map[ports.NodeID]uint64),
+		peerRelease:            make(map[ports.NodeID]uint32),
+		peerBonds:              make(map[ports.NodeID]bondInfo),
+		peerBondRTT:            make(map[ports.NodeID]*latWindow),
+		peerRate:               make(map[ports.NodeID]*peerPath),
+		bondChallengeRate:      make(map[ports.NodeID]*challengerRate),
+		bondSubmitRate:         make(map[ports.NodeID]*challengerRate),
+		bondInitSubmitRate:     make(map[ports.NodeID]*challengerRate),
+		roundCertRate:          make(map[ports.NodeID]*challengerRate),
+		porChallengeRate:       make(map[ports.NodeID]*challengerRate),
+		repairClaimRate:        make(map[ports.NodeID]*challengerRate),
+		entrySubmitRate:        make(map[ports.NodeID]*challengerRate),
+		issuerKeySubmitRate:    make(map[ports.NodeID]*challengerRate),
+		slashedLocal:           make(map[ports.NodeID]bool),
+		slashQueued:            make(map[ports.NodeID]bool),
+		slashOverCapLogged:     make(map[ports.NodeID]bool),
+		peerIssuerKeys:         make(map[ports.NodeID]*rsa.PublicKey),
+		pendingPeerPublishKeys: make(map[ports.NodeID]chain.PublishKeyReg),
+		issuerKeyAsked:         make(map[ports.NodeID]ports.Time),
+		issuerKeyRefreshed:     make(map[ports.NodeID]ports.Time),
+		peerDemandKeys:         make(map[ports.NodeID]*demand.Keyset), // pinned per-epoch demand keysets
+		creditSpent:            make(map[string]bool),
+		tokenIssued:            make(map[string]tokenIssuedEntry),
+		serveLoad:              make(map[ports.ChunkID]int),
+		leases:                 make(map[ports.ChunkID]ports.Time),
 	}
 	if cfg.Domain != "" {
 		n.domainID = domainHash(cfg.Domain)
@@ -2152,6 +2303,7 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 			// Serve only LIVE records: a lapsed record is a departed holder, and
 			// re-serving it propagates the dial-storm to whoever asked us.
 			recs = n.provs.Live(msg.Target, int64(n.clock.Now()))
+			recs = n.withSelfIfHeld(msg.Target, recs)
 		}
 		n.reply(from, msg, ports.Message{
 			Kind:         ports.MsgGetProvidersReply,
@@ -2163,7 +2315,7 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 		// nil record is the legacy self-vouch (accepted only when not strict).
 		// Fetchers also hash-verify chunk bytes, so a lying provider wastes time.
 		// An eclipser drops the record (H5-B) but still acks, hiding the suppression.
-		if rec, ok := n.acceptAnnounce(msg.Target, from, msg.Provider); ok && !n.eclipser {
+		if rec, ok := n.acceptAnnounce(msg.Target, from, msg.Provider); ok && !n.eclipser && n.knownKeyFor(from, msg.Target) {
 			n.provs.Add(rec)
 		}
 		n.reply(from, msg, ports.Message{Kind: ports.MsgAddProviderAck, OK: true})
@@ -2187,6 +2339,22 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 			// asked to care for — and the audit is where the shard is bound to an object.
 			ok = false
 		}
+		if ok && msg.Proof != nil {
+			// THE FIRST PROOF BINDS. A proof is checked only for self-consistency, and any tree
+			// with the shard as a leaf passes, so the sender chooses the root. Letting a re-push
+			// replace the root this node already holds the shard under let any reader re-label a
+			// shard of an innocent object A under a root R of its own: a takedown of R then purged
+			// A's shard, the holder stopped answering for A's column key, and its audit answer for
+			// A failed — all for bytes it really holds (second red team, F2, 30 Nov 2026). A
+			// re-push under the SAME root (a repair, a re-placement) is unaffected. A different
+			// root is refused, so an honest placer of another object that happens to share this
+			// shard moves on to another node and that object gets a holder of its own.
+			if prevRoot, bound := n.boundRoot(msg.ChunkID); bound && prevRoot != msg.Proof.Root {
+				n.logf(ports.LogDebug, "store refused: chunk already held under another root", "chunk", msg.ChunkID)
+				n.reply(from, msg, ports.Message{Kind: ports.MsgStoreChunkAck, OK: false})
+				return
+			}
+		}
 		if ok && n.liar {
 			// Keep the receipt, ditch the goods: the liar keeps the proof so it
 			// can later form a (doomed) audit answer, but never stores the bytes.
@@ -2198,12 +2366,24 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 			n.reply(from, msg, ports.Message{Kind: ports.MsgStoreChunkAck, OK: true})
 			return
 		}
+		// HOW THE NODE ALREADY HOLDS IT, read before the write. A store must never weaken that:
+		// a chunk placed to be kept stays kept, whoever pushes it again and with whatever flag.
+		_, wasLeased := n.leases[msg.ChunkID]
+		heldToKeep := false
+		if ok && !wasLeased {
+			heldToKeep, _ = n.store.Has(bg(), msg.ChunkID)
+		}
 		if ok {
 			if err := n.store.Put(bg(), c); err != nil {
 				n.logf(ports.LogWarn, "store put failed", "chunk", msg.ChunkID, "err", err)
 				ok = false
 			} else {
 				n.Stats.ChunksReceived++
+				// A placement of a chunk a repair judgment has only BORROWED makes it kept: the
+				// judgment's cleanup must not drop a store this node has acknowledged. Before
+				// this, a shard placed on a judge mid-judgment was deleted, proof and all, when
+				// the judgment ended, while the judge kept advertising it (second red team, F4).
+				delete(n.judgeBorrows, msg.ChunkID)
 				newKey := !slices.Contains(n.provs.IDs(key), n.id)
 				n.provs.Add(n.providerRecord(key)) // we are now a provider
 				if newKey && msg.Proof != nil {
@@ -2231,9 +2411,18 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 						n.logf(ports.LogWarn, "proof persist failed", "chunk", msg.ChunkID, "err", err)
 					}
 				}
-				if msg.Lease {
+				switch {
+				case msg.Lease && !heldToKeep:
 					n.takeLease(msg.ChunkID) // demand-driven cache copy: hold, but let it expire
+				case !msg.Lease && wasLeased:
+					// A real placement of a chunk this node held only as a cache copy: it is
+					// now kept, not expiring.
+					delete(n.leases, msg.ChunkID)
 				}
+				// A lease push of a chunk held to keep changes nothing about its keeping. Any
+				// reader has the shard's bytes, so honouring the flag here let any reader make
+				// every holder delete an object a few minutes later, with no takedown and no log
+				// entry (second red team, F1, 30 Nov 2026).
 			}
 		}
 		n.reply(from, msg, ports.Message{Kind: ports.MsgStoreChunkAck, OK: ok})
@@ -2243,7 +2432,7 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 			return
 		}
 		c, err := n.store.Get(bg(), msg.ChunkID)
-		if err != nil {
+		if err != nil || !n.serveAllowed(from, int64(len(c.Data))) {
 			n.reply(from, msg, ports.Message{Kind: ports.MsgFetchChunkReply, Found: false})
 			return
 		}
@@ -2267,6 +2456,13 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 		n.reply(from, msg, ports.Message{Kind: ports.MsgFetchChunkReply, Found: true, Data: c.Data})
 	case ports.MsgHasChunk:
 		ok, _ := n.store.Has(bg(), msg.ChunkID)
+		if n.transient(msg.ChunkID) {
+			// Held only for a moment: a piece this node pulled to read (answering "yes" would tell
+			// any peer which object it is fetching — second red team, F3) or a survivor a repair
+			// judgment borrowed (answering "yes" would make a real loss look healed to the
+			// caretaker that asked). Neither is hosting.
+			ok = false
+		}
 		if n.liar {
 			_, ok = n.proofMeta[msg.ChunkID] // "of course I have it"
 		}
@@ -2305,6 +2501,8 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 		n.reply(from, msg, n.answerBondChallenge(from, msg))
 	case ports.MsgTokenRequest:
 		n.reply(from, msg, n.answerTokenRequest(from, msg))
+	case ports.MsgEndorseRequest:
+		n.reply(from, msg, n.answerEndorseRequest(from, msg))
 	case ports.MsgGetIssuerKey:
 		n.reply(from, msg, n.answerIssuerKey())
 	case ports.MsgGetDemandIssuerKeys:
@@ -2464,4 +2662,22 @@ func (w *walk) step() {
 		// Every candidate this round was cooled down — loop to advance the
 		// lookup
 	}
+}
+
+// boundRoot returns the root a held chunk is bound to: its first accepted proof's. The resident
+// index (proofMeta) answers once loaded. Until then, after a restart, it misses, so for a chunk
+// already in the store the persisted proof is read instead. Without this, a re-push under another
+// root that arrived before the reload finished re-labelled the shard durably — F2's fix, bypassed
+// by a restart (third red team, R3-4). A chunk not yet stored has no binding, and pays no read.
+func (n *Node) boundRoot(id ports.ChunkID) (ports.Hash, bool) {
+	if m, ok := n.proofMeta[id]; ok {
+		return m.Root, true
+	}
+	if held, _ := n.store.Has(bg(), id); !held {
+		return ports.Hash{}, false
+	}
+	if p, ok, err := n.proofs.Get(id); err == nil && ok {
+		return p.Root, true
+	}
+	return ports.Hash{}, false
 }

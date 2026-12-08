@@ -12,6 +12,7 @@ import (
 	"github.com/nerolabs/silt/adapters/simclock"
 	"github.com/nerolabs/silt/adapters/simnet"
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/core/node"
 	"github.com/nerolabs/silt/ports"
@@ -36,6 +37,10 @@ func tokenNet(t *testing.T, seed int64, V int, cfg simnet.Config) (
 	net := simnet.New(sched, seed, cfg)
 	ids := make([]ports.NodeID, V)
 	nodes := make([]*node.Node, V)
+	// Every node is on one network: the issuers hold its chain (an issuer that knows no network
+	// issues nothing) and node 0, the publisher, is told its identity.
+	g := chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{{Root: ports.HashBytes([]byte("sim-gather-net"))}}}
+	chain.Sign(&g, identity.FromSeed(seed*1000).Signer())
 	for i := 0; i < V; i++ {
 		ident := identity.FromSeed(seed*1000 + int64(i))
 		ids[i] = ident.NodeID()
@@ -47,6 +52,17 @@ func tokenNet(t *testing.T, seed int64, V int, cfg simnet.Config) (
 		}
 		nd.EnableTokenIssuer(rand.Reader, key)
 		issuerReg[ids[i]] = &key.PublicKey
+		if i == 0 {
+			if err := nd.SetNetworkIdentity(g.Hash()); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			ch := chain.New(chain.Config{Quorum: 1}, func(ports.NodeID) int64 { return 1 << 30 })
+			if err := ch.AppendGenesis(g); err != nil {
+				t.Fatal(err)
+			}
+			nd.EnableChain(ch, ident.Signer())
+		}
 		nodes[i] = nd
 	}
 	ledger.Register(ids[0])
@@ -183,6 +199,7 @@ func TestTokenGatherLossyPathChargesExactlyK(t *testing.T) {
 				}
 				nd.EnableTokenIssuer(rand.Reader, key)
 				issuerReg[ids[i]] = &key.PublicKey
+				bindToSimNetwork(t, nd, i, seed)
 				nodes[i] = nd
 			}
 			ledger.Register(ids[0])
@@ -209,4 +226,24 @@ func TestTokenGatherLossyPathChargesExactlyK(t *testing.T) {
 			}
 		})
 	}
+}
+
+// bindToSimNetwork puts node i on the sim's one network: an issuer holds its chain (an issuer that
+// knows no network issues nothing), and node 0, the publisher, is told its identity.
+func bindToSimNetwork(t *testing.T, nd *node.Node, i int, seed int64) {
+	t.Helper()
+	signer := identity.FromSeed(seed*1000 + 999).Signer()
+	g := chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{{Root: ports.HashBytes([]byte("sim-gather-net"))}}}
+	chain.Sign(&g, signer)
+	if i == 0 {
+		if err := nd.SetNetworkIdentity(g.Hash()); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	ch := chain.New(chain.Config{Quorum: 1}, func(ports.NodeID) int64 { return 1 << 30 })
+	if err := ch.AppendGenesis(g); err != nil {
+		t.Fatal(err)
+	}
+	nd.EnableChain(ch, signer)
 }

@@ -94,12 +94,17 @@ type provenView struct {
 	params     Params
 	objective  bool
 	verifyBond func(pub []byte, root ports.Hash, size int64, nonce uint64, answer []byte) bool
-	budget     Budget
-	head       HeadRef
-	src        WitnessSource
+	// verifyLayer / verifyPossession: the v6 verifiers (SetStackedVerifiers), wired like verifyBond.
+	verifyLayer      func(pk []byte, size int64, layers int, attempt uint64, layer int, root, below, chal ports.Hash, k int, proof []byte) bool
+	verifyPossession func(root ports.Hash, size int64, nonce uint64, answer []byte) bool
+	budget           Budget
+	head             HeadRef
+	src              WitnessSource
 	// predicate is the box's half of P13a — the O(payload) witness recompute of the
 	// StateRoot. nil = not wired: P13a stalls with ErrRecomputeGated.
 	predicate func(b *Block) error
+	// keys caches proven frozen-key reads across the blocks of one epoch (frozenKeyCache).
+	keys *FrozenKeyCache
 }
 
 var _ StateView = provenView{}
@@ -285,6 +290,22 @@ func (v provenView) Slashed(id ports.NodeID) (bool, Availability) {
 func (v provenView) ByRoot(r ports.Hash) (bool, Availability) { return v.presenceOf(tagByRoot, r[:]) }
 
 func (v provenView) Spent(serial []byte) (bool, Availability) { return v.presenceOf(tagSpent, serial) }
+
+// FrozenKey resolves the epochKey[id] leaf against the parent's committed StateRoot. The value is
+// what the leaf proof binds, and it is used only if it also hashes to id; a value that does not is
+// a witness the box cannot anchor, and the caller stalls on it.
+func (v provenView) FrozenKey(id ports.NodeID) ([]byte, Availability) {
+	if v.keys != nil {
+		if k, av, ok := v.keys.get(v, id); ok {
+			return k, av
+		}
+	}
+	k, av := v.resolveLeaf(tagEpochKey, id[:])
+	if v.keys != nil && av != NoWitness {
+		v.keys.put(v, id, k, av)
+	}
+	return k, av
+}
 
 func (v provenView) Revoked(r ports.Hash) (bool, Availability) {
 	return v.presenceOf(tagRevoked, r[:])
@@ -534,4 +555,86 @@ func decodeUint64Leaf(raw []byte) (uint64, bool) {
 		u = u<<8 | uint64(c)
 	}
 	return u, true
+}
+
+// Stacked-plot initialization reads (bondinit.go).
+
+func (v provenView) BondInitOf(id ports.NodeID) (BondInitRec, Availability) {
+	raw, av := v.resolveLeaf(tagBondInit, id[:])
+	switch av {
+	case Present:
+		rec, ok := decodeBondInitRec(raw)
+		if !ok {
+			return BondInitRec{}, NoWitness
+		}
+		return rec, Present
+	case ProvenAbsent:
+		return BondInitRec{}, ProvenAbsent
+	}
+	return BondInitRec{}, NoWitness
+}
+
+func (v provenView) StackedActive(h uint64) bool {
+	return stackedActiveAt(v.params.StackedActivationHeight, h)
+}
+
+func (v provenView) VerifyLayer(pk []byte, size int64, layers int, attempt uint64, layer int, root, below, chal ports.Hash, k int, proof []byte) bool {
+	return v.verifyLayer != nil && v.verifyLayer(pk, size, layers, attempt, layer, root, below, chal, k, proof)
+}
+
+func (v provenView) Beacon() (BeaconState, Availability) {
+	raw, av := v.resolveLeaf(tagBeacon, nil)
+	switch av {
+	case Present:
+		s, ok := decodeBeaconState(raw)
+		if !ok {
+			return BeaconState{}, NoWitness
+		}
+		return s, Present
+	case ProvenAbsent:
+		return BeaconState{}, ProvenAbsent
+	}
+	return BeaconState{}, NoWitness
+}
+
+func (v provenView) OnionOf(id ports.NodeID) (OnionState, bool, Availability) {
+	raw, av := v.resolveLeaf(tagOnion, id[:])
+	switch av {
+	case Present:
+		o, ok := decodeOnionState(raw)
+		if !ok {
+			return OnionState{}, false, NoWitness
+		}
+		return o, true, Present
+	case ProvenAbsent:
+		return OnionState{}, false, ProvenAbsent
+	}
+	return OnionState{}, false, NoWitness
+}
+
+func (v provenView) DrawOf(ms uint64) (BeaconDraw, bool, Availability) {
+	raw, av := v.resolveLeaf(tagBeaconDraw, drawRawKey(ms))
+	switch av {
+	case Present:
+		m, ok := decodeBeaconDraw(raw)
+		if !ok {
+			return BeaconDraw{}, false, NoWitness
+		}
+		return m, true, Present
+	case ProvenAbsent:
+		return BeaconDraw{}, false, ProvenAbsent
+	}
+	return BeaconDraw{}, false, NoWitness
+}
+
+func (v provenView) VerifyPossession(root ports.Hash, size int64, nonce uint64, answer []byte) bool {
+	return v.verifyPossession != nil && v.verifyPossession(root, size, nonce, answer)
+}
+
+func (v provenView) PublishKeyLeaf(tag string, rawKey []byte) ([]byte, Availability) {
+	switch tag {
+	case tagPublishKey, tagPublishKeyPrev, tagPublishKeyOwner:
+		return v.resolveLeaf(tag, rawKey)
+	}
+	return nil, NoWitness
 }

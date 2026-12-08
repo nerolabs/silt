@@ -42,6 +42,8 @@ func TestMsgKindNumbersArePinned(t *testing.T) {
 		"MsgSubmitSlashAck":        {int(ports.MsgSubmitSlashAck), 67},
 		"MsgSubmitAdvisory":        {int(ports.MsgSubmitAdvisory), 68},
 		"MsgSubmitAdvisoryAck":     {int(ports.MsgSubmitAdvisoryAck), 69},
+		"MsgSubmitBondInit":        {int(ports.MsgSubmitBondInit), 70},
+		"MsgSubmitBondInitAck":     {int(ports.MsgSubmitBondInitAck), 71},
 	}
 	for name, v := range pins {
 		if v[0] != v[1] {

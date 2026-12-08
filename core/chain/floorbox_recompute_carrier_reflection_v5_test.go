@@ -88,6 +88,10 @@ var foldInputCoverageTable = map[string]map[string]r12Disposition{
 		"TTLSweep":       {"already-anchored", "presence is own-cfg + height gated (BondTTLBlocks, dueBucket[h]), never witness-decided (C-6); values classified under StateRootTTLWitness"},
 		"BondRegScreens": {"already-anchored", "derived-set: one screen per payload bond-reg Root; values classified under StateRootBondRegScreen (IX gates)"},
 		"BondRegBuckets": {"already-anchored", "derived-set: one entry per payload-derived affected due-height; values classified under StateRootBucketWitness"},
+		"InitBuckets":    {"already-anchored", "derived-set: the bucket at b.Height (always, own-cfg StrictPayloads) plus every reap height the block's class-BI transitions move a record from or to; each member list is completeness-anchored (MTH proven present, or proven absent when empty); a missing bucket stalls; values classified under StateRootBucketWitness"},
+		"BeaconWeights":  {"already-anchored", "completeness-anchored: read only when the block counts a reveal (b.Reveal) after the hand-off on a beacon network (own-cfg StackedActivationHeight, Anchors; the regime from the anchored handoff pre-state); every id must be a member of the anchored epochSetRoot or qualifiedRoot pre-set and the list must cover it exactly; each weight Resolves present against prevStateRoot; values classified under StateRootBondedSize"},
+		"BondedSizes":    {"already-anchored", "completeness-anchored: read only when the payload defers a newcomer on a capped network (own-cfg MaxBonded); the id list must equal the anchored bondedRoot pre-set less the box's own-cfg anchors, distinct, or the recompute stalls; values classified under StateRootBondedSize"},
+		"FrozenKeys":     {"already-anchored", "looked up, never enumerated: the box derives which members the boundary key freeze adds (anchored validatorKeyRoot post-set less the anchored epochKeyRoot pre-set, own-cfg boundary) and reads an entry only for an added member this block did not register; an entry for any other id is ignored, a missing one stalls (ErrRecomputeFrozenKey); values classified under StateRootFrozenKey"},
 		"AttScreens":     {"already-anchored", "derived-set: one screen per carried non-parent-proposer signer in b.LastCommit — the HASH-COVERED carrier (1), so the derived set is a pure function of signed content; values classified under StateRootAttScreen (IX gates)"},
 		// The parent-proposer EXCLUSION is not a witness field any more (floor-box structure
 		// round 1A, step 6): it is HeadRef.ProposerID, box-owned, derived by the door from
@@ -129,6 +133,15 @@ var foldInputCoverageTable = map[string]map[string]r12Disposition{
 		"BucketDeleteSiblings": {"already-anchored", "bucket-delete off-path siblings, anchored by the fold's final root equality"},
 	},
 	// ---- class B: the per-due-height bucket carrier ----
+	"StateRootFrozenKey": {
+		"ID":  {"already-anchored", "a lookup key only: the box reads the entry for an id it derived as newly frozen, so a forged ID names a member the box never asks about"},
+		"Key": {"already-anchored", "self-certifying: taken only if it is hybrid-width and SHA-256(Key) equals the member's id, which the anchored validatorKeyRoot set commits; any other value stalls (ErrRecomputeFrozenKey), driven by TestFloorBoxRefusesALyingKeyFreeze"},
+	},
+	"StateRootBondedSize": {
+		"ID":    {"already-anchored", "completeness-anchored against the anchored bondedRoot pre-set less own-cfg anchors; an omitted, injected or repeated id stalls"},
+		"Size":  {"already-anchored", "Resolved present at bonded||ID = EncodeInt64(Size) against prevStateRoot before it is read; a forged size fails the proof and stalls"},
+		"Proof": {"already-anchored", "the bonded||ID inclusion proof against prevStateRoot"},
+	},
 	"StateRootBucketWitness": {
 		"DueHeight":      {"already-anchored", "derived-key: affected due-heights are derived from the payload's bond regs plus own-cfg BondTTLBlocks (C-6), never witness-chosen"},
 		"PreMembers":     {"already-anchored", "completeness-anchored: dueBucketMTH(PreMembers) must equal the committed bucket MTH, or the bucket is proven absent; a short or padded pre-set stalls"},

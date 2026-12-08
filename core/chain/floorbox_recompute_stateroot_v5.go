@@ -121,6 +121,11 @@ var (
 	// quantity the maturity shed gates on.
 	//
 	// The fix is the shared call, not a box-side counterpart: one function, three callers.
+	// ErrRecomputeFrozenKey marks a boundary whose key freeze adds a member the box holds no key
+	// for: neither this block's registration nor the witness supplies a hybrid-width key that hashes
+	// to the member's id.
+	ErrRecomputeFrozenKey = errors.New("chain: floor-box state-root recompute — the boundary key freeze adds a member with no key that hashes to its id")
+
 	ErrRecomputeCarrierInvalid = errors.New("chain: floor-box state-root recompute — the block's LastCommit carrier fails the shared O1 validity rule (validateCarrier); the box refuses to derive a class-A write-set from a carrier every full node rejects")
 )
 
@@ -181,6 +186,20 @@ type StateRootWitness struct {
 	// bucket leaf proof against prevStateRoot. Present only for a bond-reg block with TTL enabled
 	// (the dueBucketMoveOnReg leaf effect). The box reconstructs each affected bucket's MTH.
 	BondRegBuckets []StateRootBucketWitness
+	// BondedSizes carries, on a network whose genesis caps the bonded set, the committed pre-state
+	// size of every non-anchor bonded member, each with its bonded||id proof against
+	// prevStateRoot. The cap pass reads them to find the member a newcomer must outbid. Present
+	// only for a bond-reg block on a capped network.
+	BondedSizes []StateRootBondedSize
+	// InitBuckets carries, on a strict-payloads network, the pre-state members of every initDue
+	// bucket this block reads or changes, each with its proof against prevStateRoot: always the
+	// bucket at b.Height (proven absent when empty), and every reap height a step moves a record
+	// from or to.
+	InitBuckets []StateRootBucketWitness
+	// BeaconWeights carries, on a beacon block that counts a reveal after the hand-off, the
+	// governing set's committed weights (epochSet in a mature epoch, else qualified), each with
+	// its proof against prevStateRoot; complete per the set's digest root (beacon.go, class BC).
+	BeaconWeights []StateRootBondedSize
 	// AttScreens carries, per non-proposer attester, the committed pre-state qualification inputs the
 	// class-A screen reads (slashed / frozen epochSet membership / bonded). Present only for a block
 	// with non-proposer atts. The box computes qualification itself from own-cfg over these,
@@ -202,6 +221,17 @@ type StateRootWitness struct {
 	// reads its own latch fields. See
 	// floorbox_recompute_stateroot_maturitylatch_v5.go.
 	Maturity *StateRootMaturityWitness
+	// FrozenKeys carries, at an epoch boundary, the key of each member the key freeze adds to the
+	// frozen set that this block did not itself register. UNTRUSTED: the box takes a key only if it
+	// is hybrid-width and hashes to the member's id, so a wrong key stalls rather than freezes.
+	// Over-supply is ignored.
+	FrozenKeys []StateRootFrozenKey
+}
+
+// StateRootFrozenKey is one member's hybrid public key, supplied for the boundary key freeze.
+type StateRootFrozenKey struct {
+	ID  ports.NodeID
+	Key []byte
 }
 
 // recomputeStateRootEntriesRevocations reproduces validateEra3Roots' StateRoot equality check
@@ -316,7 +346,7 @@ func (c *Chain) assembleStateRootRecomputeOps(
 	// committed state, no witness, no clone — and it takes NO *Chain receiver, so it cannot read live
 	// box state (the compiler enforces that here; the AST allowlist pin is not widened).
 	//
-	// COST, and the coupling that comes with it: |b.LastCommit| x ed25519.Verify (52.6 us/op
+	// COST, and the coupling that comes with it: |b.LastCommit| x a hybrid verify (Ed25519 at 52.6 us/op
 	// measured at ~68 s single-core at the ~1.3M-entry frame ceiling). Calling it from the
 	// box promotes that cost from a stamp-raise item to a FLIP precondition — the box's
 	// per-block verification cost is now frame-bounded, not witness-bounded. Both candidate bounds
@@ -397,7 +427,18 @@ func (c *Chain) assembleStateRootRecomputeOps(
 	// The post value is threaded into class P (below) so P can gate its freeze on it WITHOUT
 	// re-emitting (single owner — no double-emit at a boundary-coincident crossing). See
 	// floorbox_recompute_stateroot_maturitylatch_v5.go.
-	mOps, postEverMature, mErr := c.maturityLatchOps(committedStateRoot, w, pre, b.Height)
+	//
+	// The latch, and the hand-off freeze below, also need a strict majority of the genesis anchors
+	// in the post-apply qualified set (anchorMajorityOf, the node's rule). The qualified set is
+	// anchored here when no class read it, so the check reads the committed set, never a witness.
+	anchorsOK := true
+	if len(c.cfg.Anchors) > 0 && (!pre.everMature || (isBoundary && !pre.matureEpoch)) {
+		if err := idSets.anchor(tagQualifiedRoot); err != nil {
+			return nil, err
+		}
+		anchorsOK = anchorMajorityOf(c.cfg.Anchors, idSets.Qualified())
+	}
+	mOps, postEverMature, mErr := c.maturityLatchOps(committedStateRoot, w, pre, b.Height, anchorsOK)
 	if mErr != nil {
 		return nil, mErr
 	}
@@ -411,7 +452,7 @@ func (c *Chain) assembleStateRootRecomputeOps(
 	// tagEverMature leaf.
 	if isBoundary {
 		pOps, pErr := c.rotateOps(prevStateRoot, b, w,
-			idSets.Qualified(), idSets.qualWrites, idSets.regVerWrites, postEverMature)
+			idSets.Qualified(), idSets.qualWrites, idSets.regVerWrites, postEverMature, pre.matureEpoch || anchorsOK)
 		if pErr != nil {
 			return nil, pErr
 		}
@@ -431,6 +472,34 @@ func (c *Chain) assembleStateRootRecomputeOps(
 		return nil, iErr
 	}
 	writeSet = append(writeSet, iWrites...)
+	// Class PK (publish-key registrations, and the keys an eviction or expiry drops).
+	pkWrites, pkErr := c.publishKeyWrites(prevStateRoot, b, witByKey, idSets.evicted, idSets.expired)
+	if pkErr != nil {
+		return nil, pkErr
+	}
+	writeSet = append(writeSet, pkWrites...)
+	// Class BI (stacked-plot initialization): one bondInit write per identity with a step, each
+	// derived from its witnessed pre-state record (floorbox_recompute_stateroot_bondinit_v5.go).
+	biWrites, biTrans, biErr := c.bondInitTransitions(prevStateRoot, b, witByKey)
+	if biErr != nil {
+		return nil, biErr
+	}
+	writeSet = append(writeSet, biWrites...)
+	// Class BC (the init-challenge beacon), after BI as apply orders it: the beacon, the proposer's
+	// onion and any draw closed or pruned (floorbox_recompute_stateroot_beacon_v5.go).
+	bcWrites, bcErr := c.beaconWrites(prevStateRoot, b, w, witByKey, pre)
+	if bcErr != nil {
+		return nil, bcErr
+	}
+	writeSet = append(writeSet, bcWrites...)
+	// Strict networks: the reap index's moves and this height's reap (floorbox_recompute_stateroot_initdue_v5.go).
+	if c.cfg.StrictPayloads {
+		idWrites, idErr := c.initDueWrites(prevStateRoot, b, w, witByKey, biTrans)
+		if idErr != nil {
+			return nil, idErr
+		}
+		writeSet = append(writeSet, idWrites...)
+	}
 	// The advisory leaf: the block's advisory and its height, derived from the payload alone.
 	writeSet = append(writeSet, versionFloorWrites(b)...)
 	ops := make([]statehash.FoldOp, 0, len(writeSet)+len(digestOps))

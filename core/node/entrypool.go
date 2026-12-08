@@ -13,6 +13,7 @@
 package node
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/nerolabs/silt/core/chain"
@@ -25,7 +26,20 @@ import (
 type pendingEntry struct {
 	E  ports.Entry
 	At uint64
+	// KeyWait is set while the entry is held for a token signer's issuer key (holdForKeys), and
+	// KeyWaitSince is when that began.
+	KeyWait      bool
+	KeyWaitSince ports.Time
 }
+
+// mempoolKeyWait bounds how long the mempool holds an entry whose token it could not check for a
+// missing or re-checked signer key, and maxMempoolKeyWaiting how many it holds at once. A key from
+// a reachable signer arrives within seconds; past either bound the entry is dropped and the client's
+// resubmit loop, which reads inclusion from the chain, sends it again.
+const (
+	mempoolKeyWait       = 120 * ports.Second
+	maxMempoolKeyWaiting = 256
+)
 
 // entryEncode / entryDecode ride the block-CBOR wrapper exactly as bond-reg
 // submissions do (bondRegEncode), so a submitted entry travels the wire
@@ -128,17 +142,25 @@ func (n *Node) foldPendingEntries(b *chain.Block) {
 	if len(n.pendingEntries) == 0 {
 		return
 	}
+	// A strict network's entry ceiling is a validity rule, so the budget never exceeds it, and an
+	// entry larger than the ceiling can never commit.
 	budget := n.cfg.MaxEntryBytesPerBlock
+	capBytes := int64(n.chain.EntryBytesCap())
+	if capBytes > 0 && (budget <= 0 || budget > capBytes) {
+		budget = capBytes
+	}
 	used := int64(0)
 	roots := make(map[ports.Hash]bool, len(b.Entries))
 	serials := map[string]bool{}
 	for _, e := range b.Entries {
+		used += int64(chain.EntryBytes(e))
 		roots[e.Root] = true
 		if e.Token != nil {
 			serials[string(e.Token.Serial)] = true
 		}
 	}
 	kept := n.pendingEntries[:0]
+	held := 0
 	for _, pe := range n.pendingEntries {
 		if roots[pe.E.Root] {
 			continue // already in this block (or a duplicate) — drop from the queue
@@ -147,12 +169,23 @@ func (n *Node) foldPendingEntries(b *chain.Block) {
 			continue // its serial is spent by an earlier entry in this very block
 		}
 		if err := n.chain.ValidateEntry(pe.E); err != nil {
+			// A token this node could not check yet (a signer's key not held, or being
+			// re-checked) is not dead weight: hold the entry, fetch the keys, re-fold later.
+			if out := n.tokenCheckOutcome(err, pe.E.Token); errors.Is(out, ErrTokenSignerKeysUnavailable) && n.holdForKeys(&pe, &held, out) {
+				kept = append(kept, pe)
+				continue
+			}
 			// Stale against the current head (committed root, spent serial, …):
 			// dead weight either way — drop, and say so (B5: never silently).
 			n.logf(ports.LogDebug, "entry mempool: dropped at fold", "root", pe.E.Root, "err", err)
 			continue
 		}
-		sz := int64(len(entryEncode(pe.E)))
+		pe.KeyWait = false
+		sz := int64(chain.EntryBytes(pe.E))
+		if capBytes > 0 && sz > capBytes {
+			n.logf(ports.LogWarn, "entry mempool: dropped an entry larger than the network's entry ceiling", "root", pe.E.Root, "bytes", sz, "ceiling", capBytes)
+			continue
+		}
 		if budget > 0 && len(b.Entries) > 0 && used+sz > budget {
 			kept = append(kept, pe) // still valid, out of budget — next block's work
 			continue
@@ -214,5 +247,32 @@ func (n *Node) queuePendingBondReg(reg chain.BondReg) bool {
 		return false
 	}
 	n.pendingBondRegs = append(n.pendingBondRegs, pendingBondReg{R: reg, D: d})
+	return true
+}
+
+// holdForKeys keeps pe in the mempool while its token's signer keys are fetched, within
+// mempoolKeyWait of when its wait began and maxMempoolKeyWaiting held entries per fold (held counts
+// them). It starts the fetch and, when it lands, offers a proposal so the entry is folded again.
+// It reports whether pe is held; an entry past either bound is dropped, and says so.
+func (n *Node) holdForKeys(pe *pendingEntry, held *int, why error) bool {
+	now := n.clock.Now()
+	if !pe.KeyWait {
+		pe.KeyWait, pe.KeyWaitSince = true, now
+	}
+	if now >= pe.KeyWaitSince.Add(mempoolKeyWait) || *held >= maxMempoolKeyWaiting {
+		n.logf(ports.LogInfo, "entry mempool: dropped — its token's signer keys did not arrive in time", "root", pe.E.Root, "err", why)
+		return false
+	}
+	*held++
+	// Re-offer only when a fetch ran and the keys have landed. A prefetch with nothing to ask (keys
+	// asked recently, or a re-check in flight) finishes at once, inside this fold; re-offering then
+	// would refold the same held entry in a loop. The next proposal refolds it anyway.
+	e, fetched := pe.E, false
+	n.PrefetchTokenIssuerKeys(e, func() {
+		if fetched && len(n.tokenSignersMissingKeys([]*ports.PublishToken{e.Token})) == 0 {
+			n.offerProposal()
+		}
+	})
+	fetched = true
 	return true
 }

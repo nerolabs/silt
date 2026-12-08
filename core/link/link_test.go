@@ -77,3 +77,30 @@ func TestRejectsJunk(t *testing.T) {
 		}
 	}
 }
+
+// TestALinkCarriesItsNetwork: a tagged link round-trips, an untagged one still parses (every link
+// minted before tags), a malformed tag is refused, and OnNetwork matches only its own network.
+func TestALinkCarriesItsNetwork(t *testing.T) {
+	aslan := ports.HashBytes([]byte("Aslan genesis"))
+	other := ports.HashBytes([]byte("another network's genesis"))
+	h := Handle{Root: ports.HashBytes([]byte("root")), Key: [32]byte{7}, Network: NetworkTag(aslan)}
+	got, err := Parse(h.String())
+	if err != nil || got != h {
+		t.Fatalf("a tagged link did not round-trip: %v %+v", err, got)
+	}
+	if !got.OnNetwork(aslan) || got.OnNetwork(other) {
+		t.Fatal("OnNetwork does not match the link's own network only")
+	}
+	plain := h
+	plain.Network = ""
+	old, err := Parse(plain.String())
+	if err != nil || old.Network != "" || !old.OnNetwork(other) {
+		t.Fatalf("an untagged link no longer parses as before: %v %+v", err, old)
+	}
+	if _, err := Parse(plain.String() + ":NOTHEX!"); err == nil {
+		t.Fatal("a malformed network tag was accepted")
+	}
+	if len(NetworkTag(aslan)) != 12 {
+		t.Fatal("the network tag is not the 12-character tag the identity display shows")
+	}
+}

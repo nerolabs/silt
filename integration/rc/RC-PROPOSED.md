@@ -1,10 +1,28 @@
 # silt — the release candidate list
 
+> **Status as of 4 December 2026 (main).** This file is the project's working record, kept with its
+> history. Dated passages describe the state on their date; later work may have changed it. What
+> holds today:
+>
+> - **Every item is held or done** except item 2, whose demand and diversity arms are unwired by
+>   design (see the item).
+> - **Since 30 November:** the second blind red team ran on 1 December. Its findings are fixed;
+>   the fixes have not been re-tested by anyone else. Built after that pass, and not yet
+>   red-teamed: stacked bonds, the light client that settles delivery without holding the chain,
+>   and the fix that stops a peer from replacing a new node's genesis.
+> - **Field:** sheet `18e56b73-90217` passed 39 rows with one gap, the serve-skim row, which the
+>   harness's 90-second window could not reach; sheet `1c7bdc07-42887` then passed it, 33 rows with
+>   no gap and no fail.
+> - **What is open today** is the list under "Known open, carried rather than closed", rewritten on
+>   4 December to match the code. The two September entries it used to carry are closed; their
+>   text is kept below that list as history.
+
 > **The plan again.** silt was mothballed 2026-09-22 and resumed in November 2026. The
 > September snapshots below are kept, including every eliminated candidate and every wrong
 > prediction, because the next attempt starts from the evidence rather than from a summary of
 > it; each item's status line says what holds now. An item is done when it is held. None ships
-> disclosed: the owner ruled on 2026-11-26 that silt launches as a completed product.
+> disclosed: the owner ruled on 2026-11-26 that every item is held or fixed before launch, not
+> shipped with a disclosure. silt is still experimental, unaudited 0.x software.
 
 **The line this list draws:** a release candidate is the point at which handing silt to an
 adversary is a responsible act. Not the point at which it is pleasant to use.
@@ -56,14 +74,25 @@ standing is decided and reports:
 |---|---|---|
 | bond size | **DENIED** | one sealed plot backing many identities |
 | possession | **DENIED** | synthetic bytes standing in for storage |
-| demand | *UNWIRED* | self-dealt demand buying standing |
-| diversity | *UNWIRED* | massing identities behind one operator or subnet |
+| demand | *BY DESIGN* (ledger firewall) | self-dealt demand buying standing |
+| diversity | *BY DESIGN* (DHT address cap) | massing identities behind one operator or subnet |
 | retention | **DENIED** | coasting on a single one-time proof |
 
 Three of five deny an economy of scale. Consensus standing is gated by the bond axis **and its
 time dimension** — which is a correction to the loose form "the bond axis alone".
 
-*UNWIRED IS A RESULT, NOT A SKIP,* and the arms that report it drive the fact rather than assert
+*2026-11-29 — THE OWNER ACCEPTED FOUR CALLS ON THIS ITEM.* (1) The two verdicts that read UNWIRED
+are relabelled BY DESIGN, each with where the design handles it: demand at the ledger firewall,
+where served demand earns balance-lane credit and never standing (#926 drives self-dealt demand
+end to end and it buys nothing); diversity at the DHT address cap, which bounds eclipse rather than
+standing. (2) The address cap stays in SHADOW mode through the launch; the tallies from real
+joiners decide whether it enforces. So far: 195 would-be refusals across the 25-node field sheet
+with its deliberate Sybils, and 0 for the honest flixz node. (3) Grouping by network operator (AS)
+waits until after the launch, and `ADVERSARY.md` says the cap is /24-only. (4) `VISION.md` no
+longer says an operator earns standing by serving demand; that line contradicted TENETS and the
+code.
+
+*BY DESIGN IS A RESULT, NOT A SKIP* (it was labelled UNWIRED), and the arms that report it drive the fact rather than assert
 it: standing is the bonded size and nothing else, so demand neither earns standing nor can be
 inflated to buy it; and four identities behind one declared domain each hold FULL standing, because
 the domain enters the C2 concentration metric that gates the maturity shed rather than
@@ -74,8 +103,8 @@ fixture made to GRANT standing by removing exactly the attack — because otherw
 whenever anything at all goes wrong. Four ablations, each red for its own reason: remove per-root
 ownership and three identities on one plot all earn standing; stop evicting on the TTL and coasting
 works; skip the space-time verify and synthetic bytes earn standing; and WIRE the diversity axis
-into `idQualifies` and the arm reporting it UNWIRED goes red rather than staying stale — which is
-what stops an UNWIRED verdict rotting into a lie once an axis is connected.
+into `idQualifies` and the arm reporting it BY DESIGN goes red rather than staying stale — which is
+what stops that verdict rotting into a lie if an axis is ever connected.
 
 *A FIXTURE ERROR WORTH KEEPING IN THE RECORD:* the possession arm first drove `apply` directly and
 reported the axis broken. `apply` does not verify a space-time proof — its own comment says a
@@ -167,7 +196,21 @@ ACCEPTED". The PHASE 1 and PHASE 3 arms this item reads were never the failing p
 
 *Still owed:* the field tier.
 
-**3. The shipped default is the defended configuration, and the stock binary runs.** ⚠ *the defended half is gated; "reaches serving" is unreachable BY DESIGN and the condition is restated*
+*2026-11-27 — THE DEMAND AXIS IS NOW DRIVEN, AND WHERE BOTH AXES DENY IS THE OWNER'S CALL.* A
+design read of the canon finds the census tests demand and diversity in the wrong place. The canon
+forbids demand from becoming standing for now (VISION: bandwidth credit "can never become standing";
+TENETS S7: the two ledgers stay separate until the sealing problem is solved) and prices it by
+cost-to-wash. It puts diversity at the DHT bucket ("address- and AS-diversity buckets deny massing
+free keys near a target"), not at `idQualifies`.
+The demand half is now measured end to end: `core/node/TestSelfDealtDemandIsAStrictLossAndBuysNoStanding`
+drives a paid, fully settled self-dealt wash on the node path, with the server witnessing every
+increment (the control), and it costs the operator exactly the skim. The structural half is
+`internal/depcheck`'s standing firewall, which now names `core/demand`: it goes red if `core/chain`
+reaches it. Diversity's mechanism exists as the DHT address cap, which ships in SHADOW mode and keys
+on /24s only, not ASes. Turning it on, AS keying and relabelling the two census verdicts wait on the
+owner (four decisions, in the 2026-11-27 report).
+
+**3. The shipped default is the defended configuration, and the stock binary runs.** ✅ *the defended half is gated; "reaches serving" is unreachable BY DESIGN and the condition is restated — the owner SIGNED OFF the restated condition on 2026-11-29; 2026-11-27: an anchor launch no longer needs -mature-validators (derived, 4)*
 *Done:* every defence this list demonstrates runs flagless; the stock EDGE node reaches serving on
 pure defaults; the stock VALIDATOR refuses, for a reason that names what the operator must supply.
 *Evidence:* integration → e2e → field. Gates four other items.
@@ -224,6 +267,16 @@ and an empty bucket still advances a fresh identity one publish fee, so no publi
 it. Both announce themselves at start-up with their override, and the faucet joins the census in
 `TestShippedDefaultLane_EveryDefenceIsOnBeforeAnyFlag`.
 
+*2026-11-27 — AN ANCHOR LAUNCH DERIVES ITS COEFFICIENT.* Starting the `silt-experiment` network
+showed a gap in "the stock binary runs": three validators given `-anchors` and nothing else refused
+to start, naming `-mature-validators` and leaving the operator to guess a value. The coefficient is
+now derived like the other launch parameters (`DerivedMatureValidators` = 4, the smallest operator
+set that tolerates one fault), announced on start-up with its override, and gated by
+`e2e/TestAnAnchorLaunchDerivesItsMaturityCoefficient` (red with the derivation removed). It is a
+floor, not the barrier: the shed still waits for 16 TiB of non-anchor bonded storage held through
+the maturity window. A validator with neither anchors nor a checkpoint is still refused
+(`TestInvariantB_S6_ColdStartScaffoldRefusedByDefault`, unchanged).
+
 **4. The repo reads without the record that was deleted.** ✅ *gated*
 *Done:* no milestone, lane, catalog, slice, issue or change-request identifiers in source,
 test names or file names. Comments describe the product or cite external work.
@@ -267,6 +320,20 @@ exemption excused moves, nobody re-read the rule against what replaced it.
   work around it. Their absence is a limit of the gate, written into its own header.
 
 **5. One command from a clean clone reproduces every gate.** ⚠ *all five causes CLOSED (three were product defects); 11 of 12 gate suites pass locally + 22/22 in cloud; `churn` is undrivable in this environment*
+*2026-11-29 — ALL 18 SUITES ACCOUNTED FOR.* Each suite ran on its own runner (the per-suite
+nightly job): 15 of 18 passed at once; `privacy` and `economy` failed on a client default fixed
+since (a token-quorum floor and `-allow-publisher` carrying both fields), and pass on a clean
+machine. The last one, `redteam`, failed its committed complement by construction: its
+equivocation seats run `-objective=false`, and the drain that carries a queued slash proof is
+objective-only. Scenario 1b now drives the committed slash on an objective four-anchor island
+(the cloud sheet's `184-equivocation-island` shape); the full suite passed twice in a row on a
+clean e2-standard-8. Scenario 1's premise window was widened from 90 to 240 s after a measured
+2-in-8 miss rate that was the same on the previous base and on main — a pre-existing flake,
+not a regression. *(7 Dec 2026: reputation mode is removed. `redteam` runs objective
+throughout, and its equivocation scenario is now the island, which asserts that the slash
+commits; the `-objective=false` seats are gone.)* `retention` failed once inside the full sweep under load and passes 3 of 3
+alone; its sweep budget is 900 s.
+
 *Done:* fresh clone, no credentials, no committed binary → the suite runner builds from
 source and maps each item onto a named suite.
 *Evidence:* a scratch clone with a COLD build cache for the unit and e2e tiers; the whole set
@@ -539,7 +606,7 @@ structurally, so the run confirmed a green local integration rather than discove
 `go test -timeout 40m ./...` (what `release.yml` runs); its 1M-element fold-cost MEASUREMENT rung
 exceeds Go's default 10m timeout, which is a property of the invocation, not a defect.
 
-**6. The claims the adversary receives exist as an artifact.** ⚠ *cold-read 2026-11-26 by a blind adversary, which denied claims 1 and 3; fixes in flight*
+**6. The claims the adversary receives exist as an artifact.** ⚠ *cold-read 2026-11-26 by a blind adversary, which denied claims 1 and 3; every fix has LANDED (2026-11-26/27: #904, #906 for claim 1; #912, #913 for claim 3; #915 for the accountability finding); a second, independent red team re-reads them before this is held*
 *Done:* an in-repo statement of the three denials in checkable form, written so a cold reader
 can construct attacks from it. `ADVERSARY.md`, at the repository root.
 *Evidence:* a cold read — by someone who has not read this list.
@@ -595,6 +662,16 @@ build falls short of the claim is not, and is not there.
 *The out-of-scope material still exists* — in this list, under *What this list deliberately does
 not cover*. It is for the owner, to hand over separately if the grader spends its budget on a
 gap the vision already concedes. It is not in the artifact.
+
+*2026-11-27 — WHERE IT STANDS.* The claims are the artifact (`ADVERSARY.md`), and the blind cold
+read denied claims 1 and 3 and found one accountability gap. All three are fixed on `main`:
+claim 1's two findings by #904 (a validator's own publish reaches the validators from a throwaway
+identity) and #906 (a serving node's provisional lane names no fetcher); claim 3 by #912 and #913
+(the anchor shed waits for a floor of bonded storage held through a sustained window, and
+ADVERSARY.md states the assumption); the accountability gap — any proposer could take a root down —
+by #915 (takedowns are curator-signed, paid and single-use). A fix is not a re-test: this item is
+held when a second red team, independent of the first, reads the fixed claims and fails to deny them.
+That run waits on the owner's Cyber Verification Program enrollment.
 
 **7. No consensus state derives from a field the block hash does not cover.** ✅ *gated*
 *Done:* the seating map — which sets the maturity coefficient and decides whether the launch
@@ -692,7 +769,9 @@ both, and a slash-only block is not empty so this cannot arm a proposal with not
 equivocation seats run `-objective=false`, and the drain that carries a queued proof is gated on
 `Objective()` in its first line — so there the proof can never ride, fix or no fix. That is a
 property of the DRILL, not the product, and the right answer was not to convert a suite whose other
-scenarios depend on the subjective posture. The cloud sheet already runs a contained equivocation
+scenarios depend on the subjective posture. *(7 Dec 2026: superseded. Reputation mode is removed,
+so the suite was converted: every redteam topology now runs objective launch anchors, and the
+island is its equivocation scenario.)* The cloud sheet already runs a contained equivocation
 ISLAND that is `-objective` with four anchors and its own genesis, and it already asserted the slash
 FIRED. It now also asserts what the history COMMITTED.
 
@@ -1612,7 +1691,7 @@ verdict, not a participating validator.
 
 ## Tier C — field
 
-**21. Publish and fetch work on the internet as it is.** ⚠ *PUBLISH/FETCH HELD; THE CHAIN HALF SHIPS DISCLOSED — the pass did NOT reproduce. The coverage number now REPRODUCES BELOW THE FIELD TIER (`core/node/bondreg_relay_coverage_measure_test.go`): 95% on a wire that delivers, 33% on one at a quarter of the deadline's assumed floor, with the field's 47% between them — and the attribution says the two arms carry for OPPOSITE reasons. On a congested wire every carried leg carries the proposer's OWN registration. THAT WAS READ AS A CEILING — the peer has no bytes to report — AND IT IS NOT ONE: counted at ARRIVAL rather than at the send, 860 of 876 submits arrived and all 860 were QUEUED by their receivers while 864 acknowledgements expired, so the gap is a RECEIPT and not a delivery. The cause is one constant: a per-attempt deadline sized off `RequestSizeFloorBytesPerSec` = 256 KiB/s, which a 1.5 MB payload cannot meet on a link a quarter of it, so the exchange expires while its bytes are still crossing and can never succeed however often it is retried. Made per-peer 2026-09-22 (`core/node/peerrate.go`): the congested arm went from wedged at height 1 to committing, 33% -> 44% coverage, 876 -> 468 submits, with the fast arm byte-for-byte unchanged. It is NOT closed — the deadline now reaches the 30 s size-extension cap and the link still queues several 1.5 MB payloads per ordered pair. The same run prices the wire and the gather legs are not what saturates it: renewal submits are 5.0x the legs the relay covers on a fast wire and 43.8x on a congested one, where they alone ask for 0.8x the link's whole capacity — though the congested figure is inflated by the same lost receipt, since 1.01 submits per peer per sweep is what a destroyed acknowledgement produces and the fast wire emits 0.03 from identical code. Run `5654432-46734` passed at a 68 s max gap; run `e1c3edc-53073`, the second drive of the SAME binary, FAILED at 404 s against the same 220 s bound. One pass and one fail against a failure that reproduced seven times is "sometimes", not held. The composition is not what failed — the control lane was live on all four seats with zero lane failures, zero last-resort deliveries and zero starved control frames — and the FIELD reading of the shed's COVERAGE on that run was 19 gather legs relayed by digest at ~1 KB against 21 that carried the full ~1,574,000 B, so roughly half the critical path still moved multi-megabyte payloads on a wire the deadline assumes is faster (the local two-arm measurement above now brackets that number and says what the carried half is). The history below is kept in full because every eliminated candidate is part of the evidence. The mechanism is NAMED — the ~1.5 MB bond proof on the consensus critical path against a deadline sized off a link rate the composed wire does not deliver — the route off that path is BUILT (3,030,653 B -> 1,131 B per attester per round, transport, no era), and it has now been DRIVEN UNDER IMPAIRMENT — the tier that can hold the claim — where it DOES NOT CLOSE IT: run `5af09a9-88230` wedged for 796 s at HEAD with the relay firing, because the relay covers 1 of n-1 attesters by construction and a stalled renewal re-broadcast 1.5 MB every 30 s until it saturated the outbound budget and dropped the consensus frames that would clear the stall. THREE CAUSES WERE FOUND, BUILT AND DRIVEN (runs `7eaf3bd-75421`, `1b0b933-52703`): the renewal storm (29 submits -> 0), the outbound bound's blindness to frame size (20 control frames dropped -> 0), and the relay's 1-of-n-1 coverage (an inventory that reaches 42:25 on a healthy chain). The chain STILL wedges at 796 s, six reproductions deep, and the reason is now a single sentence: THE CONSENSUS CRITICAL PATH SHARES ONE ORDERED PER-PEER CONNECTION WITH THE PAYLOAD THAT CONGESTS IT. Every fix above the transport moved its own number without moving the wedge, because each still needs a round trip on the connection the payload owns. This is transport work, not consensus work. The instrumentation also turned up a SECOND failure, unbounded outbound frames, that OOM-killed a validator — that one is CLOSED, the outbound path has a bound*
+**21. Publish and fetch work on the internet as it is.** ✅ *held — two consecutive full-topology field sheets, 2026-11-27: `21-impaired-commit` (the chain kept committing under delay 80 ms ± 20 ms, 1% loss and 25% reordering on every validator's egress, with publishing continuous) and `21-cross-region-cold-fetch` (bit-perfect from a NATed us-west1 publisher to a cold europe-west1 seat) PASS on both; sheets `b1f1de29-30885` (26/1/1) and `65c6182b-98679` (28/0/0). The September record below is kept in full as the history of the wedge.*
 A NATed publisher in one region, a cold fetcher in another, bit-perfect bytes inside a bound
 derived from the deployed configuration. The chain keeps committing under sustained load with
 injected latency, jitter, loss and reordering.
@@ -2630,9 +2709,80 @@ The publish/fetch half is done and is not affected by any of it. The chain half 
 and none of the above holds it: if the close does not land by the date, this item ships disclosed
 with the mechanism named, the repro in the tree and the route measured.
 
+*2026-11-27 — HELD, AND WHAT CHANGED SINCE THE WEDGE.* The September runs went one pass, one
+fail. Since then the renewal resend storm is gone (876 submits to 12 on the congested arm of
+`core/node/bondreg_relay_coverage_measure_test.go`, which now commits where it wedged at height 1),
+a bond submit is ~64 KB rather than ~1.5 MB, the control lane carries consensus frames on their own
+connection, and the nightly composed netem arm has been green four nights running on `main`. The
+field confirms it twice in a row on the full topology. Two harness defects surfaced first and are
+fixed in #925 (a hard-coded `-token-quorum 1` that the derived quorum refuses, and a publish of a
+missing source file). Still intermittent and NOT counted here: `13-validator-crash` failed on the
+first sheet (the restarted validator signed h=14 but did not commit it in 300 s) and passed on the
+second; it belongs to item 13 and is tracked there.
+
 **22. Every item has a cloud-harness run.** Each item above named in a cloud scenario, with
 the gaps written down as decisions rather than left as silence.
 *field.*
+
+*2026-11-29 — BOTH SHEETS ON MAIN AFTER TEN CORE MERGES.* Ranged reads, streaming publish,
+provider-record findability and pacing, the proof metadata index, `-writers` and the manifest
+cache all touched the fetch, publish and announce paths, so both sheets were rerun on main
+`1071596d`:
+
+- *Default sheet* `1071596d-…`: **28 pass / 0 gap / 1 fail**. The fail is `13-validator-crash`,
+  which could not aim its kill this time (the row's own premise; intermittent since September).
+- *Opt-in sheet* (`MATURING SYBILS ECONOMY DEEP VERSION_FLOOR`) `1071596d-67689`: **35 pass /
+  2 gap / 2 fail**. `11-unlinkability` now passes (the follower's UI publish carries a token).
+  `12-chain-takedown` still fails, for a new reason: the token gather now succeeds (the unknown
+  signer's key is fetched), but the chain stalls at the height after val-d is relaunched with
+  `-revoke` — rounds 0–4 view-change and no proposal gathers its two prepares — so the takedown
+  never commits within 600 s. The chain recovers later (the handoff drive reached h82). This is
+  an OPEN finding on the maturing topology, recorded rather than closed. `13-validator-crash` is
+  the same intermittent row. The two gaps are unchanged from 27 Nov: the floor box reached no
+  witness provider in 240 s, and the repair economy paid no bounty in 900 s.
+
+*2026-11-30 — THE TAKEDOWN STALL WAS A PROPOSER ASKING TOO FEW, AND IT IS FIXED.* Once a mature
+epoch governs, a commit needs more than two-thirds of its frozen weight. The daemon's `-revoke`
+handed `ProposeRevocation` the `-attesters` flag (3 of a 14-member epoch), and a restarted validator
+learned the other members only from bond gossip, which reached it inside forwarded certificates
+that carry no bond. Both now ask the governed epoch (#954: `Chain.GovernedEpochMembers`, used by
+`syncTargets` and by `ProposeRevocation`). A first version fixed only `syncTargets` and the field run
+still failed both rows — recorded because the field caught what the unit test did not. On the
+maturing sheet `60813287-9472`: **36 pass / 2 gap / 0 fail**, `12-chain-takedown` and
+`13-validator-crash` both PASS. The two gaps: `20-floor-box` stalls on a mature-epoch entry block
+("the read set did not close in 32 passes"; diagnosed under #956), and `11-economy-repair` missed
+its premise (the judge relay had not followed the chain). On main after the merge (`762639d7`, with only a
+diagnostic log on top), sheet `102eb1dd-16935`: **39 pass / 1 gap / 0 fail** — the repair economy
+paid this time, and the floor box on a mature-epoch entry block is the one open row. Its cause, from a
+per-pass log: the box discovers one dependent read per pass (a validator's leaf, then the
+validatorsSeen members), and a mature epoch needs more than the 32-pass belt allowed. With 512
+passes (#956), sheet `e2efbfa6-11340` on the fix: `20-floor-box` **PASS** — ACCEPTED height 61 on a mature
+epoch, by proof. That sheet: 38 pass / 2 gap / 0 fail; the gaps (`11b-economy-skim`, and
+`10b-capture-drill`'s clincher, flagged as possible spot preemption) passed on the sheet before.
+
+*2026-11-27 — THE OPT-IN ROWS RAN, ALL OF THEM.* Sheet `c71e06b1-30404`, with
+`MATURING=1 SYBILS=8 ECONOMY=1 DEEP=1 VERSION_FLOOR=1` on a 29-node, three-region topology: **34 pass
+/ 2 gap / 3 fail**. Every opt-in row passed: the young→mature handoff (10), the stall and capture
+drills (10a, 10b), weak-subjectivity cold sync under the latch (10c), the deep drive to h130 with
+pruning engaged and convergence on the pruned chain (12, 12b, 12c), and the version floor (19). The
+first attempt (`65c6182b-93179`) graded nothing: every core node crash-looped on `-mature-bonded 0`,
+fixed in #931.
+
+The three failures are findings, not drill tuning:
+- `11-unlinkability`: a follower (`-economy`) node's web UI published with no token, because its
+  replica reports quorum 0. Fixed in #932, with an e2e test that reproduces the field error.
+- `12-chain-takedown`: validators held no issuer key for the heavier bonded signers of val-d's fee
+  token and refused it "0 of 2" for 600 s. Fixed in #934 (fetch an unknown signer's key); the field
+  row going green needs another MATURING sheet.
+- `13-validator-crash`: the known intermittent restart-commit row (passed on `65c6182b-98679`).
+
+The gaps: `20-floor-box` reached no witness provider within 240 s, and `11-economy-repair` paid no
+bounty within 900 s after three columns were killed.
+
+*FIRST FIELD READ OF THE ADDRESS CAP'S SHADOW (item 2, #930):* across 25 nodes the cap would have
+refused 195 routing-table entries (direct 54, relayed 19, unverified 122), most on `sybil-2` (19).
+This topology carries Sybils on purpose, so these numbers are an upper bound for an honest network,
+not its rate.
 
 *It does NOT carry item 5's whole-suite run,* and an earlier revision of this list said it did.
 `cloudtest` drives its own scenario set against a 27-node cloud topology; item 5 is about the
@@ -3025,6 +3175,46 @@ declared diversity. And the profitable-edge commitment is about a trajectory at 
 scale; any single run measures one point on it.
 
 ## Known open, carried rather than closed
+
+*Rewritten 4 December 2026 against main.* Each entry is open in the code today, or is a limit by
+design that the public docs state.
+
+- **How large the bonded set can grow.** Every validator receives every other validator's bond
+  renewals, so the set's size is bounded by that traffic. Field tests have run up to 14 validators
+  in one epoch. No derivation of a larger bound is in this repository.
+- **A restarted validator can take more than five minutes to commit.** Usually it rejoins in about
+  two minutes (item 13). On sheet `36ede2a8` (3 December) a restarted validator signed a height and
+  did not commit it within 300 s. The cause is not yet found.
+- **The chain stops when too many validators are gone.** Before the hand-off, commits need a strict
+  majority of the launch validators. After it, they need more than two thirds of the epoch's frozen
+  bonded weight; losing more than a third stalls the chain until operators agree on a
+  `-liveness-recovery-height`. A floor box needs a fresh `-ws-checkpoint`. By design (standard BFT);
+  `docs/OPERATING.md` says how to recover.
+- **Claim 1 stops at the network layer.** Token requests and the publish leave from the publisher's
+  IP address. Issuance mixing, which would close the IP and timing channel, is not built
+  (`core/blindtoken/blindtoken.go`, `core/demand/demand.go`). README and ADVERSARY state the
+  boundary as part of the claim.
+- **Two conflicting prepares that never commit go unpunished.** Equivocation is detected on a fork
+  served during sync (item 13), so a double-sign that never reaches a committed fork is not
+  slashed.
+- **A chainless publisher needs two validators to agree on the issuer list.** With exactly two
+  answering and one dishonest, every chainless publish is refused. With one validator named, or
+  only one answering, its answer is taken unchecked.
+- **The chainless light client trusts the launch validators for 30 days.** For 30 days from the
+  release date it accepts heads they certify; verified validator sets go stale after 30 days.
+  After that it continues only from a recent set or a checkpoint (decided: fail closed).
+- **No caretaker, no repair.** Repair runs only on roots a node holds a care link for. Caring for
+  your own publish is off by default, because it links the publish to your node. Without a
+  caretaker a file lasts until more than 6 of any 16 pieces are gone.
+- **The blind signatures are implemented here.** RSA full-domain-hash blind signing (Chaum, 1982)
+  with RFC 9474's input checks, on Go's `math/big`, not an audited library.
+
+### History: the two September entries, both since closed
+
+These are kept as written. The first closed with item 20 (era 4, every block after genesis; see
+item 20's point 4). The second's mechanism is fixed: the renewal submit is now about 64 KB, rides a
+control lane, and uses per-peer deadlines, and item 21 held on the field under delay, loss and
+reordering at four validators. The size bound it describes remains, as the first entry above.
 
 **A pruned block's body is not bound to its hash.** For a pruned block, the hash is a
 stored linkage token rather than a content commitment, so an adversary can keep the token and

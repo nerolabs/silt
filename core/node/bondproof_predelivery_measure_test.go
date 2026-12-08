@@ -42,8 +42,8 @@ import (
 // never match the bytes an attester holds, and the whole route would be dead
 // however the delivery was arranged.
 //
-// It is not obvious from the types. The answer runs a VDF and an ed25519 signature
-// over a plot read, and a randomized proof or a randomized signature at any layer
+// It is not obvious from the types. The answer hashes a plot read and carries an ed25519
+// signature over it, and a randomized proof or a randomized signature at any layer
 // would break it silently — nothing else in the tree would go red.
 func TestBondRegIsADeterministicFunctionOfItsPrev(t *testing.T) {
 	nodes, ids, _, _, _ := tier2AnchorNet(t, 4)
@@ -71,7 +71,7 @@ func TestBondRegIsADeterministicFunctionOfItsPrev(t *testing.T) {
 	if !bytes.Equal(a, b) {
 		t.Fatal("A REGISTRATION IS NOT A DETERMINISTIC FUNCTION OF ITS PREV. Two mints over one prev produced different " +
 			"bytes, so a digest the proposer commits can never be matched against bytes an attester was handed, and " +
-			"digest relay is not available at all. Find which layer became randomized — the VDF proof, the plot read, " +
+			"digest relay is not available at all. Find which layer became randomized — the sample draw, the plot read, " +
 			"or the signature — before pricing any delivery scheme.")
 	}
 	if bytes.Equal(a, c) {
@@ -281,14 +281,14 @@ func TestAProposerCommitsTheRegistrationItBroadcast(t *testing.T) {
 // AND WHAT MINTING ONCE SAVES ON THE LOOP, measured rather than implied.
 //
 // A fresh registration is not a lookup. It reads the seed block out of the plot,
-// proves that leaf, evaluates the VDF the space-time proof is built on, and signs
+// proves that leaf, draws and opens the space-time samples from it, and signs
 // the result — on the node's single serialized loop (B2), inside the propose path.
 // Re-minting when a valid registration is already in hand spends that twice for one
 // claim.
 //
-// The figure below is this rig's VDF delay, not the shipped one, so read it as the
-// SHAPE rather than as the field cost: the saving is one whole space-time answer per
-// proposal, whatever the delay is set to.
+// The figure below is this rig's plot and label count, not the field's, so read it as
+// the SHAPE rather than as the field cost: the saving is one whole space-time answer per
+// proposal.
 func TestReusingTheBroadcastRegistrationSavesAWholeMint(t *testing.T) {
 	nodes, ids, _, _, _ := tier2AnchorNet(t, 4)
 	p := nodes[2]
@@ -316,8 +316,8 @@ func TestReusingTheBroadcastRegistrationSavesAWholeMint(t *testing.T) {
 	}
 	reuse := time.Since(start) / runs
 
-	t.Logf("PROPOSE-PATH COST of this node's own registration (VDF delay %d, %d label samples):",
-		p.cfg.BondVDFDelay, p.cfg.BondLabelSamples)
+	t.Logf("PROPOSE-PATH COST of this node's own registration (%d label samples):",
+		p.cfg.BondLabelSamples)
 	t.Logf("  fresh mint (what the propose path used to do): %v", mint)
 	t.Logf("  reuse the broadcast copy:                      %v", reuse)
 	t.Logf("  => one whole space-time answer, off the single serialized loop, per proposal")

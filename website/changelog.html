@@ -17,6 +17,7 @@
   <span class="spacer"></span>
   <a href="/#how" class="hide-sm">How it works</a>
   <a href='/node'>Run a node</a>
+  <a href='/network'>New network</a>
   <a href='/docs'>Docs</a>
   <a class='hide-sm' href='/roadmap'>Roadmap</a>
   <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
@@ -28,6 +29,163 @@
   <p class="lead">What changed, newest first. There is no binary release; every entry is on the
   <code>main</code> branch, and you build it from source.</p>
 
+  <h2>Upcoming</h2>
+  <ul>
+    <li><b>Fixed: followers and floor boxes accepted publish entries without a valid token on networks
+      that require one; validators always refused them.</b> A floor box relied on to catch a
+      dishonest majority could have missed such writes. The number of token signatures an entry needs
+      is now set in the genesis, so every node, in every role, applies the same rule.</li>
+    <li>Reputation-mode networks (-objective=false with -min-rep &gt; 0) are removed; the daemon refuses them.</li>
+    <li>Trusted networks (-min-rep 0) run exactly one validator; the daemon refuses a quorum or attesters, and if another validator appears it refuses that validator's blocks and reports it.</li>
+  </ul>
+
+  <h2>5 December 2026</h2>
+  <ul>
+    <li><b>Every node judges a publish token the same way.</b> On a network that names its token
+      issuers, a new genesis setting, <code>-token-issuer-keys</code>, pins each issuer's publish
+      key. Every token signature is checked against the pinned key, so a block is valid on every node
+      or on none, whichever keys a node has fetched. <code>silt id -publish-key</code> prints a node's
+      key for the genesis, and an issuer whose key does not match refuses to start.</li>
+  </ul>
+
+  <h2>4 December 2026</h2>
+  <ul>
+    <li><b>A stranger who proposes blocks cannot fill them with bytes of their choosing.</b> A new
+      genesis setting, <code>-strict-payloads</code>, on for every new network, makes every block field
+      a stranger can fill a checked structure with a cap: slash evidence is two signed votes, not two
+      whole blocks, and only against a qualified validator; attestation lists hold only distinct,
+      valid signatures; proofs must be exactly their canonical encoding; advisories and tokens carry
+      no extra signatures; and a block has a size ceiling. What a stranger can still choose at no
+      cost is about 160 bytes of stacked-plot commitments and a few bytes of vote rounds per block.
+      A network whose genesis predates the setting passes <code>-strict-payloads=false</code>. The
+      daemon refuses to open bonding to strangers without it.</li>
+    <li><b>A network can cap its validator set.</b> A new genesis setting, <code>-max-bonded</code>,
+      sets the most validators that may hold a bond at once, not counting the launch validators. Once
+      the set is full, a newcomer takes a seat only with a bond larger than the smallest one, which
+      loses its seat. A flood of minimum bonds cannot grow the set or hold seats against bigger
+      bonds, and nodes refuse a registration that could not take a seat before it reaches a
+      block.</li>
+    <li><b>A network can open bonding to anyone and keep publishing to one operator.</b> A new
+      genesis setting, <code>-token-issuers</code>, names the only identities whose signatures count
+      toward a publish token. Without it, anyone who bonds becomes a validator and can sign tokens for
+      itself. With it, strangers may bond storage, validate and take part in the hand-off, and only
+      the named issuers' operator publishes. On such a network, <code>-writers</code> lets everyone
+      bond and take part in consensus, and still refuses their pieces, tokens and entries.</li>
+    <li><b>Paid delivery settles from a client that holds no chain.</b>
+      <code>silt swarm receipt -chain-id &lt;genesis hash&gt;</code> verifies the issuer's committed key
+      itself: it checks the genesis against the hash you give it, verifies the current head's
+      signatures from the genesis rules, and reads the key from proofs at that head. No peer is
+      trusted, including the one being paid. After a network hands off from its founding
+      validators, the client walks the validators' epoch records from the genesis to the current
+      validator set, verifying each step with the set before it.</li>
+    <li><b>A client that holds no chain can be stalled, but not misled while the launch
+      validators stay honest.</b> A release trusts a network's launch validators for 30 days from
+      its release date, by the client's clock. Within that window, a majority of launch validators
+      signing a forged history could still mislead it. After
+      that it continues only from validator sets it verified within the last 30 days, or from a
+      checkpoint, and otherwise asks you to update silt. Setting the clock back does not reopen
+      that trust. <code>-light-checkpoint HEIGHT:BLOCKHASH</code> supplies a checkpoint from a node
+      you run.</li>
+    <li>Publishing no longer stalls after a network hands off from its launch validators. A
+    publisher asked for token signatures from validators that had bonded since the last epoch
+    boundary, and the chain refused their signatures until the next boundary. On a quiet
+    network that boundary never came. Publishers now ask the validators whose signatures the
+    chain counts.</li>
+    <li>A publisher that holds no chain takes the list of validators to ask for token signatures
+    when two validators agree on it. It used to take the first answer, so one dishonest
+    validator could choose which validators signed, and narrow who the publisher could be. When
+    only one validator is named, or only one answers, its answer is still taken.</li>
+    <li><b>Docs corrected.</b> Report a vulnerability privately first, through GitHub's private
+    vulnerability reporting or security@silthq.com. A file survives losing 6 of every 16 pieces
+    and is repaired while a node holds its care link; the docs no longer say the network keeps
+    every file alive on its own. Claim 1 now states its boundary: it stops at the network layer,
+    so publish from a different place than your bonded node.</li>
+    only when two validators agree on it. It used to take the first answer, so one dishonest
+    validator could choose which validators signed, and narrow who the publisher could be.</li>
+    <li>A node's serve limits now cover chain sync and witnesses, not only pieces, so
+    <code>-serve-daily</code> bounds everything a node sends to strangers. A new
+    <code>-serve-ip-rate</code> limits all the peers on one address together (one IPv4 address, or
+    one IPv6 /64), so new identities from one machine share one rate. It defaults to twice
+    <code>-serve-rate</code>.</li>
+  </ul>
+
+  <h2>3 December 2026</h2>
+  <ul>
+    <li><b>Security: a peer could replace a new node's genesis.</b> An old block whose proofs were
+      shed carries a declared hash instead of a computed one. A node that held only its genesis
+      would adopt a forged genesis served under the real hash, with founding validators and rules
+      of the sender's choosing. <code>-join -expect-network</code> could be passed the same way. A node
+      now replays from its own genesis, keeps the genesis whole forever, and refuses a declared hash
+      anywhere a peer hands it a block.</li>
+  </ul>
+
+  <h2>2 December 2026</h2>
+  <ul>
+    <li><b>Stacked storage bonds.</b> A validator's bond is now sealed in four layers and proved
+    on chain once, layer by layer, when it joins; audits then check it still holds the last layer.
+    No identity can claim more storage than it holds by more than about 5%. Every new network
+    uses them. This closes the last two findings of the second red team.</li>
+    <li><b>Many networks, each with a name.</b> Every command, the web UI and every link show which
+    network they are on, as its name with a short tag from its genesis hash. A link from one
+    network is refused on another, and the message names both.
+    <a href="network.html">Create a new silt network</a>.</li>
+    <li><b>One-step join.</b> <code>silt daemon -join</code> reads a network's name and rules
+    from the network itself, so joining needs only a bootstrap address.</li>
+    <li>A new network's validators need only 2 GB of RAM: the default bond is 256 MiB, and its
+    initialization takes about 40 minutes on a small cloud machine and a few minutes on a
+    desktop. A 1 GiB stacked bond could not be sealed on a 2 GB machine at all.</li>
+    <li>A validator that joins a network later can bond: until it proposes blocks itself, the
+    validators it syncs with carry its bond's initialization. They accept its first step only
+    after their bond audit has seen it hold a plot of that size.</li>
+    <li>Silt builds for Windows again.</li>
+    <li>A registry that refuses a publish gives the reason, instead of reporting itself
+    unavailable.</li>
+  </ul>
+
+  <h2>1 December 2026</h2>
+  <ul>
+    <li>Fixes for the second red team's findings:
+      <ul>
+        <li>A file a node is only fetching never enters the store it serves from, even after a
+        crash.</li>
+        <li>A repair is paid only when the file's earlier holders are really gone.</li>
+        <li>A paid relay session covers one connection, and an idle one is settled, not dropped.</li>
+        <li>A node holds the first storage proof it accepted for a piece, even straight after a
+        restart.</li>
+        <li>A bond audit's challenge cannot be predicted by the node being audited.</li>
+      </ul>
+    </li>
+  </ul>
+
+  <h2>29 November 2026</h2>
+  <ul>
+    <li>The flixz test network is open to read-only joiners: anyone may join to fetch and serve
+    its films, and only AE Laboratories publishes to it.
+    <a href="node.html">How to join</a>.</li>
+    <li>Two new node flags bound what a node serves: <code>-serve-rate</code> per peer and
+    <code>-serve-daily</code> in all. With <code>-writers</code>, they apply only to peers outside
+    the writer list.</li>
+    <li>The Sybil census labels two axes "by design" and names where each is handled: served
+    demand earns credit, never standing; address diversity is handled by the DHT address cap.</li>
+  </ul>
+
+  <h2>28 November 2026</h2>
+  <ul>
+    <li>Ranged reads: a node can fetch a byte range of one file, pulling only the pieces that
+    range covers. The node's fetch API answers HTTP <code>Range</code> requests.</li>
+    <li>Large files publish in bounded memory. A 512&nbsp;MB publish peaked at 31&nbsp;MB of RAM,
+    down from 1.3&nbsp;GB.</li>
+    <li><a href="https://flixz.com">flixz.com</a> serves its 36 films from a silt test network,
+    as one file per film per quality: about 100 chain entries instead of one per few seconds of
+    video.</li>
+    <li>A node restarts by reading one index file instead of every stored proof: seconds, where
+    it had taken over an hour on a slow disk.</li>
+    <li>A file stays findable after its provider records expire, because a node that holds a
+    piece answers for it. A node never names itself as a holder of something it is only
+    fetching.</li>
+    <li><code>-writers</code> lets a network accept nodes that read and serve but cannot publish or
+    store their own files.</li>
+  </ul>
   <h2>27 November 2026</h2>
   <ul>
     <li>A live network you can watch: <code>examples/live-network.sh</code> runs validators,

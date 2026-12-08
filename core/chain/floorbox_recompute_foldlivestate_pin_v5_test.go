@@ -51,20 +51,22 @@ var foldLiveStateAllowed = map[string]string{
 // reason a fold file reading it is a soundness defect. It is asserted against the allowlist so a
 // future edit cannot quietly re-admit one.
 var foldLiveStateDenied = map[string]string{
-	"matureEpoch":    "the class-A branch selector; written only by apply→rotateEpoch and adopt — a cold box never sets it",
-	"everMature":     "the maturity latch; same writers, same cold-box hole",
-	"handedOff":      "reads matureEpoch/everMature",
-	"launchAnchor":   "reads handedOff()",
-	"bonded":         "a committed MAP — must be witness-Resolved against prevStateRoot, never read live",
-	"slashed":        "a committed MAP — must be witness-Resolved",
-	"epochSet":       "a committed MAP — must be witness-Resolved",
-	"validatorsSeen": "a committed MAP — must be witness-Resolved",
-	"qualified":      "a committed MAP — must be witness-Resolved",
-	"bondDomain":     "a committed MAP — must be witness-Resolved",
-	"rep":            "the LEGACY reputation view; not a committed leaf at all (the class-A screen asserts objective mode and stalls)",
-	"head":           "applied-history chain state",
-	"blocks":         "applied-history chain state",
-	"verifyBond":     "a fold file must not BRANCH on the injected verifier — it is asserted once, at the entry (see foldLiveStateSiteAllowed)",
+	"matureEpoch":      "the class-A branch selector; written only by apply→rotateEpoch and adopt — a cold box never sets it",
+	"everMature":       "the maturity latch; same writers, same cold-box hole",
+	"handedOff":        "reads matureEpoch/everMature",
+	"launchAnchor":     "reads handedOff()",
+	"bonded":           "a committed MAP — must be witness-Resolved against prevStateRoot, never read live",
+	"slashed":          "a committed MAP — must be witness-Resolved",
+	"epochSet":         "a committed MAP — must be witness-Resolved",
+	"validatorsSeen":   "a committed MAP — must be witness-Resolved",
+	"qualified":        "a committed MAP — must be witness-Resolved",
+	"bondDomain":       "a committed MAP — must be witness-Resolved",
+	"rep":              "the LEGACY reputation view; not a committed leaf at all (the class-A screen asserts objective mode and stalls)",
+	"head":             "applied-history chain state",
+	"blocks":           "applied-history chain state",
+	"verifyBond":       "a fold file must not BRANCH on the injected verifier — it is asserted once, at the entry (see foldLiveStateSiteAllowed)",
+	"verifyLayer":      "the injected v6 layer verifier: like verifyBond, only threaded into provenView, never branched on (see foldLiveStateSiteAllowed)",
+	"verifyPossession": "the injected v6 possession verifier: like verifyBond, only threaded into provenView, never branched on (see foldLiveStateSiteAllowed)",
 }
 
 // foldLiveStateSiteAllowed is the narrow, SITE-SCOPED exception list: selector → the enclosing
@@ -87,6 +89,15 @@ var foldLiveStateDenied = map[string]string{
 var foldLiveStateSiteAllowed = map[string]map[string]string{
 	"verifyBond": {
 		"view": "(*Box).view threads the verifier, asserted wired by NewBox, into provenView.VerifyBond (class 3); no branch",
+	},
+	"verifyLayer": {
+		"view": "(*Box).view threads the v6 layer verifier into provenView.VerifyLayer (class 3); no branch",
+	},
+	"verifyPossession": {
+		"view": "(*Box).view threads the v6 possession verifier into provenView.VerifyPossession (class 3); no branch",
+	},
+	"stackedVerifiersWired": {
+		"NewBox": "NewBox's loud entry assertion that a stacked network's box has both v6 verifiers wired (ErrBoxStackedUnwired), as objective asserts verifyBond; read nowhere else (field sheets 36ede2a8, a81a6beb: an unwired box refused committed blocks)",
 	},
 }
 
@@ -116,7 +127,9 @@ const foldFileGlob = "floorbox_*.go"
 // foldFileFloor is the vacuity floor: the number of non-test floorbox_*.go files measured when the
 // glob was last widened (13 on 2026-09-08). A count below it means the glob drifted from the
 // naming, not that files were deleted — a deletion must lower this number in the same commit.
-const foldFileFloor = 16
+// 19 since 6 Dec 2026: floorbox_recompute_stateroot_publishkey_v5.go (class PK); 20 with the
+// init-challenge beacon's class-BC file on the launch stack.
+const foldFileFloor = 20
 
 // TestFoldFilesReadNoLiveBoxState is the pin. Any `c.<sel>` in a fold file that is neither
 // allowlisted nor a self-dispatch method declared in a fold file reddens it.

@@ -48,7 +48,7 @@ IDA=$("$SILT" id -id-seed 9101); IDB=$("$SILT" id -id-seed 9102); IDC=$("$SILT" 
 ANCHORS="$IDA,$IDB,$IDC"
 validator() { # validator NAME SEED ATTESTERS [extra flags…]
   local name=$1 seed=$2 att=$3; shift 3
-  "$SILT" daemon -id-seed "$seed" -listen 127.0.0.1:0 -store "$W/$name" -mdns=false \
+  "$SILT" daemon -draw-window=5 -id-seed "$seed" -listen 127.0.0.1:0 -store "$W/$name" -mdns=false \
     -validator -anchors "$ANCHORS" -attesters "$att" -mature-validators 3 -quorum 2 \
     -min-bond 1M -min-bond-floor 0 -bond 8M -capacity 1G "$@" >"$W/$name.out" 2>&1 &
   PIDS+=($!)
@@ -59,7 +59,7 @@ validator a 9101 "$IDB,$IDC" -serve-registry 127.0.0.1:0 -ui 127.0.0.1:0
 PEERA=$(await "$W/a.out" '^peer:' 30 | awk '{print $2}') || exit 1
 validator b 9102 "$IDA,$IDC" -bootstrap "$PEERA"
 validator c 9103 "$IDA,$IDB" -bootstrap "$PEERA"
-"$SILT" daemon -listen 127.0.0.1:0 -store "$W/store" -mdns=false -bootstrap "$PEERA" -capacity 1G >"$W/store.out" 2>&1 &
+"$SILT" daemon -draw-window=5 -listen 127.0.0.1:0 -store "$W/store" -mdns=false -bootstrap "$PEERA" -capacity 1G >"$W/store.out" 2>&1 &
 PIDS+=($!)
 REG=$(await "$W/a.out" '^registry:' 30 | sed -E 's/.*serving ([^ ]+).*/\1/') || exit 1
 UI=$(await "$W/a.out" '^ui: http' 30 | awk '{print $2}') || exit 1

@@ -105,6 +105,11 @@ func cmdClient(args []string) error {
 	}
 
 	nd := node.New(id, clientNodeConfig(), walltime.New(loop), tr, store)
+	scratch, err := openScratch(*storeDir)
+	if err != nil {
+		return err
+	}
+	nd.SetScratchStore(scratch)
 	// Sign self-certifying provider records: clientNodeConfig turns on
 	// RequireSignedProviders (H5-B), which needs this node's key to produce its
 	// OWN signed records — without a signer a contributing client would announce
@@ -210,6 +215,15 @@ func cmdClient(args []string) error {
 	loop.Post("bootstrap", func() {
 		nd.Bootstrap(seeds, func() {
 			fmt.Printf("connected (%d peers known)\n", nd.Table().Size())
+			// Which network: the genesis a peer serves names it, and its hash is its identity.
+			nd.FetchNetworkIdentity(seeds, func(pn node.PeerNetwork, err error) {
+				if err != nil {
+					fmt.Println("network: unknown — no peer served the genesis block")
+					return
+				}
+				fmt.Println("network: " + pn.Display)
+				ui.setNetwork(pn.Display, pn.ID)
+			})
 			nd.AnnounceHeld(func(count int) {
 				if count > 0 {
 					fmt.Printf("re-announced %d held chunks\n", count)

@@ -73,7 +73,14 @@ func (p *WitnessProvider) Bundle(b Block) (StateRootWitness, error) {
 	// (1) THE CHANGED LEAVES, as the diff of the committed leaf set across the payload. Every leaf
 	// is served with its delete siblings, because whether a derived write is a delete is the box's
 	// derivation and not the provider's.
-	for _, key := range p.bundleKeys(b, postValue) {
+	keys := p.bundleKeys(b, postValue)
+	keys = append(keys, p.publishKeyReadKeys(b, post)...) // class PK reads these whether or not they change
+	seenKey := map[string]bool{}
+	for _, key := range keys {
+		if seenKey[string(key)] {
+			continue
+		}
+		seenKey[string(key)] = true
 		cl, cErr := p.changedLeaf(key)
 		if cErr != nil {
 			return StateRootWitness{}, cErr
@@ -81,8 +88,9 @@ func (p *WitnessProvider) Bundle(b Block) (StateRootWitness, error) {
 		w.ChangedLeaves = append(w.ChangedLeaves, cl)
 	}
 
-	// (2) The five whole-set digest pre-images, served unconditionally.
-	for _, tag := range []string{tagSlashedRoot, tagBondedRoot, tagQualifiedRoot, tagValidatorsSeenRoot, tagEpochSetRoot} {
+	// (2) The whole-set digest pre-images, served unconditionally.
+	for _, tag := range []string{tagSlashedRoot, tagBondedRoot, tagQualifiedRoot, tagValidatorsSeenRoot, tagEpochSetRoot,
+		tagValidatorKeyRoot, tagEpochKeyRoot} {
 		proof, pErr := p.prove(statehash.Key(tag, nil))
 		if pErr != nil {
 			return StateRootWitness{}, pErr
@@ -165,6 +173,66 @@ func (p *WitnessProvider) Bundle(b Block) (StateRootWitness, error) {
 		})
 	}
 
+	// (6b) On a capped network, every non-anchor member's committed size, so the box can find the
+	// member a newcomer must outbid. Served for any registration block; the box reads it only when
+	// a newcomer is deferred.
+	if p.snap.cfg.MaxBonded > 0 && len(b.BondRegs) > 0 {
+		for _, id := range sortIDs(idsOf(idsOfSizes(p.snap.bonded))) {
+			if p.snap.cfg.Anchors[id] {
+				continue
+			}
+			proof, pErr := p.prove(statehash.Key(tagBonded, id[:]))
+			if pErr != nil {
+				return StateRootWitness{}, pErr
+			}
+			w.BondedSizes = append(w.BondedSizes, StateRootBondedSize{ID: id, Size: p.snap.bonded[id], Proof: proof})
+		}
+	}
+
+	// (6c) Strict networks: the reap index. The bucket at this height is always served (proven
+	// absent when empty), with every bucket a step moves a record from or to.
+	if p.snap.cfg.StrictPayloads {
+		heights := map[uint64]bool{b.Height: true}
+		for _, due := range movedBuckets(p.snap.initDue, post.initDue) {
+			heights[due] = true
+		}
+		hs := make([]uint64, 0, len(heights))
+		for h := range heights {
+			hs = append(hs, h)
+		}
+		sort.Slice(hs, func(i, j int) bool { return hs[i] < hs[j] })
+		for _, h := range hs {
+			wit, sibs, bErr := p.prover.ProveWithSiblings(initDueKey(h))
+			if bErr != nil {
+				return StateRootWitness{}, fmt.Errorf("%w: initDue[%d]: %v", ErrBundleNoPreState, h, bErr)
+			}
+			w.InitBuckets = append(w.InitBuckets, StateRootBucketWitness{
+				DueHeight: h, PreMembers: sortIDs(idsOf(p.snap.initDue[h])), Proof: wit, DeleteSiblings: sibs,
+			})
+		}
+	}
+
+	// (6d) The beacon's governing weights, when the block counts a reveal or spends the window's
+	// work-free budget (whose size B follows the set's size) after the hand-off: every member of the
+	// governing set (complete per its digest root, served in (2)).
+	if (b.Reveal != nil || emptyOfWork(&b)) && p.snap.beaconActive(b.Height) {
+		s := p.snap
+		mature := s.epochsEnabled() && s.matureEpoch
+		if mature || !(len(s.cfg.Anchors) > 0 && !s.handedOff()) {
+			tag, set := tagQualified, s.qualified
+			if mature {
+				tag, set = tagEpochSet, s.epochSet
+			}
+			for _, id := range sortIDs(idsOf(idsOfSizes(set))) {
+				proof, pErr := p.prove(statehash.Key(tag, id[:]))
+				if pErr != nil {
+					return StateRootWitness{}, pErr
+				}
+				w.BeaconWeights = append(w.BeaconWeights, StateRootBondedSize{ID: id, Size: set[id], Proof: proof})
+			}
+		}
+	}
+
 	// (7) The epoch rotation. A boundary is the one block where the validator set is re-frozen, and
 	// it is recognised here by the epoch actually turning — epochStart advances at every boundary
 	// and at no other block — rather than by re-deriving the box's own boundary rule.
@@ -172,8 +240,24 @@ func (p *WitnessProvider) Bundle(b Block) (StateRootWitness, error) {
 		if w.Rotate, err = p.rotateWitness(post); err != nil {
 			return StateRootWitness{}, err
 		}
+		// The key freeze: the key of every member the boundary adds to the frozen set. The box
+		// checks each against the member's id, so these need no proof.
+		for _, id := range sortIDs(keyIDs(post.epochKey)) {
+			if _, held := p.snap.epochKey[id]; !held {
+				w.FrozenKeys = append(w.FrozenKeys, StateRootFrozenKey{ID: id, Key: post.epochKey[id]})
+			}
+		}
 	}
 	return w, nil
+}
+
+// keyIDs lists the ids of a key keyspace.
+func keyIDs(m map[ports.NodeID][]byte) []ports.NodeID {
+	out := make([]ports.NodeID, 0, len(m))
+	for id := range m {
+		out = append(out, id)
+	}
+	return out
 }
 
 // bundleKeys is the set of leaf keys the bundle carries a pre-state proof for: every leaf the
@@ -221,6 +305,14 @@ func (p *WitnessProvider) bundleKeys(b Block, post map[string][]byte) [][]byte {
 	for _, k := range issuerKeyReadKeys(b) {
 		add(k)
 	}
+	// Class BI reads (and writes) each stepping identity's bondInit record.
+	for _, k := range bondInitReadKeys(b) {
+		add(k)
+	}
+	// Class BC reads the beacon, the proposer's onion and the draws it consults.
+	for _, k := range beaconReadKeys(p.snap, b) {
+		add(k)
+	}
 	// The advisory leaf: read for the sequence check, and written by the block.
 	for _, k := range versionFloorReadKeys(b) {
 		add(k)
@@ -265,7 +357,7 @@ func (p *WitnessProvider) bundleKeys(b Block, post map[string][]byte) [][]byte {
 	}
 	for id := range ids {
 		for _, tag := range []string{tagBonded, tagBondRegHeight, tagRegVersion, tagBondDomain,
-			tagQualified, tagValidatorsSeen, tagSlashed, tagEpochSet} {
+			tagQualified, tagValidatorsSeen, tagSlashed, tagEpochSet, tagValidatorKey, tagEpochKey} {
 			add(statehash.Key(tag, id[:]))
 		}
 	}
@@ -370,7 +462,8 @@ func (p *WitnessProvider) rotateWitness(post *Chain) (*StateRootRotateWitness, e
 		return m, err
 	}
 	for _, id := range sortIDs(weightedIDs(post.epochSet)) {
-		m, err := member(id, post.epochSet[id], false)
+		m, err := member(id, post.qualified[id], false) // raw: the box counts it itself
+
 		if err != nil {
 			return nil, err
 		}
@@ -546,4 +639,29 @@ func int64Leaf(v []byte) (bool, int64) {
 		return false, 0
 	}
 	return true, int64(binary.BigEndian.Uint64(v))
+}
+
+// idsOfSizes lists the keys of an id-keyed size map.
+func idsOfSizes(m map[ports.NodeID]int64) map[ports.NodeID]struct{} {
+	out := make(map[ports.NodeID]struct{}, len(m))
+	for id := range m {
+		out[id] = struct{}{}
+	}
+	return out
+}
+
+// beaconReadKeys are the beacon leaves a block's recompute reads (class BC and BI), from the
+// provider's pre-state: the beacon, the proposer's onion, the draw at the floor, and every
+// Prove's challenge draw. Served whether or not they change.
+func beaconReadKeys(c *Chain, b Block) [][]byte {
+	if !c.beaconActive(b.Height) {
+		return nil
+	}
+	keys := [][]byte{beaconKey(), onionKey(b.ProposerID()), drawKey(c.beacon.DrawFloor)}
+	for _, e := range b.BondInits {
+		if rec, ok := c.bondInit[e.ValidatorID()]; ok && e.IsProve() {
+			keys = append(keys, drawKey(rec.ChalDraw))
+		}
+	}
+	return keys
 }

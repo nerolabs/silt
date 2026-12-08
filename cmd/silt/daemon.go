@@ -1,7 +1,7 @@
 package main
 
 import (
-	"crypto/ed25519"
+	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
@@ -31,6 +31,7 @@ import (
 	"github.com/nerolabs/silt/adapters/diskplot"
 	"github.com/nerolabs/silt/adapters/diskproofs"
 	"github.com/nerolabs/silt/adapters/diskstore"
+	"github.com/nerolabs/silt/adapters/epochrecords"
 	"github.com/nerolabs/silt/adapters/eventloop"
 	"github.com/nerolabs/silt/adapters/fileregistry"
 	"github.com/nerolabs/silt/adapters/guardstore"
@@ -39,7 +40,6 @@ import (
 	"github.com/nerolabs/silt/adapters/lan"
 	"github.com/nerolabs/silt/adapters/logfile"
 	"github.com/nerolabs/silt/adapters/markstore"
-	"github.com/nerolabs/silt/adapters/memstore"
 	"github.com/nerolabs/silt/adapters/nodestore"
 	"github.com/nerolabs/silt/adapters/proofcache"
 	"github.com/nerolabs/silt/adapters/relay"
@@ -56,6 +56,7 @@ import (
 	"github.com/nerolabs/silt/core/link"
 	"github.com/nerolabs/silt/core/node"
 	"github.com/nerolabs/silt/core/pipeline"
+	"github.com/nerolabs/silt/core/publishtoken"
 	"github.com/nerolabs/silt/core/relaypay"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
@@ -69,7 +70,7 @@ import (
 // green while the shipped binary refuses to start.
 const (
 	defaultMaxBondRegBytesPerBlock = 2 << 20
-	defaultMaxEntryBytesPerBlock   = 64 << 10
+	defaultMaxEntryBytesPerBlock   = chain.DefaultEntryBytesCap
 )
 
 func cmdDaemon(args []string) error {
@@ -80,6 +81,11 @@ func cmdDaemon(args []string) error {
 	persistentPeers := fs.String("persistent-peers", "", "comma-separated ID@HOST:PORT of a STATIC consensus/anchor peer set — address-configured up front and NEVER evicted by churn (Tendermint persistent_peers). At genesis there is no chain, so a proposer cannot DISCOVER its attesters' addresses (silt's routing table holds bare NodeIDs; addresses live in the transport layer, learned only from inbound frames/gossip) — configure the validator set here so proposer-initiated quorum can form on a fresh multi-region net (Layer 2; the durable-WAN policy §8). These are AddPeer'd at boot AND exempt from reachability eviction (§2)")
 	registryURL := fs.String("registry", "", "registry ref: ID@https://host:port (key-pinned — copy the daemon's 'registry:' line verbatim; a bare http:// or unkeyed https:// is refused)")
 	serveRegistry := fs.String("serve-registry", "", "host the registry at this address (persisted in the store dir)")
+	writerIDsFlag := fs.String("writer-ids", "", "with -writers: comma-separated node IDs that alone may send the kinds only an operator's fixed nodes send — bond and issuer-key registration, consensus, bond audits, repair claims and votes, the credit lanes — so a compromised writer host can still publish but cannot act as a validator or move credit. List every node you run")
+	serveRate := fs.String("serve-rate", "", "most bytes per second this node serves one peer (e.g. 2M); with -writers, non-writers only. Empty: no limit")
+	serveIPRate := fs.String("serve-ip-rate", "", "most bytes per second this node serves all the peers connecting directly from one address (one IPv4 address or one IPv6 /64), so fresh identities from one machine share one rate; with -writers, non-writers only. Empty: twice -serve-rate when that is set, else no limit. 0: no limit")
+	serveDaily := fs.String("serve-daily", "", "most bytes per UTC day this node serves in all — pieces, chain sync and witnesses (e.g. 200G); with -writers, non-writers only, so the operator's own fetchers are never cut off. Past it, fetches are answered 'not found' and chain-sync and witness requests are declined. Empty: no ceiling")
+	writersFlag := fs.String("writers", "", "comma-separated addresses or CIDRs (e.g. 203.0.113.7,10.0.0.0/8) that may WRITE to this node: store a piece, get a publish token, register a bond or issuer key, submit an entry, POST to its registry. Everyone else can still join, look up, fetch, sync the chain and serve what they hold — they cannot write. Empty (the default) lets every peer write. For a network that lets anyone read but only its operator publish")
 	registryRate := fs.Float64("registry-rate", 20, "requests per second the registry serves to one client IP, with a burst of twice that. Raise it when many publishers share an address (a carrier or office NAT), or for a load test whose few machines stand in for many publishers")
 	idSeed := fs.Int64("id-seed", 0, "derive the identity from a seed (default: persistent keyfile) — for scripted demos")
 	care := fs.String("care", "", "comma-separated care links (siltcare:...) to repair — no decryption possible or needed")
@@ -102,7 +108,7 @@ func cmdDaemon(args []string) error {
 	revokeRoot := fs.String("revoke", "", "as a validator, list this root hash for takedown on chain once it is committed, signed by the curator key (-curator-key, default this node) and paid with a publish token where publishing needs one; honoured only by nodes that follow that curator (-honor-curators)")
 	curatorKey := fs.String("curator-key", "", "identity file (PEM, as `silt id` mints) whose key signs -revoke takedowns as their curator; default this node's own identity")
 	validator := fs.Bool("validator", false, "keep a chain replica and take part in consensus")
-	floorBox := fs.Bool("floor-box", false, "FLOOR BOX: validate by PROOF instead of by replica — keep no chain, no registry and no state tree, and judge a block against witnesses pulled from nodes that do hold one (-witness-from). This is the posture VISION calls settled for the smallest box: a semi-stateless witness-validating full validator, the same security as a tree-holding node with a narrower self-sufficiency. Its liveness rests on at least ONE reachable honest witness provider from an open, un-permissioned tier — any archival or pruning node may serve — and never on a particular one; its SAFETY rests on nothing above it, because every witness is checked against a root the box already holds, so a provider that lies, omits or vanishes produces a STALL and never an acceptance. WHAT IT DOES TODAY, stated narrowly: anchored on the operator's -ws-checkpoint (required), it judges the block above its pin and reports the verdict — ACCEPTED or REFUSED exactly as a tree-holding node would decide it, or a STALL where it cannot see — and follows the chain from its own verdicts: each block it accepts becomes its pin, and it never moves on a block it did not accept. It does NOT attest. Refused together with -validator: this node keeps a replica or it does not")
+	floorBox := fs.Bool("floor-box", false, "FLOOR BOX: validate by PROOF instead of by replica — keep no chain, no registry and no state tree, and judge a block against witnesses pulled from nodes that do hold one (-witness-from). This is the posture VISION calls settled for the smallest box: a semi-stateless witness-validating full validator, the same security as a tree-holding node with a narrower self-sufficiency. Its liveness rests on at least ONE reachable honest witness provider from an open, un-permissioned tier — any archival or pruning node may serve — and never on a particular one; its SAFETY rests on nothing above it, because every witness is checked against a root the box already holds, so a provider that lies, omits or vanishes produces a STALL and never an acceptance. WHAT IT DOES TODAY, stated narrowly: anchored on this release's checkpoint for the network or the operator's newer -ws-checkpoint (required on a network the release does not know), it judges the block above its pin and reports the verdict — ACCEPTED or REFUSED exactly as a tree-holding node would decide it, or a STALL where it cannot see — and follows the chain from its own verdicts: each block it accepts becomes its pin, and it never moves on a block it did not accept. It does NOT attest. Refused together with -validator: this node keeps a replica or it does not")
 	floorBoxInterval := fs.Duration("floor-box-interval", 10*time.Second, "FLOOR BOX: how often to re-anchor and audit the block above the anchor. A liveness cadence, not a security parameter — the box's verdict is the same at any setting, because nothing it reads is trusted on a clock. Lower it on a fast local swarm so a verdict appears in seconds")
 	witnessFrom := fs.String("witness-from", "", "FLOOR BOX: comma-separated node IDs to pull witnesses from. PLURAL and un-permissioned by design: safety never rests on these nodes, but LIVENESS does, and a box pinned to one has handed that node a switch over its ability to audit at all — so list several and the box walks past whichever is unreachable. They need no relationship with this node beyond reachability, and mixing them inside one judgement is safe because every answer is checked against a root this box already holds. Empty with -floor-box is refused")
 	uiAddr := fs.String("ui", "", "serve the web UI at this address (e.g. 127.0.0.1:8081)")
@@ -120,11 +126,11 @@ func cmdDaemon(args []string) error {
 	lambdaHFloor := fs.Float64("lambda-h-floor", 0, "honest-arrival floor λ_H (the maturity-before-capture conditional theorem): the minimum operator/domain-distinct bonded-arrival RATE (distinct arrivals per block-height, measured over -lambda-h-window) the launch was verified against. Below this floor — while the network is still YOUNG (pre-maturity latch) — the deployment has LEFT the theorem's hypothesis H (T_mature→∞, maturity-precedes-capture no longer proven) and a LOUD λ_H FLOOR-EXIT marker is surfaced to the log. OBSERVABILITY ONLY: it changes no validity predicate, no consensus rule, no security parameter — it reads the committed C2 metric and narrates. 0 = disabled (default; existing deployments and sims unaffected). Set it to the floor you verified your adversary budget W_A / shed threshold M_req against (P2: M_req > W_A/(2·w_min))")
 	lambdaHWindow := fs.Uint64("lambda-h-window", 20, "trailing window (block-heights) the honest-arrival rate λ_H is averaged over for the -lambda-h-floor alarm. λ_H = Δ(min-Nakamoto-coefficient)/Δheight over this many committed heights — the realized net operator/domain-distinct arrival rate. Widen it to smooth per-block churn (TTL lapses can transiently drop the coefficient), narrow it to react faster. Observability only")
 	operatorMargin := fs.Int("operator-margin", 1, "operator margin M (M0 C2 / D-C2): the maturity shed discounts the bond-distinct Nakamoto coefficient by M (⌊k̂/M⌋) — since on-chain data carries no operator label, one operator may split a stake across ~M keys, so a splitter must clear mature-validators×M distinct bonds to shed the wheels. LEFT UNSET it defaults to a conservative M>1 for an untrusted objective swarm (safe-by-default, like -min-bond-floor); an explicit 1 = no split margin (single-operator/trusted). M stays a heuristic — unverifiable on-chain")
-	quorum := fs.Int("quorum", 3, "proposer-side GATHER TARGET (DERIVED when unset on an untrusted objective launch: the Byzantine bar over the launch set, e.g. 2 at four anchors — the shipped 3 asked every peer to attest and tolerated f=0): the attestations (excluding the proposer) this node collects before committing a block it proposes. In objective mode with -byzantine-quorum (the untrusted default) it is NOT a validity floor — ValidateCommit demands the DERIVED Byzantine bar (bftThreshold over the validator set; the >⅔ frozen-weight rule in a mature epoch) and the gather rises to at least that ((20)); with -byzantine-quorum=false or in legacy mode it is also the commit floor. Lower only for a trusted/one-box swarm")
+	quorum := fs.Int("quorum", 3, "proposer-side GATHER TARGET (DERIVED when unset on an untrusted objective launch: the Byzantine bar over the launch set, e.g. 2 at four anchors — the shipped 3 asked every peer to attest and tolerated f=0): the attestations (excluding the proposer) this node collects before committing a block it proposes. In objective mode with -byzantine-quorum (the untrusted default) it is NOT a validity floor — ValidateCommit demands the DERIVED Byzantine bar (bftThreshold over the validator set; the >⅔ frozen-weight rule in a mature epoch) and the gather rises to at least that ((20)). Before the hand-off it is capped at the attesters the launch set can supply; after the hand-off it no longer applies: the frozen-weight rule is the bar, so the frozen set keeps its fault tolerance and a set that shrinks below it still commits. With -byzantine-quorum=false or in legacy mode it is also the commit floor. Lower only for a trusted/one-box swarm")
 	byzantineQuorum := fs.Bool("byzantine-quorum", false, "size the commit quorum at the Byzantine threshold (M0 H4): the support set becomes a supermajority n−f of the qualified bonded set, so two quorums always share an honest validator (safety as the set grows). LEFT UNSET it defaults ON for an untrusted objective validator; an explicit =false opts out (trusted swarm). With it on, the local -quorum is no longer a validity term: the bar is the derived one, which may sit BELOW -quorum (3 → 2 at four anchors; 0 in a mature epoch, where weight is the bar), and -quorum stays the proposer-side gather target")
-	objective := fs.Bool("objective", true, "DEFAULT-ON for an untrusted validator: consensus by OBJECTIVE on-chain bond (F6), so eligibility and quorum are a function of verifiable on-chain bond registrations — identical on every replica — and honest replicas can't diverge under a partition (the M0 consensus denial). Bootstrap a multi-validator quorum with -anchors (the launch set); validators register their real bonds live as they propose. Auto-off for a trusted swarm (-min-rep 0). Pass -objective=false to run the legacy subjective path, which does NOT hold the M0 denial under an adversarial partition")
+	objective := fs.Bool("objective", true, "DEFAULT-ON for an untrusted validator: consensus by OBJECTIVE on-chain bond (F6), so eligibility and quorum are a function of verifiable on-chain bond registrations — identical on every replica — and honest replicas can't diverge under a partition (the M0 consensus denial). Bootstrap a multi-validator quorum with -anchors (the launch set); validators register their real bonds live as they propose. Auto-off for a trusted swarm (-min-rep 0). -objective=false is accepted only with -min-rep 0: the reputation mode it once selected is removed")
 	minBond := fs.String("min-bond", "1M", "objective mode: the minimum bonded size a validator must prove on-chain to qualify (its -bond must clear this)")
-	minRep := fs.Int64("min-rep", 100, "reputation a proposer/attester must have EARNED (bonds+audits) to write — safe default; 0 = trusted deployment (self-commit, unsafe on an open network)")
+	minRep := fs.Int64("min-rep", 100, "reputation a proposer/attester must have EARNED (bonds+audits) to write — safe default; 0 = a trusted network, which runs exactly one validator: it self-commits with -quorum 0 and no -attesters (both are refused), other nodes follow it, and a block another validator proposes is refused and reported. Unsafe on an open network")
 	bondSize := fs.String("bond", "64M", "storage bond a validator seals to earn consensus standing, proven to peers over time (persisted to disk; a restart reloads it) — a bigger bond earns more standing")
 	minBondFloor := fs.String("min-bond-floor", "0", "anti-release floor (M0 F1/F2): a bond smaller than this earns NO standing, because it could be released and re-sealed just-in-time. Size it against the anti-release COMPUTE window (re-seal time × plot throughput) — NOT the transport -request-timeout: at ~270 MB/s and a ~2s compute window that is ~540 MiB, so a real open deployment sets e.g. 1G. Build-immutable #3/#4: raising -request-timeout for durability must NOT move this floor. 0 = off (safe only for a trusted/demo swarm)")
 	bondAudit := fs.Duration("bond-audit", 60*time.Second, "how often a validator challenges its peers' bonds and refreshes its own standing")
@@ -158,20 +164,30 @@ func cmdDaemon(args []string) error {
 	epochBlocks := fs.Uint64("epoch-blocks", 0, "mature-phase validator-set epoch: after the young→mature handoff, the finality quorum, validator qualification, and the weight quorum are read from a SNAPSHOT of the committed bonded set frozen at the last epoch boundary (a finalized block), rotated every this-many blocks — never recomputed live from the churning bond ledger, which would let two conflicting commits finalize against two different sets. The handoff itself waits for the first boundary after the maturity latch, so the anchor→bond handoff is rooted at a finalized base. CONSENSUS-CRITICAL: set it identically across the swarm (like -min-bond). LEFT UNSET it defaults ON for an untrusted objective validator (derived cadence, well under the bond TTL); an explicit 0 disables epochs (live recompute; safe only for a trusted/demo swarm)")
 	era3Activation := fs.Uint64("era3-activation-height", 1, "GENESIS CONFIG: the height at or above which era-3 (v4, the committed state root) is the required block format. Committed into the genesis block (chain.ConsensusParams cbor key 13), so a node that sets it differently computes a DIFFERENT genesis hash and cannot join — divergence is impossible to join with rather than fatal at some later block. 1 (default) starts a NEW network at the highest era from its first block, which is the settled launch posture: there is then no readiness tally and no latch, so the boundary is a genesis constant rather than a value the network votes itself into. 0 = no pre-latch override: era-3 activates only when era-3-aware bonded WEIGHT crosses the >2/3 super-quorum over a frozen epoch, which never fires without -epoch-blocks. TO JOIN AN EXISTING CHAIN, set what its genesis commits — the refusal at start-up names the field and the two values")
 	era4Activation := fs.Uint64("era4-activation-height", 1, "GENESIS CONFIG: the height at or above which era-4 (v5, witnessable transitions) is the required block format. Committed at chain.ConsensusParams cbor key 14, same joining rule as -era3-activation-height, and it MUST be >= it (a v5 block commits a superset of the v4 leaves, so era-4 cannot activate below the era-3 boundary; a misconfigured pair is refused at start-up). 1 (default) = the settled launch posture: every block above the genesis is era-4, so the sub-era-4 interval where a consensus attestation carries NO chain id is EMPTY. That is not only convenience — the era-4 attestation form binds the chain id, and emptying the interval below the boundary is what leaves no height at which a signature harvested from another silt network could be replayed as evidence here. 0 = no pre-latch override (the >2/3 readiness tally, needs -epoch-blocks)")
+	tokenIssuerKeys := fs.String("token-issuer-keys", "", "GENESIS CONFIG: each -token-issuers node's publish key, as ID:HEX pairs separated by commas (print a node's with `silt id -store DIR -publish-key`). A strict network with -token-issuers requires one per issuer: every token signature is then checked against these keys from the genesis, never against a key fetched from a peer")
+	strictPayloads := fs.Bool("strict-payloads", true, "GENESIS CONFIG: every block field a stranger can fill must be verified structure with a cap (compact slash evidence against a qualified culprit, canonical attestation lists, strict proof encodings, a block-size ceiling). On for every new network; a network whose genesis predates it passes -strict-payloads=false. Open bonding (-token-issuers or -max-bonded) requires it")
+	publishKeyRotation := fs.Uint64("publish-key-rotation-blocks", chain.DefaultPublishKeyRotationBlocks, "GENESIS CONFIG (strict payloads, no -token-issuers): the fewest blocks between two publish-key registrations by one validator. A network that pins no issuer keys checks publish tokens only against keys its validators commit on chain; this bounds how often each may replace its key. Default about a day")
+	publishKeyOverlap := fs.Uint64("publish-key-overlap-blocks", 0, "GENESIS CONFIG (strict payloads, no -token-issuers): how many blocks a replaced publish key still counts for token signatures. A token's validity depends on the height of the block that includes it, so a publisher whose signer rotated must publish within this window or collect fresh signatures. 0 = one epoch (-epoch-blocks), or 64 blocks with epochs off")
+	entryBytesCap := fs.Int("entry-bytes-cap", chain.DefaultEntryBytesCap, "GENESIS CONFIG (strict payloads): the most bytes of publish entries one block may carry, summed over their encodings. A block over it is invalid. It bounds the entry history every archive keeps: at the default 32 KiB and a block every 45.9 s, about 5,600 endorsed or 75,000 token-only publishes a day. Raising it shrinks the signer count a 600 GiB archive holds for 5 years (see the archival gate). The proposer budget -max-entry-bytes-per-block never exceeds it")
+	maxBonded := fs.Int("max-bonded", 0, "GENESIS CONFIG: the most non-anchor validators that may hold a bond at once. Once the set is full, a newcomer seats only with a bond strictly larger than the smallest sitting one, which loses its seat; anchors never count and are never evicted. It bounds how large a stranger can grow the validator set. 0 = no cap")
+	tokenIssuers := fs.String("token-issuers", "", "GENESIS CONFIG: comma-separated node IDs that alone may sign publish tokens, which closes publishing to their operator while bonding and consensus stay open to anyone. Without it, any qualified validator signs tokens, so anyone who bonds can publish. Empty = the validator rule")
+	drawWindow := fs.Uint64("draw-window", 0, "GENESIS CONFIG: T, the init-challenge draw window in seconds (committed at chain.ConsensusParams cbor key 29). A stacked layer's challenge draw opens at most once per window, which bounds the blocks the beacon can add to the archive. 0 = the default, 12 hours: a new validator's four-layer initialization then takes up to about 2 days. Test networks set it short (e2e uses 5)")
+	joinFlag := fs.Bool("join", false, "ONE-STEP JOIN: read the network's genesis from a -bootstrap peer and adopt every GENESIS CONFIG rule it commits (its name included), instead of repeating the founder's flags. The genesis is saved in -store, so restarts need no peer. Refuses typed genesis flags that disagree, and refuses to start unless the genesis this node builds is the network's")
+	expectNetwork := fs.String("expect-network", "", "with -join: the network's tag (12 hex characters, as every surface shows it beside the name) or full genesis hash; refuse to join any other")
 	networkName := fs.String("network-name", "", "GENESIS CONFIG: this network's canonical text NAME, committed into the genesis block (chain.ConsensusParams cbor key 18) and reported at start-up beside the genesis hash. It reaches NO validity verdict — nothing in the block-validation path reads it. It exists so a node reports the network it is actually serving by a name read FROM THE CHAIN, instead of reading this flag back to you. THE HASH IS THE IDENTITY AND THE NAME IS A LABEL: name collisions are not preventable and are not meant to be, two networks may both choose \"silt mainnet\", and neither can choose the other's genesis hash — so the name is never displayed without the hash. Empty (default) = an unnamed network, reported as such. Changing it on a chain this node has already joined is REFUSED at start-up")
-	requireTokens := fs.Int("require-tokens", 0, "publisher privacy: require every published entry to carry a publish token blind-signed by this many validators, instead of a Publisher identity. Unset: an untrusted (objective) validator requires the number derived from its launch anchors (at least one honest signer, never fewer than two); every other node requires none. 0 = off (a trusted or demo swarm). Validators issue tokens; publishers acquire them automatically")
+	requireTokens := fs.Int("require-tokens", 0, "GENESIS CONFIG (publisher privacy): every published entry carries a publish token blind-signed by this many validators, instead of a Publisher identity, and on a closed-publishing network as many issuer endorsements. Committed in the genesis, so every node's validity reads the same number; -join adopts it, and a node restarted with a different value refuses to start. Unset: a closed-publishing network derives it from its token issuers, an untrusted (objective) swarm from its launch anchors (at least one honest signer, never fewer than two), and every other network requires none. 0 = off (a trusted or demo swarm). Validators issue tokens; publishers acquire them automatically")
 	allowPublisher := fs.Bool("allow-publisher", false, "permit entries that carry a durable Publisher identity (records a PERMANENT Publisher→root link on the append-only chain; off by default for privacy/M0 — only for explicitly trusted deployments)")
 	blockPeers := fs.String("block-peers", "", "TEST-HARNESS / FIEL: comma-separated peer IDs to PARTITION away from — this node drops all messages to/from them, simulating a severed link (partition→heal). HEAL by restarting without the flag (the persisted chain reloads and reconciles). Empty = no partition; a real deployment never sets it")
 	forgeBlock := fs.String("forge-block", "", "ADVERSARY / TEST-HARNESS ONLY: propose a block with a FORGED (corrupted) proposer signature to this peer ID, to prove an honest validator rejects it before attesting (forged-block→reject). Never honest")
 	lowbondPropose := fs.String("lowbond-propose", "", "ADVERSARY / TEST-HARNESS ONLY: as an under-bonded validator, propose a well-formed block to this peer ID, to prove an honest validator refuses a proposer without a qualifying bond (low-bond→reject). Never honest")
 	equivocate := fs.String("equivocate", "", "ADVERSARY / TEST-HARNESS ONLY: run this validator as a Byzantine EQUIVOCATOR (proving accountability over the real wire). OBJECTIVE mode (3-of-4): the value is a trigger; this validator participates honestly then SERVES a conflicting signed block at a height it prepared, so an honest peer slashes the double-sign on sync (slash-on-detection — a fork can't be committed under a BFT quorum). LEGACY mode: given \"idX,idYZ\" it commit-places block X on idX and a heavier fork (Y,Z) on idYZ. NEVER use on a real network; a correct node refuses to equivocate")
-	maintainersFlag := fs.String("maintainers", "", "GENESIS CONFIG: the ed25519 public keys (hex, comma-separated) that may declare a version-floor advisory, committed into the genesis block with -maintainer-threshold. An advisory takes effect only when -maintainer-threshold of these keys sign it; no single key can. Empty (default) = no advisory is ever admitted. Make keys with `silt advisory keygen`")
+	maintainersFlag := fs.String("maintainers", "", "GENESIS CONFIG: the hybrid (ML-DSA-44 + Ed25519) public keys (hex, comma-separated) that may declare a version-floor advisory, committed into the genesis block with -maintainer-threshold. An advisory takes effect only when -maintainer-threshold of these keys sign it; no single key can. Empty (default) = no advisory is ever admitted. Make keys with `silt advisory keygen`")
 	maintainerThreshold := fs.Int("maintainer-threshold", 0, "GENESIS CONFIG: how many -maintainers must sign a version-floor advisory. At least 2 and at most the number of keys when -maintainers is set")
 	advertiseRelease := fs.Uint("advertise-release", 0, "TEST-HARNESS ONLY: stamp this release number on every message instead of this build's, so a current binary can present as an older release against a version floor. Never set by an operator")
 	forgeRepairClaim := fs.Bool("forge-repair-claim", false, "ADVERSARY / TEST-HARNESS ONLY: every repair claim this caretaker emits names a shard id the object does not commit at the claimed leaf — a signed lie, to prove a judge reports it and the chain evicts this node's bond. Never honest")
 	liar := fs.Bool("liar", false, "ADVERSARY / TEST-HARNESS ONLY: run this storage node as a PoR LIAR — it keeps its storage proof but silently drops the shard bytes (\"keep the receipt, ditch the goods\"). It still answers a MsgChallenge, but holds nothing to open against the committed shard root, so an -audit auditor CATCHES it and slashes its standing. Never honest")
 	goodPropose := fs.String("goodpropose", "", "TEST-HARNESS ONLY: POSITIVE CONTROL for -forge-block/-lowbond-propose. As a properly-bonded proposer, send a WELL-FORMED block to this peer ID and prove the honest target ACCEPTS it — so a target that refuses EVERY proposal (a broken/wedged node) cannot make the forged/low-bond REJECT tests false-pass ('reject the good one too' would otherwise look identical to 'reject the bad one', audit). Retries until its bond earns standing. Logs 'goodpropose proposal ACCEPTED by <id>' on accept, 'goodpropose proposal UNEXPECTEDLY REJECTED by <id>' after giving up")
-	wsCheckpoint := fs.String("ws-checkpoint", "", "weak-subjectivity checkpoint HEIGHT:HASH (M0 F-1): a recent trusted committed block this node REFUSES to reorg at or before, regardless of fork weight — the long-range-attack defense that makes the objective maturity latch safe for a fresh/long-offline node. Obtain it out-of-band (the daemon prints `checkpoint: HEIGHT:HASH` for its committed head; cross-check several independent nodes). It must be recent — within ~the bond-TTL window. Empty = genesis-trusting (safe only at launch, on a trusted swarm, or before the network matures)")
+	wsCheckpoint := fs.String("ws-checkpoint", "", "weak-subjectivity checkpoint HEIGHT:HASH (M0 F-1): a recent trusted committed block this node REFUSES to reorg at or before, regardless of fork weight — the long-range-attack defense that makes the objective maturity latch safe for a fresh/long-offline node. Obtain it out-of-band (`silt chain-status` and the daemon both print `checkpoint: HEIGHT:HASH` for the committed head; cross-check several independent nodes). It must be recent — within the 30-day weak-subjectivity period; an older one, or none on a network older than that, is refused at sync with this remedy. Empty = trust the genesis (fine at launch and on a network younger than the period)")
 	acceptChainLoss := fs.Bool("accept-chain-loss", false, "START even if replaying chain.cbor would DISCARD finalized history — a torn file (power loss / OOM-kill mid-write, now prevented by the fsync'd atomic write) or a block that fails structural verification. Default OFF: the daemon REFUSES TO START and names the loss, because a validator that silently restarts from genesis (or a stale prefix) re-enters consensus holding its frozen-epoch seat with a history it does not have, and below the swarm's prune horizon the suffix can never be re-synced without a fresh -ws-checkpoint. Set it ONLY after reading the refusal: the node keeps the longest valid prefix and re-syncs the rest from peers")
 	livenessRecoveryHeight := fs.Uint64("liveness-recovery-height", 0, "OPERATOR-DIRECTED liveness-floor recovery (weak-subjectivity trust class, like -ws-checkpoint): an epoch-boundary height at which mature-epoch validation re-bases the finality quorum and validator qualification against the LIVE qualified bonded set instead of the frozen epoch snapshot — for ONE boundary only, after which the normal rotation governs. Use it ONLY when members holding > 1/3 of the frozen epoch's weight have genuinely left (bonds lapsed, not returning) and the chain is stalled at an epoch boundary (chain-status names the state): that loss is outside the BFT liveness model, so the stall is deliberate safety and recovery REQUIRES a human judgment the protocol cannot make. CONFIRM OUT-OF-BAND that the loss is a real outage — not a partition or an attack (a wrongly-invoked recovery can fork; that risk is the accepted weak-subjectivity residual) — and COORDINATE: every honest operator must set the SAME height, or replicas diverge. Must be a multiple of the epoch cadence (-epoch-blocks). 0 = off (default): a bled boundary stalls, which is the verified-correct behavior. A FLOOR BOX (a root-only witness-validating client) does NOT follow this recovery at all: at that boundary it is a COLD AUDITOR — it stalls unconditionally, and the stall is TERMINAL, because it would need a verified state root for H+1 and its only source is the height it just declined to reproduce. A floor box recovers ONLY by an operator supplying a fresh -ws-checkpoint H+1:HASH, on which it discards its derived state and cold-starts; if that pin cannot be reached the box treats it as a CRITICAL AND IRRECOVERABLE FAILURE and does not degrade to indeterminate-and-keep-going (D0; the design notes E2a)")
 	debug := fs.Bool("debug", false, "shorthand for -log debug (the full firehose)")
@@ -191,6 +207,35 @@ func cmdDaemon(args []string) error {
 	carePublished := fs.Bool("care-published", false, "the daemon also repairs content published through its own UI. OFF by default because caring announces this node's durable identity as the new root's caretaker seconds after it commits, which links the publish to this node; hand the care link to another node to run -care instead")
 	economy := fs.Bool("economy", false, "OPT IN to the S7 durability repair economy (default OFF — the economy is built and running in shadow; payout is opt-in until the delivery price lands, the roadmap): when on, a verified repair PAYS the new holder of a rebuilt shard from the object's own escrow, priced by the protocol formula c·shardBytes/(U/p) credits — the witnessed fetch price of the ONE shard that holder moves, which is the act the bounty pays for (F1, ; until 2026-09-12 the price was c·(k·shardBytes)/(U/p), the fetch cost of a reconstruction that on the remote-placement path the payee does not perform, and it over-paid the holder's own basis 10–60×; on the self-hold path, where the paramedic keeps the shard it rebuilt and IS the payee (selfHoldEligible), the new price under-pays it by a factor of k —) — × the rarest-shard multiplier (a shard below one credit of fetch, which now means any object under ~262 KB, pays ZERO and is counted in stats.BountyBaseZero) — a network-wide price, never an operator-set amount. Off, the serve auto-skim still fills escrows but no bounty disburses (the half-open state /api/status reports as bountyOn:false). Standing is never affected either way (Invariant A: credits fund durability, never consensus weight). The economy-ON config is what the confirming field runs + the red team exercise")
 	fs.Parse(args)
+	var joinedID ports.Hash
+	var joinedDisplay string
+	var joinedParams *chain.ConsensusParams
+	// The removed reputation mode is refused before anything else a chain role does, -join's
+	// genesis read included: the mode was never in the genesis, so only the flags carry it.
+	if *validator || *floorBox || *economy {
+		if err := reputationModeRemoved(*objective, *minRep); err != nil {
+			return err
+		}
+	}
+	// A trusted validator runs alone. -join's -quorum comes from the genesis, so before the read
+	// only -attesters can be judged; the chain-role gate below judges both once the flags are final.
+	if *validator {
+		q := *quorum
+		if *joinFlag {
+			q = 0
+		}
+		if err := trustedRunsOneValidator(*objective, *minRep, q, *attesters); err != nil {
+			return err
+		}
+	}
+	if *joinFlag {
+		var jerr error
+		if joinedID, joinedDisplay, joinedParams, jerr = joinNetwork(fs, *storeDir, *bootstrap, *expectNetwork); jerr != nil {
+			return jerr
+		}
+	} else if *expectNetwork != "" {
+		return fmt.Errorf("-expect-network pins the network -join adopts; it needs -join")
+	}
 	var boxState *floorBoxState // a -floor-box daemon's audit progress, shared with the web UI
 	if *floorBox {
 		boxState = &floorBoxState{}
@@ -199,6 +244,34 @@ func cmdDaemon(args []string) error {
 	maintainerKeys, err := parseMaintainers(*maintainersFlag, *maintainerThreshold)
 	if err != nil {
 		return err
+	}
+	tokenIssuerIDs, err := parseNodeIDList("-token-issuers", *tokenIssuers)
+	if err != nil {
+		return err
+	}
+	if *maxBonded < 0 {
+		return fmt.Errorf("-max-bonded %d: the cap is a count of validators, 0 for none", *maxBonded)
+	}
+	pinnedKeys, err := parseIssuerKeys(*tokenIssuerKeys)
+	if err != nil {
+		return err
+	}
+	if *strictPayloads && len(tokenIssuerIDs) > 0 {
+		named := map[ports.NodeID]bool{}
+		for _, id := range tokenIssuerIDs {
+			named[id] = true
+			if len(pinnedKeys[id]) == 0 {
+				return fmt.Errorf("-token-issuer-keys: token issuer %s has no pinned publish key; a strict network checks every token signature against the genesis (print it with `silt id -store DIR -publish-key` on that node)", id)
+			}
+		}
+		for id := range pinnedKeys {
+			if !named[id] {
+				return fmt.Errorf("-token-issuer-keys: %s is not one of -token-issuers", id)
+			}
+		}
+	}
+	if (len(tokenIssuerIDs) > 0 || *maxBonded > 0) && !*strictPayloads {
+		return fmt.Errorf("this genesis opens bonding to strangers (-token-issuers or -max-bonded) without -strict-payloads: strangers who propose blocks could then put unchecked bytes into this network's chain. Create the network with -strict-payloads")
 	}
 
 	// Soft heap ceiling (flixz OOM mitigation): the field cohort OOM-crash-loops
@@ -234,7 +307,9 @@ func cmdDaemon(args []string) error {
 		// SIGUSR1 => write a heap profile to the store dir, for cloud nodes with
 		// no reachable debug port (SSH in, `kill -USR1`, scp the file out).
 		sig := make(chan os.Signal, 1)
-		signal.Notify(sig, syscall.SIGUSR1)
+		if hs := heapDumpSignals(); len(hs) > 0 { // none on Windows, which has no SIGUSR1
+			signal.Notify(sig, hs...)
+		}
 		go func() {
 			for range sig {
 				path := filepath.Join(*storeDir, fmt.Sprintf("heap-%d.pprof", os.Getpid()))
@@ -275,6 +350,11 @@ func cmdDaemon(args []string) error {
 	// caretaker). This returns before the node, transport, and everything downstream is
 	// built, so a rendezvous registry runs at minimal cost. Blocks until the process is
 	// stopped.
+	writers, werr := parseWriters(*writersFlag)
+	if werr != nil {
+		return werr
+	}
+
 	if *registryOnly {
 		if *serveRegistry == "" {
 			return fmt.Errorf("-registry-only needs -serve-registry <addr> (the address to serve the registry on)")
@@ -286,9 +366,9 @@ func cmdDaemon(args []string) error {
 		if err != nil {
 			return err
 		}
-		bound, shutdown, err := httpregistry.ServeTLS(*serveRegistry, ident, freg, httpregistry.WithClientRate(*registryRate))
+		bound, shutdown, err := httpregistry.ServeTLS(*serveRegistry, ident, freg, httpregistry.WithClientRate(*registryRate), httpregistry.WithPublishers(writers))
 		if err != nil {
-			return err
+			return startupBind(err)
 		}
 		defer shutdown()
 		fmt.Printf("registry-only: %s serving a file-backed registry at https://%s (no storage node)\n", id, bound)
@@ -299,7 +379,7 @@ func cmdDaemon(args []string) error {
 	loop := eventloop.New()
 	tr, err := tcpnet.New(loop, ident, *listen)
 	if err != nil {
-		return err
+		return startupBind(err)
 	}
 	// Bound the inbound working set so a fast/adversarial sender can't OOM the
 	// single loop (the MATURING crash-loop root cause). The documented "0 =
@@ -330,6 +410,9 @@ func cmdDaemon(args []string) error {
 		tr.SetAdvertise(*advertise)
 	}
 	var store ports.ChunkStore
+	if err := useStoreTempDir(*storeDir); err != nil {
+		return err
+	}
 	disk, err := diskstore.Open(*storeDir)
 	if err != nil {
 		return err
@@ -429,11 +512,13 @@ func cmdDaemon(args []string) error {
 		// says yes to. Anchored on a provider's reported head, it would inherit that provider's
 		// choice; anchored on a block the operator chose, it inherits nothing. Same idiom as the
 		// cold-start refusal: the safe configuration is the only one that starts.
-		if strings.TrimSpace(*wsCheckpoint) == "" {
-			return errors.New("-floor-box needs -ws-checkpoint HEIGHT:HASH: an accepting box anchors on a committed block the operator chose, never on a witness provider's reported head (that would inherit the provider's choice of history). Take the checkpoint from a node you trust: silt chain-status prints its head")
-		}
-		if _, _, cpErr := parseCheckpoint(*wsCheckpoint); cpErr != nil {
-			return fmt.Errorf("-floor-box -ws-checkpoint: %w", cpErr)
+		// The anchor is this release's checkpoint for the network or the operator's newer
+		// -ws-checkpoint, decided once the box knows the network's identity (floorBoxAnchor);
+		// a network the release does not know needs the flag.
+		if strings.TrimSpace(*wsCheckpoint) != "" {
+			if _, _, cpErr := parseCheckpoint(*wsCheckpoint); cpErr != nil {
+				return fmt.Errorf("-floor-box -ws-checkpoint: %w", cpErr)
+			}
 		}
 	} else if strings.TrimSpace(*witnessFrom) != "" {
 		return errors.New("-witness-from is only meaningful with -floor-box: a node that keeps its own replica reads committed state from it, never from a provider")
@@ -481,10 +566,15 @@ func cmdDaemon(args []string) error {
 	// NOT the transport -request-timeout — build-immutable #3/#4), else it can be
 	// released and recomputed just-in-time. At bond.PlotSealThroughput (~270 MB/s)
 	// and the ~2s compute window that is ~540 MiB, so the default carries ~2x margin.
+	// On a network whose every bond is a stacked plot the floor is DerivedStackedBondFloor
+	// (256 MiB): recomputing a stacked plot is sequential through every layer.
 	floorSet, ttlSet, byzSet, marginSet, epochSet, quorumSet := false, false, false, false, false, false
 	bondSet, tokensSet, grantSet, matureBondedSet, matureWindowSet := false, false, false, false, false
+	matureValidatorsSet := false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "mature-validators":
+			matureValidatorsSet = true
 		case "mature-bonded":
 			matureBondedSet = true
 		case "mature-window":
@@ -530,9 +620,14 @@ func cmdDaemon(args []string) error {
 	// so it would stall on every block and never say why in terms an operator could
 	// act on.
 	objectivePath := (*validator || *floorBox || follow) && *objective && *minRep > 0
-	effFloor, defaulted := effectiveBondFloor(floorSet, explicitFloor, objectivePath)
+	effFloor, defaulted := effectiveBondFloor(floorSet, explicitFloor, objectivePath, true)
 	var matureBondedBytes int64
-	if matureBondedSet {
+	if matureBondedSet && strings.TrimSpace(*matureBonded) == "0" {
+		// The documented "no floor": parseSize refuses a zero size (a zero pledge or bond is a
+		// mistake), so the flag's own documented opt-out crash-looped every node that passed it —
+		// the maturing field topology does, and the whole opt-in sheet could not start.
+		matureBondedBytes = 0
+	} else if matureBondedSet {
 		var perr error
 		if matureBondedBytes, perr = parseSize(*matureBonded); perr != nil {
 			return fmt.Errorf("-mature-bonded %q: %w", *matureBonded, perr)
@@ -639,7 +734,9 @@ func cmdDaemon(args []string) error {
 	}
 	if effFloor > 0 {
 		cfg.MinBondBytes = effFloor
-		if bsz, _ := parseSize(*bondSize); bsz < effFloor && *lowbondPropose == "" {
+		// Only a node that bonds can earn standing: a storage-only node (a -join joiner, say, which
+		// adopts the network's floor) registers no bond, so its -bond is not judged.
+		if bsz, _ := parseSize(*bondSize); bsz < effFloor && *lowbondPropose == "" && (*validator || *floorBox) {
 			// Fail closed rather than let the operator run a validator that
 			// silently earns nothing — mirrors the -bond/-min-bond check below.
 			// -lowbond-propose is the one exception: that adversary exists to be
@@ -649,8 +746,15 @@ func cmdDaemon(args []string) error {
 	}
 	clk := walltime.New(loop)
 	nd := node.New(id, cfg, clk, tr, store)
+	scratch, err := openScratch(*storeDir)
+	if err != nil {
+		return err
+	}
+	nd.SetScratchStore(scratch)
 	nd.SetSigner(ident.Signer()) // sign self-certifying provider records (H5), not just chain blocks
 	nd.SetFloorNotice(func(line string) { fmt.Println(line) })
+	// A proven weak-subjectivity gap is fatal, not a retry loop: print the remedy and exit.
+	nd.SetOnWeakSubjectivity(weakSubjectivityExit)
 	// The DHT eclipse cap reads the transport's observed (class, group) per peer
 	// — never the declared -domain label. Shadow by default: counted, never
 	// applied. The reserve is refused below K/2 (the table would clamp it; the
@@ -663,7 +767,54 @@ func cmdDaemon(args []string) error {
 		return fmt.Errorf("-dht-address-reserve %d must be in [K/2, K] = [%d, %d] (research-verified floor; below K/2 the adversary owns a bucket majority for free via honest relays)", *dhtAddressReserve, (cfg.K+1)/2, cfg.K)
 	}
 	tr.SetAddressWidth(*dhtAddressWidth, 32)
+	if *serveRate != "" || *serveDaily != "" {
+		var rate, daily int64
+		var serr error
+		if *serveRate != "" {
+			if rate, serr = parseSize(*serveRate); serr != nil {
+				return fmt.Errorf("-serve-rate: %w", serr)
+			}
+		}
+		if *serveDaily != "" {
+			if daily, serr = parseSize(*serveDaily); serr != nil {
+				return fmt.Errorf("-serve-daily: %w", serr)
+			}
+		}
+		nd.SetServeLimits(rate, daily)
+		who := "every peer"
+		if *writersFlag != "" {
+			who = "peers outside -writers"
+		}
+		fmt.Printf("serve limits: %s per peer per second, %s per UTC day, for %s\n", orNone(*serveRate), orNone(*serveDaily), who)
+	}
+	if ipRate, ierr := serveAddressRate(*serveIPRate, *serveRate); ierr != nil {
+		return ierr
+	} else if ipRate > 0 {
+		nd.SetServeAddressRate(ipRate, tr)
+		fmt.Printf("serve limits: %d bytes per second per peer address (direct connections; a relayed peer has its identity's limit)\n", ipRate)
+	}
+	if writers != nil {
+		open, pinned := writerKinds(len(tokenIssuerIDs) > 0)
+		tr.SetWriters(writers, open)
+		nd.SetWriterOracle(tr)
+		if ids, ierr := parseWriterIDs(*writerIDsFlag); ierr != nil {
+			return ierr
+		} else if len(ids) > 0 {
+			tr.SetWriterIDs(ids, pinned)
+			if len(tokenIssuerIDs) > 0 {
+				fmt.Printf("writers: repair and credit lanes only from %d listed node identit(ies)\n", len(ids))
+			} else {
+				fmt.Printf("writers: registrations, consensus, repair and credit lanes only from %d listed node identit(ies)\n", len(ids))
+			}
+		}
+		if len(tokenIssuerIDs) > 0 {
+			fmt.Printf("writers: only %s may write to this node; anyone else may join, read, serve, bond and take part in consensus (publishing is closed to this network's %d token issuers)\n", *writersFlag, len(tokenIssuerIDs))
+		} else {
+			fmt.Printf("writers: only %s may write to this node; anyone else may join, read and serve (lookups, fetches, chain sync, witnesses) and nothing more\n", *writersFlag)
+		}
+	}
 	nd.SetPeerClassifier(tr)
+	nd.SetAddressKeyer(tr) // per-address rules: one starting stacked-plot commit per address in the queue
 	nd.SetAddressDiversity(addrMode, *dhtDomainCap, *dhtRelayCap, *dhtAddressReserve)
 	nd.Table().SetTableGroupCap(10) // geth's bucketIPLimit shape: one /24 holds at most 10 entries table-wide
 	paidPrefixes := 0
@@ -673,6 +824,17 @@ func cmdDaemon(args []string) error {
 	fmt.Printf("dht-address-cap: %s — cap_direct=%d cap_relay=%d reserve=%d (K=%d): eclipse floor per bucket = %d paid /%d prefixes + %d free slots; IPv6 /32; loopback/link-local exempt, RFC1918 classified%s\n",
 		addrMode, *dhtDomainCap, *dhtRelayCap, *dhtAddressReserve, cfg.K, paidPrefixes, *dhtAddressWidth, cfg.K-*dhtAddressReserve,
 		map[bool]string{true: " (shadow: counting would-be refusals, refusing nothing)", false: ""}[addrMode == dht.AddressCapShadow])
+	if addrMode == dht.AddressCapShadow {
+		// The shadow run's evidence, in the log a field run collects: what the cap WOULD have
+		// refused at the shipped settings. Turning the cap on is an owner's decision that rests on
+		// these numbers, and a node without -ui otherwise reports them nowhere.
+		var tally func()
+		tally = func() {
+			fmt.Println(addressCapShadowTally(nd.Table().ShadowRefusals(), *dhtAddressReserve, *dhtRelayCap, nd.Table().Size()))
+			clk.AfterFunc(addressCapTallyEvery, tally)
+		}
+		clk.AfterFunc(addressCapTallyEvery, tally)
+	}
 	if *blockPeers != "" {
 		var blocked []ports.NodeID
 		for _, s := range strings.Split(*blockPeers, ",") {
@@ -912,6 +1074,17 @@ func cmdDaemon(args []string) error {
 	// Assigned in the validator block once the chain exists; a no-op on a
 	// chain-less daemon so the chain-gated call sites below never nil-panic.
 	saveChain := func(string) {}
+	// notePublishing prints the publishing-readiness line when it changes (see publishingLine): at
+	// start-up, and from the commit hooks below. A no-op on a node with no chain or no token quorum.
+	var lastPub *node.PublishingReadiness
+	notePublishing := func() {
+		r, ok := nd.PublishingReadiness()
+		if !ok || r.Needed == 0 || (lastPub != nil && *lastPub == r) {
+			return
+		}
+		lastPub = &r
+		fmt.Println(publishingLine(r))
+	}
 	ledger := credit.New(relaypay.ShippedAnchorFace, 500_000) // the ONE fee constant: publish fee == relay anchor face (k_max derives from it); starter grant so a fresh publisher can pay token fees
 	// The faucet rate limit. An untrusted (objective) validator is rate-limited by default
 	// (DerivedGrantCapacity / DerivedGrantPerHour); an operator who sets either flag owns the
@@ -1041,10 +1214,19 @@ func cmdDaemon(args []string) error {
 	// would be two rules for one network.
 	var ch *chain.Chain
 	var boxChainID ports.Hash
+	var boxAnchor chain.WSCheckpoint
 	var minBondBytes int64
 	anchorSet := map[ports.NodeID]bool{}
 	useObjective := false
 	if *validator || *floorBox || follow {
+		if err := reputationModeRemoved(*objective, *minRep); err != nil {
+			return err
+		}
+		if *validator {
+			if err := trustedRunsOneValidator(*objective, *minRep, *quorum, *attesters); err != nil {
+				return err
+			}
+		}
 		for _, s := range strings.Split(*anchorList, ",") {
 			if strings.TrimSpace(s) == "" {
 				continue
@@ -1054,6 +1236,14 @@ func cmdDaemon(args []string) error {
 				return fmt.Errorf("anchor %q: %w", s, err)
 			}
 			anchorSet[aid] = true
+		}
+		if len(anchorSet) > 0 && !matureValidatorsSet && *objective && *minRep > 0 {
+			// An anchor launch set with no coefficient used to refuse to start, naming a flag the
+			// operator then had to guess a value for. The coefficient is derived like the other
+			// launch parameters; the bonded-storage floor and the sustained window remain the
+			// real barrier to the shed.
+			*matureValidators = DerivedMatureValidators
+			fmt.Printf("consensus: mature-validators defaulted to %d for this untrusted (objective) launch — the anchors shed only once that many independent operators are needed to reach a third of the bonded weight (and the mature-bonded floor and window also hold). Override with -mature-validators, identically across the swarm\n", DerivedMatureValidators)
 		}
 		if len(anchorSet) > 0 {
 			// In OBJECTIVE mode the launch requirement is DERIVED — a strict anchor
@@ -1078,8 +1268,7 @@ func cmdDaemon(args []string) error {
 		// reads ONE value — a second copy is how the gather target went path-dependent
 		// once already.
 		if q, quorumDefaulted := effectiveQuorum(quorumSet, *quorum, useObjective, effByz, len(anchorSet)); quorumDefaulted {
-			fmt.Printf("consensus: gather target derived to %d for this untrusted (objective) launch of %d anchor(s) — the shipped default %d would have asked every peer to attest, tolerating NO fault while the published liveness bound is stated at f=1. It never sits below the derived Byzantine bar the commit already demands; set -quorum explicitly to override\n",
-				q, len(anchorSet), *quorum)
+			fmt.Println(derivedQuorumLine(q, len(anchorSet), *quorum))
 			*quorum = q
 		}
 		if useObjective {
@@ -1106,7 +1295,7 @@ func cmdDaemon(args []string) error {
 				if follow {
 					return errors.New("consensus: refusing to start — -economy keeps a NON-VOTING chain replica so this node can read who is bonded when it judges repair claims, and a replica must be built under the network's own consensus flags. Pass the validators' -anchors, -min-bond, -min-bond-floor, -mature-validators and -quorum (or -min-rep 0 to follow a trusted swarm's chain), with -attesters naming validators to sync from")
 				}
-				return fmt.Errorf("consensus: refusing to start — an untrusted objective validator with no cold-start scaffolding would treat itself as mature from genesis (no anchor co-sign), letting a young or Sybil quorum self-certify and capture. Launch a fresh network with -anchors ID,... and -mature-validators N (the training-wheels launch set), OR join an already-mature network with -ws-checkpoint HEIGHT:HASH; alternatively -min-rep 0 for a trusted swarm, or -objective=false for the legacy (non-M0) path (a launch set needs at least 2 anchors: at 1 the Byzantine threshold is 0, the anchor majority is self-satisfied by the proposer, and finality engages at 0 — the sole anchor commits alone and those blocks read as final)")
+				return fmt.Errorf("consensus: refusing to start — an untrusted objective validator with no cold-start scaffolding would treat itself as mature from genesis (no anchor co-sign), letting a young or Sybil quorum self-certify and capture. Launch a fresh network with -anchors ID,... and -mature-validators N (the training-wheels launch set), OR join an already-mature network with -ws-checkpoint HEIGHT:HASH; alternatively -min-rep 0 for a trusted swarm (a launch set needs at least 2 anchors: at 1 the Byzantine threshold is 0, the anchor majority is self-satisfied by the proposer, and finality engages at 0 — the sole anchor commits alone and those blocks read as final)")
 			}
 		}
 		// The objective anti-release floor and re-challenge cadence
@@ -1120,7 +1309,6 @@ func cmdDaemon(args []string) error {
 				return cperr
 			}
 			wsCP = chain.WSCheckpoint{Height: h, Hash: hash}
-			fmt.Printf("chain: weak-subjectivity checkpoint pinned at %d:%s — a reorg at or before it is refused (F-1)\n", h, hash)
 		}
 		// The recovery directive is consensus-coordination config: refuse a
 		// value that can never fire (a non-boundary height) instead of silently
@@ -1140,6 +1328,18 @@ func cmdDaemon(args []string) error {
 		if *era4Activation > 0 && *era3Activation > 0 && *era4Activation < *era3Activation {
 			return fmt.Errorf("-era4-activation-height %d is below -era3-activation-height %d: era 4 layers ON TOP of era 3 (a v5 block commits a SUPERSET of the v4 leaves), so era-4 can never activate first. Raise -era4-activation-height to at least %d, or lower -era3-activation-height", *era4Activation, *era3Activation, *era3Activation)
 		}
+		if err := beaconFinalityConfigError(useObjective, stackedActivationHeight, effByz); err != nil {
+			return err
+		}
+		// THE TOKEN QUORUM is genesis-committed (ConsensusParams key 31): every node's validity
+		// reads the one number the genesis carries, never its own flag.
+		genesisTokenQuorum, tqErr := committedTokenQuorum(*requireTokens, tokensSet, len(tokenIssuerIDs), useObjective, len(anchorSet))
+		if tqErr != nil {
+			return tqErr
+		}
+		// THE PUBLISH-KEY WINDOWS (keys 32 and 33) are committed resolved, so the overlap a node
+		// applies never depends on how it reads a default.
+		pkRotation, pkOverlap := committedPublishKeyWindows(*strictPayloads, len(tokenIssuerIDs)+len(pinnedKeys), *publishKeyRotation, *publishKeyOverlap, effEpoch)
 		ch = chain.New(chain.Config{
 			MinProposerRep: *minRep, MinAttesterRep: *minRep, Quorum: *quorum,
 			ByzantineQuorum: effByz,
@@ -1164,7 +1364,29 @@ func cmdDaemon(args []string) error {
 			NetworkName:          *networkName,
 			Maintainers:          maintainerKeys,
 			MaintainerThreshold:  *maintainerThreshold,
+
+			// Stacked bonds (third red team R3-7): genesis config, committed at ConsensusParams keys 23-24.
+			StackedActivationHeight: stackedActivationHeight,
+			DrawWindowSeconds:       *drawWindow,
+
+			// Closed publishing (open bonding, one publisher): genesis config, ConsensusParams key 25.
+			TokenIssuers: tokenIssuerIDs,
+			MaxBonded:    *maxBonded,
+			// Strict payloads: genesis config, ConsensusParams key 27.
+			StrictPayloads: *strictPayloads,
+			// Pinned publish keys: genesis config, ConsensusParams key 28.
+			TokenIssuerKeys: pinnedKeys,
+			// The entry ceiling: genesis config, ConsensusParams key 30, committed on strict networks.
+			EntryBytesCap: strictEntryBytesCap(*strictPayloads, *entryBytesCap),
+			// The token quorum (and, closed, the endorsement count): genesis config, key 31.
+			TokenQuorum: genesisTokenQuorum,
+			// Publish keys on chain: genesis config, keys 32 and 33, committed where registrations are taken.
+			PublishKeyRotationBlocks: pkRotation,
+			PublishKeyOverlapBlocks:  pkOverlap,
 		}, ledger.Reputation)
+		// Every chain role checks tokens, followers and floor boxes included, against the same
+		// committed quorum; on a network that pins no issuer keys it fetches them from peers.
+		ch.SetIssuerKeyFetch(nd.IssuerKeyOrFetch)
 		if *allowPublisher {
 			fmt.Println("publisher: durable Publisher entries PERMITTED — publishes may record permanent linkage (trusted deployment)")
 		}
@@ -1190,6 +1412,11 @@ func cmdDaemon(args []string) error {
 			}
 			return s, nil
 		})
+		// A trusted validator runs alone: its replica takes no block another validator proposed
+		// (chain/soleproposer.go), and the node reports one if it arrives (node/othervalidator.go).
+		if *validator && !useObjective {
+			ch.SetSoleProposer(id)
+		}
 		// ROOT CAUSE FIX — wire the bond verifier BEFORE the replay.
 		// objective is MinBond>0 AND verifyBond!=nil;
 		// EnableObjectiveChain used to wire it ~80 lines below, so
@@ -1201,7 +1428,7 @@ func cmdDaemon(args []string) error {
 		// the save/restore regime pairs). Reload now also REFUSES an
 		// objective-config replay with no verifier, so this ordering
 		// can never regress silently.
-		ch.SetBondVerifier(node.SpaceTimeBondVerifier(cfg.BondVDFDelay, cfg.BondLabelSamples))
+		node.WireChainVerifiers(ch, cfg.BondLabelSamples) // both: a floor box judges stacked registrations too
 	}
 	if *floorBox {
 		// THE BOX'S NETWORK IDENTITY. A box that holds no blocks has no genesis to hash, and the
@@ -1213,7 +1440,7 @@ func cmdDaemon(args []string) error {
 		// and refuses every signature, rather than auditing under rules nobody agreed to. The
 		// block itself is discarded: the chain this box holds stays empty, which is the whole
 		// posture.
-		gp := ch.ConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay)
+		gp := ch.ConsensusParams(cfg.BondLabelSamples)
 		gb, _, _, gErr := genesis.Build(store, &gp)
 		if gErr != nil {
 			return fmt.Errorf("floor box: could not derive this network's identity from the configured consensus parameters: %w", gErr)
@@ -1227,6 +1454,17 @@ func cmdDaemon(args []string) error {
 		// exist, and the only place that is visible is here.
 		fmt.Printf("floor box: validating by PROOF — no replica, no registry, no state tree\n")
 		fmt.Println("network: " + chain.NetworkIdentityOf(*networkName, boxChainID))
+		// THE ANCHOR, as a full node takes its checkpoint: this release's for the network (usable
+		// one period from the release date), the operator's -ws-checkpoint, or the newer of the two.
+		// A network the release does not know, with no flag, gets the weak-subjectivity remedy.
+		var source string
+		if boxAnchor, source, err = floorBoxAnchor(ch, boxChainID, *wsCheckpoint, time.Now()); err != nil {
+			if errors.Is(err, chain.ErrWeakSubjectivityGap) {
+				weakSubjectivityExit(err)
+			}
+			return err
+		}
+		fmt.Printf("floor box: weak-subjectivity checkpoint %d:%s from %s\n", boxAnchor.Height, boxAnchor.Hash, source)
 	}
 	if *validator || follow {
 		// / this lane (scope call S3): a replay that would discard
@@ -1288,18 +1526,23 @@ func cmdDaemon(args []string) error {
 		// The consequence is intended and is the whole mechanism: two operators who
 		// differ on -min-bond, -quorum, -anchors, -epoch-blocks or -bond-label-k — or who
 		// run BUILDS with different compiled defaults, since the projection reads
-		// effective values and node.Config.BondVDFDelay has no flag at all — now mint
+		// effective values — now mint
 		// DIFFERENT genesis hashes and cannot join each other's network. Divergence
 		// becomes impossible to join with, instead of fatal at validation on some later
 		// block.
 		if ch.Len() == 0 {
-			gp := ch.ConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay)
+			gp := ch.ConsensusParams(cfg.BondLabelSamples)
+			// Minting: refuse a network that could hand off with epochs off, before a genesis
+			// exists to refuse (AppendGenesis would refuse it too, but silently here).
+			if err := gp.HandOffNeedsEpochs(); err != nil {
+				return fmt.Errorf("genesis: refusing to mint this network — %w. Set -epoch-blocks (the default for an untrusted network is 8), or run without -anchors", err)
+			}
 			if gb, gh, _, gerr := genesis.Build(store, &gp); gerr == nil {
 				if err := ch.AppendGenesis(gb); err == nil {
 					gbh := gb.Hash()
 					fmt.Printf("genesis: %s\n", gh)
-					fmt.Printf("genesis: block %s — height 0 COMMITS this network's consensus config (-quorum=%d -min-bond=%d -min-bond-floor=%d -epoch-blocks=%d -bond-label-k=%d bond-vdf-delay=%d [compiled default, no flag], %d anchor(s), -era3-activation-height=%d -era4-activation-height=%d) and its name (-network-name=%q). A node configured differently computes a different genesis hash and cannot join this network.\n",
-						gbh, gp.Quorum, gp.MinBond, gp.MinBondBytes, gp.EpochBlocks, gp.BondLabelSamples, gp.BondVDFDelay, len(gp.Anchors),
+					fmt.Printf("genesis: block %s — height 0 COMMITS this network's consensus config (-quorum=%d -min-bond=%d -min-bond-floor=%d -epoch-blocks=%d -bond-label-k=%d, %d anchor(s), -era3-activation-height=%d -era4-activation-height=%d) and its name (-network-name=%q). A node configured differently computes a different genesis hash and cannot join this network.\n",
+						gbh, gp.Quorum, gp.MinBond, gp.MinBondBytes, gp.EpochBlocks, gp.BondLabelSamples, len(gp.Anchors),
 						gp.Era3ActivationHeight, gp.Era4ActivationHeight, gp.NetworkName)
 					if len(gp.Maintainers) > 0 {
 						fmt.Printf("genesis: version-floor advisories need %d of %d maintainer key(s) (-maintainers, -maintainer-threshold)\n", gp.MaintainerThreshold, len(gp.Maintainers))
@@ -1309,6 +1552,24 @@ func cmdDaemon(args []string) error {
 				}
 			} else {
 				fmt.Fprintln(os.Stderr, "genesis seed:", gerr)
+			}
+		}
+		if *joinFlag {
+			if err := joinedGenesisCheck(ch, joinedID, joinedDisplay, joinedParams, ch.ConsensusParams(cfg.BondLabelSamples)); err != nil {
+				return err
+			}
+		} else if *bootstrap != "" && ch.Len() > 0 {
+			// A node whose own genesis is not the one its peers serve would run alone on a network
+			// of one, silently: its tokens, attestations and blocks bind a network nobody else is on.
+			// Ask the -bootstrap peers for their genesis (as -join does) and refuse a mismatch,
+			// naming both. A peer that serves no genesis (a storage node) is no mismatch, and an
+			// unreachable one is no evidence; a founder with no -bootstrap is never asked.
+			if e, _, jerr := joinSwarm(*bootstrap, 0); jerr == nil {
+				pn, ok := e.network, e.networkOK
+				e.close()
+				if err := peerGenesisCheck(ch.ChainID(), networkNameOf(ch), pn, ok); err != nil {
+					return err
+				}
 			}
 		}
 		// THE REFUSE-TO-START ARM (canon rule 8's first arm, T-REFERENT). Committing the
@@ -1328,8 +1589,21 @@ func cmdDaemon(args []string) error {
 		// own chain contradicts — measured, with the source gates green over it. It returns
 		// rather than warns: a warning lets the node start and reach the divergent verdicts
 		// anyway.
-		if err := ch.CheckConsensusParams(cfg.BondLabelSamples, cfg.BondVDFDelay); err != nil {
+		if err := ch.CheckConsensusParams(cfg.BondLabelSamples); err != nil {
 			return fmt.Errorf("consensus config: REFUSING TO START — %w", err)
+		}
+		// A genesis from before params were committed carries none, so AppendGenesis could not
+		// apply the epochs rule to it and CheckConsensusParams has nothing to compare. Minting and
+		// -join both refuse an anchored network with epochs off; a chain loaded from disk is the
+		// one remaining way to run one, so this node's own config is held to the same rule.
+		if err := paramlessGenesisNeedsEpochs(ch, ch.ConsensusParams(cfg.BondLabelSamples)); err != nil {
+			return fmt.Errorf("consensus config: REFUSING TO START — %w", err)
+		}
+		// THE WEAK-SUBJECTIVITY CHECKPOINT, once the genesis is known: this release's for the
+		// network (usable one period from the release date), the operator's -ws-checkpoint, or
+		// the newer of the two. Logged with its source either way.
+		if err := applyFullNodeCheckpoint(ch, time.Now()); err != nil {
+			return err
 		}
 		// THE ERA PAIR (freeze manifest item 19). Printed HERE — after the replay and after the
 		// genesis seed — because both halves must describe the chain this daemon will actually
@@ -1378,7 +1652,16 @@ func cmdDaemon(args []string) error {
 				next, why, next-1, head, r.EverMature, r.MatureEpoch, r.ValidatorsSeen, r.Bonded, r.EpochStart, r.EpochSetSize, ch.ReleasedBlocks())
 		}
 		if follow {
-			nd.OnCommit(func(chain.Block) { saveChain("commit") })
+			nd.OnCommit(func(chain.Block) { saveChain("commit"); notePublishing() })
+		}
+	}
+	if ch != nil {
+		// Epoch-handoff records: what a light client needs to walk from the genesis to the
+		// current validator set after the hand-off (core/node/epochrecords.go). Kept so a
+		// restart does not forget the boundaries this node witnessed.
+		if err := nd.SetEpochRecordStore(epochrecords.New(filepath.Join(*storeDir, "epochrecords"))); err != nil {
+			fmt.Fprintln(os.Stderr, "epoch records:", err)
+			os.Exit(1)
 		}
 	}
 	if *validator {
@@ -1404,14 +1687,27 @@ func cmdDaemon(args []string) error {
 			nd.SetHonorCurators(curators)
 			fmt.Printf("takedowns: honouring the on-chain takedowns of %d curator(s): %s\n", len(curators), strings.TrimSpace(*honorCuratorsFlag))
 		}
+		// Only an objective chain carries BondInits, so only there does a stacked bond's size face
+		// the strict-payload bound; a legacy (reputation) network never initializes one on chain.
+		if sz, perr := parseSize(*bondSize); perr == nil && sz > 0 && useObjective && *strictPayloads && (sz%(1<<20) != 0 || sz > 1<<40) {
+			return fmt.Errorf("-bond %s: on a strict-payloads network a stacked bond is a whole number of MiB, at most 1 TiB", *bondSize)
+		}
 		if sz, perr := parseSize(*bondSize); perr == nil && sz > 0 {
-			if nd.EnableBond(ident.Signer(), sz) {
-				// Reloaded the existing plot — a restart reuses it, no re-plot
-				// Say so; logging "sealed" would falsely suggest the
-				// expensive one-time plotting ran again (acceptance F7).
-				fmt.Printf("bond: reloaded the %s storage bond for consensus standing (no re-plot)\n", *bondSize)
+			// A stacked (v6) plot: every layer on disk under <store>/plot/stack-<id>/, memory-mapped
+			// while the next is sealed; the chain walks its initialization through this node's
+			// proposals (core/node/stackedbond.go).
+			st, serr := diskplot.OpenStack(filepath.Join(*storeDir, "plot"), id, bond.NumBlocks(sz))
+			if serr != nil {
+				return fmt.Errorf("stacked bond store: %w", serr)
+			}
+			reloaded, berr := nd.EnableStackedBond(ident.Signer(), sz, st)
+			if berr != nil {
+				return fmt.Errorf("stacked bond: %w", berr)
+			}
+			if reloaded {
+				fmt.Printf("bond: reloaded the %s stacked bond's final layer, bound on chain (no re-seal)\n", *bondSize)
 			} else {
-				fmt.Printf("bond: sealed a %s storage bond for consensus standing\n", *bondSize)
+				fmt.Printf("bond: sealed a %s stacked bond (%d layers); it initializes on chain through this node's proposals\n", *bondSize, chain.StackLayers)
 			}
 		}
 		// Objective fork-choice (F6): wire the on-chain-bond verifier so
@@ -1428,10 +1724,8 @@ func cmdDaemon(args []string) error {
 			nd.EnableObjectiveChain()
 			fmt.Printf("consensus: OBJECTIVE fork-choice (default; on-chain bond ≥ %s); %d anchor(s) bootstrap the launch set, shed at maturity\n",
 				*minBond, len(anchorSet))
-		} else if *minRep == 0 {
-			fmt.Println("consensus: legacy self-commit (trusted deployment, -min-rep 0) — objective fork-choice off")
 		} else {
-			fmt.Println("consensus: legacy subjective fork-choice (-objective=false) — does NOT hold the M0 denial under an adversarial partition")
+			fmt.Println("consensus: trusted self-commit (-min-rep 0) — objective fork-choice off")
 		}
 		// Publisher privacy (T3): this validator issues blind-signed publish
 		// tokens, and (when -require-tokens) the chain accepts only entries that
@@ -1446,6 +1740,9 @@ func cmdDaemon(args []string) error {
 		if is, ierr := diskissuer.Open(filepath.Join(*storeDir, "issuer")); ierr != nil {
 			return fmt.Errorf("token issuer store: %w", ierr)
 		} else if issuerKey, kerr := is.LoadOrCreate(rand.Reader); kerr == nil {
+			if pinned, isIssuer := pinnedKeys[ident.NodeID()]; isIssuer && !bytes.Equal(pinned, blindtoken.MarshalPub(&issuerKey.PublicKey)) {
+				return fmt.Errorf("this node is a token issuer, but its publish key in %s is not the one this network's genesis pins: every token it signs would be refused", filepath.Join(*storeDir, "issuer"))
+			}
 			nd.EnableTokenIssuer(rand.Reader, issuerKey)
 			// The credit-spent guard is DURABLE, in a SECOND
 			// guardstore file beside paidserials.log. The publish key above
@@ -1614,20 +1911,17 @@ func cmdDaemon(args []string) error {
 				nd.EnableRelayAccept()
 				fmt.Println("relay payments: ACCEPTING — verifying sender-funded PayWord chains anchored to blind prepayment credentials under this node's committed demand key; settlement pays min(count, Σ face) (balance only, never standing); DARK until THIS NODE commits a demand issuer key (era-4/v5 is live from height 1 on the shipped -era4-activation-height default; the missing piece is the committed IssuerKeyReg, which needs an objective, bonded, epoch-enabled validator)")
 			}
-			// An untrusted (objective) swarm requires publish tokens unless the operator says
-			// otherwise: every entry then carries a token blind-signed by validators instead of any
-			// identity, so a publish is paid for and unlinkable by default. The value is derived
-			// from the anchor set, which every validator of the network shares, so they all
-			// require the same quorum (derivedTokenQuorum). -require-tokens 0 opts out (a trusted
-			// or demo swarm).
-			reqTokens := *requireTokens
-			if !tokensSet && useObjective && len(anchorSet) > 0 {
-				reqTokens = derivedTokenQuorum(len(anchorSet))
-				fmt.Printf("publish tokens: required by default for this untrusted (objective) swarm — %d validator signatures of the %d launch anchors, so at least one honest issuer signs and charges every token; publishers acquire them automatically. Override with -require-tokens, identically across the swarm (0 opts out: a trusted or demo swarm)\n", reqTokens, len(anchorSet))
+			// The quorum is the genesis-committed one (committedTokenQuorum, ConsensusParams key 31).
+			if reqTokens := ch.TokenQuorum(); reqTokens > 0 {
+				if len(tokenIssuerIDs) > 0 {
+					fmt.Printf("publish tokens: publishing is closed to this network's %d token issuers; a token needs %d of their signatures\n", len(tokenIssuerIDs), reqTokens)
+				} else if !tokensSet && useObjective && len(anchorSet) > 0 {
+					fmt.Printf("publish tokens: required by default for this untrusted (objective) swarm — %d validator signatures of the %d launch anchors, so at least one honest issuer signs and charges every token; publishers acquire them automatically. The founder sets it with -require-tokens at genesis (0 opts out: a trusted or demo swarm)\n", reqTokens, len(anchorSet))
+				}
+				fmt.Printf("publish tokens: required (%d validator signatures, committed in the genesis), issuing\n", reqTokens)
 			}
-			if reqTokens > 0 {
-				ch.RequireTokens(reqTokens, nd.IssuerKeyOf)
-				fmt.Printf("publish tokens: required (%d validator signatures), issuing\n", reqTokens)
+			if ch.PublishKeysOnChain() {
+				fmt.Printf("publish keys: committed on chain; this node registers its own and counts a token signature only under a committed key (rotation every %d blocks at most, overlap %d)\n", ch.PublishKeyRotationBlocks(), ch.PublishKeyOverlapBlocks())
 			}
 		} else {
 			return fmt.Errorf("token issuer key: %w", kerr)
@@ -1683,6 +1977,7 @@ func cmdDaemon(args []string) error {
 			// while regs were landing).
 			fmt.Printf("chain: committed block %d (%d entries, %d bond-regs, %d attestations)\n",
 				b.Height, len(b.Entries), len(b.BondRegs), len(b.Atts))
+			notePublishing()
 			// C2 — no-quiet-capture concentration, from the COMMITTED bond ledger
 			// (not gossip). Operators is the coefficient discounted by the operator
 			// margin M; the training wheels are shed only once it clears the maturity bar.
@@ -1726,6 +2021,9 @@ func cmdDaemon(args []string) error {
 				// checkpoint: a fresh/long-offline node pins one via -ws-checkpoint
 				// to refuse a long-range reorg. Publish it / cross-check across nodes.
 				fmt.Printf("  checkpoint: %d:%s\n", b.Height, b.Hash())
+				if line := handOffHeldLine(ch); line != "" {
+					fmt.Println("  " + line)
+				}
 				// λ_H — the honest-arrival RATE the maturity-before-capture
 				// conditional theorem needs (§6). A(t) is the SAME
 				// operator/domain-distinct distinctness the shed gates on
@@ -1771,6 +2069,46 @@ func cmdDaemon(args []string) error {
 		}
 	}
 
+	// PUBLISHING READINESS. A network whose publishes carry tokens takes none until it names as many
+	// issuers as a token needs signatures; on a fresh network that waits on the anchors' bonds (and,
+	// where keys are committed on chain, their publish keys). The operator hears when it opens, and
+	// why not yet, at start-up and on each change: the commit hooks above call notePublishing too
+	// (OnCommit holds one hook, so it rides theirs rather than replacing them).
+	notePublishing()
+
+	// ANOTHER VALIDATOR ON A TRUSTED NETWORK. Its blocks are refused (SetSoleProposer above); the
+	// operator hears of it here, on the status page and in debug.log. The node keeps running: a
+	// block from a peer must never be able to stop it.
+	if *validator && ch != nil && !useObjective {
+		nd.SetOnOtherValidator(func(o node.OtherValidator) {
+			fmt.Printf("consensus: another validator %s is proposing on this network; trusted mode runs one validator. Its block at height %d (via %s) is refused and this chain is unchanged (%d refused)\n", o.ID, o.Height, o.Via, o.Count)
+		})
+	}
+
+	// PUBLISH KEYS ON A TRUSTED (non-objective) NETWORK. There a block is proposed only for a publish,
+	// and no publish carries a valid token until a key is committed: this validator proposes its own
+	// registration until it lands. Objective networks carry it through the drain.
+	if *validator && !follow && ch != nil && !ch.Objective() && ch.PublishKeysOnChain() {
+		var landPublishKey func()
+		landPublishKey = func() {
+			if !nd.PublishKeyRegDue() {
+				return
+			}
+			nd.ProposeOwnPublishKey(attesterIDs, attesterIDs, *quorum, func(err error) {
+				if err != nil {
+					fmt.Printf("publish keys: registration not committed yet (%v); retrying\n", err)
+					clk.AfterFunc(5*ports.Second, landPublishKey)
+					return
+				}
+				if !nd.PublishKeyRegDue() {
+					fmt.Println("publish keys: this node's key is committed")
+					saveChain("publish-key")
+				}
+			})
+		}
+		clk.AfterFunc(1*ports.Second, landPublishKey)
+	}
+
 	// A validator running below the safe thresholds self-commits the
 	// registry (a lone/fresh node can rubber-stamp). Legitimate for a
 	// one-box or fully-trusted swarm, dangerous on an open network — so it
@@ -1791,9 +2129,9 @@ func cmdDaemon(args []string) error {
 	case *serveRegistry != "" && *validator:
 		host := &chainhost.Host{Loop: loop, Node: nd,
 			Attesters: attesterIDs, Broadcast: attesterIDs, Quorum: *quorum}
-		bound, _, err := httpregistry.ServeTLS(*serveRegistry, ident, host, httpregistry.WithClientRate(*registryRate))
+		bound, _, err := httpregistry.ServeTLS(*serveRegistry, ident, host, httpregistry.WithClientRate(*registryRate), httpregistry.WithPublishers(writers))
 		if err != nil {
-			return err
+			return startupBind(err)
 		}
 		reg = host
 		fmt.Printf("registry: chain-backed, serving %s@https://%s (quorum %d)\n", id, bound, *quorum)
@@ -1802,9 +2140,9 @@ func cmdDaemon(args []string) error {
 		if err != nil {
 			return err
 		}
-		bound, _, err := httpregistry.ServeTLS(*serveRegistry, ident, freg, httpregistry.WithClientRate(*registryRate))
+		bound, _, err := httpregistry.ServeTLS(*serveRegistry, ident, freg, httpregistry.WithClientRate(*registryRate), httpregistry.WithPublishers(writers))
 		if err != nil {
-			return err
+			return startupBind(err)
 		}
 		reg = freg
 		fmt.Printf("registry: serving %s@https://%s (persisted in %s)\n", id, bound, *storeDir)
@@ -1873,6 +2211,9 @@ func cmdDaemon(args []string) error {
 			addressCap: addressCapConfig{Mode: addrMode.String(), Width: *dhtAddressWidth,
 				CapDirect: *dhtDomainCap, CapRelay: *dhtRelayCap, Reserve: *dhtAddressReserve},
 		}
+		if writers != nil {
+			ui.writesRefused = tr.WritesRefused
+		}
 		for _, ref := range strings.Split(*registryURL, ",") {
 			if at := strings.Index(strings.TrimSpace(ref), "@"); at > 0 {
 				if rid, err := ports.ParseHash(strings.TrimSpace(ref)[:at]); err == nil {
@@ -1907,7 +2248,7 @@ func cmdDaemon(args []string) error {
 		bbootstrapWireUI(ui, bbootstrapOn())
 		bound, err := ui.serve(*uiAddr)
 		if err != nil {
-			return err
+			return startupBind(err)
 		}
 		// The token rides the URL query so the operator's browser is
 		// authorized in one click; state-changing calls need it, reads don't.
@@ -2163,8 +2504,10 @@ func cmdDaemon(args []string) error {
 			// judge which fork carries real standing (F1).
 			if follow {
 				nd.StartChainSync(attesterIDs, func(added int) {
-					fmt.Printf("chain: caught up %d block(s) from peers\n", added)
-					saveChain("catch-up")
+					if added > 0 {
+						fmt.Printf("chain: caught up %d block(s) from peers\n", added)
+					}
+					saveChain("catch-up") // also an equal-height reorg, which adds none but moves the head
 				})
 			}
 			if *floorBox {
@@ -2177,7 +2520,7 @@ func cmdDaemon(args []string) error {
 				if len(sources) == 0 {
 					sources = floorProviders
 				}
-				startFloorBox(nd, clk, ch, boxChainID, sources, floorProviders, *wsCheckpoint, *floorBoxInterval, boxState)
+				startFloorBox(nd, clk, ch, boxChainID, sources, floorProviders, boxAnchor, *floorBoxInterval, boxState)
 			}
 			if *validator {
 				nd.StartBondAudit()
@@ -2192,8 +2535,10 @@ func cmdDaemon(args []string) error {
 				// restarted with only -bootstrap still discovers validators via
 				// gossip and rejoins (F1). Persist each catch-up.
 				nd.StartChainSync(attesterIDs, func(added int) {
-					fmt.Printf("chain: caught up %d block(s) from peers\n", added)
-					saveChain("catch-up")
+					if added > 0 {
+						fmt.Printf("chain: caught up %d block(s) from peers\n", added)
+					}
+					saveChain("catch-up") // also an equal-height reorg, which adds none but moves the head
 				})
 				// -forge-block / -lowbond-propose: ADVERSARY / TEST HARNESS — send ONE crafted
 				// proposal to a peer and report whether the honest validator refused it, proving
@@ -2337,7 +2682,7 @@ func cmdDaemon(args []string) error {
 							curator = ck.Signer()
 						}
 						fmt.Printf("revoke: target %s, curator %s — waiting until it is committed on-chain and this validator has standing to gather a takedown quorum\n",
-							root, ports.HashBytes(curator.Public().(ed25519.PublicKey)))
+							root, ports.HashBytes(curator.Public()))
 						sawCommitted := false
 						var fee *ports.PublishToken // acquired once, reused across quorum retries
 						var tryRevoke func()
@@ -2347,7 +2692,7 @@ func cmdDaemon(args []string) error {
 								clk.AfterFunc(2*ports.Second, tryRevoke) // root not committed yet
 								return
 							}
-							if ch.Listed(chain.Listing{Curator: ports.HashBytes(curator.Public().(ed25519.PublicKey)), Root: root}) {
+							if ch.Listed(chain.Listing{Curator: ports.HashBytes(curator.Public()), Root: root}) {
 								fmt.Printf("takedown: proposed on-chain revocation of %s (this curator's listing is live)\n", root)
 								return // committed, perhaps by an attempt whose reply was lost
 							}
@@ -2369,6 +2714,12 @@ func cmdDaemon(args []string) error {
 							auth.Token = fee
 							nd.ProposeRevocation([]ports.Hash{root}, []chain.TakedownAuth{auth}, attesterIDs, attesterIDs, *quorum, func(err error) {
 								if err != nil {
+									if errors.Is(err, publishtoken.ErrInsufficientSigs) {
+										// Its signers left the epoch set at a boundary: resending it is
+										// refused for good, so the retry acquires a new fee token from
+										// the current canonical issuers.
+										fee = nil
+									}
 									clk.AfterFunc(2*ports.Second, tryRevoke) // no quorum yet; retry
 									return
 								}
@@ -2509,6 +2860,26 @@ func dialableRelayAddr(bound, advertise string) string {
 // openRegistry accepts either "http://host:port" (plain, trusted
 // loopback) or "ID@https://host:port" (TLS pinned to the hosting
 // daemon's identity).
+// exitStartupBind is the daemon's exit status when a listener it binds before its event loop
+// starts finds its address in use. Nothing has run yet, so starting again on the same command line
+// is safe; a supervisor (or the e2e harness) may retry on this status and on no other.
+const exitStartupBind = 4
+
+// startupBindError marks a listen failure, before the event loop, whose address was in use.
+type startupBindError struct{ err error }
+
+func (e startupBindError) Error() string { return e.err.Error() }
+func (e startupBindError) Unwrap() error { return e.err }
+
+// startupBind marks err as a startup-bind failure when its address was in use, and returns any
+// other error unchanged. Only the listeners bound before loop.Run go through it.
+func startupBind(err error) error {
+	if err != nil && errors.Is(err, syscall.EADDRINUSE) {
+		return startupBindError{err}
+	}
+	return err
+}
+
 func openRegistry(ref string) (ports.Registry, error) {
 	c, err := openRegistryClient(ref)
 	if err != nil {
@@ -2583,9 +2954,14 @@ func parseSize(s string) (int64, error) {
 // clients don't accumulate reputation. Returned run posts fn onto the
 // node's loop and waits for completion.
 type ephemeral struct {
-	nd   *node.Node
-	loop *eventloop.Loop
-	tr   *tcpnet.Transport
+	nd       *node.Node
+	loop     *eventloop.Loop
+	tr       *tcpnet.Transport
+	stageDir string // the client's on-disk staging store, removed by close
+	// network is the network the peers serve, from their genesis (FetchNetworkIdentity); ok is
+	// false when no peer answered.
+	network   node.PeerNetwork
+	networkOK bool
 }
 
 func joinSwarm(peers string, replication int) (*ephemeral, func(fn func(done func())) error, error) {
@@ -2608,7 +2984,24 @@ func joinSwarm(peers string, replication int) (*ephemeral, func(fn func(done fun
 	if replication > 0 {
 		cfg.Replication = replication // a publisher may pick a lower redundancy (parity backstops copies)
 	}
-	nd := node.New(ident.NodeID(), cfg, walltime.New(loop), tr, memstore.New())
+	// The client stages on DISK, in a directory removed when it closes. A publish stages the
+	// whole object plus its parity before placing it, so an in-memory store held 1.6× the
+	// file in RAM — a 2.4 GB film could not be published from a 2 GB box. Staged pieces are
+	// ciphertext, so a directory a crash leaves behind holds nothing readable.
+	stageDir, err := os.MkdirTemp("", "silt-client-")
+	if err != nil {
+		tr.Close()
+		loop.Stop()
+		return nil, nil, err
+	}
+	stage, err := diskstore.Open(stageDir)
+	if err != nil {
+		os.RemoveAll(stageDir)
+		tr.Close()
+		loop.Stop()
+		return nil, nil, err
+	}
+	nd := node.New(ident.NodeID(), cfg, walltime.New(loop), tr, stage)
 	nd.SetSigner(ident.Signer()) // sign self-certifying provider records (H5)
 	nd.SetEphemeral(true)        // a publish/fetch client that keeps nothing — peers must not route to it
 	if os.Getenv("SILT_SWARM_DEBUG") != "" {
@@ -2621,6 +3014,7 @@ func joinSwarm(peers string, replication int) (*ephemeral, func(fn func(done fun
 
 	ps, err := discovery.ParseList(peers)
 	if err != nil {
+		(&ephemeral{loop: loop, tr: tr, stageDir: stageDir}).close()
 		return nil, nil, err
 	}
 	var seeds []ports.NodeID
@@ -2631,18 +3025,37 @@ func joinSwarm(peers string, replication int) (*ephemeral, func(fn func(done fun
 	run := func(fn func(done func())) error {
 		ch := make(chan struct{})
 		loop.Post("api", func() { fn(func() { close(ch) }) })
-		select {
-		case <-ch:
-			return nil
-		case <-time.After(swarmClientOperationCeiling()):
-			// The same ceiling the client REPORTS in its fetch posture, so the
-			// number an operator is shown cannot drift from the one enforced.
-			return fmt.Errorf("swarm operation timed out after %s", swarmClientOperationCeiling())
-		}
+		return awaitWithProgress(ch, swarmClientOperationCeiling(), progressPoll, func() int64 {
+			got := make(chan int64, 1)
+			loop.Post("api-progress", func() { got <- nd.Stats.ShardsPlaced })
+			select {
+			case v := <-got:
+				return v
+			case <-time.After(progressPoll):
+				return -1 // the loop is busy; read as no news, not as progress
+			}
+		})
 	}
-	e := &ephemeral{nd: nd, loop: loop, tr: tr}
+	e := &ephemeral{nd: nd, loop: loop, tr: tr, stageDir: stageDir}
 	if err := run(func(done func()) { nd.Bootstrap(seeds, func() { done() }) }); err != nil {
+		e.close()
 		return nil, nil, err
+	}
+	// Which network these peers are on: their genesis names it, and its hash is its identity.
+	// Printed on stderr so a command's stdout (a link, a listing) stays what scripts parse.
+	if err := run(func(done func()) {
+		nd.FetchNetworkIdentity(seeds, func(pn node.PeerNetwork, ferr error) {
+			if ferr == nil {
+				e.network, e.networkOK = pn, true
+			}
+			done()
+		})
+	}); err == nil {
+		if e.networkOK {
+			fmt.Fprintln(os.Stderr, "network: "+e.network.Display)
+		} else {
+			fmt.Fprintln(os.Stderr, "network: unknown — no peer served the genesis block")
+		}
 	}
 	return e, run, nil
 }
@@ -2650,6 +3063,9 @@ func joinSwarm(peers string, replication int) (*ephemeral, func(fn func(done fun
 func (e *ephemeral) close() {
 	e.tr.Close()
 	e.loop.Stop()
+	if e.stageDir != "" {
+		os.RemoveAll(e.stageDir)
+	}
 }
 
 // AntiReleaseComputeWindow is the COMPUTE budget the anti-release floor is sized
@@ -2671,6 +3087,34 @@ const AntiReleaseComputeWindow = 2 * time.Second
 // just-in-time is not a viable strategy. Derived (not a magic number) from the
 // measured seal rate bond.PlotSealThroughput: 2s × ~270 MB/s ≈ 540 MiB × 2 ≈ 1 GiB.
 const DerivedBondFloor = int64(2) * (int64(AntiReleaseComputeWindow/time.Second) * bond.PlotSealThroughput)
+
+// StackedAttackerSpeedup is how much faster than this repository's sealing code an attacker is
+// assumed to recompute a stacked plot: tuned SHA-256 (SHA-NI) code is about 2× faster, and a faster
+// core about 2× again. Sealing within a layer is sequential, so the speedup is per core, not
+// parallelism.
+const StackedAttackerSpeedup = 4
+
+// stackedFloorFormula is DerivedBondFloor's rule applied to a stacked plot: the smallest plot an
+// attacker StackedAttackerSpeedup× faster than bond.StackedSealThroughput cannot recompute inside
+// AntiReleaseComputeWindow, with the same 2× margin. About 198 MB.
+const stackedFloorFormula = StackedAttackerSpeedup * int64(2) * (int64(AntiReleaseComputeWindow/time.Second) * bond.StackedSealThroughput)
+
+// DerivedStackedBondFloor is the anti-release floor on a network whose every bond is a stacked plot
+// (stacked bonds active from height 1): stackedFloorFormula rounded up to 256 MiB.
+//
+// What it buys: an attacker 4× faster than this code recomputes 256 MiB in about 5.4 s (this code:
+// 21.7 s in memory), against the 1.5 s -bond-answer-latency at which a validator that answers late
+// every time is flagged (sustained-latency suspicion: soft and disclosed, as with the single-layer
+// floor) and the 2 s compute window. The MFL Council reviewed the derivation on 2 December 2026
+// (a full sequential recompute is the right threat model; keeping part of the final layer saves
+// about 1/(2L); cheaper routes come only from inconsistent labels, which the ε bound prices).
+//
+// Why not the single-layer floor (~1 GiB): measured the same day, a 1 GiB stacked plot cannot be
+// sealed on a 2 GB machine (the layer below and the layer being written share the page cache, and
+// random parent reads stall for hours); 256 MiB seals in 11 minutes on an e2-small. If this margin
+// ever looks thin, add layers rather than bytes: recompute time grows with layers × size, but the
+// memory sealing needs grows only with size.
+const DerivedStackedBondFloor = int64(256 << 20)
 
 // MinObjectiveAnchors is the smallest launch set an untrusted objective validator may
 // start from.
@@ -2731,6 +3175,21 @@ func coldStartScaffoldOK(useObjective bool, anchorCount, matureValidators int, w
 // Sized over the LAUNCH SET (the anchors), which is what validatorSetSize itself uses
 // while the network is young; once the network hands off, RequiredQuorum re-sizes over
 // the frozen epoch set at runtime and this default stops mattering.
+// derivedQuorumLine is the start-up line announcing a derived gather target q for a launch of n
+// anchors, where shipped is the -quorum literal it replaces. It states the launch's real fault
+// tolerance f, read back from chain.ByzantineThreshold (a commit needs n−f signers, the proposer and
+// n−f−1 attestations) rather than re-derived here. Below four anchors f is 0 and every anchor must
+// sign, and the line says so plainly rather than implying a tolerance the launch lacks.
+func derivedQuorumLine(q, n, shipped int) string {
+	f := n - 1 - chain.ByzantineThreshold(n)
+	if f < 1 {
+		return fmt.Sprintf("consensus: gather target derived to %d for this untrusted (objective) launch of %d anchor(s): a commit needs the proposer and %d attestation(s), which is every anchor (f = 0). This launch tolerates NO faulty or offline anchor: while any anchor is down, nothing commits. Four anchors are the fewest that tolerate one. Set -quorum explicitly to override",
+			q, n, q)
+	}
+	return fmt.Sprintf("consensus: gather target derived to %d for this untrusted (objective) launch of %d anchor(s): a commit needs the proposer and %d attestation(s), so the launch tolerates f = %d faulty or offline anchor(s). The shipped default %d would have asked every peer to attest and tolerated none. It never sits below the Byzantine bar the commit demands; set -quorum explicitly to override",
+		q, n, q, f, shipped)
+}
+
 func effectiveQuorum(quorumSet bool, explicit int, objectivePath, byzantineSizing bool, anchorCount int) (q int, defaulted bool) {
 	if quorumSet {
 		return explicit, false // an explicit choice always wins, including a raised one
@@ -2779,11 +3238,17 @@ func effectiveBondSize(bondSet bool, explicit int64, objectivePath bool, floor i
 	return floor, true
 }
 
-func effectiveBondFloor(floorSet bool, explicit int64, objectivePath bool) (floor int64, defaulted bool) {
+// allStacked: stacked bonds are active from height 1, so every bond on the network is a stacked
+// plot and the stacked floor prices its release. A network that activates them later holds
+// single-layer bonds first, so it keeps the single-layer floor.
+func effectiveBondFloor(floorSet bool, explicit int64, objectivePath, allStacked bool) (floor int64, defaulted bool) {
 	if floorSet {
 		return explicit, false // an explicit choice always wins, including 0 (opt out)
 	}
 	if objectivePath {
+		if allStacked {
+			return DerivedStackedBondFloor, true
+		}
 		return DerivedBondFloor, true
 	}
 	return explicit, false
@@ -2956,6 +3421,14 @@ const DerivedMatureWindowCycles = 4
 // storage. A network smaller than that keeps its anchors, which is the safe side.
 const DerivedMatureBondedBytes = int64(16) << 40
 
+// DerivedMatureValidators is the Nakamoto coefficient an untrusted launch's anchor shed waits for
+// when the operator names anchors but no coefficient. Four is the smallest set of independent
+// operators that tolerates one faulty one (n >= 3f+1 at f = 1): below it, one operator can stall or
+// split a third of the weight. It is a floor, not the barrier — the shed also waits for
+// DerivedMatureBondedBytes of non-anchor bonded storage held through the maturity window, so a
+// small network keeps its anchors.
+const DerivedMatureValidators = 4
+
 // grantDenyFloorOneFee is the -grant-deny-floor default: the sentinel resolves to ONE
 // publish fee read from the ledger, never a duplicated literal. An empty bucket advances
 // one fee; 0 opts into deny.
@@ -3056,13 +3529,13 @@ func networkIdentityLines(ch *chain.Chain) []string {
 // an anchor from a provider. While it is behind it judges block after block without waiting; at the
 // head it waits -floor-box-interval between looks.
 func startFloorBox(nd *node.Node, clk ports.Clock, cold *chain.Chain, chainID ports.Hash,
-	sources, providers []ports.NodeID, wsCheckpoint string, interval time.Duration, state *floorBoxState) {
-	// The checkpoint was required and parsed at start-up (the anchor rule), so it is present here.
+	sources, providers []ports.NodeID, anchor chain.WSCheckpoint, interval time.Duration, state *floorBoxState) {
+	// The anchor was decided at start-up (floorBoxAnchor), so it is present here.
 	pin := node.FloorBoxPin{ChainID: chainID}
-	h, hash, _ := parseCheckpoint(wsCheckpoint)
+	h, hash := anchor.Height, anchor.Hash
 	pin.Height, pin.Hash = h, hash
 	state.start(h)
-	fmt.Printf("floor box: anchored on the operator's checkpoint %d:%s — every witness is checked against this block's committed roots, so nothing else needs trusting\n", h, hash)
+	fmt.Printf("floor box: anchored on the checkpoint %d:%s — every witness is checked against this block's committed roots, so nothing else needs trusting\n", h, hash)
 	var cycle func()
 	cycle = func() {
 		again := func(wait time.Duration) { clk.AfterFunc(ports.Duration(wait), cycle) }
@@ -3080,6 +3553,17 @@ func startFloorBox(nd *node.Node, clk ports.Clock, cold *chain.Chain, chainID po
 					fmt.Printf("floor-box: verdict=ACCEPTED height=%d providers=%d (judged against witnesses, holding no tree — the full node's verdict; following: pin advanced to %d)\n", v.Height, len(providers), v.Height)
 					state.record("ACCEPTED", v.Height, pin.Height, "")
 					again(0) // behind the head, judge the next block at once
+				case errors.Is(v.Err, node.ErrFloorBoxIssuerKeysPending):
+					// Not a refusal: the box lacks a token signer's issuer key and is fetching it.
+					fmt.Printf("floor-box: verdict=WAITING height=%d providers=%d reason=%v\n", v.Height, len(providers), v.Err)
+					state.record("WAITING", v.Height, pin.Height, fmt.Sprint(v.Err))
+					again(interval)
+				case errors.Is(v.Err, node.ErrFloorBoxIssuerKeysUndecidable):
+					// Still not a refusal: the key has not come within the wait, so the box cannot
+					// check the token and says so by name. It keeps asking; the pin stays.
+					fmt.Printf("floor-box: verdict=UNDECIDABLE height=%d providers=%d reason=%v\n", v.Height, len(providers), v.Err)
+					state.record("UNDECIDABLE", v.Height, pin.Height, fmt.Sprint(v.Err))
+					again(interval)
 				case v.Outcome == chain.Reject:
 					fmt.Printf("floor-box: verdict=REFUSED height=%d providers=%d reason=%v\n", v.Height, len(providers), v.Err)
 					state.record("REFUSED", v.Height, pin.Height, fmt.Sprint(v.Err))
@@ -3145,4 +3629,270 @@ func parseCurators(s string, self ports.NodeID) ([]ports.NodeID, error) {
 		return nil, fmt.Errorf("names no curator")
 	}
 	return out, nil
+}
+
+// useStoreTempDir points this daemon's temporary files — a publish client's staged pieces and
+// an uploaded file's spill — at <store>/tmp, emptied at startup, unless the operator set
+// TMPDIR. A large publish stages its whole object plus parity before placing it, and the
+// system temp directory is often a small RAM-backed tmpfs: a 2.5 GB film failed there with
+// "disk quota exceeded", and a smaller one would quietly have cost RAM instead of disk.
+// Leftovers from a crash are ciphertext, and are removed here.
+// openScratch opens the store a fetch's working set is pulled into: <store>/working/<pid>. Pieces
+// a node only READS never enter its hosted store, so a crash mid-fetch leaves nothing that a
+// restart would answer for, serve or announce (third red team, R3-1, 1 Dec 2026). The hosted store
+// lists only <store>/objects, so this directory is invisible to it. Each process has its own
+// directory, because two client commands can share ~/.silt; at start, a process removes the
+// directories of processes that are gone. That cleanup is housekeeping only: nothing reads scratch
+// to answer a peer, whether or not it is cleaned.
+func openScratch(storeDir string) (ports.ChunkStore, error) {
+	base := filepath.Join(storeDir, "working")
+	if entries, err := os.ReadDir(base); err == nil {
+		for _, e := range entries {
+			pid, perr := strconv.Atoi(e.Name())
+			if perr != nil || pid <= 0 || !processAlive(pid) {
+				_ = os.RemoveAll(filepath.Join(base, e.Name()))
+			}
+		}
+	}
+	dir := filepath.Join(base, strconv.Itoa(os.Getpid()))
+	if err := os.RemoveAll(dir); err != nil {
+		return nil, fmt.Errorf("clearing %s: %w", dir, err)
+	}
+	return diskstore.Open(dir)
+}
+
+func useStoreTempDir(storeDir string) error {
+	if os.Getenv("TMPDIR") != "" {
+		return nil
+	}
+	dir := filepath.Join(storeDir, "tmp")
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("clearing %s: %w", dir, err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.Setenv("TMPDIR", dir)
+}
+
+// progressPoll is how often a client operation checks whether it is still making progress.
+const progressPoll = 15 * time.Second
+
+// awaitWithProgress waits for done. It gives up only when ceiling passes with no progress —
+// progress() reports a count that rises while work lands (a publish's placed shards). The
+// ceiling is the derived backstop against a HANG (swarmClientOperationCeiling); a fixed
+// deadline instead capped how LARGE a publish could be: a 2.5 GB film needs ~4 GB of pieces
+// placed, half an hour at a couple of MB/s, and was killed at 6m39s every time.
+func awaitWithProgress(done <-chan struct{}, ceiling, poll time.Duration, progress func() int64) error {
+	deadline := time.Now().Add(ceiling)
+	last := progress()
+	tick := time.NewTicker(poll)
+	defer tick.Stop()
+	for {
+		select {
+		case <-done:
+			return nil
+		case <-tick.C:
+			if v := progress(); v > last {
+				last, deadline = v, time.Now().Add(ceiling)
+			}
+			if time.Now().After(deadline) {
+				// The same ceiling the client REPORTS in its fetch posture, so the number an
+				// operator is shown cannot drift from the one enforced.
+				return fmt.Errorf("swarm operation made no progress for %s", ceiling)
+			}
+		}
+	}
+}
+
+// serveAddressRate reads -serve-ip-rate: a size, 0 for no limit, or empty for twice -serve-rate
+// (room for two machines behind one address), and no limit when -serve-rate is empty too.
+func serveAddressRate(ipRate, perPeer string) (int64, error) {
+	switch strings.TrimSpace(ipRate) {
+	case "0":
+		return 0, nil
+	case "":
+		if perPeer == "" {
+			return 0, nil
+		}
+		r, err := parseSize(perPeer)
+		if err != nil {
+			return 0, fmt.Errorf("-serve-rate: %w", err)
+		}
+		return 2 * r, nil
+	}
+	r, err := parseSize(ipRate)
+	if err != nil {
+		return 0, fmt.Errorf("-serve-ip-rate: %w", err)
+	}
+	return r, nil
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "no limit"
+	}
+	return s
+}
+
+// beaconFinalityConfigError refuses an objective network with stacked bonds that opts out of the
+// Byzantine quorum (-byzantine-quorum=false). Stacked layers draw their challenges from the
+// init-challenge beacon, which rests on BFT finality: under the Byzantine quorum every committed
+// block is final, so no beacon draw is ever reorged. A trusted swarm (-min-rep 0) runs the legacy
+// path, which has no objective chain and no beacon, and is unaffected. The chain refuses the same
+// configuration at its genesis (chain.ErrBeaconNeedsFinality); this says so before any state is built.
+func beaconFinalityConfigError(objective bool, stackedActivation uint64, byzantine bool) error {
+	if objective && stackedActivation > 0 && !byzantine {
+		return fmt.Errorf("-byzantine-quorum=false with stacked bonds (active from height %d) on an objective network: "+
+			"each stacked layer's challenge comes from the init-challenge beacon, which needs every committed block to be final, "+
+			"and only the Byzantine quorum makes it so. Drop -byzantine-quorum=false, or run a trusted swarm (-min-rep 0)", stackedActivation)
+	}
+	return nil
+}
+
+// stackedActivationHeight is the stacked-bond activation every network this binary mints commits
+// (ConsensusParams key 23): stacked plots from height 1. Single-layer (v5) bonds were removed from
+// the launch era (MFL Council, 5 Dec 2026), so there is no flag: an objective genesis with any
+// other value is refused (chain.ErrSingleLayerBonds), and a trusted swarm (-min-rep 0) has no
+// objective chain for it to govern.
+const stackedActivationHeight = 1
+
+// weakSubjectivityExit is the daemon's answer to a proven weak-subjectivity gap: the node is more than
+// the period behind the network with nothing recent it trusts, so it prints the remedy and exits
+// non-zero rather than retry a sync that can never become safe. It is a variable so a test can
+// observe it without exiting.
+var weakSubjectivityExit = func(err error) {
+	fmt.Fprintf(os.Stderr, "silt: refusing to sync: %v\n", err)
+	os.Exit(3)
+}
+
+// committedPublishKeyWindows is the publish-key rotation window and overlap a genesis commits: on a
+// strict network that names no token issuers (the one kind that takes registrations), the rotation
+// flag and the overlap flag, an unset overlap resolved to one epoch or, with epochs off, 64 blocks;
+// elsewhere nothing, so such a genesis encodes exactly as before.
+func committedPublishKeyWindows(strict bool, issuers int, rotation, overlap, epochBlocks uint64) (uint64, uint64) {
+	if !strict || issuers > 0 {
+		return 0, 0
+	}
+	if overlap == 0 {
+		overlap = epochBlocks
+		if overlap == 0 {
+			overlap = chain.DefaultPublishKeyOverlapEpochsOff
+		}
+	}
+	return rotation, overlap
+}
+
+// strictEntryBytesCap is the entry ceiling a genesis commits: the flag's value on a strict network,
+// where it is a validity rule, and nothing on a network without strict payloads, whose genesis then
+// encodes exactly as before.
+func strictEntryBytesCap(strict bool, v int) int {
+	if !strict {
+		return 0
+	}
+	return v
+}
+
+// committedTokenQuorum is the token quorum a genesis commits: the founder's -require-tokens when
+// set, else on a closed-publishing network the number derived from its issuers, else on an
+// untrusted (objective) swarm the number derived from its launch anchors, else none. Every node of
+// a network computes it from the same genesis flags (and -join sets them from the genesis), so it
+// is one number; validity reads only the committed value. A quorum the named issuers cannot meet is
+// refused here rather than discovered as a network that can never publish.
+func committedTokenQuorum(flag int, set bool, issuers int, objective bool, anchors int) (int, error) {
+	q := flag
+	switch {
+	case issuers > 0:
+		if !set {
+			q = derivedTokenQuorum(issuers)
+		}
+		if q < 1 || q > issuers {
+			return 0, fmt.Errorf("-require-tokens %d: this network's genesis names %d token issuers, so a token needs between 1 and %d of their signatures", q, issuers, issuers)
+		}
+	case !set && objective && anchors > 0:
+		q = derivedTokenQuorum(anchors)
+	}
+	return q, nil
+}
+
+// publishingLine is the daemon's publishing-readiness line for r (r.Needed > 0).
+func publishingLine(r node.PublishingReadiness) string {
+	if r.Open {
+		return fmt.Sprintf("publishing: open — %d validator(s) can issue publish tokens; a publish needs %d issuer signature(s)", r.Issuers, r.Needed)
+	}
+	return fmt.Sprintf("publishing: not open yet — this network needs %d issuer signature(s); only %d validator(s) can issue so far. It opens once %d validators can issue (anchors bonded and, where keys are committed on chain, their publish keys committed)", r.Needed, r.Issuers, r.Needed)
+}
+
+// handOffHeldLine is the on-chain answer to "why hasn't this network handed off?" while its genesis
+// anchors govern: how many of them hold a qualified bond, of the strict majority the hand-off needs.
+// Empty once the network has handed off, or when it has no anchors.
+func handOffHeldLine(ch *chain.Chain) string {
+	bonded, anchors := ch.AnchorsBonded()
+	if anchors == 0 || ch.HandedOff() {
+		return ""
+	}
+	return fmt.Sprintf("hand-off held: %d of %d anchors bonded (it needs %d, and the maturity bar)", bonded, anchors, anchors/2+1)
+}
+
+// paramlessGenesisNeedsEpochs refuses a chain whose genesis commits no params when this node's own
+// config would hand off with epochs off (ConsensusParams.HandOffNeedsEpochs). A genesis with params
+// was already held to the rule at AppendGenesis.
+func paramlessGenesisNeedsEpochs(ch *chain.Chain, local chain.ConsensusParams) error {
+	if ch.Len() == 0 || ch.BlockAt(0).Params != nil {
+		return nil
+	}
+	return local.HandOffNeedsEpochs()
+}
+
+// peerGenesisCheck refuses a node whose own genesis differs from the one its -bootstrap peers serve,
+// naming both networks. served=false (no peer served a genesis) is no mismatch.
+func peerGenesisCheck(own ports.Hash, ownName string, peers node.PeerNetwork, served bool) error {
+	if !served || peers.ID == own {
+		return nil
+	}
+	return fmt.Errorf("genesis: REFUSING TO START — this node's chain is %s, but its -bootstrap peers serve %s. "+
+		"It would run alone on a network of one. Start with -join to adopt the peers' network (move this store's chain aside first), "+
+		"or point -bootstrap at peers of %s", chain.NetworkIdentityOf(ownName, own), peers.Display, chain.NetworkIdentityOf(ownName, own))
+}
+
+// networkNameOf is the name ch's genesis commits ("" if none).
+func networkNameOf(ch *chain.Chain) string {
+	if g := ch.BlockAt(0); g.Params != nil {
+		return g.Params.NetworkName
+	}
+	return ""
+}
+
+// errReputationModeRemoved refuses the removed reputation mode.
+var errReputationModeRemoved = errors.New("consensus: REFUSING TO START — reputation mode (-objective=false with -min-rep > 0) is removed. " +
+	"Two of its validators publishing at the same height each signed its own block and refused the other's, and the mode never " +
+	"changed round, so the chain stopped for good. Run the default objective mode (drop -objective=false; launch with -anchors), " +
+	"or a trusted self-commit deployment with -min-rep 0")
+
+// errTrustedHasPeers refuses a trusted validator configured to share its network.
+var errTrustedHasPeers = errors.New("consensus: REFUSING TO START — a trusted network (-min-rep 0) runs exactly one validator, " +
+	"so a trusted validator takes no -quorum and no -attesters. Two trusted validators fork the chain or stop it for good. " +
+	"For one validator, pass -quorum 0 and drop -attesters (other nodes follow it with -bootstrap). " +
+	"For more than one validator, run the default objective mode: drop -min-rep 0 and launch with -anchors")
+
+// trustedRunsOneValidator refuses a trusted (non-objective) validator whose flags name a quorum or
+// attesters, at every start: minting, -join (whose -quorum is the genesis's) and a restart. The
+// runtime half, a block from another validator on this genesis, is the node's trusted-sole check.
+func trustedRunsOneValidator(objective bool, minRep int64, quorum int, attesters string) error {
+	if objective && minRep > 0 {
+		return nil
+	}
+	if quorum > 0 || strings.TrimSpace(attesters) != "" {
+		return errTrustedHasPeers
+	}
+	return nil
+}
+
+// reputationModeRemoved refuses -objective=false with -min-rep > 0 on a chain role, at every start:
+// minting, -join (the mode was node-local, so the flags decide) and a restart on an existing store.
+func reputationModeRemoved(objective bool, minRep int64) error {
+	if !objective && minRep > 0 {
+		return errReputationModeRemoved
+	}
+	return nil
 }

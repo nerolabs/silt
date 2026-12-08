@@ -214,6 +214,13 @@ func loopRun(loop *eventloop.Loop) func(fn func(done func())) error {
 func TestPublishTokenFailureNamesTheCreditCause(t *testing.T) {
 	nd, loop := testClientNode(t, 9602)
 	unreachable := identity.FromSeed(9603).NodeID()
+	// The client knows its network (as -chain-id or the peers' genesis tells it), so the failure
+	// under test is the unreachable validator, not a missing identity.
+	idSet := make(chan error, 1)
+	loop.Post("test", func() { idSet <- nd.SetNetworkIdentity(ports.HashBytes([]byte("chainless-client-net"))) })
+	if err := <-idSet; err != nil {
+		t.Fatal(err)
+	}
 
 	var gotErr error
 	done := make(chan struct{})

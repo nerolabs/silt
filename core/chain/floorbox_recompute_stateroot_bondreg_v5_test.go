@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -28,8 +28,8 @@ type bondFixture struct {
 	c          *Chain
 	prevRoot   ports.Hash
 	prover     *statehash.Prover
-	proposer   ed25519.PrivateKey
-	squatter   ed25519.PrivateKey
+	proposer   *hybridsig.PrivateKey
+	squatter   *hybridsig.PrivateKey
 	sharedRoot ports.Hash
 }
 
@@ -215,7 +215,7 @@ func (f bondFixture) bondWitness(t *testing.T, b Block, affectedBuckets []uint64
 	for id, h := range f.c.bondRegHeight {
 		preBRH[id] = h
 	}
-	delta, err := f.c.stateRootBondRegWriteSet(f.prevRoot, b, preBonded, preQualified, preSlashed, screens, preBRH)
+	delta, err := f.c.stateRootBondRegWriteSet(f.prevRoot, b, preBonded, preQualified, preSlashed, screens, preBRH, nil, nil)
 	if err != nil {
 		t.Fatalf("stateRootBondRegWriteSet: %v", err)
 	}
@@ -236,7 +236,7 @@ func (f bondFixture) bondWitness(t *testing.T, b Block, affectedBuckets []uint64
 	}
 	// Class M: mature-from-genesis fixture ⇒ everMature already latched (pre=true), no crossing.
 	w.Maturity = latchedMaturityWitness(t, f.prover, f.preValue)
-	return w
+	return withKeyLeaves(t, f.c, f.prover, b, w)
 }
 
 // --- Ablation 1: FRESH bond reg AGREES with real apply. ---

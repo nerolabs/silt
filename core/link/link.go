@@ -38,7 +38,23 @@ const (
 type Handle struct {
 	Root ports.Hash
 	Key  [32]byte // the link key; layout and content keys derive from it
+	// Network is the tag of the network the link was minted on (NetworkTag of its genesis hash),
+	// or "" for a link that names none (every link minted before tags, and a client that could not
+	// learn its network). A fetch whose peers serve another network refuses a tagged link, so a
+	// link from one silt network cannot quietly resolve against another.
+	Network string
 }
+
+// networkTagWidth is the hex length of a network tag: the same tag every surface shows beside a
+// network's name (core/chain NetworkIdentityOf), so a person can match a link to a network by eye.
+const networkTagWidth = 12
+
+// NetworkTag is the tag of the network whose genesis hash is id.
+func NetworkTag(id ports.Hash) string { return id.String()[:networkTagWidth] }
+
+// OnNetwork reports whether a tagged link belongs to the network whose genesis hash is id. An
+// untagged link names no network and belongs to any.
+func (h Handle) OnNetwork(id ports.Hash) bool { return h.Network == "" || h.Network == NetworkTag(id) }
 
 // CareHandle is the maintenance capability: repair and audit, no
 // decryption.
@@ -57,7 +73,11 @@ func (h Handle) Care() CareHandle {
 }
 
 func (h Handle) String() string {
-	return fullPrefix + encodePart(h.Root[:]) + ":" + encodePart(h.Key[:])
+	s := fullPrefix + encodePart(h.Root[:]) + ":" + encodePart(h.Key[:])
+	if h.Network != "" {
+		s += ":" + h.Network
+	}
+	return s
 }
 
 func (c CareHandle) String() string {
@@ -99,11 +119,31 @@ func Parse(s string) (Handle, error) {
 		}
 		return Handle{}, fmt.Errorf("link: not a %s link", fullPrefix)
 	}
+	// An optional third segment is the network tag (base64url values never contain ':').
+	var network string
+	if i := strings.LastIndex(body, ":"); i >= 0 && strings.Count(body, ":") == 2 {
+		body, network = body[:i], body[i+1:]
+		if !validNetworkTag(network) {
+			return Handle{}, fmt.Errorf("link: network tag %q is not %d lowercase hex characters", network, networkTagWidth)
+		}
+	}
 	root, key, err := splitBody(body)
 	if err != nil {
 		return Handle{}, err
 	}
-	return Handle{Root: root, Key: key}, nil
+	return Handle{Root: root, Key: key, Network: network}, nil
+}
+
+func validNetworkTag(s string) bool {
+	if len(s) != networkTagWidth {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // ParseCare reads a care link.

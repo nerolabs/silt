@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"fmt"
 	"strings"
 	"sync"
@@ -10,6 +9,7 @@ import (
 	"github.com/fxamacker/cbor/v2"
 	"github.com/nerolabs/silt/adapters/identity"
 	"github.com/nerolabs/silt/core/chain"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -147,7 +147,7 @@ func TestModelCheck_DesigneeMustProposeAtCertificateRound(t *testing.T) {
 	// the "pending work" that arms maybeAdvanceRound, matching s1s2World's
 	// convention.
 	reg5 := identity.FromSeed(890010)
-	regPub := append([]byte(nil), reg5.Signer().Public().(ed25519.PublicKey)...)
+	regPub := append([]byte(nil), reg5.Signer().Public()...)
 	reg := chain.NewBondReg(reg5.Signer(), ports.HashBytes(regPub), 2<<20, []byte("stub"), g.Hash(), 0)
 	arm := func(nd *Node) { nd.pendingBondRegs = []pendingBondReg{{R: reg}} }
 	arm(designee)
@@ -1181,7 +1181,7 @@ func TestModelCheck_ForwardCommitsEntriesNeverRegs(t *testing.T) {
 	// both lanes' forward decision exercised in one schedule.
 	w.pendingEntries = []pendingEntry{{E: mkEntry("-10-entry"), At: height}}
 	thirdParty := identity.FromSeed(890099)
-	tpPub := append([]byte(nil), thirdParty.Signer().Public().(ed25519.PublicKey)...)
+	tpPub := append([]byte(nil), thirdParty.Signer().Public()...)
 	thirdPartyReg := chain.NewBondReg(thirdParty.Signer(), ports.HashBytes(tpPub), 2<<20, []byte("stub"), g.Hash(), 0)
 	w.pendingBondRegs = []pendingBondReg{{R: thirdPartyReg}}
 
@@ -1880,7 +1880,7 @@ func TestModelCheck_RoundZeroCertificateRefusedUnverified(t *testing.T) {
 	// real, claiming an ARBITRARY target round (5) under a fabricated
 	// sender key — this is what WOULD land in rs.Changes[5] if the round-0
 	// guard did not refuse it first.
-	fakeSender := make([]byte, ed25519.PublicKeySize)
+	fakeSender := make([]byte, hybridsig.PublicKeySize)
 	for i := range fakeSender {
 		fakeSender[i] = byte(i + 1)
 	}

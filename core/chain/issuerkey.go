@@ -69,15 +69,15 @@ package chain
 // divergence. See
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
-// issuerKeyRegDomain separates the registration signature from every other ed25519
+// issuerKeyRegDomain separates the registration signature from every other hybrid
 // signature a validator makes, so a block signature or an attestation can never be
 // replayed as a key registration.
 const issuerKeyRegDomain = "silt/demand/issuerkey/v1"
@@ -88,8 +88,8 @@ var (
 	// committed state outside the committed root.
 	ErrIssuerKeyEra = errors.New("chain: demand-issuer key registration requires a v5 block (the era-3 leaf set does not commit it)")
 
-	// ErrIssuerKeySig rejects a registration whose ed25519 signature does not verify
-	// under its own declared public key, or whose key is not a well-formed ed25519
+	// ErrIssuerKeySig rejects a registration whose hybrid signature does not verify
+	// under its own declared public key, or whose key is not a well-formed hybrid
 	// key. The record is self-verifying, like an Equivocation.
 	ErrIssuerKeySig = errors.New("chain: demand-issuer key registration signature does not verify")
 
@@ -101,6 +101,11 @@ var (
 	// bond while objective mode is on: without it the keyspace is unbounded by
 	// anything Sybil-priced.
 	ErrIssuerKeyUnbonded = errors.New("chain: demand-issuer key registration from an identity with no committed bond")
+
+	// ErrIssuerKeyNotIssuer rejects a registration from an identity outside the genesis
+	// TokenIssuers on a network that closes publishing: there, its named issuers are the only
+	// issuers of any token, so a stranger who bonds cannot become one.
+	ErrIssuerKeyNotIssuer = errors.New("chain: demand-issuer key registration from an identity this network's genesis does not name as a token issuer")
 )
 
 // IssuerKeyReg is a validator's SELF-VERIFYING commitment of its demand-token issuer
@@ -111,7 +116,7 @@ var (
 // Additive on the wire: a block with no registrations omits the field entirely and
 // hashes exactly as before.
 type IssuerKeyReg struct {
-	// Pub is the issuer's ed25519 IDENTITY public key. IssuerID =
+	// Pub is the issuer's hybrid IDENTITY public key. IssuerID =
 	// sha256(Pub).
 	Pub []byte `cbor:"1,keyasint"`
 	// Epoch is the epoch this key signs demand withdrawals for.
@@ -119,7 +124,7 @@ type IssuerKeyReg struct {
 	// Fingerprint is sha256(blindtoken.MarshalPub(key_Epoch)) — the RSA blind-signing
 	// public key's commitment. See demand.KeyFingerprint.
 	Fingerprint ports.Hash `cbor:"3,keyasint"`
-	// Sig is Pub's ed25519 signature over issuerKeyRegMsg.
+	// Sig is Pub's hybrid signature over issuerKeyRegMsg.
 	Sig []byte `cbor:"4,keyasint"`
 }
 
@@ -146,10 +151,10 @@ func issuerKeyRegMsg(id ports.NodeID, epoch uint64, fp ports.Hash) []byte {
 // SignIssuerKeyReg builds a signed registration binding key_epoch's fingerprint to
 // priv's identity. The issuer side of the binding; the verifier side is
 // VerifyIssuerKeyReg.
-func SignIssuerKeyReg(priv ed25519.PrivateKey, epoch uint64, fp ports.Hash) IssuerKeyReg {
-	pub := append([]byte(nil), priv.Public().(ed25519.PublicKey)...)
+func SignIssuerKeyReg(priv *hybridsig.PrivateKey, epoch uint64, fp ports.Hash) IssuerKeyReg {
+	pub := append([]byte(nil), priv.Public()...)
 	r := IssuerKeyReg{Pub: pub, Epoch: epoch, Fingerprint: fp}
-	r.Sig = ed25519.Sign(priv, issuerKeyRegMsg(r.IssuerID(), epoch, fp))
+	r.Sig = priv.Sign(IssuerKeySigDomain, issuerKeyRegMsg(r.IssuerID(), epoch, fp))
 	return r
 }
 
@@ -157,10 +162,10 @@ func SignIssuerKeyReg(priv ed25519.PrivateKey, epoch uint64, fp ports.Hash) Issu
 // signed. It says nothing about epoch range or bonding — those are chain context and
 // live in validateIssuerKeys.
 func VerifyIssuerKeyReg(r IssuerKeyReg) bool {
-	if len(r.Pub) != ed25519.PublicKeySize || len(r.Sig) != ed25519.SignatureSize {
+	if len(r.Pub) != hybridsig.PublicKeySize || len(r.Sig) != hybridsig.SignatureSize {
 		return false
 	}
-	return ed25519.Verify(r.Pub, issuerKeyRegMsg(r.IssuerID(), r.Epoch, r.Fingerprint), r.Sig)
+	return hybridsig.Verify(r.Pub, IssuerKeySigDomain, issuerKeyRegMsg(r.IssuerID(), r.Epoch, r.Fingerprint), r.Sig)
 }
 
 // issuerKeyPrePublish is how many epochs AHEAD of the block's own epoch a
@@ -220,6 +225,9 @@ func (c *Chain) validateIssuerKeys(b *Block) error {
 			return fmt.Errorf("%w: epoch %d, block epoch %d, pre-publish window %d",
 				ErrIssuerKeyEpoch, r.Epoch, cur, issuerKeyPrePublish)
 		}
+		if len(c.cfg.TokenIssuers) > 0 && !c.cfg.IsTokenIssuer(r.IssuerID()) {
+			return fmt.Errorf("%w: %x", ErrIssuerKeyNotIssuer, r.IssuerID())
+		}
 		// In objective mode the keyspace is bounded to the Sybil-priced bonded set ×
 		// the epoch band. Without MinBond there is no committed bond ledger to test
 		// against, so the gate is inert (the same condition BondReg qualification uses).
@@ -256,6 +264,9 @@ func (c *Chain) validateGenesisIssuerKeys(b *Block) error {
 		if r.Epoch > issuerKeyPrePublish {
 			return fmt.Errorf("%w: genesis epoch %d, pre-publish window %d",
 				ErrIssuerKeyEpoch, r.Epoch, issuerKeyPrePublish)
+		}
+		if len(c.cfg.TokenIssuers) > 0 && !c.cfg.IsTokenIssuer(r.IssuerID()) {
+			return fmt.Errorf("%w: %x (genesis index %d)", ErrIssuerKeyNotIssuer, r.IssuerID(), i)
 		}
 	}
 	return nil
@@ -355,8 +366,22 @@ func (c *Chain) IssuerKeyCommitment(issuer ports.NodeID, epoch uint64) (ports.Ha
 // changes: an attester still accepts a block carrying a registration this proposer
 // chose to defer, so a mixed swarm cannot fork on it. Same shape as the IsSlashed
 // filter on pending bond regs.
+//
+// On a closed-publishing network it also mirrors the issuer clause: a registration from an
+// identity outside the genesis TokenIssuers is never valid there, so a proposer that folded one
+// would fail its own pre-check on every proposal while the registration stayed queued, and any
+// bonded stranger could stall every honest proposer by submitting its key each epoch.
 func (c *Chain) IssuerKeyRegAdmissible(issuer ports.NodeID) bool {
+	if len(c.cfg.TokenIssuers) > 0 && !c.cfg.IsTokenIssuer(issuer) {
+		return false
+	}
 	return c.cfg.MinBond == 0 || c.bonded[issuer] > 0
+}
+
+// MayIssue reports whether id may hold issuer keys on this network: anyone where publishing is
+// open, and only the genesis TokenIssuers where it is closed.
+func (c *Chain) MayIssue(id ports.NodeID) bool {
+	return len(c.cfg.TokenIssuers) == 0 || c.cfg.IsTokenIssuer(id)
 }
 
 // cloneIssuerKeyCommit deep-copies the committed binding so a dry-run apply mutates

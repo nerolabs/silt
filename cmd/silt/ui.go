@@ -41,6 +41,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nerolabs/silt/adapters/eventloop"
@@ -60,6 +61,10 @@ var uiFiles embed.FS
 type uiServer struct {
 	loop *eventloop.Loop
 	nd   *node.Node
+	// network is the identity a chainless node learned from a peer (setNetwork); a node with a
+	// chain reports its own.
+	network   atomic.Value // string
+	networkID atomic.Value // ports.Hash
 	// registryValidators are the validators behind -registry, asked for the network's publish
 	// requirements by a daemon that holds no chain of its own.
 	registryValidators []ports.NodeID
@@ -78,6 +83,7 @@ type uiServer struct {
 	serveFetched  bool                                 // UI fetches are retained, hosted and announced (consumer==provider)
 	token         string                               // per-daemon bearer token gating state-changing calls
 	traffic       func() map[string]tcpnet.KindTraffic // the transport's meter; nil when there is none
+	writesRefused func() int64                         // -writers' refusal count; nil when anyone may write
 	webOrigins    []string                             // extra web origins allowed to draw content (e.g. https://app.example.com); off by default. Lets a hosted resolver surface render from this local node.
 	addressCap    addressCapConfig                     // The configured observed-address cap, reported with series A/B/E
 	// statusExtra, when non-nil, fills the one optional extra block on GET
@@ -226,6 +232,11 @@ type relayFanInInfo struct {
 	Clients   int     `json:"clients"`  // RELAYED entries in the table
 	TopShare  float64 `json:"topShare"` // the top relay's share of them (0 when none)
 	PerRelay  []int   `json:"perRelay"` // clients per relay, descending, unnamed
+}
+
+type writersInfo struct {
+	Restricted bool  `json:"restricted"`
+	Refused    int64 `json:"refused"`
 }
 
 func className(c ports.PeerClass) string {
@@ -532,6 +543,9 @@ type chainInfo struct {
 	// this node stalled at an era boundary it has not been upgraded for. Always
 	// present, so a zero count reads as "none seen", not "not computed".
 	ForeignFormat node.ForeignFormat `json:"foreignFormat"`
+	// OtherValidator is another validator a trusted validator has refused blocks from: a trusted
+	// network runs one validator, so a non-zero count means a second one is running. Always present.
+	OtherValidator node.OtherValidator `json:"otherValidator"`
 	// Following is true on a non-voting replica (a repair judge that is not a
 	// validator). SelfBonded is whether this replica shows this node's own bond
 	// committed at the bond floor and unslashed: the bond a false repair claim it made
@@ -541,18 +555,25 @@ type chainInfo struct {
 	// VersionFloor is the maintainers' version-floor advisory in force and this node's release
 	// against it; absent until one is committed.
 	VersionFloor *node.VersionFloorStatus `json:"versionFloor,omitempty"`
+	// Publishing is whether this network takes a publish yet: the issuer signatures a publish
+	// token needs and how many validators can issue so far. Always present; needed 0 means
+	// publishes carry no token.
+	Publishing node.PublishingReadiness `json:"publishing"`
 }
 
 // statusInfo is the GET /api/status document. It is a NAMED type because it is cached:
 // see statusSnapshotInterval for why, and computeStatus/apiStatus for how.
 type statusInfo struct {
-	ID        string `json:"id"`
-	Peer      string `json:"peer"`
-	UptimeSec int64  `json:"uptimeSec"`
-	CapUsed   int64  `json:"capUsed"`
-	CapTotal  int64  `json:"capTotal"`
-	Chunks    int    `json:"chunks"`
-	Peers     int    `json:"peers"`
+	// NetworkIdentity is the network this node is on, "name [tag] (genesis hash)" (the name never
+	// without its tag): from its own chain, or, for a node that holds none, from a peer's genesis.
+	NetworkIdentity string `json:"networkIdentity,omitempty"`
+	ID              string `json:"id"`
+	Peer            string `json:"peer"`
+	UptimeSec       int64  `json:"uptimeSec"`
+	CapUsed         int64  `json:"capUsed"`
+	CapTotal        int64  `json:"capTotal"`
+	Chunks          int    `json:"chunks"`
+	Peers           int    `json:"peers"`
 	// Stats is the WHOLE node.Stats block, or absent with countersWithheld when the
 	// privacy clause fires for an unauthenticated reader. The whole block, on purpose,
 	// and this over-withholds relative to's letter ("stats.bytesServed"): node.Stats
@@ -601,6 +622,9 @@ type statusInfo struct {
 	// message kind since start (tcpnet.Transport.Traffic). Node-wide, no peer
 	// identities; served to the token holder only, like the delivery telemetry.
 	Traffic map[string]tcpnet.KindTraffic `json:"traffic,omitempty"`
+	// Writers is present when -writers limits who may write: the node is open to read and
+	// serve, closed to writes from anyone else, and Refused counts what it turned away.
+	Writers *writersInfo `json:"writers,omitempty"`
 	// Privacy reports the -privacy posture on every response, tokened or not: mode is the
 	// flag in force, default is the compiled default. A page renders the pre-release
 	// banner when mode is "off"; a fleet observer can tell "withheld by policy" from
@@ -984,6 +1008,11 @@ func (s *uiServer) invalidateStatus() {
 // once per request.
 func (s *uiServer) computeStatus(now time.Time) *statusInfo {
 	out := &statusInfo{}
+	if ch := s.nd.Chain(); ch != nil && ch.Len() > 0 {
+		out.NetworkIdentity = ch.NetworkIdentity()
+	} else if v, ok := s.network.Load().(string); ok {
+		out.NetworkIdentity = v
+	}
 	out.ID = s.nd.ID().String()
 	out.Peer = s.selfPeer
 	uptime := now.Sub(s.started)
@@ -1008,11 +1037,15 @@ func (s *uiServer) computeStatus(now time.Time) *statusInfo {
 			out.Traffic = s.traffic()
 		}
 		out.Network = s.nd.EstimateNetwork()
+		if s.writesRefused != nil {
+			out.Writers = &writersInfo{Restricted: true, Refused: s.writesRefused()}
+		}
 		if ch := s.nd.Chain(); ch != nil {
 			era := ch.EraState()
 			out.Chain = &chainInfo{Height: ch.Len(), Entries: ch.EntryCount(),
-				HeadVersion: era.Census.HeadVersion, Era: era, ForeignFormat: s.nd.ForeignFormat(),
+				HeadVersion: era.Census.HeadVersion, Era: era, ForeignFormat: s.nd.ForeignFormat(), OtherValidator: s.nd.OtherValidator(),
 				Following: s.nd.ChainFollower(), SelfBonded: ch.BondQualified(s.nd.ID())}
+			out.Chain.Publishing, _ = s.nd.PublishingReadiness()
 			if vf, ok := s.nd.VersionFloor(); ok {
 				out.Chain.VersionFloor = &vf
 			}
@@ -1621,7 +1654,10 @@ func (s *uiServer) apiPublish(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 400, fmt.Errorf("this daemon has no registry configured"))
 		return
 	}
-	if err := r.ParseMultipartForm(512 << 20); err != nil {
+	// 32 MB of an upload in memory; the rest spills to a temporary file. It was 512 MB, which
+	// a 2 GB floor box cannot spare beside a publish — and Stage now streams, so a large file
+	// costs disk, not RAM, end to end.
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
 		httpError(w, 400, err)
 		return
 	}
@@ -1690,9 +1726,26 @@ func (s *uiServer) apiPublish(w http.ResponseWriter, r *http.Request) {
 			done()
 			return
 		}
-		e.nd.DistributeFrom(e.nd.Store(), entry, m, func(p int, derr error) {
-			placed, distErr, staged = p, derr, entry
-			done()
+		distribute := func(entry ports.Entry) {
+			e.nd.DistributeFrom(e.nd.Store(), entry, m, func(p int, derr error) {
+				placed, distErr, staged = p, derr, entry
+				done()
+			})
+		}
+		// A closed-publishing network takes the entry only with k of its pinned issuers'
+		// endorsements; k is the token's quorum, which the token was gathered for.
+		issuers, chainID, closed := genesisEndorsers(e)
+		if !closed || tok == nil {
+			distribute(entry)
+			return
+		}
+		e.nd.AcquireEndorsements(entry, chainID, issuers, len(tok.Sigs), func(endorsed ports.Entry, eerr error) {
+			if eerr != nil {
+				opErr = fmt.Errorf("issuer endorsements: %w", eerr)
+				done()
+				return
+			}
+			distribute(endorsed)
 		})
 	})
 	if rerr != nil {
@@ -1725,6 +1778,9 @@ func (s *uiServer) apiPublish(w http.ResponseWriter, r *http.Request) {
 		ch := h.Care()
 		s.onLoop(func() { s.nd.Care(s.reg, ch) })
 		cared = true
+	}
+	if id, ok := s.currentNetworkID(); ok {
+		h.Network = link.NetworkTag(id) // the link names the network it was published on
 	}
 	writeJSON(w, map[string]any{
 		"name":      hdr.Filename,
@@ -1810,6 +1866,30 @@ func (s *uiServer) apiFetch(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 400, err)
 		return
 	}
+	if id, ok := s.currentNetworkID(); ok && !h.OnNetwork(id) {
+		httpError(w, 400, fmt.Errorf("this link is from the network tagged [%s], not the one this node is on [%s]", h.Network, link.NetworkTag(id)))
+		return
+	}
+	w.Header().Set("Accept-Ranges", "bytes")
+	spec := r.Header.Get("Range")
+	if q := r.URL.Query(); q.Get("length") != "" {
+		// The same range as query parameters, for a browser page whose Range header would
+		// cost a CORS preflight to a local node: ?offset=O&length=N is bytes=O-(O+N-1).
+		off, oerr := strconv.ParseInt(q.Get("offset"), 10, 64)
+		n, nerr := strconv.ParseInt(q.Get("length"), 10, 64)
+		if q.Get("offset") == "" {
+			off, oerr = 0, nil
+		}
+		if oerr != nil || nerr != nil || off < 0 || n <= 0 {
+			httpError(w, 400, fmt.Errorf("offset and length must be a non-negative offset and a positive length"))
+			return
+		}
+		spec = fmt.Sprintf("bytes=%d-%d", off, off+n-1)
+	}
+	if spec != "" {
+		s.apiFetchRange(w, h, spec)
+		return
+	}
 
 	// Local-store fast path: if this node already holds the content,
 	// reconstruct it straight from the local store — no ephemeral swarm node,
@@ -1872,6 +1952,98 @@ func (s *uiServer) apiFetch(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition",
 		fmt.Sprintf("attachment; filename=%q", h.Root.String()[:16]+".bin"))
 	io.Copy(w, &buf)
+}
+
+// apiFetchRange serves one HTTP byte range of the file h names (RFC 9110 §14): 206 with
+// Content-Range, or 416 when the range is unsatisfiable. It pulls only the chunks the range
+// covers (NetGetRange), so a video player can read a large file a few seconds at a time.
+// Only a single range is served; a multi-range or malformed header is answered 416 rather
+// than ignored, because ignoring it means sending, and holding in memory, the whole file.
+func (s *uiServer) apiFetchRange(w http.ResponseWriter, h link.Handle, spec string) {
+	onLoop := func(name string, fn func(done func())) error {
+		fin := make(chan struct{})
+		s.loop.Post(name, func() { fn(func() { close(fin) }) })
+		select {
+		case <-fin:
+			return nil
+		case <-time.After(2 * time.Minute):
+			return fmt.Errorf("swarm fetch timed out")
+		}
+	}
+	var size int64
+	var serr error
+	if err := onLoop("api-fetch-size", func(done func()) {
+		s.nd.NetFileSize(s.reg, h, func(n int64, err error) { size, serr = n, err; done() })
+	}); err != nil {
+		httpError(w, 504, err)
+		return
+	}
+	if serr != nil {
+		httpError(w, 502, serr)
+		return
+	}
+	off, n, err := parseByteRange(spec, size)
+	if err != nil {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+		httpError(w, http.StatusRequestedRangeNotSatisfiable, err)
+		return
+	}
+	var buf bytes.Buffer
+	var gerr error
+	if err := onLoop("api-fetch-range", func(done func()) {
+		s.nd.NetGetRange(s.reg, h, off, n, &buf, func(err error) { gerr = err; done() })
+	}); err != nil {
+		httpError(w, 504, err)
+		return
+	}
+	if gerr != nil {
+		httpError(w, 502, gerr)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", off, off+n-1, size))
+	w.Header().Set("Content-Length", strconv.FormatInt(n, 10))
+	w.WriteHeader(http.StatusPartialContent)
+	io.Copy(w, &buf)
+}
+
+// parseByteRange resolves one RFC 9110 byte range ("bytes=a-b", "bytes=a-", "bytes=-n")
+// against a file of size bytes, returning the offset and length, the end clamped to the
+// file. A multi-range set, a malformed spec or a range wholly past the end is an error.
+func parseByteRange(spec string, size int64) (off, n int64, err error) {
+	unit, set, ok := strings.Cut(strings.TrimSpace(spec), "=")
+	if !ok || strings.TrimSpace(unit) != "bytes" || strings.Contains(set, ",") {
+		return 0, 0, fmt.Errorf("only a single bytes range is served: %q", spec)
+	}
+	a, b, ok := strings.Cut(strings.TrimSpace(set), "-")
+	if !ok {
+		return 0, 0, fmt.Errorf("malformed range %q", spec)
+	}
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	switch {
+	case a == "" && b == "":
+		return 0, 0, fmt.Errorf("malformed range %q", spec)
+	case a == "": // suffix: the last b bytes
+		k, perr := strconv.ParseInt(b, 10, 64)
+		if perr != nil || k <= 0 || size == 0 {
+			return 0, 0, fmt.Errorf("unsatisfiable range %q of %d bytes", spec, size)
+		}
+		k = min(k, size)
+		return size - k, k, nil
+	}
+	first, perr := strconv.ParseInt(a, 10, 64)
+	if perr != nil || first < 0 || first >= size {
+		return 0, 0, fmt.Errorf("unsatisfiable range %q of %d bytes", spec, size)
+	}
+	last := size - 1
+	if b != "" {
+		l, perr := strconv.ParseInt(b, 10, 64)
+		if perr != nil || l < first {
+			return 0, 0, fmt.Errorf("malformed range %q", spec)
+		}
+		last = min(l, size-1)
+	}
+	return first, last - first + 1, nil
 }
 
 // apiLibrary lists the user's saved links (files they hold keys for),
@@ -1993,17 +2165,23 @@ func (s *uiServer) apiAdvisory(w http.ResponseWriter, r *http.Request) {
 // or returns nil when it requires none. A daemon holding the chain reads the quorum and the
 // canonical signers from it; one that does not asks the validators behind its registry.
 func (s *uiServer) publishToken(e *ephemeral, run func(fn func(done func())) error) (*ports.PublishToken, error) {
-	k, hasChain := 0, false
+	k := 0
+	follower := false
 	var signers []ports.NodeID
 	s.onLoop(func() {
 		if ch := s.nd.Chain(); ch != nil {
-			hasChain = true
-			if k = ch.TokenQuorum(); k > 0 {
+			k, follower = ch.TokenQuorum(), s.nd.ChainFollower()
+			if k > 0 && !follower {
 				signers = ch.CanonicalIssuers(canonicalIssuers)
 			}
 		}
 	})
-	if !hasChain && len(s.registryValidators) > 0 {
+	// The quorum is committed in the genesis, so every chain replica knows it, an -economy follower
+	// included. A follower still asks the network for the signers: it votes in no round, so it
+	// holds no route to the validators it would name, and the validators behind its registry are
+	// the ones its publish client can reach. A node with no chain asks for the quorum too.
+	if (k == 0 || follower) && len(s.registryValidators) > 0 {
+		own := k
 		if err := run(func(done func()) {
 			e.nd.FetchPublishRequirementsFromAny(s.registryValidators, func(canon []ports.NodeID, q int, ferr error) {
 				if ferr == nil {
@@ -2014,9 +2192,35 @@ func (s *uiServer) publishToken(e *ephemeral, run func(fn func(done func())) err
 		}); err != nil {
 			return nil, err
 		}
+		if follower {
+			k = own // this node's own committed quorum, never a peer's claim
+		}
+		// On a closed-publishing network this node's own chain names the signers, from its genesis;
+		// a peer's list never replaces it.
+		s.onLoop(func() {
+			if ch := s.nd.Chain(); ch != nil && ch.PublishingClosed() {
+				signers = ch.CanonicalIssuers(canonicalIssuers)
+			}
+		})
 	}
 	if k == 0 {
 		return nil, nil
+	}
+	// The publish client is chainless, so it is told which network to bind the token to: this
+	// node's own chain when it holds one, else the genesis the peers serve. With neither it blinds
+	// nothing (node.ErrNoNetworkIdentity).
+	var own ports.Hash
+	s.onLoop(func() {
+		if ch := s.nd.Chain(); ch != nil {
+			own = ch.ChainID()
+		}
+	})
+	netID, known := own, own != (ports.Hash{})
+	if !known && e.networkOK {
+		netID, known = e.network.ID, true
+	}
+	if err := declareNetworkIdentity(run, e.nd, netID, known); err != nil {
+		return nil, err
 	}
 	var tok *ports.PublishToken
 	var aerr error
@@ -2033,3 +2237,20 @@ func (s *uiServer) publishToken(e *ephemeral, run func(fn func(done func())) err
 
 // canonicalIssuers caps the canonical issuer list a UI publish ranks its token signers from.
 const canonicalIssuers = 32
+
+// setNetwork records the network a chainless node learned from a peer: its display, for the
+// status document and the page header, and its genesis hash, for the links it mints and checks.
+func (s *uiServer) setNetwork(display string, id ports.Hash) {
+	s.networkID.Store(id)
+	s.network.Store(display)
+}
+
+// currentNetworkID is the genesis hash of the network this node is on: its own chain's, else the
+// one a peer served, else none known.
+func (s *uiServer) currentNetworkID() (ports.Hash, bool) {
+	if ch := s.nd.Chain(); ch != nil && ch.Len() > 0 {
+		return ch.ChainID(), true
+	}
+	id, ok := s.networkID.Load().(ports.Hash)
+	return id, ok
+}

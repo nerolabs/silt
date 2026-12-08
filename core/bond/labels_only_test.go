@@ -3,8 +3,6 @@ package bond
 import (
 	"crypto/sha256"
 	"testing"
-
-	"github.com/nerolabs/silt/core/vdf"
 )
 
 // A plot whose blocks are expansions of 32-byte labels is compressible to the labels:
@@ -41,10 +39,9 @@ func TestLabelsOnlyProverIsDenied(t *testing.T) {
 			nb*LabelSize, LabelsPerBlock, size)
 	}
 
-	p := vdf.Default()
 	const nonce = 77
-	if ans, ok := rebuilt.AnswerSpaceTime(nonce, p, stDelay, testK); ok &&
-		VerifySpaceTime(pkA, honest.Root, size, nonce, ans, p, stDelay, testK) {
+	if ans, ok := rebuilt.AnswerSpaceTime(nonce, testK); ok &&
+		VerifySpaceTime(pkA, honest.Root, size, nonce, ans, testK) {
 		t.Fatal("an answer built from expanded labels verified against the committed root")
 	}
 }

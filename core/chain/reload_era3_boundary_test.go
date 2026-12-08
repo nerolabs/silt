@@ -1,13 +1,13 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"os"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -231,11 +231,11 @@ func TestFutureEraRejectionIsAboutTheEraNotTheBytes(t *testing.T) {
 // commit time), so a correct root is on disk. The tamper tests below then corrupt that
 // on-disk block and re-sign it — the exact re-signed-wrong-root-v4 attack the Reload path
 // must catch.
-func commitV4OnDisk(t *testing.T) (persisted []Block, prop ed25519.PrivateKey) {
+func commitV4OnDisk(t *testing.T) (persisted []Block, prop *hybridsig.PrivateKey) {
 	t.Helper()
 	c, prop := era3ValidityChain(t)
 	att1, att2, att3 := key(30202), key(30203), key(30204)
-	keys := []ed25519.PrivateKey{prop, att1, att2, att3}
+	keys := []*hybridsig.PrivateKey{prop, att1, att2, att3}
 
 	// Build a v4 block carrying the honest post-apply roots, then attach a full era-2
 	// two-phase certificate (v4 is >= BlockVersionRounds, so ValidateCommit requires the
@@ -380,7 +380,7 @@ func TestReloadRejectsResignedWrongLogRootV4(t *testing.T) {
 	// Re-attest: the re-sign changed the block hash, so the persisted attestations no
 	// longer verify. Re-attest with the same anchors so only the root check can reject.
 	b.Atts = nil
-	for _, k := range []ed25519.PrivateKey{key(30202), key(30203), key(30204)} {
+	for _, k := range []*hybridsig.PrivateKey{key(30202), key(30203), key(30204)} {
 		b.Atts = append(b.Atts, Attest(&b, k))
 	}
 	tampered[last] = b
@@ -401,7 +401,7 @@ func TestReloadRejectsResignedWrongLogRootV4(t *testing.T) {
 // byte-valid at every signature check and differs from the honest history ONLY in the
 // committed StateRoot value. The re-sign is the attack: a naive integrity check ("the
 // signature covers the root, so the root is trusted") accepts it.
-func resignWithWrongStateRoot(t *testing.T, persisted []Block, prop ed25519.PrivateKey) []Block {
+func resignWithWrongStateRoot(t *testing.T, persisted []Block, prop *hybridsig.PrivateKey) []Block {
 	t.Helper()
 	out := append([]Block(nil), persisted...)
 	last := len(out) - 1
@@ -415,7 +415,7 @@ func resignWithWrongStateRoot(t *testing.T, persisted []Block, prop ed25519.Priv
 	b.hashMemoSet = false
 	Sign(&b, prop)
 	b.Atts = nil
-	for _, k := range []ed25519.PrivateKey{key(30202), key(30203), key(30204)} {
+	for _, k := range []*hybridsig.PrivateKey{key(30202), key(30203), key(30204)} {
 		b.Atts = append(b.Atts, Attest(&b, k))
 	}
 	out[last] = b

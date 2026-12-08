@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/ed25519"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/nerolabs/silt/adapters/chainstore"
 	"github.com/nerolabs/silt/core/chain"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -63,7 +63,7 @@ func eraChainStatus(t *testing.T, dir string) string {
 // The blocks travel through chainstore.Save and chainstore.Load, so the persisted round trip is
 // real: that is the layer the blocked investigation actually hit — a live network's chain.cbor.
 func TestChainStatusDistinguishesAnEra4ChainFromADarkOne(t *testing.T) {
-	pub := []byte(ed25519.NewKeyFromSeed(make([]byte, 32)).Public().(ed25519.PublicKey))
+	pub := []byte(hybridsig.NewKeyFromSeed(make([]byte, 32)).Public())
 	att := chain.Attestation{PubKey: pub}
 	g := chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{{Root: ports.HashBytes([]byte("g"))}}}
 
@@ -137,7 +137,7 @@ func TestChainStatusNarratesAMeasuredZeroCarrier(t *testing.T) {
 func TestStatusRouteCarriesTheEraState(t *testing.T) {
 	s, _ := statusServer(t)
 	ch := chain.New(chain.Config{Quorum: 1}, func(ports.NodeID) int64 { return 0 })
-	gk := ed25519.NewKeyFromSeed(make([]byte, 32))
+	gk := hybridsig.NewKeyFromSeed(make([]byte, 32))
 	g := chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{{Root: ports.HashBytes([]byte("g"))}}}
 	chain.Sign(&g, gk)
 	if err := ch.AppendGenesis(g); err != nil {

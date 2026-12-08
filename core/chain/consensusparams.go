@@ -1,6 +1,7 @@
 package chain
 
 import (
+	"errors"
 	"fmt"
 	"github.com/nerolabs/silt/core/advisory"
 	"sort"
@@ -113,8 +114,10 @@ type ConsensusParams struct {
 	// (now CLOSED: core/node's
 	// TestNodeConsensusVerdictIsNotAFunctionOfLocalConfig closes the complement over node.Config,
 	// and the two declaration tables are a checked bijection onto this struct).
-	BondLabelSamples int    `cbor:"16,keyasint"`
-	BondVDFDelay     uint64 `cbor:"17,keyasint"`
+	BondLabelSamples int `cbor:"16,keyasint"`
+	// Key 17 is retired: it carried BondVDFDelay, the squarings of the RSA-2048 VDF inside a bond
+	// answer. The answer's samples now come from one hash of the plot-read seed label (core/bond
+	// sampleNonce), which has no parameter. Never reuse the number.
 	// --- the network's own identity (category (b); see THE SECOND CATEGORY above) ---
 	//
 	// NetworkName reaches NO validity verdict. It is here so a node can report the network it
@@ -132,6 +135,64 @@ type ConsensusParams struct {
 	MatureBondedBytes int64 `cbor:"21,keyasint"`
 	// MatureWindowBlocks is how long the network must stay mature before the latch (Config).
 	MatureWindowBlocks uint64 `cbor:"22,keyasint"`
+	// StackedActivationHeight is the stacked-plot (bond v6) activation height (Config). omitempty:
+	// a genesis that does not set it encodes exactly as before, so no existing chain id changes.
+	StackedActivationHeight uint64 `cbor:"23,keyasint,omitempty"`
+	// Key 24 is retired: it carried StackInitVDFDelay, the squarings of the RSA-2048 VDF a stacked
+	// layer's challenge came from. The challenge now comes from the init-challenge beacon
+	// (beacon.go), which has no delay parameter. Never reuse the number.
+	// TokenIssuers closes publishing to these identities, sorted (Config). omitempty, as key 23.
+	TokenIssuers []ports.NodeID `cbor:"25,keyasint,omitempty"`
+	// MaxBonded caps the non-anchor bonded set (Config). omitempty, as key 23.
+	MaxBonded int `cbor:"26,keyasint,omitempty"`
+	// StrictPayloads turns on the strict-payload rules (Config). omitempty, as key 23.
+	StrictPayloads bool `cbor:"27,keyasint,omitempty"`
+	// TokenIssuerKeys pins the issuers' publish keys, sorted by ID (Config). omitempty, as key 23.
+	TokenIssuerKeys []TokenIssuerKey `cbor:"28,keyasint,omitempty"`
+	// DrawWindowSeconds is the init-challenge draw window T (Config). omitempty: 0 means the
+	// default, so a genesis that does not set it keeps its encoding and chain id.
+	DrawWindowSeconds uint64 `cbor:"29,keyasint,omitempty"`
+	// EntryBytesCap is a strict network's ceiling on one block's entry bytes (Config). omitempty, as
+	// key 23. Key 29 is DrawWindowSeconds.
+	EntryBytesCap int `cbor:"30,keyasint,omitempty"`
+	// TokenQuorum is how many token signatures (and, closed, endorsements) an entry carries
+	// (Config). omitempty, as key 23.
+	TokenQuorum int `cbor:"31,keyasint,omitempty"`
+	// PublishKeyRotationBlocks / PublishKeyOverlapBlocks bound publish-key registrations on a strict
+	// open network (Config). omitempty, as key 23.
+	PublishKeyRotationBlocks uint64 `cbor:"32,keyasint,omitempty"`
+	PublishKeyOverlapBlocks  uint64 `cbor:"33,keyasint,omitempty"`
+}
+
+// TokenIssuerKey is one pinned publish key: the issuer and its blindtoken.MarshalPub bytes.
+type TokenIssuerKey struct {
+	ID  ports.NodeID `cbor:"1,keyasint"`
+	Pub []byte       `cbor:"2,keyasint"`
+}
+
+// SortedIssuerKeys renders pinned keys in ID order, the form TokenIssuerKeys commits; nil when empty.
+func SortedIssuerKeys(m map[ports.NodeID][]byte) []TokenIssuerKey {
+	if len(m) == 0 {
+		return nil
+	}
+	ids := make(map[ports.NodeID]bool, len(m))
+	for id := range m {
+		ids[id] = true
+	}
+	var out []TokenIssuerKey
+	for _, id := range SortedAnchors(ids) {
+		out = append(out, TokenIssuerKey{ID: id, Pub: append([]byte(nil), m[id]...)})
+	}
+	return out
+}
+
+// SortedIDs returns ids sorted and deduplicated, the form TokenIssuers commits; nil when empty.
+func SortedIDs(ids []ports.NodeID) []ports.NodeID {
+	m := map[ports.NodeID]bool{}
+	for _, id := range ids {
+		m[id] = true
+	}
+	return SortedAnchors(m)
 }
 
 // SortedAnchors renders an anchor set as the canonical sorted slice this struct commits.
@@ -156,34 +217,43 @@ func SortedAnchors(m map[ports.NodeID]bool) []ports.NodeID {
 	return out
 }
 
-// ParamsFromConfig projects a live Config plus the two node-side verifier knobs onto the committed
+// ParamsFromConfig projects a live Config plus the node-side verifier knob onto the committed
 // form. It is the ONE place the membership is written, so adding a Config field forces a decision
 // here rather than a silent omission — the gate TestConsensusParamsMembershipIsComplete reflects
 // over Config and fails on any field that is neither carried nor explicitly excluded.
-func ParamsFromConfig(cfg Config, bondLabelSamples int, bondVDFDelay uint64) ConsensusParams {
+func ParamsFromConfig(cfg Config, bondLabelSamples int) ConsensusParams {
 	return ConsensusParams{
-		Quorum:                  cfg.Quorum,
-		ByzantineQuorum:         cfg.ByzantineQuorum,
-		Anchors:                 SortedAnchors(cfg.Anchors),
-		AnchorQuorum:            cfg.AnchorQuorum,
-		MatureValidators:        cfg.MatureValidators,
-		OperatorMargin:          cfg.OperatorMargin,
-		MinBond:                 cfg.MinBond,
-		MinBondBytes:            cfg.MinBondBytes,
-		BondTTLBlocks:           cfg.BondTTLBlocks,
-		BondRegHeadWindow:       cfg.BondRegHeadWindow,
-		EpochBlocks:             cfg.EpochBlocks,
-		RegGateActivationHeight: cfg.RegGateActivationHeight,
-		Era3ActivationHeight:    cfg.Era3ActivationHeight,
-		Era4ActivationHeight:    cfg.Era4ActivationHeight,
-		AllowPublisher:          cfg.AllowPublisher,
-		BondLabelSamples:        bondLabelSamples,
-		BondVDFDelay:            bondVDFDelay,
-		NetworkName:             cfg.NetworkName,
-		Maintainers:             advisory.SortKeys(cfg.Maintainers),
-		MaintainerThreshold:     cfg.MaintainerThreshold,
-		MatureBondedBytes:       cfg.MatureBondedBytes,
-		MatureWindowBlocks:      cfg.MatureWindowBlocks,
+		Quorum:                   cfg.Quorum,
+		ByzantineQuorum:          cfg.ByzantineQuorum,
+		Anchors:                  SortedAnchors(cfg.Anchors),
+		AnchorQuorum:             cfg.AnchorQuorum,
+		MatureValidators:         cfg.MatureValidators,
+		OperatorMargin:           cfg.OperatorMargin,
+		MinBond:                  cfg.MinBond,
+		MinBondBytes:             cfg.MinBondBytes,
+		BondTTLBlocks:            cfg.BondTTLBlocks,
+		BondRegHeadWindow:        cfg.BondRegHeadWindow,
+		EpochBlocks:              cfg.EpochBlocks,
+		RegGateActivationHeight:  cfg.RegGateActivationHeight,
+		Era3ActivationHeight:     cfg.Era3ActivationHeight,
+		Era4ActivationHeight:     cfg.Era4ActivationHeight,
+		AllowPublisher:           cfg.AllowPublisher,
+		BondLabelSamples:         bondLabelSamples,
+		NetworkName:              cfg.NetworkName,
+		Maintainers:              advisory.SortKeys(cfg.Maintainers),
+		MaintainerThreshold:      cfg.MaintainerThreshold,
+		MatureBondedBytes:        cfg.MatureBondedBytes,
+		MatureWindowBlocks:       cfg.MatureWindowBlocks,
+		StackedActivationHeight:  cfg.StackedActivationHeight,
+		TokenIssuers:             SortedIDs(cfg.TokenIssuers),
+		MaxBonded:                cfg.MaxBonded,
+		StrictPayloads:           cfg.StrictPayloads,
+		TokenIssuerKeys:          SortedIssuerKeys(cfg.TokenIssuerKeys),
+		DrawWindowSeconds:        cfg.DrawWindowSeconds,
+		EntryBytesCap:            cfg.EntryBytesCap,
+		TokenQuorum:              cfg.TokenQuorum,
+		PublishKeyRotationBlocks: cfg.PublishKeyRotationBlocks,
+		PublishKeyOverlapBlocks:  cfg.PublishKeyOverlapBlocks,
 	}
 }
 
@@ -210,12 +280,18 @@ func (p ConsensusParams) Diff(q ConsensusParams) []string {
 	add("reg-gate-activation-height", p.RegGateActivationHeight, q.RegGateActivationHeight)
 	add("era3-activation-height", p.Era3ActivationHeight, q.Era3ActivationHeight)
 	add("era4-activation-height", p.Era4ActivationHeight, q.Era4ActivationHeight)
+	add("stacked-activation-height", p.StackedActivationHeight, q.StackedActivationHeight)
+	add("-token-issuers", p.TokenIssuers, q.TokenIssuers)
+	add("-max-bonded", p.MaxBonded, q.MaxBonded)
+	add("-strict-payloads", p.StrictPayloads, q.StrictPayloads)
+	add("-draw-window", p.DrawWindowSeconds, q.DrawWindowSeconds)
+	add("-token-issuer-keys", fmt.Sprintf("%x", p.TokenIssuerKeys), fmt.Sprintf("%x", q.TokenIssuerKeys))
+	add("-entry-bytes-cap", p.EntryBytesCap, q.EntryBytesCap)
+	add("-require-tokens", p.TokenQuorum, q.TokenQuorum)
+	add("-publish-key-rotation-blocks", p.PublishKeyRotationBlocks, q.PublishKeyRotationBlocks)
+	add("-publish-key-overlap-blocks", p.PublishKeyOverlapBlocks, q.PublishKeyOverlapBlocks)
 	add("-allow-publisher", p.AllowPublisher, q.AllowPublisher)
 	add("-bond-label-k", p.BondLabelSamples, q.BondLabelSamples)
-	// NOT a flag: node.Config.BondVDFDelay is a compiled default (core/node/node.go), so a
-	// divergence here means the two nodes are running different BUILDS. Naming "-bond-vdf" here
-	// told the operator to change something that does not exist.
-	add("bond-vdf-delay (compiled default, no flag)", p.BondVDFDelay, q.BondVDFDelay)
 	// The name reaches no validity verdict, but it IS committed, so a node whose -network-name
 	// disagrees with the genesis is serving a chain it would mis-report. Naming it here is what
 	// makes that diagnosable instead of a bare hash mismatch.
@@ -245,6 +321,23 @@ func validateParamsPlacement(b *Block) error {
 	return nil
 }
 
+// ErrSingleLayerBonds is a committed genesis for an objective network whose bonds are not stacked
+// from height 1.
+var ErrSingleLayerBonds = errors.New("chain: an objective network's bonds are stacked plots from height 1; single-layer (v5) bonds were removed from the launch era")
+
+// singleLayerGenesis reports whether a committed genesis founds an objective network (MinBond > 0)
+// on single-layer bonds: stacked bonds off (activation 0) or deferred (activation > 1, which
+// would open a single-layer window). The MFL Council removed that path from the launch era
+// (5 Dec 2026): every network this binary mints or joins is stacked from height 1. A genesis
+// without committed params (in-process fixtures) is not a network anyone can join, and is not
+// checked here.
+func singleLayerGenesis(p *ConsensusParams) bool { return SingleLayerGenesis(p) }
+
+// SingleLayerGenesis is singleLayerGenesis, for -join to refuse before it adopts a genesis.
+func SingleLayerGenesis(p *ConsensusParams) bool {
+	return p != nil && p.MinBond > 0 && p.StackedActivationHeight != 1
+}
+
 // ErrParamsDiverge is a local configuration that contradicts the chain's committed params.
 var ErrParamsDiverge = fmt.Errorf("chain: local consensus config contradicts the genesis this chain commits")
 
@@ -257,12 +350,12 @@ var ErrParamsDiverge = fmt.Errorf("chain: local consensus config contradicts the
 //
 // Returns nil when the chain's genesis predates the bind (Params == nil) — the surviving paramless
 // path, disclosed rather than silently tolerated.
-func (c *Chain) CheckConsensusParams(bondLabelSamples int, bondVDFDelay uint64) error {
+func (c *Chain) CheckConsensusParams(bondLabelSamples int) error {
 	if c.blocks.Len() == 0 || c.blocks.At(0).Params == nil {
 		return nil
 	}
 	committed := *c.blocks.At(0).Params
-	local := ParamsFromConfig(c.cfg, bondLabelSamples, bondVDFDelay)
+	local := ParamsFromConfig(c.cfg, bondLabelSamples)
 	diff := local.Diff(committed)
 	if len(diff) == 0 {
 		return nil
@@ -287,8 +380,27 @@ func (c *Chain) CheckConsensusParams(bondLabelSamples int, bondVDFDelay uint64) 
 // normalisation inside New would silently separate them. Routing both arms through the chain makes
 // that class of drift unrepresentable instead of merely absent today.
 //
-// The two node-side verifier knobs are arguments because they live in core/node.Config, which
+// The node-side verifier knob is an argument because it lives in core/node.Config, which
 // core/chain cannot import (cycle). See the ConsensusParams field docs.
-func (c *Chain) ConsensusParams(bondLabelSamples int, bondVDFDelay uint64) ConsensusParams {
-	return ParamsFromConfig(c.cfg, bondLabelSamples, bondVDFDelay)
+func (c *Chain) ConsensusParams(bondLabelSamples int) ConsensusParams {
+	return ParamsFromConfig(c.cfg, bondLabelSamples)
+}
+
+// ErrHandOffWithoutEpochs refuses a network that could hand off from its launch anchors with epochs
+// off (EpochBlocks 0). After such a hand-off the count quorum is sized over the live qualified set,
+// heads not weight, and the anchors' cap cannot be expressed there without breaking quorum
+// intersection: with a capped pool of anchor heads one equivocating proposer can gather two disjoint
+// quorums (the council, 6 Dec 2026). So the combination is refused outright, where a network is
+// minted and wherever a genesis is adopted. Epochs on, or no anchors (nothing to hand off from), is
+// fine.
+var ErrHandOffWithoutEpochs = errors.New("chain: an objective network with launch anchors must run epochs (-epoch-blocks > 0): " +
+	"after its hand-off the quorum is the frozen epoch set's counted weight, and with epochs off it would fall back to a head count the anchors' cap cannot bound")
+
+// HandOffNeedsEpochs reports ErrHandOffWithoutEpochs for committed params that name launch
+// anchors on an objective network (a hand-off to come) with epochs off.
+func (p ConsensusParams) HandOffNeedsEpochs() error {
+	if len(p.Anchors) > 0 && p.MinBond > 0 && p.EpochBlocks == 0 {
+		return fmt.Errorf("%w (%d anchors, min-bond %d)", ErrHandOffWithoutEpochs, len(p.Anchors), p.MinBond)
+	}
+	return nil
 }

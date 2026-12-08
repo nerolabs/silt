@@ -26,12 +26,11 @@ one, and builds it from the repository otherwise.
 ```sh
 go build -o silt ./cmd/silt        # optional — each script rebuilds it anyway
 ./examples/flow2-publish-fetch.sh
-./examples/flow4-earned-standing.sh
 ./examples/flows567-convergence-fault-restart.sh
 ./examples/flow8-takedown.sh
 ```
 
-Run **one at a time** — each binds fixed loopback ports (7100–7103, and
+Run **one at a time** — each binds fixed loopback ports (7100–7104, and
 7200/7201 for the two-operator takedown). From outside the repo, point at it:
 `SILT_REPO=/path/to/silt ./examples/flow2-publish-fetch.sh`.
 
@@ -39,8 +38,7 @@ Run **one at a time** — each binds fixed loopback ports (7100–7103, and
 |---|---|---|
 | `live-network.sh` | — | A live network to watch: 3 validators, storage nodes of four sizes, 3 floor boxes following the chain by their own verdicts, and simulated people publishing and fetching. Prints one observatory link that watches every node. `--check 180` runs it for 3 minutes and checks every fetch is bit-perfect and every floor box accepts. Uses random ports. |
 | `flow2-publish-fetch.sh` | 2 | Cross-process swarm publish/fetch, bit-perfect after the publisher leaves and after a holder is killed. |
-| `flow4-earned-standing.sh` | 4 | Earned-standing commit **plus** a negative control: an unbonded publish is refused — not a rubber-stamp. |
-| `flows567-convergence-fault-restart.sh` | 5, 6, 7 | 3-validator convergence (identical head hash), survivor-quorum commit after a kill, and restart with **no re-plot** + chain catch-up + storage re-announce. |
+| `flows567-convergence-fault-restart.sh` | 5, 6, 7 | 4-anchor convergence (identical head hash), survivor-quorum commit after a kill (three of four anchors; at three anchors a kill stops the chain by design), and restart with **no re-seal** + chain catch-up + storage re-announce. |
 | `flow8-takedown.sh` | 8 | Per-hash denylist on one operator; the other operator still serves. No global switch. |
 | `flow-tokens-issuer-restart.sh` | 7 (token sub-claim) | Publisher-privacy path: validators require blind publish tokens, a tokened publish commits (no Publisher), then the **issuer is restarted** and still issues tokens its peers accept — the issuer key persists byte-identical. Includes a token-less-publish-refused negative control. |
 

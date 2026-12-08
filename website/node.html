@@ -17,6 +17,7 @@
   <span class="spacer"></span>
   <a href="/#how" class="hide-sm">How it works</a>
   <a href='/node'>Run a node</a>
+  <a href='/network'>New network</a>
   <a href='/docs'>Docs</a>
   <a class='hide-sm' href='/roadmap'>Roadmap</a>
   <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
@@ -36,7 +37,7 @@
   </div>
   <p class="lead">A node gives the network storage and bandwidth, and asks nothing
   of the files but that they be served honestly. It cannot read what it holds.
-  In return, it earns standing — and eventually a vote in what the network records.</p>
+  A node that also bonds storage becomes a validator, with a vote in what the network records.</p>
 
   <h2>What you're agreeing to</h2>
   <p>A public node stores encrypted fragments for other people's files and serves
@@ -50,12 +51,27 @@
   </ul>
 
   <h2>Quick start</h2>
-  <p>One binary, no runtime. Build it from source; there are no binary releases. You need Go 1.26:</p>
+  <p>One binary, no runtime. Build it from source; there are no binary releases. You need Go 1.27.2 or newer:</p>
   <pre class="code">git clone https://github.com/nerolabs/silt && cd silt
 <span class="o">go</span> build -o silt ./cmd/silt</pre>
-  <p>There is no public silt network yet. To try it, run a whole network on your own
-  machine: <code>./examples/try-a-local-network.sh</code>. To join a network someone else
-  runs, start a node that pledges 2&nbsp;GB of storage and name one of its peers:</p>
+  <p>No silt network accepts files from the public yet. AE Laboratories runs one small test network for the
+  flixz.com demo. Anyone may join it to fetch and serve its films; only AE Laboratories publishes
+  to it, so it holds no one else's files. Its nodes keep logs that include peers' IP addresses for
+  30 days. Its genesis predates stacked bonds, so join it with silt built at commit
+  <code>2ae72212</code> (<code>2ae72212169570070fb1c93dad64a9e50f965303</code>), the last commit that can
+  join it. Releases after it use stacked bonds from height 1 and join stacked networks only. To join it:</p>
+  <pre class="code">git checkout 2ae72212169570070fb1c93dad64a9e50f965303 &amp;&amp; <span class="o">go</span> build -o silt ./cmd/silt
+<span class="o">silt</span> daemon \
+  -network-name silt-experiment \
+  -stacked-activation-height=0 -strict-payloads=false \
+  -capacity 2G \
+  -registry 0fd8d95e7af608af…@https://34.83.79.67:4100 \
+  -bootstrap 0fd8d95e7af608af…@34.83.79.67:4001 \
+  -listen 0.0.0.0:4001</pre>
+  <p>The full peer IDs are in <a href="https://github.com/nerolabs/silt/blob/main/docs/OPERATING.md#joining-the-test-network">the operator guide</a>.
+  To try silt on your own, run a whole network on your own machine:
+  <code>./examples/try-a-local-network.sh</code>. To join a network someone else runs, start a node
+  that pledges 2&nbsp;GB of storage and name one of its peers:</p>
   <pre class="code"><span class="o">silt</span> daemon \
   -capacity 2G \
   -bootstrap <span class="g">&lt;PEER-ID&gt;</span>@HOST:4001 \
@@ -63,6 +79,11 @@
   <p>It mints a keypair on first run (your identity is that key — keep the store
   directory safe), joins via the peer you named, announces what it holds, and
   begins serving. Learned peers are remembered, so subsequent restarts need no flags.</p>
+  <p>Like every proof-of-stake chain, joining needs a recent checkpoint from sources you trust; any node prints one. On a network older than 30 days, run <code>silt chain-status</code> on
+  several nodes you trust and add the value of its <code>checkpoint:</code> line:</p>
+  <pre class="code"><span class="o">silt</span> daemon \
+  -bootstrap <span class="g">&lt;PEER-ID&gt;</span>@HOST:4001 \
+  -ws-checkpoint <span class="g">HEIGHT:HASH</span></pre>
 
   <h3>-capacity</h3>
   <p>The storage you pledge, e.g. <span class="mono">2G</span>, <span class="mono">500M</span>, <span class="mono">1T</span>.
@@ -84,16 +105,17 @@
   -quorum 3 -attesters <span class="g">&lt;ID1&gt;,&lt;ID2&gt;,&lt;ID3&gt;,…</span></pre>
   <p>A fresh validator is born carrying the <b>genesis block</b> — the founding
   charter, identical on every node — and starts syncing real history from its
-  peers, re-validating every signature itself. It cannot be handed a false chain.</p>
+  peers, re-validating every signature itself. It checks every block against the genesis it
+  starts from, so pin that genesis with <span class="mono">-expect-network</span> and the
+  network's full genesis hash.</p>
 
   <h2>How standing is earned</h2>
   <p>Consensus standing is not granted or bought — coin-free, no speculative token.
-  It is backed by an <b>identity-bound proof-of-space-time bond</b>: challenged,
-  held storage that costs real disk. By default the published record names no
-  author; opt-in blind tokens give true cryptographic unlinkability (a transport
-  IP+timing link remains until issuance-mixing ships, Pre-V1). (Pre-V1, the bond and
-  proof-of-retrieval behind this are honestly-labeled placeholders, sim and
-  single-host only.) The bond is what mints standing; two further signals are
+  It is backed by an <b>identity-bound storage bond</b>: held storage that costs real disk,
+  sealed in layers and proved on chain when the validator joins. A publish carries a blind token, designed so the record names no author and
+  can't be linked to who made it; silt does not hide your IP address from the nodes you talk
+  to. After it is proved, the bond is challenged again and again on a schedule, and it is
+  what mints standing; two further signals are
   measured but do not, on their own, buy standing:</p>
   <table>
     <tr><th>Signal</th><th>How it's measured</th></tr>

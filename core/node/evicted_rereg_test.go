@@ -14,7 +14,6 @@ package node
 // FAILING-FIRST (all three born RED on the pre-fix tree).
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -35,7 +34,7 @@ func slashOnChain(t *testing.T, g *chain.Block, culprit *identity.Identity, ids 
 		return b
 	}
 	proof := chain.Equivocation{
-		Culprit: append([]byte(nil), culprit.Signer().Public().(ed25519.PublicKey)...),
+		Culprit: append([]byte(nil), culprit.Signer().Public()...),
 		A:       mkFork('a'), B: mkFork('b'),
 	}
 	if !chain.VerifyEquivocation(&proof, ports.Hash{}, testEraFloor(0)) {

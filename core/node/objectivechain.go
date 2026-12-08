@@ -10,7 +10,6 @@ package node
 import (
 	"github.com/nerolabs/silt/core/bond"
 	"github.com/nerolabs/silt/core/chain"
-	"github.com/nerolabs/silt/core/vdf"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -21,16 +20,16 @@ import (
 // wired silently falls to the LEGACY rep-gated qualification — with an empty
 // boot ledger, validatorsSeen rebuilds EMPTY and the everMature latch is
 // lost.
-func SpaceTimeBondVerifier(delay uint64, k int) func(pk []byte, root ports.Hash, size int64, nonce uint64, answer []byte) bool {
+func SpaceTimeBondVerifier(k int) func(pk []byte, root ports.Hash, size int64, nonce uint64, answer []byte) bool {
 	return func(pk []byte, root ports.Hash, size int64, nonce uint64, answer []byte) bool {
 		ans, err := bond.DecodeAnswer(answer)
 		if err != nil {
 			return false
 		}
 		// pk is the authoritative validator key from BondReg.Validator (the chain
-		// verifies the ed25519 signature over it). Labels are recomputed from
+		// verifies the hybrid signature over it). Labels are recomputed from
 		// H(pk, n), so a plot sealed for another identity or size fails (G2).
-		return bond.VerifySpaceTime(pk, root, size, nonce, ans, vdf.Default(), delay, k)
+		return bond.VerifySpaceTime(pk, root, size, nonce, ans, k)
 	}
 }
 
@@ -46,7 +45,7 @@ func (n *Node) EnableObjectiveChain() {
 	if n.chain == nil {
 		return
 	}
-	n.chain.SetBondVerifier(SpaceTimeBondVerifier(n.cfg.BondVDFDelay, n.cfg.BondLabelSamples))
+	WireChainVerifiers(n.chain, n.cfg.BondLabelSamples)
 }
 
 // RegisterBondReg builds this node's signed on-chain bond registration for the
@@ -58,7 +57,10 @@ func (n *Node) RegisterBondReg(prev ports.Hash) (chain.BondReg, bool) {
 	if n.bond == nil || n.signer == nil {
 		return chain.BondReg{}, false
 	}
-	ans, ok := n.bond.AnswerSpaceTime(chain.BondRegNonce(prev), vdf.Default(), n.cfg.BondVDFDelay, n.cfg.BondLabelSamples)
+	if n.stacked != nil && !n.stackedBound() {
+		return chain.BondReg{}, false // a stacked plot registers only once the chain binds its root
+	}
+	ans, ok := n.answerBond(chain.BondRegNonce(prev))
 	if !ok {
 		return chain.BondReg{}, false
 	}
@@ -587,4 +589,14 @@ func (n *Node) peerReportedHolding(v ports.NodeID, d *ports.Hash) bool {
 		return false
 	}
 	return n.peerHeldRegs[v][*d]
+}
+
+// WireChainVerifiers gives a chain every proof verifier it may need: the single-layer space-time
+// verifier and the stacked (v6) layer and possession verifiers. Every chain that validates blocks
+// goes through it, so none is wired partly. A floor box's chain was given only the first: past
+// stacked activation every registration is checked by possession, which a nil verifier refuses, so
+// the box refused blocks every full node committed (field sheets 36ede2a8-62819, a81a6beb-21145).
+func WireChainVerifiers(c *chain.Chain, bondLabelSamples int) {
+	c.SetBondVerifier(SpaceTimeBondVerifier(bondLabelSamples))
+	c.SetStackedVerifiers(StackedVerifiers())
 }

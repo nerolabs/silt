@@ -74,13 +74,14 @@ func TestSpotCheckGeometryIsReported(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	swProduce := timeN(t, spotProduceIters, func() {
+	swBaseline := func() {
 		k, err := DeriveKey([]byte("geometry"), DefaultParams)
 		if err != nil {
 			t.Fatal(err)
 		}
 		k.Tags([]byte("s"), data)
-	})
+	}
+	swProduce := timeN(t, spotProduceIters, swBaseline)
 
 	t.Logf("SPOT-CHECK GEOMETRY over a %d-byte shard (single-threaded; a developer core, so a LOWER bound for 1 vCPU)", spotShardBytes)
 	t.Logf("  BASELINE shipped Shacham-Waters: produce %v, audit %d B/shard (size-independent)", swProduce, swAuditBytes)
@@ -115,6 +116,18 @@ func TestSpotCheckGeometryIsReported(t *testing.T) {
 	if shipped.leaf == 0 {
 		t.Fatalf("SpotLeafBytes = %d is not in the measured table above, so the shipped constant is not the one "+
 			"this measurement priced", SpotLeafBytes)
+	}
+	// A shared CI runner's neighbours only ever slow a measurement, so a miss is re-measured: both
+	// sides back to back, up to three more times, each keeping its best (the same min-of-batches
+	// estimator timeN uses, given more samples). A real loss of the margin misses every time.
+	for retry := 0; retry < 3 && shipped.produce*4 > swProduce; retry++ {
+		t.Logf("ratio below 4x (%v vs %v); re-measuring both sides (%d/3)", shipped.produce, swProduce, retry+1)
+		if d := timeN(t, spotProduceIters, swBaseline); d < swProduce {
+			swProduce = d
+		}
+		if d := timeN(t, spotProduceIters, func() { hashOnlyRoot(data, SpotLeafBytes) }); d < shipped.produce {
+			shipped.produce = d
+		}
 	}
 	if shipped.produce*4 > swProduce {
 		t.Fatalf("producing the hash-only commitment at leaf=%d costs %v against the shipped scheme's %v — less than 4x "+

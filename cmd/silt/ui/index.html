@@ -21,6 +21,7 @@
 <main>
   <div id="banner" class="banner" hidden></div>
   <h1>This daemon <span id="validator" class="pill">validator: ?</span></h1>
+  <p id="networkid" class="netid" hidden></p>
   <div class="grid">
     <div class="card"><h2>Storage pledge</h2>
       <div class="big" id="cap">—</div><div class="sub" id="capsub"></div>
@@ -73,9 +74,10 @@ async function refresh() {
     document.getElementById("served").textContent = cards.served;
     document.getElementById("servedsub").textContent = cards.servedsub;
     const banner = document.getElementById("banner");
-    const bannerText = siltRender.prereleaseBanner(s);
+    const bannerText = [siltRender.otherValidatorWarning(s), siltRender.publishingNotice(s), siltRender.prereleaseBanner(s)].filter(Boolean).join(" ");
     banner.textContent = bannerText;
     banner.hidden = !bannerText;
+    siltRender.showNetwork(s);
     const n = s.network;
     document.getElementById("netsize").textContent = "~"+Math.round(n.EstimatedNodes)+" nodes";
     document.getElementById("netsub").textContent =

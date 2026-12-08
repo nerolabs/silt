@@ -6,21 +6,23 @@
 package node
 
 import (
-	"crypto/ed25519"
+	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/binary"
 
 	"github.com/nerolabs/silt/core/bond"
-	"github.com/nerolabs/silt/core/vdf"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
-// plotPubKey is the validator ed25519 public key the plot seed H(pk, n) binds to. It is
+// plotPubKey is the validator hybrid public key the plot seed H(pk, n) binds to. It is
 // PUBLIC by design: the verifier recomputes labels from it, so the plot can no longer be
 // sealed from a private secret. Identity binding is now a CHECKED property of the plot
 // (a plot for pk_A fails recomputation under pk_B), not the un-grief-ability of a
 // private seed.
-func plotPubKey(signer ed25519.PrivateKey) []byte {
-	return append([]byte(nil), signer.Public().(ed25519.PublicKey)...)
+func plotPubKey(signer *hybridsig.PrivateKey) []byte {
+	return append([]byte(nil), signer.Public()...)
 }
 
 // bondInfo is a peer's advertised bond, learned from gossip (BondRoot /
@@ -96,7 +98,7 @@ func (w *latWindow) min() ports.Duration {
 // It returns whether the plot was RELOADED from disk (true) rather than freshly
 // sealed (false), so a restart can honestly say it reused the plot instead of
 // logging the identical wording as a first-time seal (acceptance F7).
-func (n *Node) EnableBond(signer ed25519.PrivateKey, size int64) (reloaded bool) {
+func (n *Node) EnableBond(signer *hybridsig.PrivateKey, size int64) (reloaded bool) {
 	// Record the identity signer so a node holding a bond can mint an on-chain
 	// bond registration (RegisterBondReg, F6) even before it joins consensus. It
 	// is the same key EnableChain uses (the node's one identity), so this is
@@ -257,7 +259,7 @@ func (n *Node) bondAuditOnce(now uint64) {
 			n.FetchIssuerKey(t.id, func(error) {})
 		}
 		n.rid++
-		nonce := n.rid
+		nonce := n.auditNonce(n.rid)
 		id, info := t.id, t.info
 		sent := n.clock.Now() // for the reply-latency gate (BREAK 1 / A5)
 		n.request(id, ports.Message{Kind: ports.MsgBondChallenge, Nonce: nonce},
@@ -275,7 +277,7 @@ func (n *Node) bondAuditOnce(now uint64) {
 				// unsound on the open internet (it read network jitter/loss as a cheat).
 				ok := info.size >= n.cfg.MinBondBytes && derr == nil &&
 					sha256.Sum256(ans.PK) == id &&
-					bond.VerifySpaceTime(ans.PK, info.root, info.size, nonce, ans, vdf.Default(), n.cfg.BondVDFDelay, n.cfg.BondLabelSamples)
+					n.verifyPeerBond(id, info.root, info.size, nonce, ans)
 				// Replied-but-can't-prove is a FAIL (a liar advertising a bond it doesn't
 				// hold) → standing zeroed; a valid answer earns it. The root binds standing
 				// to the plot: a shared root credits only its first owner (credit dedup),
@@ -556,7 +558,7 @@ func (n *Node) answerBondChallenge(from ports.NodeID, msg ports.Message) ports.M
 	if !n.allowBondChallenge(from) {
 		return reply // per-challenger rate-limited — refuse WITHOUT the VDF-eval
 	}
-	ans, ok := n.bond.AnswerSpaceTime(msg.Nonce, vdf.Default(), n.cfg.BondVDFDelay, n.cfg.BondLabelSamples)
+	ans, ok := n.answerBond(msg.Nonce)
 	if !ok {
 		return reply
 	}
@@ -571,7 +573,7 @@ func (n *Node) answerBondChallenge(from ports.NodeID, msg ports.Message) ports.M
 // bondSubmitBurst (which was sized for ONE renewal per sweep): an issuer pre-publishes its
 // whole band, W+1 = 5 registrations per sweep while any is uncommitted, and the bond path
 // documents a WAN-skew refusal that heals by resubmit, so the budget carries the band plus
-// ~5 retries — 32, the entrySubmitBurst precedent. A registration costs one ed25519 verify,
+// ~5 retries — 32, the entrySubmitBurst precedent. A registration costs one hybrid verify,
 // so the budget bounds cheap work; the BONDED clause at arrival is what bounds distinct
 // senders (a fresh keypair is a fresh budget here, exactly as for bond submits).
 const issuerKeySubmitBurst = 32
@@ -602,3 +604,43 @@ func (n *Node) allowIssuerKeySubmit(from ports.NodeID) bool {
 	r.count++
 	return true
 }
+
+// auditNonce derives a bond challenge's nonce from the request counter, keyed by a secret only this
+// node holds. The nonce is the CHALLENGER's private randomness: the challenged prover never chooses
+// or reports it, and nobody else needs to check it, so it only has to be deterministic (sims replay)
+// and unpredictable to anyone without this node's seed. The nonce used to BE the counter, which every
+// request carries as its RID, so a challenged peer could predict its next challenge and precompute
+// the answer (third red team, observation).
+//
+// It is HMAC-SHA-256 under a key derived from the identity's master seed by HKDF under its own label:
+// never the signing key's bytes, and derivable from nothing public. An earlier form hashed an Ed25519
+// signature; once a quantum computer recovers an Ed25519 private key from its public key, that
+// nonce becomes predictable, and an HMAC key that is never published has no such path. A node with no
+// signer (a sim) keeps the counter.
+//
+// ADVERSARY-SHAPE: capability=KnowsChallengeRIDs fixture=TestAChallengedProverCannotPredictItsNonce
+func (n *Node) auditNonce(rid uint64) uint64 {
+	if n.signer == nil {
+		return rid
+	}
+	return auditNonceFor(n.signer.Seed(), rid)
+}
+
+// auditNonceFor is auditNonce for a given master seed.
+func auditNonceFor(seed [hybridsig.SeedSize]byte, rid uint64) uint64 {
+	key, err := hkdf.Key(sha256.New, seed[:], nil, auditNonceKeyLabel, sha256.Size)
+	if err != nil {
+		panic(err) // static parameters; cannot fail
+	}
+	m := hmac.New(sha256.New, key)
+	var msg [8 + len(auditNonceDomain)]byte
+	copy(msg[:], auditNonceDomain)
+	binary.BigEndian.PutUint64(msg[len(auditNonceDomain):], rid)
+	m.Write(msg[:])
+	return binary.BigEndian.Uint64(m.Sum(nil)[:8])
+}
+
+const (
+	auditNonceDomain   = "silt/bond-audit/nonce/v2"
+	auditNonceKeyLabel = "silt/bond-audit/nonce-key/v2"
+)

@@ -8,6 +8,7 @@ package chainhost
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -110,6 +111,10 @@ func (h *Host) Publish(ctx context.Context, e ports.Entry) error {
 // guillotined the ~1.5 MB genesis round; the client polls Lookup until the entry commits.
 // Only the slow gather is async — every refusal is still synchronous. nil = accepted.
 func (h *Host) PublishAsync(_ context.Context, e ports.Entry) error {
+	// Learn the token's signers' issuer keys first: the check below cannot count a signature
+	// whose key this node has not fetched yet, and a publish has one try. A timeout here only
+	// means the check runs with what was learned.
+	_ = h.onLoop(func(done func()) { h.Node.PrefetchTokenIssuerKeys(e, done) })
 	var vErr error
 	forwarded := false
 	err := h.onLoop(func(done func()) {
@@ -122,7 +127,19 @@ func (h *Host) PublishAsync(_ context.Context, e ports.Entry) error {
 			done()
 			return
 		}
-		if vErr = h.Node.ValidateEntryProposal(e); vErr != nil {
+		// An objective chain carries the entry through the mempool, so it is checked as a
+		// submission (as a receiving proposer checks it); the legacy path proposes it here, so
+		// this node must also qualify as its proposer.
+		validate := h.Node.ValidateEntryProposal
+		if h.Node.Chain().Objective() {
+			validate = h.Node.ValidateEntrySubmission
+		}
+		if verr := validate(e); verr != nil {
+			vErr = fmt.Errorf("%w: %w", ports.ErrEntryRefused, verr)
+			if errors.Is(verr, node.ErrTokenSignerKeysUnavailable) {
+				// Not a refusal: this validator could not check the token yet. The client retries.
+				vErr = fmt.Errorf("%w: %w", ports.ErrEntryRetryLater, verr)
+			}
 			done() // a synchronous refusal — the client gets the reason
 			return
 		}
@@ -145,11 +162,12 @@ func (h *Host) PublishAsync(_ context.Context, e ports.Entry) error {
 			done()
 			return
 		}
-		// LEGACY (subjective, -objective=false) keeps the direct
-		// propose path: there is no designee sweep and no round
-		// machinery to drive the mempool there — and no drain
-		// contention either, so the starvation cannot arise. The
-		// submit path is objective-mode-scoped by its own premise.
+		// A non-objective chain (the daemon runs one only as a trusted
+		// -min-rep 0 deployment; the reputation mode is removed) keeps the
+		// direct propose path: there is no designee sweep and no round
+		// machinery to drive the mempool there — and no drain contention
+		// either, so the starvation cannot arise. The submit path is
+		// objective-mode-scoped by its own premise.
 		h.Node.ProposeEntry(e, h.Attesters, h.Broadcast, h.Quorum, func(err error) {
 			if err != nil {
 				h.outcomes.Store(e.Root, err)

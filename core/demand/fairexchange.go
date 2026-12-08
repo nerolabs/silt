@@ -1,9 +1,9 @@
 package demand
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -61,7 +61,7 @@ type ExchangeCommitment struct {
 	Serial  []byte       // the token about to be spent
 	Object  ports.Hash   // C — the object to be delivered
 	Server  ports.NodeID // the server that will deliver (and would dispute)
-	Fetcher []byte       // the committing fetcher's ed25519 public key
+	Fetcher []byte       // the committing fetcher's hybrid public key
 	Sig     []byte       // fetcher signature over commitmentMsg
 }
 
@@ -82,15 +82,15 @@ func commitmentMsg(serial []byte, object ports.Hash, server ports.NodeID, fetche
 // for the exchange that spends token to fetch object from server. It proves nothing
 // about possession (the fetcher does not hold C yet) — it only binds the fetcher to
 // this exchange so a defaulting fetcher leaves the server non-repudiable evidence.
-func Commit(fetcher ed25519.PrivateKey, token Token, object ports.Hash, server ports.NodeID) ExchangeCommitment {
-	pub := fetcher.Public().(ed25519.PublicKey)
+func Commit(fetcher *hybridsig.PrivateKey, token Token, object ports.Hash, server ports.NodeID) ExchangeCommitment {
+	pub := fetcher.Public()
 	c := ExchangeCommitment{
 		Serial:  append([]byte(nil), token.Serial...),
 		Object:  object,
 		Server:  server,
 		Fetcher: append([]byte(nil), pub...),
 	}
-	c.Sig = ed25519.Sign(fetcher, commitmentMsg(c.Serial, c.Object, c.Server, c.Fetcher))
+	c.Sig = fetcher.Sign(commitDomain, commitmentMsg(c.Serial, c.Object, c.Server, c.Fetcher))
 	return c
 }
 
@@ -99,8 +99,8 @@ func Commit(fetcher ed25519.PrivateKey, token Token, object ports.Hash, server p
 // delivery completed. No bank path credits demand from a commitment; settling demand
 // still requires a session-domain-signed SessionReceipt.
 func VerifyCommitment(c ExchangeCommitment) bool {
-	if len(c.Fetcher) != ed25519.PublicKeySize {
+	if len(c.Fetcher) != hybridsig.PublicKeySize {
 		return false
 	}
-	return ed25519.Verify(c.Fetcher, commitmentMsg(c.Serial, c.Object, c.Server, c.Fetcher), c.Sig)
+	return hybridsig.Verify(c.Fetcher, commitDomain, commitmentMsg(c.Serial, c.Object, c.Server, c.Fetcher), c.Sig)
 }

@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/fxamacker/cbor/v2"
 	"github.com/nerolabs/silt/adapters/discovery"
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/crypto"
 	"github.com/nerolabs/silt/core/demand"
 	"github.com/nerolabs/silt/core/link"
@@ -65,9 +67,22 @@ func rankByCanonical(reachable, canon []ports.NodeID) []ports.NodeID {
 //
 // mark, when non-nil, is called with "keys", "credits" and "sign" as each stage
 // resolves, so a publisher can see which stage its gather time went to.
+// issuersShortError is the publish refusal for a network that needs k issuer signatures and names
+// only n issuers. It wraps node.ErrTokenAcquire, which callers match on.
+func issuersShortError(k, n int) error {
+	return fmt.Errorf("%w: this network needs %d issuer signatures; only %d validators can issue so far (a fresh network opens to publishing once enough anchors have bonded; try again later)", node.ErrTokenAcquire, k, n)
+}
+
 func acquirePublishToken(nd *node.Node, validators []ports.NodeID, k int, mark func(string), cont func(*ports.PublishToken, error)) {
 	if mark == nil {
 		mark = func(string) {}
+	}
+	// A network that names fewer issuers than a token needs signatures takes no publish yet (a fresh
+	// network before its anchors bond, say). Say so before sending anything: asking would only come
+	// back as a bare "could not gather enough signatures".
+	if len(validators) < k {
+		cont(nil, issuersShortError(k, len(validators)))
+		return
 	}
 	// Stage 1: issuer keys, concurrent, best-effort; skip keys already cached. A signer is often
 	// known only by ID — the canonical issuer list names validators, and a publisher that joined
@@ -198,6 +213,10 @@ func swarmHolders(args []string) error {
 	if err != nil {
 		return err
 	}
+	if lerr := checkLinkNetwork(h, e); lerr != nil {
+		e.close()
+		return lerr
+	}
 	defer e.close()
 	reg, err := openRegistry(*regURL)
 	if err != nil {
@@ -259,6 +278,12 @@ func swarmAnnouncers(args []string) error {
 	e, run, err := joinSwarm(*peers, 0)
 	if err != nil {
 		return err
+	}
+	if linkErr == nil {
+		if lerr := checkLinkNetwork(h, e); lerr != nil {
+			e.close()
+			return lerr
+		}
 	}
 	defer e.close()
 	reg, err := openRegistry(*regURL)
@@ -406,6 +431,11 @@ func swarmAdd(args []string) error {
 	}
 	defer e.close()
 	legs.mark("join")
+	// A declared -chain-id must be the network these peers serve: a link or a publish meant for
+	// one network must not quietly land on another with a different name and rules.
+	if chainIDDeclared && e.networkOK && e.network.ID != declaredChainID {
+		return fmt.Errorf("-chain-id %s is not the network these peers serve: %s", declaredChainID, e.network.Display)
+	}
 	if serr := declareNetworkIdentity(run, e.nd, declaredChainID, chainIDDeclared); serr != nil {
 		return serr
 	}
@@ -430,6 +460,9 @@ func swarmAdd(args []string) error {
 	validators = appendRegistryValidators(validators, *regURL)
 
 	var h link.Handle
+	// endorseK is the network's token quorum once learned: on a closed-publishing network the entry
+	// also carries that many issuer endorsements.
+	endorseK := -1
 	// Price the publish before it is staged: the shard a repair will pull is the
 	// object's own bytes when it fits in one frame, so the SIZE is part of the price. A
 	// file that cannot be stat'd prices the geometry alone.
@@ -439,11 +472,13 @@ func swarmAdd(args []string) error {
 	if rerr := run(func(done func()) {
 		publish := func(tok *ports.PublishToken) {
 			opts := pipeline.Options{ChunkSize: *chunkSize, Mode: m, Rand: rand.Reader} // Rand needed for the private default (H6)
-			switch {
-			case tok != nil:
-				opts.Token = tok // unlinkable: no Publisher identity
-			case *allowPublisher:
-				opts.Publisher = e.nd.ID() // opt-in: records permanent linkage
+			opts.Token = tok                                                            // nil when the network requires none
+			if *allowPublisher {
+				// Opt-in: record the durable publisher, WITH the token the network requires. A default
+				// chain refuses a publisher entry before it looks at the token (refuse-to-surveil); a
+				// chain that allows publishers still requires the token. Before tokens became the
+				// default the token branch won and silently dropped this request.
+				opts.Publisher = e.nd.ID()
 			}
 			// Default (neither): publish carries no durable identity — M0-safe
 			// on the chain; a credit-gated registry will refuse it, which is
@@ -467,15 +502,37 @@ func swarmAdd(args []string) error {
 				return
 			}
 			legs.mark("stage")
-			e.nd.Distribute(entry, mf, false, func(p int, derr error) {
-				legs.mark("place")
-				// Publish only on a confirmed scatter; a failed one leaves the
-				// registry untouched so no dangling entry survives.
-				placed, err = pipeline.RegisterAfterDistribute(context.Background(), reg, entry, p, derr)
-				if derr == nil && err == nil {
-					legs.mark("commit")
+			distribute := func(entry ports.Entry) {
+				e.nd.Distribute(entry, mf, false, func(p int, derr error) {
+					legs.mark("place")
+					// Publish only on a confirmed scatter; a failed one leaves the
+					// registry untouched so no dangling entry survives.
+					placed, err = pipeline.RegisterAfterDistribute(context.Background(), reg, entry, p, derr)
+					if derr == nil && err == nil {
+						legs.mark("commit")
+					}
+					done()
+				})
+			}
+			// A closed-publishing network takes an entry only with k of its pinned issuers'
+			// endorsements (chain endorse.go). Gather them before anything is placed.
+			issuers, chainID, closed := genesisEndorsers(e)
+			if !closed {
+				distribute(entry)
+				return
+			}
+			k := endorseK
+			if k < 0 && tok != nil {
+				k = len(tok.Sigs) // a re-presented token: it carries the quorum it was gathered for
+			}
+			e.nd.AcquireEndorsements(entry, chainID, issuers, k, func(endorsed ports.Entry, aerr error) {
+				legs.mark("endorse")
+				if aerr != nil {
+					err = fmt.Errorf("%w: this network takes an entry only with %d of its %d token issuers' endorsements; publish from a host its issuers list in -writers", aerr, k, len(issuers))
+					done()
+					return
 				}
-				done()
+				distribute(endorsed)
 			})
 		}
 		if *useToken != "" {
@@ -529,49 +586,76 @@ func swarmAdd(args []string) error {
 				// the DHT first: the registry's validator is known only by ID to a publisher
 				// that joined through a storage node.
 				locatePeers(e.nd, validators, func() {
-					e.nd.FetchPublishRequirementsFromAny(validators, func(canon []ports.NodeID, q int, ferr error) {
-						legs.mark("issuers")
-						k := *tokenQuorum
-						if k < 0 && ferr != nil && !node.IsNoChainAnswer(ferr) && len(appendRegistryValidators(nil, *regURL)) > 0 {
-							// The registry's node was named and could not be reached, so this network's
-							// requirement is unknown, not zero: publishing without a token might only be
-							// refused. A peer that answered "I hold no chain" did answer — a plain registry
-							// host on a token-free network — and the publish goes ahead without a token.
-							err = fmt.Errorf("could not learn this network's publish requirements from any of %d peer(s) (%v); retry, or name a validator in -peers", len(validators), ferr)
-							done()
-							return
-						}
-						if k < 0 {
-							k = q // learn the network's requirement
-						}
-						if k == 0 {
-							publish(nil) // this network requires no token
-							return
-						}
-						if ferr != nil || len(canon) == 0 {
-							fmt.Fprintln(os.Stderr, "note: no canonical issuer set from peers; signing from -peers in given order — the signer subset may narrow the publisher anonymity set (connect to canonical validators for full privacy)")
-							acquire(validators, k)
-							return
-						}
-						signers := rankByCanonical(validators, canon)
-						if len(signers) < k {
-							// The network asks for more signatures than the named peers can give:
-							// continue down the same canonical list, which every publisher shares,
-							// so the signer set still says nothing about this publisher.
-							have := map[ports.NodeID]bool{}
-							for _, id := range signers {
-								have[id] = true
+					// Every token and credit is bound to its network. Undeclared (-chain-id), the client
+					// takes the identity of the genesis its registry validators serve, the network that
+					// will judge the token; failing that, the genesis its entry peers served. With
+					// neither it blinds nothing and the publish is refused with the remedy
+					// (node.ErrNoNetworkIdentity). A wrong genesis can only deny this client its token.
+					bindNetworkFrom(e.nd, validators, e.network.ID, e.networkOK, func() {
+						e.nd.FetchPublishRequirementsFromAny(validators, func(canon []ports.NodeID, q int, ferr error) {
+							legs.mark("issuers")
+							k := *tokenQuorum
+							if k < 0 && ferr != nil && !node.IsNoChainAnswer(ferr) && len(appendRegistryValidators(nil, *regURL)) > 0 {
+								// The registry's node was named and could not be reached, so this network's
+								// requirement is unknown, not zero: publishing without a token might only be
+								// refused. A peer that answered "I hold no chain" did answer — a plain registry
+								// host on a token-free network — and the publish goes ahead without a token.
+								err = fmt.Errorf("could not learn this network's publish requirements from any of %d peer(s) (%v); retry, or name a validator in -peers", len(validators), ferr)
+								done()
+								return
 							}
-							for _, id := range canon {
-								if !have[id] {
-									signers = append(signers, id)
+							if k < 0 {
+								k = q // learn the network's requirement
+							}
+							endorseK = q
+							if k > 0 && ferr == nil && q > k {
+								// A token with fewer signatures than the network requires is refused at commit, so
+								// asking for fewer only manufactures a failure. Raise it, and say so.
+								fmt.Fprintf(os.Stderr, "note: -token-quorum %d is below this network's requirement of %d; gathering %d\n", k, q, q)
+								k = q
+							}
+							if k == 0 {
+								publish(nil) // this network requires no token
+								return
+							}
+							if ferr != nil || len(canon) == 0 {
+								fmt.Fprintln(os.Stderr, "note: no canonical issuer set from peers; signing from -peers in given order — the signer subset may narrow the publisher anonymity set (connect to canonical validators for full privacy)")
+								acquire(validators, k)
+								return
+							}
+							if gi := genesisTokenIssuers(e); len(gi) > 0 {
+								// Publishing is closed: the genesis this client verified names the only signers,
+								// so no peer chooses them.
+								canon = gi
+								if k > len(gi) {
+									err = fmt.Errorf("this network requires %d token signatures, but its genesis names only %d token issuers", k, len(gi))
+									done()
+									return
 								}
 							}
-						}
-						acquire(signers, k)
+							signers := rankByCanonical(validators, canon)
+							if len(signers) < k {
+								// The network asks for more signatures than the named peers can give:
+								// continue down the same canonical list, which every publisher shares,
+								// so the signer set still says nothing about this publisher.
+								have := map[ports.NodeID]bool{}
+								for _, id := range signers {
+									have[id] = true
+								}
+								for _, id := range canon {
+									if !have[id] {
+										signers = append(signers, id)
+									}
+								}
+							}
+							acquire(signers, k)
+						})
 					})
 				})
 			} else if *tokenQuorum > 0 {
+				if !e.nd.HasNetworkIdentity() && e.networkOK {
+					_ = e.nd.SetNetworkIdentity(e.network.ID) // the genesis its entry peers served
+				}
 				acquire(validators, *tokenQuorum)
 			} else {
 				publish(nil)
@@ -587,6 +671,9 @@ func swarmAdd(args []string) error {
 	}
 	if acceptedBy != "" {
 		fmt.Fprintf(os.Stderr, "publish accepted by registry %s\n", acceptedBy)
+	}
+	if e.networkOK {
+		h.Network = link.NetworkTag(e.network.ID) // the link names the network it was published on
 	}
 	fmt.Fprintf(os.Stderr, "scattered %d chunk replicas into the swarm; client keeps nothing\n", placed)
 	fmt.Fprintf(os.Stderr, "care link (repair rights, no decryption): %s\n", h.Care())
@@ -613,6 +700,10 @@ func swarmGet(args []string) error {
 	e, run, err := joinSwarm(*peers, 0)
 	if err != nil {
 		return err
+	}
+	if lerr := checkLinkNetwork(h, e); lerr != nil {
+		e.close()
+		return lerr
 	}
 	defer e.close()
 	reg, err := openRegistry(*regURL)
@@ -673,6 +764,9 @@ func swarmGet(args []string) error {
 func swarmReceipt(args []string) error {
 	fs := flag.NewFlagSet("swarm receipt", flag.ExitOnError)
 	peers := fs.String("peers", "", "the serving peer, which also issues its retrieval tokens: ID@HOST:PORT (required)")
+	chainIDHex := fs.String("chain-id", "", "the network's identity: its genesis hash, 64 hex characters, as `silt status` on any node you run prints it. With it, this client verifies the issuer's committed key from the network's genesis (light verification) instead of needing a chain. Never take it from the peer you are paying")
+	lightCheckpoint := fs.String("light-checkpoint", "", "with -chain-id: HEIGHT:BLOCKHASH, an epoch boundary of the network past its hand-off, which this client then trusts WITHOUT checking it. Take it only from someone you trust as much as whoever gave you -chain-id, such as `silt status` on a node you run. Needed when this release has no checkpoint for the network and its launch trust has expired, or when this client has not verified anything for over 30 days. It cannot move a client back from what it has already verified")
+	lightState := fs.String("light-state", "", "with -chain-id: the directory where this client remembers what it has verified (default: your user config directory, silt/light). Keep it: it is what stops a network's retired launch validators from showing this client a forged history")
 	increments := fs.Int64("increments", 1, " how many 256 KiB increments of <root-hash> this client received and content-verified from the peer — the cumulative count the session receipt acknowledges (one credit each; the face funds up to 50,000)")
 	pos := parseFlexible(fs, args)
 	if len(pos) != 1 || *peers == "" {
@@ -699,6 +793,11 @@ func swarmReceipt(args []string) error {
 		return err
 	}
 	defer e.close()
+	if *chainIDHex != "" {
+		if err := armLightVerification(e, run, *chainIDHex, *lightState, *lightCheckpoint, server); err != nil {
+			return fmt.Errorf("%s %s (no token was withdrawn, so nothing was spent): %w", notBankedMarker, server, err)
+		}
+	}
 
 	// The withdrawal runs on the PINNED per-epoch demand lane, never the
 	// publish-token lane. FetchDemandIssuerKeys holds a served key_E only if its
@@ -825,11 +924,17 @@ func demandKeyResolutionError(server ports.NodeID, pinned int, keyErr error) err
 		// a server that runs the lane.
 		return fmt.Errorf("%s %s (no token was withdrawn, so nothing was spent): that server serves no demand issuer key — it is not running -accept-delivery-receipts: %w",
 			notBankedMarker, server, keyErr)
+	case errors.Is(keyErr, node.ErrLightHandedOff), errors.Is(keyErr, node.ErrLightConflict),
+		errors.Is(keyErr, node.ErrLightNoProvider), errors.Is(keyErr, chain.ErrLightQuorum),
+		errors.Is(keyErr, chain.ErrLightHead), errors.Is(keyErr, chain.ErrLightProof):
+		// Light verification ran and could not establish the committed key. Nothing was withdrawn.
+		return fmt.Errorf("%s %s (no token was withdrawn, so nothing was spent): the issuer's key could not be verified against the committed E->key binding from the network's genesis: %w",
+			notBankedMarker, server, keyErr)
 	case errors.Is(keyErr, node.ErrNoChainToResolve):
 		// The issuer runs the lane and served its keys; THIS process has no chain to
 		// check them against. Nothing was withdrawn. The withdrawal needs a parent that
 		// holds a chain replica to resolve the key (Node.ResolvedDemandIssuerKey).
-		return fmt.Errorf("%s %s (no token was withdrawn, so nothing was spent): this client holds no chain replica, so no key the issuer served can be checked against the committed E->key binding: %w",
+		return fmt.Errorf("%s %s (no token was withdrawn, so nothing was spent): this client holds no chain replica, so no key the issuer served can be checked against the committed E->key binding; pass -chain-id <genesis hash> to verify it from the network's genesis: %w",
 			notBankedMarker, server, keyErr)
 	case keyErr != nil:
 		return fmt.Errorf("resolve demand issuer keys from %s against the committed binding (pinned %d): %w",
@@ -878,4 +983,130 @@ func appendRegistryValidators(ids []ports.NodeID, refs string) []ports.NodeID {
 		}
 	}
 	return ids
+}
+
+// checkLinkNetwork refuses a link minted on another network than the one these peers serve, naming
+// both, so a link from one silt network never quietly resolves against another. An untagged link,
+// or peers that served no genesis, are not refused.
+func checkLinkNetwork(h link.Handle, e *ephemeral) error {
+	if !e.networkOK || h.OnNetwork(e.network.ID) {
+		return nil
+	}
+	return fmt.Errorf("this link is from the network tagged [%s]; these peers serve %s", h.Network, e.network.Display)
+}
+
+// launchTrustUntil is this release's deadline for launch-mode trust, per network it ships for: the
+// highest height at which a light client accepts a head certified by the genesis anchors alone. A
+// release cut after a network hands off from its anchors sets it to the hand-off height, so a fresh
+// install never trusts anchors that have since retired. Empty: no network ships with this build yet.
+var launchTrustUntil = map[ports.Hash]uint64{}
+
+// armLightVerification makes the ephemeral node verify issuer keys from the network's genesis. The
+// identity comes from the operator (-chain-id); the genesis is fetched from the server and accepted
+// only if its body hashes to that identity, so the peer being paid cannot choose the rules.
+func armLightVerification(e *ephemeral, run func(fn func(done func())) error, chainIDHex, stateDir, checkpoint string, server ports.NodeID) error {
+	id, err := ports.ParseHash(strings.TrimSpace(chainIDHex))
+	if err != nil {
+		return fmt.Errorf("-chain-id: %w (the full 64-hex genesis hash, not the 12-character tag)", err)
+	}
+	var pn node.PeerNetwork
+	var fetchErr error
+	if rerr := run(func(done func()) {
+		e.nd.FetchNetworkIdentity([]ports.NodeID{server}, func(p node.PeerNetwork, err error) { pn, fetchErr = p, err; done() })
+	}); rerr != nil {
+		return rerr
+	}
+	if fetchErr != nil {
+		return fmt.Errorf("fetch the network's genesis: %w", fetchErr)
+	}
+	params, err := chain.LightGenesisParams(id, pn.Genesis)
+	if err != nil {
+		return fmt.Errorf("the genesis served is not network %s: %w", id, err)
+	}
+	if stateDir == "" {
+		dir, derr := os.UserConfigDir()
+		if derr != nil {
+			return fmt.Errorf("no -light-state directory and no user config directory: %w", derr)
+		}
+		stateDir = filepath.Join(dir, "silt", "light")
+	}
+	statePath := filepath.Join(stateDir, id.String()+".cbor")
+	var seen node.LightSeen
+	if raw, rerr := os.ReadFile(statePath); rerr == nil {
+		if cbor.Unmarshal(raw, &seen) != nil {
+			return fmt.Errorf("light state %s is unreadable; delete it only if you trust the network you point at", statePath)
+		}
+	} else if !errors.Is(rerr, os.ErrNotExist) {
+		return fmt.Errorf("light state: %w", rerr)
+	}
+	persist := func(s node.LightSeen) error {
+		raw, merr := cbor.Marshal(s)
+		if merr != nil {
+			return merr
+		}
+		if merr := os.MkdirAll(filepath.Dir(statePath), 0o700); merr != nil {
+			return merr
+		}
+		tmp := statePath + ".tmp"
+		if merr := os.WriteFile(tmp, raw, 0o600); merr != nil {
+			return merr
+		}
+		return os.Rename(tmp, statePath)
+	}
+	cp, err := lightCheckpointFor(id, checkpoint, time.Now())
+	if err != nil {
+		return err
+	}
+	return e.nd.SetLightAnchor(node.LightAnchor{
+		ChainID: id, Params: params, Seen: seen, Persist: persist, LaunchTrustUntil: launchTrustUntil[id],
+		LaunchTrustExpires: ports.Time(releaseDate.Add(launchTrustWindow).UnixNano()), SetStaleAfter: ports.Duration(lightSetStaleAfter),
+		Checkpoint: cp,
+	})
+}
+
+// genesisTokenIssuers is the token-issuer list in the genesis this client read and verified by
+// hash, or nil when the network does not close publishing (or no genesis was read).
+func genesisTokenIssuers(e *ephemeral) []ports.NodeID {
+	if e == nil || !e.networkOK || e.network.Genesis.Params == nil {
+		return nil
+	}
+	return e.network.Genesis.Params.TokenIssuers
+}
+
+// genesisEndorsers is what a publisher needs to gather endorsements on a closed-publishing network,
+// read from the genesis it verified: the pinned issuers, the chain ID, and whether the network
+// requires them at all.
+func genesisEndorsers(e *ephemeral) (issuers []ports.NodeID, chainID ports.Hash, closed bool) {
+	if e == nil || !e.networkOK || e.network.Genesis.Params == nil || len(e.network.Genesis.Params.TokenIssuerKeys) == 0 {
+		return nil, ports.Hash{}, false
+	}
+	pinned := map[ports.NodeID]bool{}
+	for _, k := range e.network.Genesis.Params.TokenIssuerKeys {
+		pinned[k.ID] = len(k.Pub) > 0
+	}
+	for _, id := range e.network.Genesis.Params.TokenIssuers {
+		if pinned[id] {
+			issuers = append(issuers, id)
+		}
+	}
+	return issuers, e.network.ID, true
+}
+
+// bindNetworkFrom gives a chainless client that knows no network the identity of the genesis the
+// given chain-holders serve (node.FetchNetworkIdentity), else the fallback (the genesis its entry
+// peers served), then continues. A client that already knows its network (-chain-id) keeps it.
+func bindNetworkFrom(nd *node.Node, holders []ports.NodeID, fallback ports.Hash, fallbackOK bool, next func()) {
+	if nd.HasNetworkIdentity() {
+		next()
+		return
+	}
+	nd.FetchNetworkIdentity(holders, func(pn node.PeerNetwork, err error) {
+		switch {
+		case err == nil:
+			_ = nd.SetNetworkIdentity(pn.ID) // refuses only a zero hash or a chain-holder
+		case fallbackOK:
+			_ = nd.SetNetworkIdentity(fallback)
+		}
+		next()
+	})
 }

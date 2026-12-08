@@ -94,16 +94,31 @@ func Load(path string) ([]chain.Block, error) {
 		if err != nil {
 			return blocks, fmt.Errorf("frame %d: %w", len(blocks), err)
 		}
-		blocks = append(blocks, *b)
+		var prev *chain.Block
+		if len(blocks) > 0 {
+			prev = &blocks[len(blocks)-1]
+		}
+		whole, err := fromRest(*b, prev)
+		if err != nil {
+			return blocks, fmt.Errorf("frame %d: %w", len(blocks), err)
+		}
+		blocks = append(blocks, whole)
 		off = end
 	}
 	return blocks, nil
 }
 
-// appendFrames appends one frame per block to buf.
-func appendFrames(buf []byte, blocks []chain.Block) []byte {
+// appendFrames appends one frame per block to buf. parent is the block before blocks[0] (nil when
+// blocks[0] is the genesis or the first block of the file): each block's carrier is stored in its
+// shed form when the block before it holds every carrier signature (atRest).
+func appendFrames(buf []byte, parent *chain.Block, blocks []chain.Block) []byte {
 	for i := range blocks {
-		payload := chain.Encode(&blocks[i])
+		prev := parent
+		if i > 0 {
+			prev = &blocks[i-1]
+		}
+		stored := atRest(blocks[i], prev)
+		payload := chain.Encode(&stored)
 		buf = binary.BigEndian.AppendUint32(buf, uint32(len(payload)))
 		buf = append(buf, payload...)
 		buf = binary.BigEndian.AppendUint32(buf, crc32.Checksum(payload, crcTable))
@@ -132,7 +147,7 @@ func save(path string, blocks []chain.Block) (int64, error) {
 		os.Remove(tmpName)
 		return 0, err
 	}
-	data := appendFrames(append([]byte(nil), logMagic...), blocks)
+	data := appendFrames(append([]byte(nil), logMagic...), nil, blocks)
 	if _, err := tmp.Write(data); err != nil {
 		return fail(err)
 	}
@@ -183,6 +198,27 @@ type Writer struct {
 	// heavy lists, in height order, the frames the file holds that carry heavy
 	// bond proofs, with the bytes of proof each carries.
 	heavy []heavyFrame
+	// shedDepth is how far below the head a rewrite stores v5 blocks with their PrepareQC shed to
+	// the author's prepare (chain.Block.ShedPrepareQC); 0 means chain.PrepareQCShedDepth.
+	shedDepth uint64
+}
+
+// SetPrepareQCShedDepth sets how far below the head this file keeps blocks whole; older blocks are
+// stored with their PrepareQC shed at the next rewrite. A node's own retention choice: no verifier
+// reads it. 0 restores the default, chain.PrepareQCShedDepth.
+func (w *Writer) SetPrepareQCShedDepth(d uint64) { w.shedDepth = d }
+
+// prepareQCShedBelow is the height below which a rewrite of c stores blocks shed.
+func (w *Writer) prepareQCShedBelow(c *chain.Chain) uint64 {
+	d := w.shedDepth
+	if d == 0 {
+		d = chain.PrepareQCShedDepth
+	}
+	_, next := c.Head()
+	if next == 0 || next-1 <= d {
+		return 0
+	}
+	return next - 1 - d
 }
 
 // heavyFrame is a frame written with heavy bond proofs: its height and the bytes
@@ -192,11 +228,17 @@ type heavyFrame struct {
 	bytes  int64
 }
 
-// proofBytes is how many bytes of heavy bond proof b carries.
+// proofBytes is how many bytes of heavy bond proof b carries: registration answers and stacked
+// initialization layer proofs, the two a prune sheds (chain.Block.Prune). Counting only answers
+// left a stacked network's file unrewritten forever, its layer proofs being most of the shed
+// weight (field sheet 825077e1-59248: 41 MiB, nothing pruned on disk).
 func proofBytes(b *chain.Block) int64 {
 	var n int64
 	for i := range b.BondRegs {
 		n += int64(len(b.BondRegs[i].Answer))
+	}
+	for i := range b.BondInits {
+		n += int64(len(b.BondInits[i].Proof))
 	}
 	return n
 }
@@ -217,6 +259,9 @@ func (w *Writer) noteHeavy(b *chain.Block) {
 func (w *Writer) shedOutweighs(c *chain.Chain) bool {
 	var shed int64
 	for _, f := range w.heavy {
+		if f.height == 0 {
+			continue // the genesis is never shed (it must prove the network's identity), so it is not a prefix bound
+		}
 		if c.CarriesHeavyProofsAt(f.height) {
 			break
 		}
@@ -243,8 +288,28 @@ func (w *Writer) Durable() uint64 {
 	return uint64(w.held)
 }
 
-// Block reads the block at height back from the file.
+// Block reads the block at height back from the file, whole: a carrier stored in its shed form
+// takes its signatures back from the parent's certificate. A shed carrier with no parent to restore
+// it from is refused, so the storage form never leaves the store.
 func (w *Writer) Block(height uint64) (chain.Block, error) {
+	b, err := w.stored(height)
+	if err != nil || b.LastCommitSigsDigest == nil {
+		return b, err
+	}
+	if height == 0 {
+		return chain.Block{}, fmt.Errorf("%w: block 0 holds a shed carrier with no parent to restore it from", ErrCorruptFrame)
+	}
+	// Only the parent's certificate is read, and a certificate is never shed, so the parent is read
+	// as stored: restoring its own carrier would walk the whole file back to the genesis.
+	parent, err := w.stored(height - 1)
+	if err != nil {
+		return chain.Block{}, err
+	}
+	return fromRest(b, &parent)
+}
+
+// stored reads the block at height exactly as the file holds it, its carrier possibly shed.
+func (w *Writer) stored(height uint64) (chain.Block, error) {
 	if w.f == nil || height >= uint64(len(w.offs)) {
 		return chain.Block{}, fmt.Errorf("chainstore: block %d is not in %s", height, w.path)
 	}
@@ -278,13 +343,13 @@ func (w *Writer) Block(height uint64) (chain.Block, error) {
 func (w *Writer) Sync(c *chain.Chain) error {
 	if w.held > 0 && w.held <= c.Len() && w.size < w.compactAt && !w.shedOutweighs(c) {
 		if last := c.BlockAt(uint64(w.held - 1)); last.Hash() == w.head {
-			return w.append(c.Blocks(uint64(w.held)))
+			return w.append(&last, c.Blocks(uint64(w.held)))
 		}
 	}
 	return w.rewrite(c)
 }
 
-func (w *Writer) append(blocks []chain.Block) error {
+func (w *Writer) append(parent *chain.Block, blocks []chain.Block) error {
 	if len(blocks) == 0 {
 		return nil
 	}
@@ -292,7 +357,11 @@ func (w *Writer) append(blocks []chain.Block) error {
 	data := make([]byte, 0, 4096)
 	for i := range blocks {
 		offs = append(offs, w.size+int64(len(data)))
-		data = appendFrames(data, blocks[i:i+1])
+		prev := parent
+		if i > 0 {
+			prev = &blocks[i-1]
+		}
+		data = appendFrames(data, prev, blocks[i:i+1])
 	}
 	if _, err := w.f.WriteAt(data, w.size); err != nil {
 		return w.reset(err)
@@ -335,9 +404,18 @@ func (w *Writer) rewrite(c *chain.Chain) error {
 	var heavy []heavyFrame
 	var frame []byte
 	var head ports.Hash
+	var prev *chain.Block
+	shedBelow := w.prepareQCShedBelow(c)
 	for h := 0; h < n; h++ {
 		b := c.BlockAt(uint64(h))
-		frame = appendFrames(frame[:0], []chain.Block{b})
+		if uint64(h) < shedBelow {
+			// Past the shedding depth the block is stored with its PrepareQC cut to the author's
+			// prepare; its hash, and its carrier's restore from this parent, are unchanged.
+			b = b.ShedPrepareQC()
+		}
+		frame = appendFrames(frame[:0], prev, []chain.Block{b})
+		prevBlock := b
+		prev = &prevBlock
 		if _, err := bw.Write(frame); err != nil {
 			return fail(err)
 		}
@@ -476,6 +554,17 @@ func (w *Writer) Replay(c *chain.Chain) (int, error) {
 		if err != nil {
 			return failed(fmt.Errorf("frame %d: %w", len(w.offs), err))
 		}
+		// A carrier stored shed is made whole from the block before it BEFORE the block reaches
+		// validation, which refuses the storage form: the frame is replayed as it was committed.
+		var parent *chain.Block
+		if len(w.offs) > 0 {
+			parent = &last
+		}
+		whole, err := fromRest(*b, parent)
+		if err != nil {
+			return failed(fmt.Errorf("frame %d: %w", len(w.offs), err))
+		}
+		b = &whole
 		if _, err := c.Reload([]chain.Block{*b}); err != nil {
 			return failed(err)
 		}
@@ -576,4 +665,33 @@ func (w *Writer) Recover(c *chain.Chain, acceptLoss bool) (restored int, loss *L
 // how many blocks were restored.
 func Replay(path string, c *chain.Chain) (int, error) {
 	return NewWriter(path).Replay(c)
+}
+
+// CARRIER DEDUPLICATION AT REST. A v5 block's LastCommit carrier republishes its parent's commit
+// certificate (HeadCarrier builds it from the parent's own Atts), so a file that holds both stores
+// every carrier signature twice. When the parent holds each carrier entry signature and all
+// (chain.CarrierRestorableFrom), the block is written in the carrier's shed form — entries and a
+// signature digest, which the block's hash commits exactly as it commits the whole carrier — and
+// read back whole by taking each signature from the parent, refused unless the restored set
+// reproduces the committed digest (chain.RestoreCarrierSignatures). Nothing is lost: the block
+// that leaves the store is byte-identical to the one that entered it. A carrier the parent cannot
+// supply is written whole.
+
+// atRest is the form b is written in, given the block before it.
+func atRest(b chain.Block, parent *chain.Block) chain.Block {
+	if parent == nil || !chain.CarrierRestorableFrom(b, parent.Atts) {
+		return b
+	}
+	return b.ShedCarrierSignatures()
+}
+
+// fromRest is b whole again, given the block before it (already whole).
+func fromRest(b chain.Block, parent *chain.Block) (chain.Block, error) {
+	if b.LastCommitSigsDigest == nil {
+		return b, nil
+	}
+	if parent == nil {
+		return b, fmt.Errorf("%w: a shed carrier with no parent to restore it from", ErrCorruptFrame)
+	}
+	return chain.RestoreCarrierSignatures(b, parent.Atts)
 }

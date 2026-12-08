@@ -14,13 +14,13 @@ package node
 // different keys, only on two relays IN one cluster holding different keys.
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"sync"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
+	"github.com/nerolabs/silt/adapters/simclock"
 	"github.com/nerolabs/silt/core/blindtoken"
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/demand"
@@ -82,14 +82,14 @@ func commitSelfDemandKey(t *testing.T, n *Node, ident *identity.Identity, key *r
 // mintAnchorUnder is the issuer side of a blind withdrawal under key for issue
 // epoch e, done directly and statelessly (goroutine-safe; the burn is exercised
 // separately over the wire by TestRelayAnchorsAreBoughtOnTheRelaysOwnLedger).
-func mintAnchorUnder(t *testing.T, key *rsa.PrivateKey, e uint64) relaypay.Anchor {
+func mintAnchorUnder(t *testing.T, net ports.Hash, key *rsa.PrivateKey, e uint64) relaypay.Anchor {
 	t.Helper()
 	serial, err := blindtoken.NewSerial(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	pub := &key.PublicKey
-	blinded, secret, err := blindtoken.BlindRelayAnchor(rand.Reader, pub, e, serial)
+	blinded, secret, err := blindtoken.BlindRelayAnchor(rand.Reader, pub, net, e, serial)
 	if err != nil {
 		t.Fatalf("BlindRelayAnchor: %v", err)
 	}
@@ -97,7 +97,7 @@ func mintAnchorUnder(t *testing.T, key *rsa.PrivateKey, e uint64) relaypay.Ancho
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig, err := blindtoken.UnblindRelayAnchor(pub, e, serial, blindSig, secret)
+	sig, err := blindtoken.UnblindRelayAnchor(pub, net, e, serial, blindSig, secret)
 	if err != nil {
 		t.Fatalf("UnblindRelayAnchor: %v", err)
 	}
@@ -113,7 +113,7 @@ func mintAnchorsFor(t *testing.T, n *Node, e uint64, k int) []relaypay.Anchor {
 	}
 	out := make([]relaypay.Anchor, 0, k)
 	for i := 0; i < k; i++ {
-		out = append(out, mintAnchorUnder(t, v.(*rsa.PrivateKey), e))
+		out = append(out, mintAnchorUnder(t, n.chainID(), v.(*rsa.PrivateKey), e))
 	}
 	return out
 }
@@ -125,7 +125,7 @@ func openAnchoredWith(t *testing.T, n *Node, ephSeed int64, root []byte, S int, 
 	t.Helper()
 	e := newEphemeral(ephSeed)
 	anchors := mintAnchorsFor(t, n, 0, 1)
-	sig := ed25519.Sign(e.priv, relayOpenCommitment(n.id, root, S, anchors))
+	sig := e.priv.Sign(relayOpenDomain, relayOpenCommitment(n.id, root, S, anchors))
 	sess, err := n.OpenRelaySession(e.id, root, S, funding, anchors, e.pub, sig)
 	return e.id, sess, err
 }
@@ -135,4 +135,9 @@ func openAnchored(t *testing.T, n *Node, ephSeed int64, root []byte, S int) (*Re
 	t.Helper()
 	_, sess, err := openAnchoredWith(t, n, ephSeed, root, S, FundingEphemeralBlind)
 	return sess, err
+}
+
+// advanceRelayClockForTest moves a relay test node's simulated clock forward by d.
+func advanceRelayClockForTest(n *Node, d ports.Duration) {
+	n.clock.(*simclock.Scheduler).RunUntil(n.clock.Now() + ports.Time(d))
 }

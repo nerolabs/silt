@@ -1,9 +1,9 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -13,7 +13,7 @@ import (
 // arithmetic and the split-resistant shed.
 
 type c2Bond struct {
-	priv ed25519.PrivateKey
+	priv *hybridsig.PrivateKey
 	size int64
 }
 

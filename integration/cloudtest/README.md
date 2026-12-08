@@ -94,6 +94,37 @@ The full run exercises multi-validator convergence, f=1 fault tolerance, restart
 survival, per-hash takedown, cross-NAT via the relay, and the adversarial drills
 (equivocation → slash, partition → heal, forged and low-bond proposals → reject).
 
+### Stacked bonds
+
+Every network bonds through stacked initialization: single-layer bonds were removed from the
+launch era. The harness runs `-draw-window 5`, so a layer's challenge draw opens every 5 seconds
+instead of every 12 hours and a validator bonds in minutes.
+
+No block commits until the anchors have sealed their plots. Each validator then walks a
+layer-by-layer initialization before it is bonded. After the services are up,
+`wait_stacked_bonded` waits until val-a's chain counts every validator, maturer and sybil as
+bonded, so the flows start from the state they were derived against. The budget is
+`STACKED_READY_BUDGET` seconds, 3600 by default.
+- The core validators must make it inside the budget, or the run aborts.
+- A cohort that misses it lets the run go on, and the cohort's corners gap honestly.
+
+The report's bond mode reads `+ stacked (5 s draw window)`. `BOND_MODE=faithful` bonds 256M, the
+stacked floor: a 2G stacked plot cannot be sealed on an e2-small. `VERSION_FLOOR=1`: the "old"
+validator runs the same build and only advertises an older release (`-advertise-release`).
+
+### The bonded-set cap: `CAPSHEET=1 FLOWS=capsheet`
+
+Adds four fleet VMs (`cap-1`..`cap-4`, e2-standard-2, no external IP) running eight validator
+instances each, and `cap-new` for newcomers and a fresh-identity flood. The main swarm's genesis
+caps the non-anchor bonded set at 32 (`-max-bonded`), closes publishing to the four anchors
+(`-token-issuers`) and, when the build has it, turns on `-strict-payloads`; the anchors run
+`-writers` listing AE's own nodes, so the fleet may only bond and take part in consensus. Rows:
+`cap-fill`, `cap-outbid`, `cap-publish-latency`, `cap-throttle`, `cap-flood`, `cap-largest-block`.
+Bonds are stacked, as everywhere: initializations pending in the same draw window share its
+draw, so the 32 initialize together rather than one after another. Knobs: `CAP_FILL_S`,
+`CAP_OUTBID_S`, `CAP_THROTTLE_S`, `CAP_THROTTLE_NETEM`, `CAP_FLOOD_N`, `CAP_FLOOD_WAVE`,
+`CAP_FLOOD_RSS_MAX_MB`, `CAP_PUBLISH_P50_MAX_S`, `CAP_MACHINE`, `CAP_INSTANCE_MEM`.
+
 ## The two tuning points to expect
 
 1. **Quorum versus Byzantine-quorum sizing** (`6-fault-tolerance`).

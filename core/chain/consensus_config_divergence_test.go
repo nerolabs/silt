@@ -1,7 +1,6 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"reflect"
@@ -9,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -241,6 +241,69 @@ var configDecls = map[string]configDecl{
 		binding: genesisBind,
 		readIn:  []string{regimeYoungAnchors},
 	},
+	"StackedActivationHeight": {
+		class:   classConsensusCritical,
+		why:     "The stacked-plot (bond v6) activation height, read by stackedActive (bondinit.go). Divergence means replicas disagree about whether BondInits are valid and which bond-registration rule applies, a fork of the validity rule.",
+		binding: genesisBind,
+		readIn:  []string{regimeObjective},
+	},
+	"TokenIssuerKeys": {
+		class:   classConsensusCritical,
+		why:     "Pins each token issuer's publish key; on a strict closed-publishing network every token signature is checked against it. Replicas that pin different keys accept different entries.",
+		binding: genesisBind,
+		readIn:  []string{regimeObjective},
+	},
+	"StrictPayloads": {
+		class:   classConsensusCritical,
+		why:     "Turns on the strict-payload validity rules (compact slash evidence against a qualified culprit, canonical attestation lists, strict encodings, a block-size ceiling). Replicas that disagree accept different blocks.",
+		binding: genesisBind,
+		readIn:  []string{regimeObjective},
+	},
+	"DrawWindowSeconds": {
+		class:   classConsensusCritical,
+		why:     "T, the init-challenge draw window (beacon.go beaconClock): which block opens a draw, and so which work-free blocks are admitted and which draw a Commit is challenged by. Replicas that disagree accept different blocks.",
+		binding: genesisBind,
+		// readIn STAYS nil: none of the five regimes runs the beacon (stacked bonds are off in
+		// every one), so none reads this field and the gate reports it UNPROVEN rather than fake
+		// a probe. Its driven cover is TestADrawOpensAtMostOncePerWindow.
+		readIn: nil,
+	},
+	"TokenQuorum": {
+		class:   classConsensusCritical,
+		why:     "How many token signatures every entry carries, and on a closed-publishing network how many issuer endorsements. It was a node-local setting (RequireTokens) until 6 Dec 2026: a node whose -require-tokens differed, or a follower that never set it, accepted entries a validator refused. Replicas that disagree accept different blocks.",
+		binding: genesisBind,
+		readIn:  []string{regimeLegacy, regimeTrustedOptOut, regimeObjective, regimeEpochs, regimeYoungAnchors},
+	},
+	"PublishKeyRotationBlocks": {
+		class:   classConsensusCritical,
+		why:     "How often a validator may replace its publish key on a strict network that pins no issuer keys. Replicas that disagree refuse different registrations. Read only on such a network, which none of these regimes is; TestARegistrationHasOneAdmissibleForm drives it on both validation paths.",
+		binding: genesisBind,
+		readIn:  nil,
+	},
+	"PublishKeyOverlapBlocks": {
+		class:   classConsensusCritical,
+		why:     "How long a replaced publish key still counts for token signatures. Replicas that disagree accept a token at different inclusion heights. Read only on a strict network that pins no issuer keys; TestARotatedKeyCountsThroughItsOverlapOnly drives it on both validation paths.",
+		binding: genesisBind,
+		readIn:  nil,
+	},
+	"EntryBytesCap": {
+		class:   classConsensusCritical,
+		why:     "A strict network's ceiling on one block's encoded entry bytes. Replicas that disagree accept different blocks: one refuses a block the other commits. It is read only on a strict network, which none of these regimes is, so no regime here drives it; TestStrictEntryCeilingOnBothPaths drives it on both validation paths.",
+		binding: genesisBind,
+		readIn:  nil,
+	},
+	"MaxBonded": {
+		class:   classConsensusCritical,
+		why:     "Caps the non-anchor bonded set; once it is full a newcomer seats only by outbidding and evicting the smallest member. Replicas that disagree commit different bonded sets, a fork of the state transition.",
+		binding: genesisBind,
+		readIn:  []string{regimeEpochs, regimeObjective, regimeTrustedOptOut},
+	},
+	"TokenIssuers": {
+		class:   classConsensusCritical,
+		why:     "Names the only identities whose signatures count toward a publish token or a takedown fee token. A replica that counts a qualified validator's signature where another refuses it splits on entry validity.",
+		binding: genesisBind,
+		readIn:  []string{regimeLegacy, regimeTrustedOptOut, regimeObjective},
+	},
 	"MatureWindowBlocks": {
 		class:   classConsensusCritical,
 		why:     "How long maturity must hold before the latch; same regime-selection failure as MatureValidators.",
@@ -368,6 +431,15 @@ var configDecls = map[string]configDecl{
 			"parties can afford full history a function of the chain rather than of the operator's disk.",
 		readIn: nil,
 	},
+	"WSPeriodBlocks": {
+		class: classLocal,
+		why: "The weak-subjectivity period in blocks (0 = WeakSubjectivityBlocks, 30 days). It decides only whether THIS node " +
+			"adopts a fork whose head lies more than the period past its own trusted anchor, a check Reconcile runs on the " +
+			"receiving chain after the fork replays, never on a block's validity. Two nodes that differ on it agree on every " +
+			"block; one of them stops and asks its operator for a checkpoint sooner. Like WSCheckpoint it is the node's own " +
+			"trust policy, and tests shrink it so a period fits in a fixture.",
+		readIn: nil,
+	},
 	"WSCheckpoint": {
 		class: classLocal,
 		// ⚠ THE "NARROWING-ONLY" CLAUSE WAS MEASURED FALSE, 2026-09-11. This row read "It
@@ -432,23 +504,33 @@ type configMembership struct {
 }
 
 var configMemberships = map[string]configMembership{
-	"Quorum":                  {carriedAs: "Quorum"},
-	"ByzantineQuorum":         {carriedAs: "ByzantineQuorum"},
-	"Anchors":                 {carriedAs: "Anchors"},
-	"AnchorQuorum":            {carriedAs: "AnchorQuorum"},
-	"MatureValidators":        {carriedAs: "MatureValidators"},
-	"MatureBondedBytes":       {carriedAs: "MatureBondedBytes"},
-	"MatureWindowBlocks":      {carriedAs: "MatureWindowBlocks"},
-	"OperatorMargin":          {carriedAs: "OperatorMargin"},
-	"MinBond":                 {carriedAs: "MinBond"},
-	"MinBondBytes":            {carriedAs: "MinBondBytes"},
-	"BondTTLBlocks":           {carriedAs: "BondTTLBlocks"},
-	"BondRegHeadWindow":       {carriedAs: "BondRegHeadWindow"},
-	"EpochBlocks":             {carriedAs: "EpochBlocks"},
-	"RegGateActivationHeight": {carriedAs: "RegGateActivationHeight"},
-	"Era3ActivationHeight":    {carriedAs: "Era3ActivationHeight"},
-	"Era4ActivationHeight":    {carriedAs: "Era4ActivationHeight"},
-	"AllowPublisher":          {carriedAs: "AllowPublisher"},
+	"Quorum":                   {carriedAs: "Quorum"},
+	"ByzantineQuorum":          {carriedAs: "ByzantineQuorum"},
+	"Anchors":                  {carriedAs: "Anchors"},
+	"AnchorQuorum":             {carriedAs: "AnchorQuorum"},
+	"MatureValidators":         {carriedAs: "MatureValidators"},
+	"MatureBondedBytes":        {carriedAs: "MatureBondedBytes"},
+	"MatureWindowBlocks":       {carriedAs: "MatureWindowBlocks"},
+	"StackedActivationHeight":  {carriedAs: "StackedActivationHeight"},
+	"TokenIssuers":             {carriedAs: "TokenIssuers"},
+	"MaxBonded":                {carriedAs: "MaxBonded"},
+	"EntryBytesCap":            {carriedAs: "EntryBytesCap"},
+	"PublishKeyRotationBlocks": {carriedAs: "PublishKeyRotationBlocks"},
+	"PublishKeyOverlapBlocks":  {carriedAs: "PublishKeyOverlapBlocks"},
+	"TokenQuorum":              {carriedAs: "TokenQuorum"},
+	"StrictPayloads":           {carriedAs: "StrictPayloads"},
+	"DrawWindowSeconds":        {carriedAs: "DrawWindowSeconds"},
+	"TokenIssuerKeys":          {carriedAs: "TokenIssuerKeys"},
+	"OperatorMargin":           {carriedAs: "OperatorMargin"},
+	"MinBond":                  {carriedAs: "MinBond"},
+	"MinBondBytes":             {carriedAs: "MinBondBytes"},
+	"BondTTLBlocks":            {carriedAs: "BondTTLBlocks"},
+	"BondRegHeadWindow":        {carriedAs: "BondRegHeadWindow"},
+	"EpochBlocks":              {carriedAs: "EpochBlocks"},
+	"RegGateActivationHeight":  {carriedAs: "RegGateActivationHeight"},
+	"Era3ActivationHeight":     {carriedAs: "Era3ActivationHeight"},
+	"Era4ActivationHeight":     {carriedAs: "Era4ActivationHeight"},
+	"AllowPublisher":           {carriedAs: "AllowPublisher"},
 
 	// ---- CATEGORY (b): AN IDENTITY PROPERTY OF THE NETWORK. Carried, and it moves no verdict. ----
 	"NetworkName": {carriedAs: "NetworkName"},
@@ -470,6 +552,10 @@ var configMemberships = map[string]configMembership{
 	// ⚠ CORRECTED 2026-09-11: the "narrows and can never widen it, so divergence is safe" clause
 	// was MEASURED FALSE — it widens (see the configDecls row). The exclusion stands on the arm
 	// that was always doing the work, and that arm is now the whole reason.
+	"WSPeriodBlocks": {reasonNotCarried: "A NODE'S OWN WEAK-SUBJECTIVITY POLICY, decided after replay on the receiver and never " +
+		"a block's validity: every node verifies the same blocks whatever its period, and one with a shorter period only " +
+		"stops sooner to ask its operator for a checkpoint. The network's period is the constant WeakSubjectivityBlocks; " +
+		"this override exists so tests can fit a period in a fixture."},
 	"WSCheckpoint": {reasonNotCarried: "SHARING IT WOULD DESTROY WEAK SUBJECTIVITY. It is the operator's OWN trust " +
 		"anchor, and silt is weakly subjective by design (TENETS Part 0). It MUST vary per node, because a " +
 		"checkpoint every operator got from the same place is not an independent anchor at all — and since setting " +
@@ -491,7 +577,8 @@ var configMemberships = map[string]configMembership{
 // (TestNodeConsensusVerdictIsNotAFunctionOfLocalConfig) claims exactly these, and asserts the same
 // list from its side. Naming the residue in both places is what makes the two tables a checked
 // bijection onto ConsensusParams without either package importing the other's test fixtures.
-var theTwoNodeSideParams = []string{"BondLabelSamples", "BondVDFDelay"}
+// (BondVDFDelay, key 17, left with the bond's VDF.)
+var theTwoNodeSideParams = []string{"BondLabelSamples"}
 
 // The driven regimes. A LOCAL field is DRIVEN-SAFE only if a regime naming it actually ran.
 const (
@@ -531,6 +618,26 @@ func perturbConfig(cfg Config, field string) (Config, bool) {
 		cfg.MatureValidators += 9
 	case "MatureWindowBlocks":
 		cfg.MatureWindowBlocks = 1 << 40 // a window no fixture outlasts
+	case "TokenIssuerKeys":
+		cfg.TokenIssuerKeys = map[ports.NodeID][]byte{ports.HashBytes([]byte("pinned")): {0x01}}
+	case "StrictPayloads":
+		cfg.StrictPayloads = !cfg.StrictPayloads
+	case "DrawWindowSeconds":
+		cfg.DrawWindowSeconds = 7 // a window no fixture's (beacon-free) blocks read
+	case "MaxBonded":
+		cfg.MaxBonded = 1 // the fixture seats more than one non-anchor bond
+	case "TokenQuorum":
+		cfg.TokenQuorum = 1 // the fixture's entry carries no token
+	case "EntryBytesCap":
+		cfg.EntryBytesCap = 1 // read only with StrictPayloads, which no regime sets
+	case "PublishKeyRotationBlocks":
+		cfg.PublishKeyRotationBlocks = 1 << 40 // read only on a strict network, which no regime is
+	case "PublishKeyOverlapBlocks":
+		cfg.PublishKeyOverlapBlocks = 1 << 40
+	case "TokenIssuers":
+		cfg.TokenIssuers = []ports.NodeID{ports.HashBytes([]byte("not-an-issuer"))} // no fixture signer is named
+	case "StackedActivationHeight":
+		cfg.StackedActivationHeight = 1 // stacked from height 1: every v5-format bond reg is refused
 	case "MatureBondedBytes":
 		cfg.MatureBondedBytes = 1 << 50 // far above the fixture's bonded total, so maturity is out of reach
 	case "OperatorMargin":
@@ -568,11 +675,13 @@ func perturbConfig(cfg Config, field string) (Config, bool) {
 		// moved the field, and this category's whole complement rests on that zero being MEASURED.
 		cfg.NetworkName = "a DIFFERENT network's name"
 	case "Maintainers":
-		cfg.Maintainers = [][]byte{key(7).Public().(ed25519.PublicKey), key(8).Public().(ed25519.PublicKey)}
+		cfg.Maintainers = [][]byte{key(7).Public(), key(8).Public()}
 	case "MaintainerThreshold":
 		cfg.MaintainerThreshold = 2
 	case "WSCheckpoint":
 		cfg.WSCheckpoint = WSCheckpoint{Height: 1, Hash: ports.HashBytes([]byte("elsewhere"))}
+	case "WSPeriodBlocks":
+		cfg.WSPeriodBlocks = 1
 	case "LivenessRecoveryHeight":
 		cfg.LivenessRecoveryHeight = 8
 	default:
@@ -708,13 +817,13 @@ func TestConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 
 	// ---- the runtime half: perturb one field, re-run the REAL validity path ----
 	prop := key(1)
-	vals := []ed25519.PrivateKey{key(2), key(3), key(4), key(5)}
+	vals := []*hybridsig.PrivateKey{key(2), key(3), key(4), key(5)}
 
 	// rep is the LOCAL reputation view. It is deliberately generous so the legacy regime ACCEPTS
 	// at baseline: a regime whose baseline is REJECT cannot detect divergence, because every
 	// perturbation rejects too (this gate's young-anchors regime failed exactly that way first).
 	rep := func(ports.NodeID) int64 { return 1_000_000 }
-	mk := func(cfg Config) *Chain {
+	mkErr := func(cfg Config) (*Chain, error) {
 		c := New(cfg, rep)
 		if cfg.MinBond > 0 {
 			c.SetBondVerifier(objectiveVerify)
@@ -725,7 +834,11 @@ func TestConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 			g.BondRegs = append(g.BondRegs, bondReg(v, twoMiB, ports.Hash{}))
 		}
 		Sign(g, prop)
-		if err := c.AppendGenesis(*g); err != nil {
+		return c, c.AppendGenesis(*g)
+	}
+	mk := func(cfg Config) *Chain {
+		c, err := mkErr(cfg)
+		if err != nil {
 			t.Fatalf("genesis: %v", err)
 		}
 		return c
@@ -735,10 +848,10 @@ func TestConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 	// proposal, so a non-anchor proposer makes the baseline REJECT and the whole regime
 	// vacuous.
 	anchorSet := map[ports.NodeID]bool{
-		ports.HashBytes(prop.Public().(ed25519.PublicKey)): true,
+		ports.HashBytes(prop.Public()): true,
 	}
 	for _, v := range vals {
-		anchorSet[ports.HashBytes(v.Public().(ed25519.PublicKey))] = true
+		anchorSet[ports.HashBytes(v.Public())] = true
 	}
 
 	regimes := []struct {
@@ -758,7 +871,14 @@ func TestConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 	blk := attestedFork(prop, vals, head, entry(1), 3)
 
 	verdict := func(cfg Config) string {
-		if err := mk(cfg).ValidateCommit(blk); err != nil {
+		// A perturbed Config the chain refuses at its genesis (an objective, stacked chain without
+		// the Byzantine quorum: ErrBeaconNeedsFinality) never reaches a block, which is a verdict:
+		// the replica rejects everything.
+		c, err := mkErr(cfg)
+		if err != nil {
+			return "REJECT at genesis: " + err.Error()
+		}
+		if err := c.ValidateCommit(blk); err != nil {
 			return "REJECT: " + err.Error()
 		}
 		return "ACCEPT"
@@ -971,11 +1091,21 @@ func TestConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 		"MinAttesterRep": {regimeLegacy},
 		"Quorum":         {regimeLegacy, regimeTrustedOptOut},
 		// UNBOUND. Nothing makes these swarm-uniform.
-		"Anchors":              {regimeYoungAnchors},
-		"MinBond":              {regimeEpochs, regimeObjective, regimeTrustedOptOut},
-		"MinBondBytes":         {regimeEpochs, regimeObjective, regimeTrustedOptOut},
-		"Era3ActivationHeight": {regimeEpochs, regimeLegacy, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
-		"Era4ActivationHeight": {regimeEpochs, regimeLegacy, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
+		"Anchors":      {regimeYoungAnchors},
+		"MinBond":      {regimeEpochs, regimeObjective, regimeTrustedOptOut},
+		"MinBondBytes": {regimeEpochs, regimeObjective, regimeTrustedOptOut},
+		// Genesis-committed like MinBond (ConsensusParams key 26): a node that differs computes a
+		// different genesis and cannot join.
+		"MaxBonded": {regimeEpochs, regimeObjective, regimeTrustedOptOut},
+		// Genesis-committed (ConsensusParams key 23). With stacked bonds active the init-challenge
+		// beacon governs every block (each proposer's first block carries its onion tip), so a node
+		// that differs refuses every honest block, in every objective regime.
+		"StackedActivationHeight": {regimeEpochs, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
+		"Era3ActivationHeight":    {regimeEpochs, regimeLegacy, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
+		"Era4ActivationHeight":    {regimeEpochs, regimeLegacy, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
+		// Genesis-committed since 6 Dec 2026 (ConsensusParams key 31). Before, it was a node-local
+		// RequireTokens setting this table could not see: the hole the commit closes.
+		"TokenQuorum": {regimeEpochs, regimeLegacy, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
 	}
 	if !reflect.DeepEqual(got, wantDivergence) {
 		t.Fatalf("the CONFIG DIVERGENCE MAP changed.\n  got:  %v\n  want: %v\n"+

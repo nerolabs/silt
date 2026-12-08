@@ -113,8 +113,8 @@ shippable silt must meet:
 
 **The bet, stated without a slogan.** Two of the three edges are dissolved by
 architecture: privacy-vs-accountability dissolves because we act on **content,
-not identity** (deny a *hash*; hosts are content-blind and carry no liability for
-what they cannot read). The live edge — where the novel contribution concentrates
+not identity** (deny a *hash*; hosts are content-blind, which limits what they
+know but does not remove a host's duties once it is told what it holds). The live edge — where the novel contribution concentrates
 — is **privacy vs. Sybil**: we **decouple the cost of *creating* an identity from
 the cost of *having standing***. Identity is free and pseudonymous; *influence*
 costs sustained, challenged, real work; and the publishing act stays
@@ -218,7 +218,8 @@ Convergent encryption makes identical content converge to identical identity
 
 **B4 — Privacy by construction.** Hosts store opaque ciphertext they cannot read
 and did not choose by content. This is both a user promise (privacy) and an
-operator promise (no liability for the unknowable).
+operator promise: an operator cannot know what it was never able to read. That limits what
+it knows; it does not remove its duties once it is told what it holds.
 
 **B5 — Legibility.** Code reads like the code around it; a behavior narrates
 itself, so the field can see the normal path, not just failures. We optimize for
@@ -445,8 +446,9 @@ version-floor advisory) lives in the code.
 - **Outcomes:** fair, predictable reward for disk + bandwidth; legal safety (host
   unknowable ciphertext; refuse lists they choose); free to come and go;
   reputation that accrues and ports.
-- **Promise:** contribute capacity, earn proportional standing/credit, carry no
-  liability for what you cannot inspect, and never be punished for churn.
+- **Promise:** contribute capacity, earn proportional standing/credit, never be able to
+  inspect what you hold (your duties start only when you are told), and never be
+  punished for churn.
 
 **5. Registry operators.**
 - **Outcomes:** a public good that *doesn't cost them* (minimal disk/bandwidth);
@@ -456,7 +458,7 @@ version-floor advisory) lives in the code.
   availability.
 
 **6. Relay operators.**
-- **Outcomes:** content-blind (no liability); bounded, capped cost; rewarded/
+- **Outcomes:** content-blind (it cannot know what it forwards); bounded, capped cost; rewarded/
   reputed for reachability.
 - **Promise:** you forward ciphertext you can't read, within a cap you set, and
   can't be turned into anyone's free CDN.
@@ -466,7 +468,7 @@ version-floor advisory) lives in the code.
   neither own nor can decrypt; clear signal of what needs care and whether
   they're succeeding.
 - **Promise:** repair rights are delegable and auditable; durability is a
-  *service* a publisher can buy and a caretaker can sell.
+  *service* a publisher pays for in credit and a caretaker earns credit for.
 
 ### C. Trust & governance personas
 
@@ -612,24 +614,32 @@ immutable; changing it requires a NEW ERA, never an edit.** Once a consensus
 format is built, certified, and ratified, its bytes are law: an in-place change
 would silently re-interpret committed history or split the network. A format is
 amended only by minting a new block version (a new era) behind a height-gated
-hard fork — the same deliberate, reviewed bar as the corners above. An
+hard fork — the same deliberate, reviewed bar as the corners above — activated on a
+network by its validators' bonded-weight readiness signal, never by a party outside it. An
 un-upgraded node **stalls** at the era boundary rather than accept a format it
 cannot validate; that stall is the correct safety-first behavior. The specific
 frozen formats, their exact specs, and their activation heights are build state —
 they are build state, not canon, because
 the *principle* is the immutable, and the individual formats accrete under it.
 
-**A value bound into a frozen consensus format leaves the Evolving tier for that
-network's lifetime.** Committing a configuration value into hash-covered state is what
-makes it a function of the chain rather than of local config — that is the point, and it
-is what the rule asks for. The cost travels with it: a quantity documented as tunable
-becomes fixed for every network that has already committed it, and changing it — including
-changing the default a build supplies when the operator sets nothing — is a **new network**,
-not a tuning change. The failure is loud and it is the safe direction: an upgraded node
-refuses to start on the existing chain rather than applying different rules to a history it
-already holds. State the promotion when the binding is made; a tier change that is
-discovered after launch was never decided. *Which* values are bound, and when each promotion
-was accepted, are build state — they do not live here, because the *principle* is the immutable.
+**A value bound into a frozen consensus format changes only through a new era.**
+Committing a configuration value into hash-covered state is what makes it a function of the
+chain rather than of local config — that is the point, and it is what the rule asks for. The
+cost travels with it: a quantity documented as tunable is fixed for every network that has
+committed it, until a new era changes it. Changing it — including changing the default a build
+supplies when the operator sets nothing — is held to the same bar as changing a frozen format:
+a new era, shipped in a release and activated on each network only when that network's own
+validators signal readiness with more than two-thirds of the frozen epoch's bonded weight, after
+one finalized epoch of notice. It is never a tuning change and never an edit. Outside an era
+boundary the failure stays loud and in the safe direction: a node whose rules differ from the
+chain's committed values refuses to start rather than apply different rules to a history it
+already holds. A new era continues the same chain — committed state, published content and
+their links carry across the boundary — so changing a committed value never costs a network
+its catalog. State the promotion when the binding is made; a tier change that is discovered
+after launch was never decided. *Which* values are bound, and when each promotion was
+accepted, are build state — they do not live here, because the *principle* is the immutable.
+*(Amended 5 December 2026, by the owner: a committed value used to leave the Evolving tier for
+the network's lifetime, so changing one meant a new network and a lost catalog.)*
 
 **Build-immutables — held at the same amendment bar, but about *how we build*,
 not *what silt is*.** The corners above are **product-immutables**: change one and

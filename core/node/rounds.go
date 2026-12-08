@@ -7,13 +7,13 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"encoding/binary"
 	"errors"
 	"fmt"
 
 	"github.com/fxamacker/cbor/v2"
 	"github.com/nerolabs/silt/core/chain"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -189,7 +189,7 @@ type prepareQCEnv struct {
 type roundChangeEnv struct {
 	Height    uint64              `cbor:"1,keyasint"`
 	NewRound  uint64              `cbor:"2,keyasint"`
-	Sender    []byte              `cbor:"3,keyasint"` // ed25519 public key
+	Sender    []byte              `cbor:"3,keyasint"` // hybrid public key
 	LockRound uint64              `cbor:"4,keyasint,omitempty"`
 	LockQC    []chain.Attestation `cbor:"5,keyasint,omitempty"`
 	LockBlock []byte              `cbor:"6,keyasint,omitempty"`
@@ -248,15 +248,15 @@ func (n *Node) verifyRoundChange(rc *roundChangeEnv, height uint64) error {
 		// round-0 "certificate".
 		return fmt.Errorf("round-change for round 0 is meaningless")
 	}
-	if len(rc.Sender) != ed25519.PublicKeySize ||
-		!ed25519.Verify(ed25519.PublicKey(rc.Sender), rc.sigBytes(), rc.Sig) {
+	if len(rc.Sender) != hybridsig.PublicKeySize ||
+		!hybridsig.Verify(rc.Sender, roundChangeSigDomain, rc.sigBytes(), rc.Sig) {
 		return fmt.Errorf("round-change signature invalid")
 	}
 	if !n.chain.AttesterEligible(rc.senderID()) {
 		return fmt.Errorf("round-change from unqualified sender %s", rc.senderID())
 	}
 	if len(rc.LockQC) > 0 {
-		lb, err := chain.Decode(rc.LockBlock)
+		lb, err := chain.DecodeIngress(rc.LockBlock)
 		if err != nil {
 			return fmt.Errorf("round-change locked block: %w", err)
 		}
@@ -334,6 +334,13 @@ func (n *Node) newViewFor(height, round uint64, raws [][]byte) (forced *nodeLock
 // the height, so a crashed or wedged designated proposer is escaped by the
 // next round instead of stalling the height (build-plan risk iii).
 func (n *Node) designatedProposer(height, round uint64) ports.NodeID {
+	// On a beacon network the rotation is the governing set ranked per height by the beacon value
+	// (chain beacon.go), so the round-0 designee whose reveal counts cannot be steered by grinding
+	// identities into adjacent sorted positions.
+	if n.chain.BeaconActiveAt(height) {
+		d, _ := n.chain.DesignatedProposer(height, round)
+		return d
+	}
 	props := n.chain.EligibleProposers()
 	if len(props) == 0 {
 		return ports.NodeID{}
@@ -398,7 +405,10 @@ func (n *Node) maybeAdvanceRound() {
 	// and a proposal carrying it needs a round to be proposed in. Without this the
 	// pacemaker sleeps on a height the eviction still has to reach, so the drain
 	// could arm and then find its sign slot marked with no round advance coming.
-	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !n.advisoryPending() && !n.bondDrainInFlight && !rs.Armed {
+	// An own stacked-plot initialization step is owed work too (stackedbond.go): when the
+	// height's designee has nothing to carry, only a round change brings it to this node.
+	_, nextH := n.chain.Head()
+	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !n.advisoryPending() && !n.bondDrainInFlight && !rs.Armed && !n.ownBondInitDue(nextH) && !n.peerBondInitsDue() {
 		return // truly idle — quiesce (B6), counter held
 	}
 	rs.Sweeps++
@@ -418,11 +428,11 @@ func (n *Node) advanceToRound(rs *heightRounds, next uint64, via string) {
 		return
 	}
 	rc := roundChangeEnv{Height: rs.Height, NewRound: next,
-		Sender: append([]byte(nil), n.signer.Public().(ed25519.PublicKey)...)}
+		Sender: append([]byte(nil), n.signer.Public()...)}
 	if rs.Lock != nil {
 		rc.LockRound, rc.LockQC, rc.LockBlock = rs.Lock.Round, rs.Lock.QC, rs.Lock.Block
 	}
-	rc.Sig = ed25519.Sign(n.signer, rc.sigBytes())
+	rc.Sig = n.signer.Sign(roundChangeSigDomain, rc.sigBytes())
 	raw, err := cbor.Marshal(rc)
 	if err != nil {
 		return
@@ -646,7 +656,7 @@ func (n *Node) fireDesignee(rs *heightRounds, round uint64, c *roundCert) {
 // must widen with it.
 func (n *Node) mempoolSig() uint64 {
 	sig := uint64(len(n.pendingEntries))<<40 | uint64(len(n.pendingBondRegs))<<20 | uint64(len(n.pendingSlashes))<<8
-	if n.issuerKeysFoldable() {
+	if n.issuerKeysFoldable() || n.publishKeysFoldable() {
 		sig |= 1
 	}
 	if n.advisoryPending() {
@@ -654,6 +664,9 @@ func (n *Node) mempoolSig() uint64 {
 	}
 	if n.bond != nil && n.chain.BondRenewalDue(n.id) {
 		sig |= 2
+	}
+	if _, h := n.chain.Head(); n.ownBondInitDue(h) || n.peerBondInitsDue() || n.beaconWorkDue(h) {
+		sig |= 2 // bond work: a stacked-plot initialization step, this node's or a peer's, or its beacon
 	}
 	return sig
 }

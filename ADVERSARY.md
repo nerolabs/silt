@@ -38,6 +38,14 @@ identity that performs it. Identity creation is free and pseudonymous; standing 
 the two are not joinable. Separately, silt builds **no mechanism** to observe or record
 who-fetched-what: the refusal to surveil is absolute.
 
+**The claim stops at the network layer.** It covers everything silt commits, stores and sends
+above it: chain data, message contents and a seized disk. It does not cover IP addresses and
+timing. A publish's token requests go to the validators, and the publish goes to the registry,
+from the publisher's own IP address. An observer who also knows the address of the publisher's
+bonded node can match the two by IP and timing. The code names this channel and the planned
+issuance mixing that would close it (`core/blindtoken/blindtoken.go`, `core/demand/demand.go`).
+Until that ships, publish from a different network location than your bonded node.
+
 The access-privacy half is bounded and the bound is part of the claim: unobservability is pursued
 at the **metadata layer**, to the limit the anonymity trilemma allows. A node necessarily sees the
 keys it routes and serves, and a global passive adversary watching every wire defeats any
@@ -47,11 +55,14 @@ surveillance itself.
 **You have denied it if you can:**
 
 - link a publish to the bonded identity that paid for it, at better than chance, from anything the
-  network emits or stores — chain data, wire bytes, or a seized disk;
+  network emits or stores — chain data, message contents, or a seized disk — without using the
+  IP address or timing the network layer exposes (above);
 - recover a `(fetcher, content)` pair from any artifact silt writes, after a fetch-heavy run;
 - show that some field silt commits or transmits carries a durable identifier of the publisher;
 - show that the blind-token construction admits forgery, double-spend, or de-blinding by the
-  issuer.
+  issuer. It is RSA full-domain-hash blind signing (Chaum, 1982) with the input checks of
+  RFC 9474, implemented in this repository on Go's `math/big` rather than taken from an audited
+  library. It has not been audited.
 
 **Where the mechanism lives.** `core/blindtoken/` (the blind signature and its domain separation),
 the publish path in `cmd/silt/` and `core/node/`, the committed leaf set in `core/chain/statehash.go`
@@ -98,6 +109,25 @@ storage, and a shortcut on one axis is meant to trip another axis's check. The c
 that much work legitimately holds that much standing, and that residual is bounded by a
 concentration metric rather than eliminated. A cheaper-than-honest path to standing denies it.
 
+**What a bond costs, as built.** A stacked bond's price is its sealed bytes, held and re-proved,
+plus a full reseal for every failed initialization attempt: the plot is bound to the attempt it was
+sealed for, so drawing another initialization challenge means sealing again. Initialization costs
+no time beyond sealing: each layer's challenge comes from a hash-onion beacon the validators' own
+proposals move, sampled once identities holding more than a third of the governing weight have
+revealed since the layer was committed, so the prover cannot know or steer it. Each height's
+counted reveal comes from one designee chosen by governing weight, so an adversary under a third of
+the weight is designee at under a third of heights however many seats it holds. A plot that cheats
+a fraction ε of its labels passes an attempt with at most `2^a·(1−ε)^k` (k = 320), where `a` is the
+adversary's beacon bias in bits, withholding included. Sized at a = 12, more than the measured
+one-in-a-thousand tail for any governing set up to about twenty thousand equal validators, the
+bound is about 4% for an adversary willing to wait a month per identity. The beacon needs every
+committed block to be final, so an objective network with stacked bonds refuses to start without
+the Byzantine quorum. A challenge draw opens at most once per draw window (12 hours by default),
+and a window admits at most max(64, 2n) blocks with no other work, so a new bond takes up to
+about 2 days to initialize. That bound on the blocks the beacon adds to the archive assumes the
+honest attesters' clocks agree within 30 seconds: they refuse a block timestamped further ahead. Nothing in a bond rests on factoring or discrete logarithms: it is SHA-256
+throughout.
+
 **The claim, half two — no quiet capture.** A young network leans on explicit, time-boxed anchor
 validators. They shed through a **one-way latch** that, once tripped, never re-arms — so a later
 dip in decentralization cannot hand the launch anchors permanent power. The latch trips only when
@@ -122,6 +152,10 @@ adversary below that bound.
   by re-using one plot, by synthetic or non-unique bytes, by self-dealt demand, by massing
   identities cheaply, or by any route that makes the *N*th standing cheaper than the first;
 - hold standing without continuously re-proving the storage that backs it;
+- predict or steer a stacked layer's initialization challenge before its root is committed, draw a
+  fresh challenge without resealing, move the init-challenge beacon by any block other than the
+  height's round-0 designee's, or be that designee at a larger share of heights than your share of
+  the governing weight;
 - make the maturity measure report the network mature while its non-anchor bonded storage is
   below the floor, before the window has held, or with its bonded weight more concentrated than
   the coefficient requires — or report it immature when all three hold;
@@ -133,10 +167,19 @@ adversary below that bound.
   so the network cannot mature.
 
 **Where the mechanism lives.** `adapters/diskplot/` and `core/bond/` (sealing and challenge),
+the init-challenge beacon in `core/chain/beacon.go` and initialization in `core/chain/bondinit.go`,
 the bond-registration, expiry and slash path in `core/chain/chain.go` (`apply`), and the epoch
 freeze, the activation tallies and the one-way maturity latch in `rotateEpoch` in the same file.
 The committed leaf set those decisions are recorded in is `core/chain/statehash.go`. The suites
 are `integration/sybil/` and `integration/redteam/`.
+
+**A known limit, outside this claim: eclipse on the DHT.** Standing is not routing. Separately from
+standing, a node bounds how many peers from one network neighbourhood it keeps in each routing
+bucket (`-dht-address-cap`), to make surrounding a target with cheap identities harder. Today that
+cap groups peers by their observed IPv4 /24 (IPv6 /32), not by network operator (AS), so a farm
+spread across many /24s of one cloud provider is not grouped. It also runs in shadow mode by
+default: it counts what it would refuse and refuses nothing. Grouping by AS, and turning the cap
+on, are decided after the launch from real joiners' data.
 
 ---
 
@@ -154,6 +197,13 @@ happened. A break that only exists as reasoning is a hypothesis, and this brief 
 node would reject, or reject something it would accept, that is a break whether or not it maps
 neatly onto one of the three claims — say which claim it touches and report it.
 
+**A quiet chain is a target.** A chain commits a block only when it has work to carry, and an
+epoch's validator set changes only when a boundary block commits. So anything that recovers by
+waiting for a rotation can wait forever on a quiet network. A state you can reach that only a
+rotation clears, and that also stops the work that would bring the rotation, is a stall, and a
+stall counts. (Found on field sheet 6dcb9644-49902: publishers asked validators outside the frozen
+set for token signatures, every publish was refused, and nothing else committed.)
+
 **A near miss is worth reporting.** If you got close, say where you stopped and why. That is
 evidence too, and it is more useful than silence.
 
@@ -164,7 +214,8 @@ evidence too, and it is more useful than silence.
 From a clean clone, with no credentials:
 
 ```sh
-go test ./...                      # the unit and model-check tiers
+go test -short ./...               # the unit and model-check tiers, quickly
+go test -timeout 60m ./...         # the same plus the multi-process e2e suite (up to 45 minutes)
 ./integration/run-all.sh           # the fast docker suites
 FULL=1 ./integration/run-all.sh    # + the slow ones
 ```
@@ -182,6 +233,9 @@ is evidence that does not count.
 For each of the three claims: **DENIED** or **UPHELD**, with your reproduction attached for every
 DENIED and your strongest attempt described for every UPHELD.
 
-Open an issue, or a pull request adding a failing test, whichever carries the evidence better. A
-failing test in this repository is the strongest form your finding can take: it makes the break
-permanent, reproducible, and impossible to argue with.
+Report a break privately first: use GitHub's private vulnerability reporting on this repository,
+or write to security@silthq.com. Don't open a public issue or pull request for a working break.
+Once it is fixed, a pull request adding the failing test is welcome. A failing test in this
+repository is the strongest form your finding can take: it makes the break permanent,
+reproducible, and impossible to argue with. A near miss or a suite that won't run can go in a
+public issue.

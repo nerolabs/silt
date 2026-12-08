@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"path/filepath"
 	"strings"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/nerolabs/silt/adapters/chainstore"
 	"github.com/nerolabs/silt/core/chain"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -24,7 +24,7 @@ import (
 func TestChainStatusReportsTheCommittedSlashSet(t *testing.T) {
 	dir := t.TempDir()
 
-	culpritKey, _, err := ed25519.GenerateKey(zeroReader{})
+	culpritKey, _, err := hybridsig.GenerateKey(zeroReader{})
 	if err != nil {
 		t.Fatal(err)
 	}

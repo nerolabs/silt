@@ -181,11 +181,17 @@ func TestValidatorKilledMidConsensusRestartsWithoutContradictingItself(t *testin
 		// frozen: a frozen process accepts connections and answers none, so every
 		// request to it waits out its deadline and the drill would measure that.
 		_ = daemons[staller].cmd.Process.Kill()
-		_ = daemons[staller].cmd.Wait()
+		_ = daemons[staller].wait()
 		// Aim: wait until the victim's durable mark names a height its chain has not
 		// committed, then kill it at once.
 		var hit *crash
-		deadline := time.Now().Add(90 * time.Second)
+		// 240 s, not 90: the kill can be aimed only while the victim holds its OWN proposal's
+		// prepare, which needs the victim designated at some height, and designation rotates
+		// among the live validators. On CI, heights committed slowly enough (five in 90 s on
+		// 30 Nov 2026) that a 90 s window often held no victim designation at all — a premise
+		// miss, not a property failure. The kill, restart and no-contradiction grading are
+		// unchanged.
+		deadline := time.Now().Add(240 * time.Second)
 		for time.Now().Before(deadline) && hit == nil {
 			m, ok, err := markstore.New(markPath).Load()
 			s := v.out.last(reSavedBlocks)
@@ -195,7 +201,7 @@ func TestValidatorKilledMidConsensusRestartsWithoutContradictingItself(t *testin
 					if kerr := v.cmd.Process.Kill(); kerr != nil {
 						t.Fatal(kerr)
 					}
-					_ = v.cmd.Wait()
+					_ = v.wait()
 					// Read back what survived the kill: the mark on disk is the
 					// signature the restarted process must not contradict.
 					m2, ok2, err2 := markstore.New(markPath).Load()
@@ -222,7 +228,7 @@ func TestValidatorKilledMidConsensusRestartsWithoutContradictingItself(t *testin
 			if len(tail) > 25 {
 				tail = tail[len(tail)-25:]
 			}
-			t.Fatalf("crash %d: the victim never held its own proposal's prepare above its committed head within 90s — the kill could not be aimed. Victim's last proposal/round lines:\n%s",
+			t.Fatalf("crash %d: the victim never held its own proposal's prepare above its committed head within 240s — the kill could not be aimed. Victim's last proposal/round lines:\n%s",
 				k, strings.Join(tail, "\n"))
 		}
 		attempts = append(attempts, *hit)
@@ -290,7 +296,7 @@ func TestValidatorKilledMidConsensusRestartsWithoutContradictingItself(t *testin
 			t.Fatalf("val%d slashed an equivocator during a crash drill with no Byzantine node: %s", i, m[0])
 		}
 		_ = d.cmd.Process.Kill()
-		_ = d.cmd.Wait()
+		_ = d.wait()
 	}
 
 	// Read every replica off its own disk.

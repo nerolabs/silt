@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -43,7 +43,7 @@ type qualifiedCountFixture struct {
 
 // qcBond is one bonded member: its key, committed weight, and whether it is slashed.
 type qcBond struct {
-	priv    ed25519.PrivateKey
+	priv    *hybridsig.PrivateKey
 	size    int64
 	slashed bool
 }

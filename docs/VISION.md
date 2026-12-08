@@ -17,8 +17,8 @@ publish, unlinkably, from an identity that costs nothing to create. Standing in 
 network — the right to influence consensus, curate, or be trusted — costs sustained, real,
 challenged work, and is cryptographically unlinkable from what its owner publishes.
 Genuinely harmful content can be removed by a hash, pluralistically and provably without a
-global switch. Hosts store ciphertext they cannot read and carry no liability for what they
-cannot see. And the whole thing runs on a hobbyist's ~1 vCPU / 2 GB box, on the open
+global switch. Hosts store ciphertext they cannot read; that limits what they know, but it does
+not remove a host's duties once it is told what it holds. And the whole thing runs on a hobbyist's ~1 vCPU / 2 GB box, on the open
 internet, surviving the jitter and loss of real networks as the default rather than the
 exception. That combination — cheap to join, ruinous to farm, private by construction,
 accountable at the content layer, and small enough for one person to run — is the finished
@@ -56,8 +56,8 @@ provider from an **open, multi-provider** tier (any archival or pruning node may
 witnesses; no permissioned few). A witness-less floor box **stalls, never accepts** — safety
 never rides on the tier above. Holding the whole tree survives only as a bigger-box opt-in
 for nodes that choose it, never as the floor default. The operator earns standing by
-providing real, sustained, address-diverse storage and serving real demand — and earns
-balance-lane credit for the bandwidth they relay and for holding a rebuilt replica (the
+providing real, sustained, address-diverse storage. Serving real demand earns balance-lane
+credit, never standing, as do the bandwidth they relay and holding a rebuilt replica (the
 repair bounty is a custody rent to the new holder of a reconstructed shard; reconstruction
 itself is an unpaid caretaker duty). Hot objects self-fund their own repair out of served
 demand; cold data rides a funded durability horizon, re-endowed before it expires. Cheap
@@ -85,7 +85,8 @@ claim about the *composition*, not any single primitive.
 
 Two edges of the trilemma dissolve by architecture silt already has. Privacy-vs-accountability
 dissolves because silt acts on **content, not identity**: deny a hash; hosts are
-content-blind and liable for nothing they cannot read. The live edge — where the novel
+content-blind, which limits what they know but does not remove a host's duties once it is
+told what it holds. The live edge — where the novel
 contribution concentrates — is **privacy vs. Sybil**, and silt's bet is to **decouple the
 cost of *creating* an identity from the cost of *having standing***. Identity is free and
 pseudonymous. Influence costs sustained, challenged, real work. And the publishing act stays

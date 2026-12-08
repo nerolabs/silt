@@ -1,9 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/binary"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -112,6 +113,10 @@ func (c *Chain) WitnessReadSetV5(b Block) []statehash.ReadEntry {
 	c.readSetSlashes(b, acc)      // slash: slashed write, bonded delete, qualified maintain
 	c.readSetIssuerKeys(b, acc)   // issuer-key reg: the epoch index + every named and every pruned bucket
 	c.readSetVersionFloor(b, acc) // advisory: the advisory in force, present or absent
+	c.readSetBondInits(b, acc)    // stacked init: each stepping identity's record; a v6 reg's record
+	c.readSetBeacon(b, acc)       // the init-challenge beacon: its state, the proposer's onion, the governing set
+	c.readSetAttKeys(b, acc)      // attester keys by id: each v5 signer's frozen-key leaf, present or absent
+	c.readSetPublishKeys(b, acc)  // publish keys: each registrant's and each slash culprit's key leaves and index entries
 
 	// ---- (2) the attestation loop (apply:3293-3298) ----
 	// Per attester in b.Atts that is a qualified non-proposer, the recompute reads the
@@ -430,7 +435,7 @@ func encodeEntryPresence(_ ports.Entry) []byte { return statehash.Present }
 // to derive the old due-bucket on a renew. This is O(payload), never O(registry).
 func (c *Chain) readSetBondRegs(b Block, acc *readSetAcc) {
 	for _, r := range canonicalBondRegs(b.BondRegs) {
-		if len(r.Validator) != ed25519.PublicKeySize {
+		if len(r.Validator) != hybridsig.PublicKeySize {
 			continue
 		}
 		if r.Size < c.cfg.MinBondBytes {
@@ -495,6 +500,11 @@ func (c *Chain) readSetBondRegs(b Block, acc *readSetAcc) {
 		c.addQualifiedRead(acc, id)
 		c.addRegVersionRead(acc, id)
 		c.addBondDomainRead(acc, id)
+
+		// validatorKey[id]: the live key the seat writes, and the registry's membership root,
+		// which moves when the id is new.
+		c.addValidatorKeyRead(acc, id)
+		acc.addScalar(tagValidatorKeyRoot, nodeSetMTHFromKeys(c.validatorKey))
 	}
 }
 
@@ -532,7 +542,7 @@ func (c *Chain) readSetSlashes(b Block, acc *readSetAcc) {
 // for none of that — it requires only PhasePrecommit, a verifying signature over b.Prev, and a
 // distinct id, all three of which ANY freshly minted keypair satisfies. An unqualified entry writes
 // nothing here, so it never enters the bounded set, but it is still hash-covered, still permanently
-// committed, and still ed25519-verified by every replica on every validation and reload. There is no
+// committed, and still hybrid-verified by every replica on every validation and reload. There is no
 // size rule. Derived ceiling: maxFrame = 132 MiB (adapters/tcpnet) / ~105 B per canonical-CBOR
 // Attestation ≈ 1.3M entries in one block; the verification wall-clock is UNMEASURED. Tracked as
 // open — a size rule on hash-covered content is a v5 VALIDITY rule and needs research.
@@ -688,7 +698,10 @@ func (c *Chain) readSetTTLCompleteness(b Block, acc *readSetAcc) {
 			acc.addAbsent(tagRegVersion, id[:])
 		}
 		c.addQualifiedRead(acc, id)
+		c.addValidatorKeyRead(acc, id) // the lapse removes the live key
+		c.addPublishKeyReads(acc, id)  // and its publish keys
 	}
+	acc.addScalar(tagValidatorKeyRoot, nodeSetMTHFromKeys(c.validatorKey))
 }
 
 // readSetIssuerKeys emits class I's reads (floorbox_recompute_stateroot_issuerkey_v5.go): on a
@@ -772,6 +785,38 @@ func (c *Chain) readSetBoundaryDelta(b Block, acc *readSetAcc) {
 	for id, w := range c.epochSet {
 		acc.addPresent(tagEpochSet, id[:], statehash.EncodeInt64(w))
 	}
+	// The key freeze (every boundary, before and after maturity): both membership roots, and for
+	// every live or frozen member its live key (the value a newly frozen member takes) and its
+	// frozen key (the write-target the freeze adds or removes). O(RegCap), like the set freeze.
+	acc.addScalar(tagValidatorKeyRoot, nodeSetMTHFromKeys(c.validatorKey))
+	acc.addScalar(tagEpochKeyRoot, nodeSetMTHFromKeys(c.epochKey))
+	ids := map[ports.NodeID]struct{}{}
+	for _, m := range []map[ports.NodeID][]byte{c.validatorKey, c.epochKey} {
+		for id := range m {
+			ids[id] = struct{}{}
+		}
+	}
+	for _, r := range canonicalBondRegs(b.BondRegs) { // a key this block registers freezes too
+		ids[r.ValidatorID()] = struct{}{}
+	}
+	for id := range ids {
+		c.addValidatorKeyRead(acc, id)
+		if k, ok := c.epochKey[id]; ok {
+			acc.addPresent(tagEpochKey, id[:], k)
+		} else {
+			acc.addAbsent(tagEpochKey, id[:])
+		}
+	}
+}
+
+// addValidatorKeyRead emits the validatorKey[id] read as the pre-apply presence/absence: the live
+// key a registration writes, a lapse or eviction removes, and a boundary freezes.
+func (c *Chain) addValidatorKeyRead(acc *readSetAcc, id ports.NodeID) {
+	if k, ok := c.validatorKey[id]; ok {
+		acc.addPresent(tagValidatorKey, id[:], k)
+	} else {
+		acc.addAbsent(tagValidatorKey, id[:])
+	}
 }
 
 // addBondedRead emits the bonded[id] read as the pre-apply presence/absence: a
@@ -853,5 +898,175 @@ func (c *Chain) readSetVersionFloor(b Block, acc *readSetAcc) {
 		acc.addScalar(tagVersionFloor, encodeVersionFloor(*c.versionFloor))
 	} else {
 		acc.addAbsent(tagVersionFloor, nil)
+	}
+}
+
+// readSetBondInits emits the stacked-plot initialization reads: the bondInit record of every
+// identity with a step in the block (validated by bondInitNext and rewritten by apply), and, once
+// stacked initialization is active, the record of every identity registering a bond (a v6 BondReg
+// is checked against its Final root). Each is the pre-apply presence/absence.
+func (c *Chain) readSetBondInits(b Block, acc *readSetAcc) {
+	read := func(id ports.NodeID) {
+		if rec, ok := c.bondInit[id]; ok {
+			acc.addPresent(tagBondInit, id[:], encodeBondInitRec(rec))
+		} else {
+			acc.addAbsent(tagBondInit, id[:])
+		}
+	}
+	for _, e := range b.BondInits {
+		read(e.ValidatorID())
+	}
+	if c.stackedActive(b.Height) {
+		for _, r := range b.BondRegs {
+			read(r.ValidatorID())
+		}
+	}
+	if !c.cfg.StrictPayloads {
+		return
+	}
+	// The reap index (strict networks): the bucket this height reaps and each reaped record; and,
+	// for every stepping identity, the buckets its record leaves and joins.
+	bucket := func(h uint64) {
+		var hk [8]byte
+		binary.BigEndian.PutUint64(hk[:], h)
+		if ids, ok := c.initDue[h]; ok {
+			acc.addPresent(tagInitDue, hk[:], dueBucketMTH(ids))
+		} else {
+			acc.addAbsent(tagInitDue, hk[:])
+		}
+	}
+	bucket(b.Height)
+	for id := range c.initDue[b.Height] {
+		read(id)
+	}
+	env := bondInitEnv{minBond: c.cfg.MinBond, minBondBytes: c.cfg.MinBondBytes, shed: true, strict: true}
+	for _, e := range b.BondInits {
+		rec, ok := c.bondInit[e.ValidatorID()]
+		if ok {
+			if h, due := rec.reapHeight(); due {
+				bucket(h)
+			}
+		}
+		if next, err := bondInitNext(env, rec, ok, e, b.Height, b.Prev); err == nil {
+			if h, due := next.reapHeight(); due {
+				bucket(h)
+			}
+		}
+	}
+}
+
+// readSetBeacon emits the init-challenge beacon's reads (beacon.go, beacon_v5.go): the beacon state,
+// the proposer's onion, the draw at the prune floor and every Prove's challenge draw, and
+// the governing set the designee and the draw threshold are computed over (its whole-set
+// reads: the frozen epoch set, already emitted every block, or the qualified set; and each member's
+// slashed leaf). Only on a block the beacon governs.
+func (c *Chain) readSetBeacon(b Block, acc *readSetAcc) {
+	if !c.beaconActive(b.Height) {
+		return
+	}
+	if c.beacon.isZero() {
+		acc.addAbsent(tagBeacon, nil)
+	} else {
+		acc.addPresent(tagBeacon, nil, encodeCanon(c.beacon))
+	}
+	pid := b.ProposerID()
+	if o, ok := c.onion[pid]; ok {
+		acc.addPresent(tagOnion, pid[:], encodeCanon(o))
+	} else {
+		acc.addAbsent(tagOnion, pid[:])
+	}
+	draw := func(ms uint64) {
+		if m, ok := c.beaconDraw[ms]; ok {
+			acc.addPresent(tagBeaconDraw, drawRawKey(ms), encodeCanon(m))
+		} else {
+			acc.addAbsent(tagBeaconDraw, drawRawKey(ms))
+		}
+	}
+	draw(c.beacon.DrawFloor)
+	for _, e := range b.BondInits {
+		if rec, ok := c.bondInit[e.ValidatorID()]; ok && e.IsProve() {
+			draw(rec.ChalDraw)
+		}
+	}
+	// The governing set: the regime selectors are scalars (readSetScalars); the frozen epoch set
+	// is read whole every block (readSetEpochSetRoot); the qualified set is read here when it
+	// governs.
+	if !(c.epochsEnabled() && c.matureEpoch) && !(len(c.cfg.Anchors) > 0 && !c.handedOff()) {
+		acc.addScalar(tagQualifiedRoot, nodeSetMTHFromInt64(c.qualified))
+		for id, w := range c.qualified {
+			acc.addPresent(tagQualified, id[:], statehash.EncodeInt64(w))
+		}
+	}
+	for id := range c.beaconGoverningBase(b.Height) {
+		if c.slashed[id] {
+			acc.addPresent(tagSlashed, id[:], statehash.Present)
+		} else {
+			acc.addAbsent(tagSlashed, id[:])
+		}
+	}
+}
+
+// readSetAttKeys emits the frozen-key read of every v5 attestation the block carries (PrepareQC,
+// Atts, LastCommit): the epochKey[id] leaf, present for a signer named by id (its key) and absent
+// for an inline signer (the canonical-form check reads that absence).
+func (c *Chain) readSetAttKeys(b Block, acc *readSetAcc) {
+	for _, set := range [][]Attestation{b.PrepareQC, b.Atts, b.LastCommit} {
+		for i := range set {
+			if !isV5Phase(set[i].Phase) {
+				continue
+			}
+			id := set[i].AttesterID()
+			if k, ok := c.epochKey[id]; ok {
+				acc.addPresent(tagEpochKey, id[:], k)
+			} else {
+				acc.addAbsent(tagEpochKey, id[:])
+			}
+		}
+	}
+}
+
+// readSetPublishKeys emits class PK's payload reads (floorbox_recompute_stateroot_publishkey_v5.go):
+// for each registrant and each slash culprit, its current and previous key leaves and the index
+// entries of those keys, present or absent; for each registrant, the index entry of the key it
+// registers. The TTL sweep's lapses are emitted with the sweep (readSetTTLCompleteness). Only a
+// network that takes registrations reads any.
+func (c *Chain) readSetPublishKeys(b Block, acc *readSetAcc) {
+	if !c.cfg.publishKeysOnChain() {
+		return
+	}
+	for _, r := range b.PublishKeys {
+		c.addPublishKeyReads(acc, r.RegistrantID())
+		c.addPublishKeyOwnerRead(acc, r.Key)
+	}
+	for i := range b.Slashes {
+		c.addPublishKeyReads(acc, b.Slashes[i].CulpritID())
+	}
+}
+
+// addPublishKeyReads emits id's publishKey and publishKeyPrev leaves and the index entries of the
+// keys they hold. A no-op on a network that takes no registrations.
+func (c *Chain) addPublishKeyReads(acc *readSetAcc, id ports.NodeID) {
+	if !c.cfg.publishKeysOnChain() {
+		return
+	}
+	for _, s := range []struct {
+		tag string
+		m   map[ports.NodeID]publishKeyEntry
+	}{{tagPublishKey, c.publishKey}, {tagPublishKeyPrev, c.publishKeyPrev}} {
+		if e, ok := s.m[id]; ok {
+			acc.addPresent(s.tag, id[:], encodePublishKeyEntry(e))
+			c.addPublishKeyOwnerRead(acc, e.Key)
+		} else {
+			acc.addAbsent(s.tag, id[:])
+		}
+	}
+}
+
+func (c *Chain) addPublishKeyOwnerRead(acc *readSetAcc, key []byte) {
+	h := ports.Hash(sha256.Sum256(key))
+	if id, ok := c.publishKeyOwner[h]; ok {
+		acc.addPresent(tagPublishKeyOwner, h[:], statehash.EncodeID(id))
+	} else {
+		acc.addAbsent(tagPublishKeyOwner, h[:])
 	}
 }

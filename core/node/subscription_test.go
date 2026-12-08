@@ -10,7 +10,6 @@ package node
 // isDenied directly.
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -20,6 +19,7 @@ import (
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/core/denylist"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -80,7 +80,7 @@ func TestChainRevocationHonoringIsOptIn(t *testing.T) {
 
 // commitRevocation appends a quorum-attested revocation-only block. Kept local
 // to this test so it exercises the real Append path.
-func commitRevocation(t *testing.T, ch *chain.Chain, prop ed25519.PrivateKey, repFn func(ports.NodeID) int64, ledger *credit.Ledger, propID ports.NodeID, root ports.Hash) {
+func commitRevocation(t *testing.T, ch *chain.Chain, prop *hybridsig.PrivateKey, repFn func(ports.NodeID) int64, ledger *credit.Ledger, propID ports.NodeID, root ports.Hash) {
 	t.Helper()
 	// Give the proposer + a quorum of attesters standing via the BOND press —
 	// PoR audits no longer mint standing (H1). Each identity proves a distinct

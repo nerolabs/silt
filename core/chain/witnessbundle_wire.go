@@ -151,6 +151,21 @@ type stateRootWitnessWire struct {
 	BondRegScreens []bondRegScreenWire `cbor:"7,keyasint"`
 	BondRegBuckets []bucketWire        `cbor:"8,keyasint"`
 	Rotate         *rotateWire         `cbor:"9,keyasint"`
+	BondedSizes    []bondedSizeWire    `cbor:"10,keyasint,omitempty"`
+	InitBuckets    []bucketWire        `cbor:"11,keyasint,omitempty"`
+	FrozenKeys     []frozenKeyWire     `cbor:"12,keyasint,omitempty"`
+	BeaconWeights  []bondedSizeWire    `cbor:"13,keyasint,omitempty"` // 12 is FrozenKeys (the keys-by-ID track)
+}
+
+type frozenKeyWire struct {
+	ID  ports.NodeID `cbor:"1,keyasint"`
+	Key []byte       `cbor:"2,keyasint"`
+}
+
+type bondedSizeWire struct {
+	ID    ports.NodeID     `cbor:"1,keyasint"`
+	Size  int64            `cbor:"2,keyasint"`
+	Proof witnessProofWire `cbor:"3,keyasint"`
 }
 
 // EncodeStateRootWitness renders a bundle for the wire, refusing one that carries a class this
@@ -224,6 +239,21 @@ func EncodeStateRootWitness(w StateRootWitness) ([]byte, error) {
 			DueHeight: bk.DueHeight, PreMembers: bk.PreMembers,
 			Proof: pf(bk.Proof), DeleteSiblings: bk.DeleteSiblings,
 		})
+	}
+	for _, bs := range w.BondedSizes {
+		out.BondedSizes = append(out.BondedSizes, bondedSizeWire{ID: bs.ID, Size: bs.Size, Proof: pf(bs.Proof)})
+	}
+	for _, bs := range w.BeaconWeights {
+		out.BeaconWeights = append(out.BeaconWeights, bondedSizeWire{ID: bs.ID, Size: bs.Size, Proof: pf(bs.Proof)})
+	}
+	for _, bk := range w.InitBuckets {
+		out.InitBuckets = append(out.InitBuckets, bucketWire{
+			DueHeight: bk.DueHeight, PreMembers: bk.PreMembers,
+			Proof: pf(bk.Proof), DeleteSiblings: bk.DeleteSiblings,
+		})
+	}
+	for _, fk := range w.FrozenKeys {
+		out.FrozenKeys = append(out.FrozenKeys, frozenKeyWire{ID: fk.ID, Key: fk.Key})
 	}
 	if w.Rotate != nil {
 		rm := func(ms []StateRootRotateMember) []rotateMemberWire {
@@ -377,6 +407,32 @@ func DecodeStateRootWitness(raw []byte, maxBytes, maxProofBytes int) (StateRootW
 		w.BondRegBuckets = append(w.BondRegBuckets, StateRootBucketWitness{
 			DueHeight: bk.DueHeight, PreMembers: bk.PreMembers, Proof: bp, DeleteSiblings: bk.DeleteSiblings,
 		})
+	}
+	for _, bk := range in.InitBuckets {
+		bp, bErr := proof(bk.Proof)
+		if bErr != nil {
+			return StateRootWitness{}, bErr
+		}
+		w.InitBuckets = append(w.InitBuckets, StateRootBucketWitness{
+			DueHeight: bk.DueHeight, PreMembers: bk.PreMembers, Proof: bp, DeleteSiblings: bk.DeleteSiblings,
+		})
+	}
+	for _, bs := range in.BondedSizes {
+		sp, sErr := proof(bs.Proof)
+		if sErr != nil {
+			return StateRootWitness{}, sErr
+		}
+		w.BondedSizes = append(w.BondedSizes, StateRootBondedSize{ID: bs.ID, Size: bs.Size, Proof: sp})
+	}
+	for _, bs := range in.BeaconWeights {
+		sp, sErr := proof(bs.Proof)
+		if sErr != nil {
+			return StateRootWitness{}, sErr
+		}
+		w.BeaconWeights = append(w.BeaconWeights, StateRootBondedSize{ID: bs.ID, Size: bs.Size, Proof: sp})
+	}
+	for _, fk := range in.FrozenKeys {
+		w.FrozenKeys = append(w.FrozenKeys, StateRootFrozenKey{ID: fk.ID, Key: fk.Key})
 	}
 	if in.Rotate != nil {
 		var memErr error

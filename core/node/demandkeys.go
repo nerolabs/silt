@@ -55,6 +55,9 @@ type demandKeysetWire struct {
 // without breaking anything.
 func (n *Node) chainEpoch() uint64 {
 	if n.chain == nil {
+		if n.light != nil && n.light.anchor.Params.EpochBlocks > 0 {
+			return n.light.height / n.light.anchor.Params.EpochBlocks // the last head this node verified
+		}
 		return 0
 	}
 	eb := n.chain.EpochBlocks()
@@ -99,8 +102,10 @@ func (n *Node) SetDemandIssuerKey(rng io.Reader, epoch uint64, priv *rsa.Private
 		}
 	}
 	// Stage the commitment. Without a signer there is no identity to bind the key
-	// to, so there is nothing sound to commit.
-	if n.signer == nil {
+	// to, so there is nothing sound to commit. On a closed-publishing network only the
+	// genesis token issuers may commit one, so any other node stages nothing and sends
+	// nothing: its registration could never commit.
+	if n.signer == nil || (n.chain != nil && !n.chain.MayIssue(n.id)) {
 		return
 	}
 	// Drop staged registrations whose epoch has already passed. The proposer fold
@@ -186,10 +191,19 @@ func (n *Node) answerDemandIssuerKeys() ports.Message {
 // anchor, and the research is explicit that shipping the construction WITHOUT the
 // anchor is unsafe.
 func (n *Node) pinDemandIssuerKey(issuer ports.NodeID, epoch uint64, pub *rsa.PublicKey) bool {
-	if pub == nil || n.chain == nil {
+	if pub == nil {
 		return false
 	}
-	committed, ok := n.chain.IssuerKeyCommitment(issuer, epoch)
+	var committed ports.Hash
+	var ok bool
+	switch {
+	case n.chain != nil:
+		committed, ok = n.chain.IssuerKeyCommitment(issuer, epoch)
+	case n.light != nil:
+		committed, ok = n.lightBinding(issuer, epoch) // proven against a head verified from genesis
+	default:
+		return false
+	}
 	if !ok || committed != demand.KeyFingerprint(pub) {
 		return false
 	}
@@ -237,10 +251,14 @@ func (n *Node) DemandIssuerKeyset(issuer ports.NodeID) *demand.Keyset {
 	// to the RSA verify the read exists to perform. With no chain there is nothing
 	// to resolve against, so nothing may be held.
 	ks.Retain(func(e uint64, pub *rsa.PublicKey) bool {
-		if n.chain == nil {
-			return false
+		var fp ports.Hash
+		var ok bool
+		switch {
+		case n.chain != nil:
+			fp, ok = n.chain.IssuerKeyCommitment(issuer, e)
+		case n.light != nil:
+			fp, ok = n.lightBinding(issuer, e)
 		}
-		fp, ok := n.chain.IssuerKeyCommitment(issuer, e)
 		return ok && fp == demand.KeyFingerprint(pub)
 	})
 	ks.Prune(n.chainEpoch())
@@ -277,7 +295,7 @@ func (n *Node) FetchDemandIssuerKeys(issuer ports.NodeID, done func(pinned int, 
 			done(0, err)
 		case !resp.OK || len(resp.Data) == 0:
 			done(0, ErrNoIssuerKey)
-		case n.chain == nil:
+		case n.chain == nil && n.light == nil:
 			done(0, ErrNoChainToResolve)
 		default:
 			var w demandKeysetWire
@@ -285,19 +303,43 @@ func (n *Node) FetchDemandIssuerKeys(issuer ports.NodeID, done func(pinned int, 
 				done(0, uerr)
 				return
 			}
-			pinned := 0
-			for _, k := range w.Keys {
-				pub, perr := blindtoken.ParsePub(k.DER)
-				if perr != nil {
-					continue
+			if n.chain == nil {
+				// No replica: prove the committed bindings for the served epochs first, from the
+				// network's genesis (lightresolve.go), then pin against them as a replica would.
+				var epochs []uint64
+				for _, k := range w.Keys {
+					epochs = append(epochs, k.Epoch)
 				}
-				if n.pinDemandIssuerKey(issuer, k.Epoch, pub) {
-					pinned++
+				if len(epochs) > 16 {
+					epochs = epochs[:16] // a served window is W+1 keys; refuse to be made to fetch more
 				}
+				n.lightResolve(issuer, epochs, func(lerr error) {
+					if lerr != nil {
+						done(0, lerr)
+						return
+					}
+					done(n.pinServedDemandKeys(issuer, w), nil)
+				})
+				return
 			}
-			done(pinned, nil)
+			done(n.pinServedDemandKeys(issuer, w), nil)
 		}
 	})
+}
+
+// pinServedDemandKeys pins every served key whose fingerprint matches the committed binding.
+func (n *Node) pinServedDemandKeys(issuer ports.NodeID, w demandKeysetWire) int {
+	pinned := 0
+	for _, k := range w.Keys {
+		pub, perr := blindtoken.ParsePub(k.DER)
+		if perr != nil {
+			continue
+		}
+		if n.pinDemandIssuerKey(issuer, k.Epoch, pub) {
+			pinned++
+		}
+	}
+	return pinned
 }
 
 // AcquireDemandTokenInWindow is the fetcher side of a per-epoch blind withdrawal:
@@ -324,7 +366,7 @@ func (n *Node) AcquireDemandTokenInWindow(rng io.Reader, issuer ports.NodeID, do
 		done(demand.Token{}, 0, ErrNoIssuerKey)
 		return
 	}
-	n.withdrawDemandToken(rng, issuer, pub, cur, nil, done)
+	n.withdrawDemandToken(rng, issuer, pub, n.RequesterChainID(), cur, nil, done)
 }
 
 // withdrawDemandToken is the shared fetcher half of every sound demand withdrawal:
@@ -342,10 +384,10 @@ func (n *Node) AcquireDemandTokenInWindow(rng io.Reader, issuer ports.NodeID, do
 // credit, when non-nil, pays the fee with a PREPAID BLIND CREDIT instead of charging
 // this node's account (the D3 path).
 func (n *Node) withdrawDemandToken(rng io.Reader, issuer ports.NodeID, pub *rsa.PublicKey,
-	epoch uint64, credit *ports.PublishCredit, done func(demand.Token, uint64, error)) {
-	n.withdrawBlind(rng, issuer, pub, epoch, credit, demand.Withdraw,
-		func(p *rsa.PublicKey, e uint64, serial, blindSig, secret []byte) ([]byte, error) {
-			tok, err := demand.Unblind(p, e, serial, blindSig, secret)
+	chainID ports.Hash, epoch uint64, credit *ports.PublishCredit, done func(demand.Token, uint64, error)) {
+	n.withdrawBlind(rng, issuer, pub, chainID, epoch, credit, demand.Withdraw,
+		func(p *rsa.PublicKey, cid ports.Hash, e uint64, serial, blindSig, secret []byte) ([]byte, error) {
+			tok, err := demand.Unblind(p, cid, e, serial, blindSig, secret)
 			return tok.Sig, err
 		},
 		func(serial, sig []byte, err error) {
@@ -365,9 +407,9 @@ func (n *Node) withdrawDemandToken(rng io.Reader, issuer ports.NodeID, pub *rsa.
 // (it signs opaque blinded bytes). done fires once with the serial and the
 // unblinded signature, or the error.
 func (n *Node) withdrawBlind(rng io.Reader, issuer ports.NodeID, pub *rsa.PublicKey,
-	epoch uint64, credit *ports.PublishCredit,
-	blind func(io.Reader, *rsa.PublicKey, uint64, []byte) (blinded, secret []byte, err error),
-	unblind func(pub *rsa.PublicKey, epoch uint64, serial, blindSig, secret []byte) ([]byte, error),
+	chainID ports.Hash, epoch uint64, credit *ports.PublishCredit,
+	blind func(io.Reader, *rsa.PublicKey, ports.Hash, uint64, []byte) (blinded, secret []byte, err error),
+	unblind func(pub *rsa.PublicKey, chainID ports.Hash, epoch uint64, serial, blindSig, secret []byte) ([]byte, error),
 	done func(serial, sig []byte, err error)) {
 
 	serial, err := blindtoken.NewSerial(rng)
@@ -375,7 +417,7 @@ func (n *Node) withdrawBlind(rng io.Reader, issuer ports.NodeID, pub *rsa.Public
 		done(nil, nil, err)
 		return
 	}
-	blinded, secret, err := blind(rng, pub, epoch, serial)
+	blinded, secret, err := blind(rng, pub, chainID, epoch, serial)
 	if err != nil {
 		done(nil, nil, err)
 		return
@@ -402,7 +444,7 @@ func (n *Node) withdrawBlind(rng io.Reader, issuer ports.NodeID, pub *rsa.Public
 		// a dud used to charge the withdrawal fee and hand back something that only
 		// failed at the session open — and an anchor the keyset refuses never reaches
 		// the ledger, so the serve's eager self-mint is never reversed. Refuse here.
-		sig, uerr := unblind(pub, epoch, serial, resp.Data, secret)
+		sig, uerr := unblind(pub, chainID, epoch, serial, resp.Data, secret)
 		if uerr != nil {
 			done(nil, nil, uerr)
 			return
@@ -458,7 +500,7 @@ func (n *Node) answerDemandTokenRequest(from ports.NodeID, msg ports.Message) po
 		n.logCreditGuardRefusal(err) // F1
 		return reply                 // no publish issuer to verify an attached credit, or the credit is invalid/spent
 	}
-	blindSig, err := iss.Issue(charge, msg.Data)
+	blindSig, err := iss.Issue(n.chainID(), charge, msg.Data)
 	if err != nil {
 		return reply
 	}

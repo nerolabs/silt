@@ -93,6 +93,12 @@ func (t *Transport) observeConn(id ports.NodeID, remote net.Addr, viaRelay bool)
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if !viaRelay {
+		if t.observedIPs == nil {
+			t.observedIPs = map[ports.NodeID]net.IP{}
+		}
+		t.observedIPs[id] = remoteIP(remote)
+	}
 	group, _ := addrGroup(t.salt, remoteIP(remote), t.v4Width, t.v6Width)
 	class := ports.ClassDirect
 	if viaRelay {
@@ -117,3 +123,37 @@ func (t *Transport) ClassOf(id ports.NodeID) (ports.PeerClass, uint64, bool) {
 }
 
 var _ ports.PeerClassifier = (*Transport)(nil)
+
+// AddressKeyOf is the ports.PeerAddressKeyer port: the salted key of the address id's live
+// DIRECT conversation comes from, one IPv4 address or one IPv6 /64, for the per-address serve
+// limit. A /64 is what one IPv6 host is normally given, so a finer key would let one machine
+// mint addresses as freely as identities. ok=false for a peer with no live conversation, one
+// reached only through a relay (the address is the relay's, shared by everyone behind it), and
+// loopback or link-local addresses.
+func (t *Transport) AddressKeyOf(id ports.NodeID) (uint64, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	c, live := t.classes[id]
+	ip := t.observedIPs[id]
+	if !live || c.class != ports.ClassDirect || ip == nil {
+		return 0, false
+	}
+	key, exempt := addrGroup(t.salt, ip, 32, 64)
+	return key, !exempt
+}
+
+var _ ports.PeerAddressKeyer = (*Transport)(nil)
+
+// dialBackMatchesObserved reports whether addr's host is the address id last connected from
+// directly. With no direct observation there is nothing to match, and no dial-back.
+func (t *Transport) dialBackMatchesObserved(id ports.NodeID, addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	want := net.ParseIP(host)
+	t.mu.Lock()
+	got := t.observedIPs[id]
+	t.mu.Unlock()
+	return want != nil && got != nil && want.Equal(got)
+}

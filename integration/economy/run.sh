@@ -22,11 +22,6 @@ dc() { docker compose -p economy "$@"; }
 cleanup() { [ "${KEEP:-0}" = 1 ] || dc down -v >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-VAL1_ID=171e68f02e6f66bf9ff65c13c75d9b2b492c2f40ed61e06507cb8b227c3970d5
-VAL2_ID=49a396496b0973f889ae30bf6f546ef366c535c2b13f6be4f91791cf42375fbd
-PEERS="$VAL1_ID@10.80.0.11:4001,$VAL2_ID@10.80.0.12:4001"
-REG="$VAL1_ID@https://10.80.0.11:4003"
-
 pass=1
 fail() { echo "FAIL: $*"; pass=0; }
 
@@ -34,6 +29,15 @@ echo "== build the silt binary on the host (linux/$(go env GOARCH)) and the imag
 ( cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH="$(go env GOARCH)" go build -trimpath -o integration/economy/silt ./cmd/silt ) \
   || { echo "FAIL: host (linux) build"; exit 1; }
 docker build -q -t silt-economy . >/dev/null || { echo "FAIL: image build"; exit 1; }
+# The validators' NodeIDs are derived from their -id-seed by THIS build (the identity scheme has
+# changed before, and hardcoded IDs went stale), so learn them with `silt id` in a container.
+sid() { docker run --rm silt-economy silt id -id-seed "$1" 2>/dev/null | grep -oE '[0-9a-f]{64}' | head -1; }
+VAL1_ID=$(sid 1); VAL2_ID=$(sid 2)
+[ -n "$VAL1_ID" ] && [ -n "$VAL2_ID" ] || { echo "FAIL: could not derive the validators' NodeIDs"; exit 1; }
+export VAL1_ID VAL2_ID
+echo "  val1=$VAL1_ID  val2=$VAL2_ID"
+PEERS="$VAL1_ID@10.80.0.11:4001,$VAL2_ID@10.80.0.12:4001"
+REG="$VAL1_ID@https://10.80.0.11:4003"
 # The linux binary above runs in the container; the sim (CLAIM a) runs on the
 # HOST, so also build a host-native binary for it (not committed; scratch temp).
 SIM_BIN=$(mktemp -t silt-economy-sim.XXXXXX)
@@ -84,15 +88,42 @@ done
 dc logs val1 2>&1 | grep -E 'publish tokens: required|registry: chain-backed' | head -2 | sed 's/^/  val1: /'
 dc logs val2 2>&1 | grep -E 'publish tokens: required' | head -1 | sed 's/^/  val2: /'
 
-echo "== let both validators accrue consensus standing (bond audits) =="
-sleep 16
+# val1_entries: the committed entries on val1's chain. Each check below asks whether ONE publish's
+# entry committed, so it counts entries, not the head height: on launch anchors the chain also
+# commits blocks of its own (bond initialization steps), and a head that moved says nothing about
+# the publish.
+val1_entries() { dc exec -T val1 sh -c 'silt chain-status -store /data' 2>/dev/null | awk '/^ *entries:/{print $2}' | tr -d '\r'; }
+
+echo "== wait for the launch anchors' first committed block =="
+# A real condition, not a fixed sleep: the chain is live once the anchors commit a block.
+for _ in $(seq 1 120); do dc logs val1 2>&1 | grep -q 'chain: committed block' && break; sleep 1; done
+dc logs val1 2>&1 | grep -q 'chain: committed block' || fail "the launch anchors committed no block in 120s"
+dc logs val1 2>&1 | grep -m1 'chain: committed block' | sed 's/^/  /'
+
+# The validators run objective launch anchors, where each one's publish (token-issuing) key
+# reaches the chain through the anchors' own blocks: until both are committed a client cannot
+# gather the two token signatures, and every tokened publish fails before it reaches the chain.
+# That is a readiness gap, not a verdict, so each tokened publish below is retried while (and
+# only while) the token gather itself is what failed. Any other outcome is judged as before.
+tokens_not_ready() { grep -qE 'could not gather enough publish-token signatures|no cached publish-credit issuer key|has no committed publish key' "$1"; }
+tokened_add() { # <outfile> <silt swarm add args...>
+  local out=$1 i; shift
+  for i in $(seq 1 24); do
+    dc exec -T holder sh -c "silt swarm add $*" >"$out" 2>&1 || true
+    tokens_not_ready "$out" || return 0
+    sleep 5
+  done
+  echo "  (the validators' publish keys were still not usable after 120s)"
+}
 
 # ─────────────────────────────────────────────────────────────────────────────
-# CLAIM (b) CONTROL 1: a token-less publish is REFUSED (-require-tokens is on).
+# CLAIM (b) CONTROL 1: a token-less publish is REFUSED (-require-tokens is on). Since 2026-11-26 the
+# client acquires the network's required token by default, so the token-less publish is asked for
+# explicitly (-token-quorum 0); without that it was not token-less, and this control read as a breach.
 # ─────────────────────────────────────────────────────────────────────────────
 echo ""
 echo "== CLAIM (b) control 1: a token-less publish is REFUSED =="
-dc exec -T holder sh -c "head -c 65536 /dev/urandom > /tmp/f0.bin; silt swarm add /tmp/f0.bin -peers '$PEERS' -registry '$REG'" >/tmp/econ_add0.out 2>&1 || true
+dc exec -T holder sh -c "head -c 65536 /dev/urandom > /tmp/f0.bin; silt swarm add /tmp/f0.bin -token-quorum 0 -peers '$PEERS' -registry '$REG'" >/tmp/econ_add0.out 2>&1 || true
 tail -1 /tmp/econ_add0.out | sed 's/^/  /'
 if grep -qiE 'entry has no publish token|token.*required' /tmp/econ_add0.out; then
   echo "  control 1: PASS — token-less publish refused ('entry has no publish token (required)')"
@@ -107,7 +138,7 @@ fi
 # ─────────────────────────────────────────────────────────────────────────────
 echo ""
 echo "== CLAIM (b) control 2: an -allow-publisher (durable identity) publish is REFUSED =="
-dc exec -T holder sh -c "silt swarm add /tmp/f0.bin -allow-publisher -peers '$PEERS' -registry '$REG'" >/tmp/econ_addp.out 2>&1 || true
+tokened_add /tmp/econ_addp.out "/tmp/f0.bin -allow-publisher -peers '$PEERS' -registry '$REG'"
 tail -1 /tmp/econ_addp.out | sed 's/^/  /'
 if grep -qiE 'carries a durable Publisher|permanent linkage' /tmp/econ_addp.out; then
   echo "  control 2: PASS — durable-Publisher publish refused (permanent linkage rejected)"
@@ -124,19 +155,19 @@ fi
 # ─────────────────────────────────────────────────────────────────────────────
 echo ""
 echo "== CLAIM (b) positive: a tokened publish (quorum 2) COMMITS with no Publisher =="
-H_BEFORE=$(dc exec -T val1 sh -c 'silt chain-status -store /data' 2>/dev/null | awk '/head height/{print $3}' | tr -d '\r')
-dc exec -T holder sh -c "silt swarm add /tmp/f0.bin -token-quorum 2 -save-token /tmp/tok -peers '$PEERS' -registry '$REG'" >/tmp/econ_add1.out 2>&1 || true
+H_BEFORE=$(val1_entries)
+tokened_add /tmp/econ_add1.out "/tmp/f0.bin -token-quorum 2 -save-token /tmp/tok -peers '$PEERS' -registry '$REG'"
 LINK=$(grep -oE 'silt:v1:[A-Za-z0-9_:-]+' /tmp/econ_add1.out | head -1)
 echo "  link: ${LINK:-<none>}"
 sleep 4
-H_AFTER=$(dc exec -T val1 sh -c 'silt chain-status -store /data' 2>/dev/null | awk '/head height/{print $3}' | tr -d '\r')
-echo "  chain head height: ${H_BEFORE:-?} -> ${H_AFTER:-?}"
+H_AFTER=$(val1_entries)
+echo "  committed entries: ${H_BEFORE:-?} -> ${H_AFTER:-?}"
 [ -n "$LINK" ] || fail "tokened publish returned no link"
 dc logs val1 2>&1 | grep -E 'chain: committed block' | tail -1 | sed 's/^/  val1: /'
 if [ "${H_AFTER:-0}" -gt "${H_BEFORE:-0}" ]; then
-  echo "  positive (i): PASS — tokened publish committed (head $H_BEFORE -> $H_AFTER)"
+  echo "  positive (i): PASS — tokened publish committed (entries $H_BEFORE -> $H_AFTER)"
 else
-  fail "tokened publish did not advance the chain head"; cat /tmp/econ_add1.out
+  fail "tokened publish committed no entry"; cat /tmp/econ_add1.out
 fi
 
 # (ii) Unlinkability on the wire: the committed user entry has a Token/Serial and
@@ -184,17 +215,17 @@ fi
 # above saved its token with -save-token; here we RE-PRESENT that same token for a
 # DIFFERENT file with -use-token. Its serial is already committed, so the chain
 # rejects the second publish (core/chain ErrTokenSpent, "publish token serial
-# already spent (double-spend)") — the entry never commits and the head does not
-# advance for it. A control publish with a FRESH token still commits, so the
+# already spent (double-spend)") — the entry never commits, so the committed entry
+# count does not move. A control publish with a FRESH token still commits, so the
 # rejection is a real double-spend defence, not a dead swarm.
 # ─────────────────────────────────────────────────────────────────────────────
 echo ""
 echo "== CLAIM (b) double-spend: RE-PRESENT the saved token for a different file (must be REJECTED) =="
-H_DS_BEFORE=$(dc exec -T val1 sh -c 'silt chain-status -store /data' 2>/dev/null | awk '/head height/{print $3}' | tr -d '\r')
+H_DS_BEFORE=$(val1_entries)
 dc exec -T holder sh -c "head -c 40000 /dev/urandom > /tmp/f_ds.bin; silt swarm add /tmp/f_ds.bin -use-token /tmp/tok -peers '$PEERS' -registry '$REG'" >/tmp/econ_ds.out 2>&1 || true
 sleep 4
-H_DS_AFTER=$(dc exec -T val1 sh -c 'silt chain-status -store /data' 2>/dev/null | awk '/head height/{print $3}' | tr -d '\r')
-echo "  chain head height around the replay: ${H_DS_BEFORE:-?} -> ${H_DS_AFTER:-?}"
+H_DS_AFTER=$(val1_entries)
+echo "  committed entries around the replay: ${H_DS_BEFORE:-?} -> ${H_DS_AFTER:-?}"
 # The registry's local pre-check rejects the replayed serial and returns the exact
 # ErrTokenSpent reason to the client (as it does for the token-less control above).
 if grep -qiE 'already spent|double-spend|serial.*spent' /tmp/econ_ds.out || \
@@ -202,7 +233,7 @@ if grep -qiE 'already spent|double-spend|serial.*spent' /tmp/econ_ds.out || \
   echo "  double-spend: PASS — the re-presented serial was refused with ErrTokenSpent"
   grep -iE 'already spent|double-spend|serial.*spent' /tmp/econ_ds.out | tail -1 | sed 's/^/    client: /'
   # Belt-and-braces: the replayed publish must also NOT have committed.
-  [ "${H_DS_AFTER:-0}" -le "${H_DS_BEFORE:-0}" ] || fail "spent-serial was logged yet the head still advanced — a replay slipped through"
+  [ "${H_DS_AFTER:-0}" -le "${H_DS_BEFORE:-0}" ] || fail "spent-serial was logged yet a new entry committed — a replay slipped through"
 else
   fail "the re-presented token was NOT rejected with a spent-serial error over the wire"
   cat /tmp/econ_ds.out
@@ -210,11 +241,11 @@ fi
 
 # Control: a FRESH token still commits, so the rejection above is a real defence.
 echo "== double-spend control: a FRESH-token publish still COMMITS =="
-H_C_BEFORE=$(dc exec -T val1 sh -c 'silt chain-status -store /data' 2>/dev/null | awk '/head height/{print $3}' | tr -d '\r')
+H_C_BEFORE=$(val1_entries)
 dc exec -T holder sh -c "head -c 40000 /dev/urandom > /tmp/f_c.bin; silt swarm add /tmp/f_c.bin -token-quorum 2 -peers '$PEERS' -registry '$REG'" >/tmp/econ_c.out 2>&1 || true
 sleep 4
-H_C_AFTER=$(dc exec -T val1 sh -c 'silt chain-status -store /data' 2>/dev/null | awk '/head height/{print $3}' | tr -d '\r')
-echo "  chain head height around the control: ${H_C_BEFORE:-?} -> ${H_C_AFTER:-?}"
+H_C_AFTER=$(val1_entries)
+echo "  committed entries around the control: ${H_C_BEFORE:-?} -> ${H_C_AFTER:-?}"
 if [ "${H_C_AFTER:-0}" -gt "${H_C_BEFORE:-0}" ]; then
   echo "  control: PASS — a fresh token still commits (the swarm is live; the rejection was real)"
 else

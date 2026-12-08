@@ -1,7 +1,6 @@
 package sim
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -44,7 +43,6 @@ func TestObjectiveBondRenewalSustainsAttestOnlyValidator(t *testing.T) {
 	// and label samples uniformly keeps them in agreement while cutting the cost
 	// of the dozens of real space-time proofs this many-round scenario runs.
 	ncfg := node.DefaultConfig()
-	ncfg.BondVDFDelay = 32
 	ncfg.BondLabelSamples = 8
 
 	// Genesis declares every validator's launch bond, so all four start in the
@@ -54,7 +52,7 @@ func TestObjectiveBondRenewalSustainsAttestOnlyValidator(t *testing.T) {
 	for i := 0; i < N; i++ {
 		id := identity.FromSeed(seed*1000 + int64(i))
 		ids = append(ids, id.NodeID())
-		pub := id.Signer().Public().(ed25519.PublicKey)
+		pub := id.Signer().Public()
 		regs = append(regs, chain.BondReg{Validator: append([]byte(nil), pub...), Root: ports.HashBytes(pub), Size: bondSize})
 	}
 	g := &chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{simEntry("genesis")}, BondRegs: regs}

@@ -34,7 +34,6 @@ package node
 // and row `10a-stall-drill` ("within the computed 430s bound").
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"testing"
@@ -46,6 +45,7 @@ import (
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/core/demand"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/relaypay"
 	"github.com/nerolabs/silt/ports"
 )
@@ -105,7 +105,7 @@ func c2Server(t *testing.T, idle ports.Duration, epoch int) (*Node, *rsa.Private
 	nd.SetLedger(ledger)
 	nd.EnableChain(c, signer)
 	nd.SetDemandIssuerKey(rand.Reader, 0, key0)
-	c3Advance(t, c, []ed25519.PrivateKey{signer}, epoch)
+	c3Advance(t, c, []*hybridsig.PrivateKey{signer}, epoch)
 	nd.SetDemandIssuerKey(rand.Reader, uint64(epoch), keyE)
 	nd.EnableDemandBank(nd.id)
 	nd.EnableDeliverySessions(idle)
@@ -124,7 +124,7 @@ func c2OpenAndSettleAt(t *testing.T, nd *Node, keyE *rsa.PrivateKey, ledger *cre
 	base := sched.Now()
 	bucket := base - base%ports.Time(g) + ports.Time(g)
 	sched.RunUntil(bucket.Add(phase))
-	s, err := nd.OpenDeliverySession(fID.NodeID(), demand.SignSessionOpen(fID.Signer(), nd.id, []demand.Token{mintDemandTokenUnder(t, keyE, epoch)}))
+	s, err := nd.OpenDeliverySession(fID.NodeID(), demand.SignSessionOpen(fID.Signer(), nd.id, []demand.Token{mintDemandTokenUnder(t, nd.chainID(), keyE, epoch)}))
 	if err != nil {
 		t.Fatalf("open (seed %d, phase %d ns): %v", seed, phase, err)
 	}
@@ -286,7 +286,7 @@ func TestC2GenuinelyIdleSessionIsReapedAsADeposit(t *testing.T) {
 	nd, keyE, _, ledger, sched := c2Server(t, c2CandidateMargin, E)
 	fID := identity.FromSeed(7900)
 	ledger.Register(fID.NodeID())
-	s, err := nd.OpenDeliverySession(fID.NodeID(), demand.SignSessionOpen(fID.Signer(), nd.id, []demand.Token{mintDemandTokenUnder(t, keyE, E)}))
+	s, err := nd.OpenDeliverySession(fID.NodeID(), demand.SignSessionOpen(fID.Signer(), nd.id, []demand.Token{mintDemandTokenUnder(t, nd.chainID(), keyE, E)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestC2FrozenChainDoesNotStarveTheDeliveryLane(t *testing.T) {
 	fID := identity.FromSeed(7902)
 	ledger.Register(fID.NodeID())
 	obj := ports.HashBytes([]byte("c2-frozen"))
-	s, err := nd.OpenDeliverySession(fID.NodeID(), demand.SignSessionOpen(fID.Signer(), nd.id, []demand.Token{mintDemandTokenUnder(t, keyE, E)}))
+	s, err := nd.OpenDeliverySession(fID.NodeID(), demand.SignSessionOpen(fID.Signer(), nd.id, []demand.Token{mintDemandTokenUnder(t, nd.chainID(), keyE, E)}))
 	if err != nil {
 		t.Fatalf("open on a frozen chain: %v", err)
 	}
@@ -335,7 +335,7 @@ func TestC2FrozenChainDoesNotStarveTheDeliveryLane(t *testing.T) {
 	}
 	fID2 := identity.FromSeed(7903)
 	ledger.Register(fID2.NodeID())
-	if _, err := nd.FundDeliverySession(fID.NodeID(), demand.SignSessionFund(fID.Signer(), nd.id, s.handle, []demand.Token{mintDemandTokenUnder(t, keyE, E)})); err != nil {
+	if _, err := nd.FundDeliverySession(fID.NodeID(), demand.SignSessionFund(fID.Signer(), nd.id, s.handle, []demand.Token{mintDemandTokenUnder(t, nd.chainID(), keyE, E)})); err != nil {
 		t.Fatalf("fund on a frozen chain: %v", err)
 	}
 	_, headAfter := c.Head()
@@ -348,32 +348,27 @@ func TestC2FrozenChainDoesNotStarveTheDeliveryLane(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// THE RELAY LANE'S OWED MEASUREMENT row C2: "the relay lane keeps the burn and its
-// settle-inside-one-epoch measurement is owed before -accept-relay-payments is
-// enabled". Driven, not argued.
+// THE RELAY LANE'S OWED MEASUREMENT row C2, re-measured after the third red team's R3-3b.
 //
-// The relay lane settles ONCE AT CLOSE (relaytransport.go SettleRelaySession, design §5)
-// and its stale-session reaper is EPOCH-keyed, not wall-keyed: sweepRelaySeen drops a
-// session whose admitEpoch is below `epoch − relayRetentionEpochs` (= epoch − 1), i.e. at
-// epoch admitEpoch+2, WITHOUT settling. So the measurement is not "what fraction settles" —
-// it is: a relay session that has not reached its close by epoch E+2 forfeits ONE HUNDRED
-// PERCENT of the credit it earned, while the fetcher's face was already spent at open.
-func TestC2RelaySessionReapedByTheEpochSweepSettlesZero(t *testing.T) {
+// The relay lane settles ONCE AT CLOSE (relaytransport.go SettleRelaySession). Its stale-session
+// reaper used to drop a session at epoch admitEpoch+2 WITHOUT settling: a long session forfeited
+// ONE HUNDRED PERCENT of the credit it earned, and any open (a stranger's refused one included)
+// triggered the reap. Now the sweep reaps only a session that is also idle for relaySessionIdle,
+// and it SETTLES what the fetcher revealed. A session still paying survives the stale epoch.
+func TestC2RelaySessionReapedByTheEpochSweepSettlesWhatItEarned(t *testing.T) {
 	nd := newAnchoredRelayTestNode(t, 1)
 	nd.EnableRelayAccept()
 	var epoch uint64
 	nd.setRelayEpochFnForTest(func() uint64 { return epoch })
-
 	const S = 8
 	ch, _ := relaypay.BuildChain([]byte("c2-relay-settle-inside-one-epoch-tip!"), S)
 	ch2, _ := relaypay.BuildChain([]byte("c2-relay-the-open-that-triggers-it!!"), S)
+	ch3, _ := relaypay.BuildChain([]byte("c2-relay-the-open-after-it-idles!!!!"), S)
 	epoch = 0
 	sess, err := openAnchored(t, nd, 9, ch.Root(), S)
 	if err != nil {
 		t.Fatalf("open at epoch 0: %v", err)
 	}
-	// handleRelayOpen's two lines: OpenRelaySession admits, the WIRE handler assigns the
-	// handle and files the session. openAnchored calls the admit half only.
 	nd.relaySessionSeq++
 	handle := nd.relaySessionSeq
 	nd.relaySessions[handle] = sess
@@ -382,58 +377,26 @@ func TestC2RelaySessionReapedByTheEpochSweepSettlesZero(t *testing.T) {
 			t.Fatalf("increment %d: %v", k, err)
 		}
 	}
-	if sess.Count() != S {
-		t.Fatalf("count %d, want %d", sess.Count(), S)
-	}
-	// Epoch 1: the session survives (retention keeps current + previous).
-	epoch = 1
-	nd.sweepRelaySeen(epoch)
-	if _, ok := nd.RelaySessionForTest(handle); !ok {
-		t.Fatalf("the session was reaped one epoch after admission — the retention window is shorter than relayRetentionEpochs claims")
-	}
-	// Epoch 2: the reap is LAZY. sweepRelaySeen has exactly ONE production call site —
-	// inside OpenRelaySession (relayrole.go) — and there is no periodic caller: the
-	// relay lane has no SweepDeliverySessions twin, and the daemon tickers only the
-	// DELIVERY sweep (daemon.go). So on a quiet relay the epoch passes and NOTHING
-	// fires. Drive that first, then drive the real trigger: another open.
+	before := nd.ledger.Balance(nd.id)
+
+	// Epoch 2, session still active: another open runs the sweep, and the session survives.
 	epoch = 2
-	if _, ok := nd.RelaySessionForTest(handle); !ok {
-		t.Fatalf("fixture: the session was already gone before epoch 2 was swept")
-	}
 	if _, err := openAnchored(t, nd, 11, ch2.Root(), S); err != nil {
-		t.Fatalf("the second open (the only production trigger for the relay sweep) failed: %v", err)
+		t.Fatalf("the second open failed: %v", err)
+	}
+	if _, ok := nd.RelaySessionForTest(handle); !ok {
+		t.Fatal("an active session was reaped by another open at a stale epoch (R3-3b)")
+	}
+
+	// Idle past relaySessionIdle: the next open reaps it, and the reap PAYS what was earned.
+	advanceRelayClockForTest(nd, relaySessionIdle)
+	if _, err := openAnchored(t, nd, 13, ch3.Root(), S); err != nil {
+		t.Fatalf("the third open failed: %v", err)
 	}
 	if _, ok := nd.RelaySessionForTest(handle); ok {
-		t.Fatalf("the session survived to epoch admitEpoch+2 — the epoch reaper did not fire")
+		t.Fatal("an idle session at a stale epoch survived the sweep — the table can grow without bound")
 	}
-	if paid := nd.SettleRelaySession(handle); paid != 0 {
-		t.Fatalf("a reaped relay session settled %d credits; the reap deletes the handle, so the settle is a no-op and the earned credit is FORFEIT", paid)
+	if paid := nd.ledger.Balance(nd.id) - before; paid <= 0 {
+		t.Fatalf("the reaped session paid the relay %d for %d revealed increments; the reap must settle them", paid, S)
 	}
-	// The owed number, computed from SHIPPED constants and the MEASURED block interval,
-	// never hand-typed: what sustained relay throughput must a single session hold to
-	// settle a whole anchor face before the epoch reap drops it unsettled?
-	//
-	// relaypay.MaxSessionBytes the bytes ONE face funds (S_max × increment bytes)
-	// c2EpochBlocks = 8 cmd/silt DerivedEpochBlocks, pinned by
-	// cmd/silt TestC2DerivedEpochBlocksIsEight
-	// c2MeasuredTbMillis = 45865 the field report, row 12-deep-heights:
-	// h93 → h130 (37 heights) in 1697 s
-	//
-	// Lifetime in blocks: admitted at block b in [8E, 8E+7], reaped when the head reaches
-	// 8(E+2). WORST = 9 blocks (admitted at the last block of E), BEST = 16 blocks.
-	worstS := float64(9*c2MeasuredTbMillis) / 1000
-	bestS := float64(16*c2MeasuredTbMillis) / 1000
-	t.Logf("RESULT: a relay session admitted at epoch E survives E and E+1 and is reaped UNSETTLED at E+2. "+
-		"It forwarded %d increments and was paid 0 — the reap deletes the handle, so 100%% of the earned credit is forfeit "+
-		"(the fetcher's face was already spent at open). The reap is LAZY: its only production "+
-		"caller is OpenRelaySession, so on a quiet relay it does not fire at all — the relay lane "+
-		"has no periodic sweep, unlike the delivery lane's SweepDeliverySessions ticker.", S)
-	t.Logf("SETTLE-INSIDE-ONE-EPOCH (the owed measurement): lifetime = 9 blocks (worst: admitted at the last block "+
-		"of E) to 16 blocks (best), = %.0f s to %.0f s at the measured T_b = %.3f s/height. One face funds %d B (%.3f GiB), "+
-		"so settling a WHOLE face inside the lifetime needs %.1f Mbit/s sustained (worst) / %.1f Mbit/s (best) on ONE session. "+
-		"At a 100 Mbit/s edge uplink a session forwards %.2f GiB of the face's %.2f GiB before the reap — and because the "+
-		"settle is single-at-close, an over-running session is paid ZERO, not a fraction.",
-		worstS, bestS, float64(c2MeasuredTbMillis)/1000, relaypay.MaxSessionBytes, float64(relaypay.MaxSessionBytes)/(1<<30),
-		float64(relaypay.MaxSessionBytes)*8/worstS/1e6, float64(relaypay.MaxSessionBytes)*8/bestS/1e6,
-		100e6/8*worstS/(1<<30), float64(relaypay.MaxSessionBytes)/(1<<30))
 }

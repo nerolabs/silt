@@ -388,7 +388,10 @@ func repairEconomyOnTheWire(t *testing.T, forge bool) {
 	// lost: C1 emits no claim while its own replica shows it unbonded, and C2 pays no
 	// claimant its replica does not show bonded.
 	var bondedAt int
-	for deadline := time.Now().Add(120 * time.Second); ; {
+	// Polls for C1's own bond: stacked init at a 5 s draw window, about 2 min measured for a joining
+	// validator and 91 s for three anchors (Try silt, 6 Dec 2026, after the drain fix); 5 min for
+	// margin.
+	for deadline := time.Now().Add(5 * time.Minute); ; {
 		c1 := getStatus(t, caretakers[0].base, caretakers[0].token)
 		if c1.Chain != nil && c1.Chain.SelfBonded {
 			bondedAt = c1.Chain.Height
@@ -532,22 +535,32 @@ func repairEconomyOnTheWire(t *testing.T, forge bool) {
 		return true
 	}
 
-	// STEP 1 — STABILIZE. Read the byte-confirmed view until two consecutive reads
-	// agree (convergence complete). Bounded; fail loud if it never settles.
+	// STEP 1 — STABILIZE. Read the byte-confirmed view until it has stayed the same for a
+	// whole window, not merely across two reads. Provider announcements are paced (a few keys
+	// a second per node, a new placement queued behind any sweep in progress), so a lost-ack
+	// copy's record can surface well after two reads 3 s apart agreed. Killing then left that
+	// copy alive: the stripe healed within slack, nothing was due, and no bounty was paid —
+	// the CI failure shape from 28 Nov 2026 on ("premise established" then every sweep
+	// "within repair slack"). The window outlasts a full announce sweep of this object.
+	const stableWindow = 30 * time.Second
 	stable := false
-	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); {
+	since := time.Now()
+	for deadline := time.Now().Add(150 * time.Second); time.Now().Before(deadline); {
 		time.Sleep(3 * time.Second)
 		next := resolveColHolders()
-		if sameHolderMap(holders, next) {
+		if !sameHolderMap(holders, next) {
 			holders = next
+			since = time.Now()
+			continue
+		}
+		if time.Since(since) >= stableWindow {
 			stable = true
 			break
 		}
-		holders = next
 	}
 	if !stable {
-		t.Fatalf("premise setup: the byte-confirmed holders view never stabilized within 60s — "+
-			"DHT convergence did not settle, so a kill cannot be proven complete:\n%v", holders)
+		t.Fatalf("premise setup: the byte-confirmed holders view never held still for %v within 150s — "+
+			"DHT convergence did not settle, so a kill cannot be proven complete:\n%v", stableWindow, holders)
 	}
 	if len(holders) < econColumns-econParity {
 		t.Fatalf("swarm holders resolved only %d coded columns with live byte-holders, want ≥ %d (placement or byte-confirm broke)",

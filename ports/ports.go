@@ -62,7 +62,13 @@ var (
 	ErrNoSuchEntry        = errors.New("root not in registry")
 	ErrInsufficientCredit = errors.New("insufficient credit to publish")
 	ErrPublisherRequired  = errors.New("gated registry requires a publisher identity")
-	ErrStoreFull          = errors.New("store capacity exhausted")
+	// ErrEntryRefused wraps a validator's refusal of an entry it checked (a bad token, an
+	// unknown issuer, a malformed entry): a refusal with a reason, not unavailability.
+	ErrEntryRefused = errors.New("entry refused")
+	// ErrEntryRetryLater means a validator could not check the entry yet (a token signer's
+	// issuer key it does not hold, say): not a refusal, and the same entry may succeed on retry.
+	ErrEntryRetryLater = errors.New("entry not checked yet; retry")
+	ErrStoreFull       = errors.New("store capacity exhausted")
 )
 
 // ChunkStore is anywhere chunks can live: an in-memory map, a directory
@@ -97,6 +103,25 @@ type CapacityReporter interface {
 // re-announce reconstruct the right keys — and lets the node still answer
 // storage-audit challenges after a restart. A nil ProofStore means
 // no persistence (memory-only, fine for sims and ephemeral clients).
+// ProofMeta is the part of a StorageProof a node keeps resident for every proof it holds.
+type ProofMeta struct {
+	Root                 Hash
+	Index, Total, Column int
+}
+
+// ErrNoMetaIndex reports that a store has no complete proof-metadata index yet.
+var ErrNoMetaIndex = errors.New("no proof metadata index")
+
+// ProofMetaIndex is an optional ProofStore extension that returns every proof's metadata in
+// one read. Without it a node rebuilds its resident index after a restart by reading every
+// proof file — one random read per proof, which on a disk-bound host took 75 minutes over
+// 140k proofs and slowed every request meanwhile. Metas returns ErrNoMetaIndex until
+// WriteMetaIndex has recorded a complete picture once; after that the store keeps it current.
+type ProofMetaIndex interface {
+	Metas() (map[ChunkID]ProofMeta, error)
+	WriteMetaIndex(map[ChunkID]ProofMeta) error
+}
+
 type ProofStore interface {
 	Put(id ChunkID, p StorageProof) error
 	// Get returns one proof by id; ok is false if none is stored. This is the
@@ -182,6 +207,19 @@ type Entry struct {
 	// rejects a reused serial (double-spend). Verification/issuance live in
 	// core/publishtoken and core/blindtoken; this is just the wire shape.
 	Token *PublishToken `cbor:",omitempty"`
+	// Endorsements, on a closed-publishing network (one whose genesis pins its token issuers'
+	// keys), are exactly k of the named issuers' hybrid signatures over this entry, sorted by
+	// issuer ID: one stolen issuer key, or a forged token, mints nothing. Empty everywhere else,
+	// and then encoded exactly as before. The chain checks them (core/chain endorse.go).
+	Endorsements []Endorsement `cbor:",omitempty"`
+}
+
+// Endorsement is one token issuer's hybrid signature over a publish entry: IssuerID is the
+// SHA-256 of HybridPub, so the genesis's pinned issuer ID pins the key.
+type Endorsement struct {
+	IssuerID  NodeID
+	HybridPub []byte
+	Sig       []byte
 }
 
 // TokenSig is one validator's blind signature on a publish token's serial.
@@ -385,6 +423,15 @@ type SignMark struct {
 type SignMarkStore interface {
 	Load() (SignMark, bool, error) // ok=false: no mark persisted yet
 	Save(SignMark) error
+}
+
+// EpochRecordStore keeps the epoch-handoff records a node builds at each mature epoch boundary:
+// the boundary block, its certificate, and the frozen set it commits, with proofs. A light client
+// walks them from the genesis to the current validator set (core/node/epochrecords.go). Records
+// are opaque bytes here; they are verified by the client, never trusted by the store.
+type EpochRecordStore interface {
+	PutEpochRecord(height uint64, rec []byte) error
+	EpochRecords() (map[uint64][]byte, error)
 }
 
 // PaidSerial is one entry of the cross-server double-redeem guard: a demand token

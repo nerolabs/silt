@@ -15,6 +15,7 @@ services:
     command:
       - silt
       - daemon
+      - -draw-window=5   # a 5-second draw window: this harness's stacked bonds initialize in minutes
       - -id-seed=7004
       - -listen=0.0.0.0:4001
       - -advertise=10.50.0.14:4001

@@ -269,15 +269,23 @@ func TestShippedDefaultLane_StockEdgeNodeStarts(t *testing.T) {
 // response cannot satisfy it as a tautology: the refusal is the daemon's observed
 // run-time behaviour; the `-bond` default is read from the flag's own declaration
 // through the binary's flag table, never from prose; and the floor is re-derived
-// here from core/bond.PlotSealThroughput.
+// here from core/bond.StackedSealThroughput (a new network's bonds are stacked from height 1,
+// so it arms the stacked floor).
 func TestShippedDefaultLane_StockValidatorRefusesForTheRightReason(t *testing.T) {
-	// (a) The independent derivation of the floor.
+	// (a) The independent derivation of the floor. A new network's bonds are stacked plots from
+	// height 1, so the daemon arms the stacked floor: the formula (a 4× faster attacker, the 2 s
+	// window, a 2× margin, the in-memory stacked seal rate) rounded up to 256 MiB.
 	const antiReleaseComputeWindowSeconds = 2
 	const derivedFloorMargin = 2
-	wantFloor := int64(derivedFloorMargin) * (int64(antiReleaseComputeWindowSeconds) * bond.PlotSealThroughput)
-	if wantFloor != 1_080_000_000 {
-		t.Fatalf("the derived anti-release floor re-computes to %d B, pinned at 1,080,000,000 B. "+
-			"bond.PlotSealThroughput or the window changed; re-derive before touching this test", wantFloor)
+	const attackerSpeedup = 4
+	formula := int64(attackerSpeedup) * int64(derivedFloorMargin) * (int64(antiReleaseComputeWindowSeconds) * bond.StackedSealThroughput)
+	if formula != 198_400_000 {
+		t.Fatalf("the stacked anti-release formula re-computes to %d B, pinned at 198,400,000 B. "+
+			"bond.StackedSealThroughput or the window changed; re-derive before touching this test", formula)
+	}
+	wantFloor := int64(256 << 20) // the formula rounded up; a 2 GB machine can seal it
+	if wantFloor < formula {
+		t.Fatalf("the shipped stacked floor %d B is under its formula %d B", wantFloor, formula)
 	}
 
 	// (b) The shipped -bond default, read from the flag declaration itself. It is
@@ -389,9 +397,12 @@ func TestShippedDefaultLane_TheStockArgvGuardHasTeeth(t *testing.T) {
 //
 //	DOOR A — an explicit `-min-bond-floor` (0 disarms it; any value overrides
 //	 the derived one), while the objective path stays on.
-//	DOOR B — `-objective=false` or `-min-rep=0`, which makes objectivePath false
-//	 so the floor never arms at all (cmd/silt cmdDaemon: objectivePath =
-//	 validator && objective && minRep > 0).
+//	DOOR B — a trusted validator: `-min-rep=0` with `-quorum=0` and no
+//	 `-attesters` (a trusted network runs exactly one validator), which makes
+//	 objectivePath false so the floor never arms at all (cmd/silt cmdDaemon:
+//	 objectivePath = validator && objective && minRep > 0). A service the daemon
+//	 refuses at start (reputation mode, or a trusted validator with a quorum or
+//	 attesters) is classified REFUSED, and the census fails on it.
 //
 // The assertion is the INVARIANT, not the counts: every validator service must
 // be classifiable into exactly one door, and none may run the floor derived. A
@@ -434,6 +445,11 @@ func TestShippedDefaultLane_NoOtherLaneRunsTheDerivedFloor_PINNED_DEFECT(t *test
 			byDoor[s.door]++
 		case "DERIVED":
 			derived = append(derived, s)
+		case "REFUSED":
+			t.Errorf("REFUSED validator service %s::%s — args %v. The daemon refuses it at start: reputation "+
+				"mode is removed, and a trusted validator (-min-rep=0) runs alone, with -quorum=0 and no "+
+				"-attesters. Move it to the objective mode (-anchors) or to one trusted validator",
+				s.file, s.service, s.args)
 		default:
 			unclassified = append(unclassified, s)
 		}
@@ -495,7 +511,7 @@ func TestShippedDefaultLane_NoOtherLaneRunsTheDerivedFloor_PINNED_DEFECT(t *test
 	}
 
 	t.Logf("CENSUS: %d compose files, %d validator services, 0 on the derived floor. "+
-		"door A (explicit -min-bond-floor) = %d; door B (-objective=false / -min-rep=0) = %d. "+
+		"door A (explicit -min-bond-floor) = %d; door B (one trusted validator, -min-rep=0 -quorum=0) = %d. "+
 		"This lane is the only tracked one running the shipped-default validator posture.",
 		composeFiles, len(svcs), byDoor["A"], byDoor["B"])
 }
@@ -518,8 +534,11 @@ func TestShippedDefaultLane_TheCensusClassifierHasTeeth(t *testing.T) {
 		name, body, wantDoor string
 	}{
 		{"doorA_explicit_floor", "services:\n  val:\n    command:\n      - silt\n      - daemon\n      - -validator\n      - -min-bond-floor=0\n", "A"},
-		{"doorB_objective_false", "services:\n  val:\n    command:\n      - silt\n      - daemon\n      - -validator\n      - -objective=false\n", "B"},
-		{"doorB_minrep_zero", "services:\n  val:\n    command:\n      - silt\n      - daemon\n      - -validator\n      - -min-rep=0\n", "B"},
+		{"doorB_trusted_objective_false", "services:\n  val:\n    command:\n      - silt\n      - daemon\n      - -validator\n      - -objective=false\n      - -min-rep=0\n      - -quorum=0\n", "B"},
+		{"doorB_trusted_one_validator", "services:\n  val:\n    command:\n      - silt\n      - daemon\n      - -validator\n      - -min-rep=0\n      - -quorum=0\n", "B"},
+		{"REFUSED_reputation_mode", "services:\n  val:\n    command:\n      - silt\n      - daemon\n      - -validator\n      - -objective=false\n", "REFUSED"},
+		{"REFUSED_trusted_default_quorum", "services:\n  val:\n    command:\n      - silt\n      - daemon\n      - -validator\n      - -min-rep=0\n", "REFUSED"},
+		{"REFUSED_trusted_attesters", "services:\n  val:\n    command:\n      - silt\n      - daemon\n      - -validator\n      - -min-rep=0\n      - -quorum=0\n      - -attesters=ab12\n", "REFUSED"},
 		{"DERIVED_none_of_the_doors", "services:\n  val:\n    command:\n      - silt\n      - daemon\n      - -validator\n      - -bond=8M\n", "DERIVED"},
 	}
 	for _, c := range cases {
@@ -684,10 +703,18 @@ func parseComposeValidators(t *testing.T, root, rel string) []validatorService {
 		}
 		if has("-validator") {
 			s := validatorService{file: rel, service: svc, args: args}
+			trusted := val("-min-rep") == "0"
 			switch {
+			case val("-objective") == "false" && !trusted:
+				// Reputation mode (-objective=false with -min-rep > 0) is removed: the daemon refuses it.
+				s.door = "REFUSED"
+			case trusted && (val("-quorum") != "0" || has("-attesters")):
+				// A trusted validator runs alone: the daemon refuses a quorum (the default 3
+				// included) or attesters.
+				s.door = "REFUSED"
 			case has("-min-bond-floor"):
 				s.door = "A"
-			case val("-objective") == "false", val("-min-rep") == "0":
+			case trusted:
 				s.door = "B"
 			default:
 				// Neither door: the floor arms derived IF the objective path is

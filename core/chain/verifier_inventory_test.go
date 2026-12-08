@@ -2,7 +2,6 @@ package chain
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -39,20 +38,23 @@ import (
 // with no allowlist edit.
 //
 // SOURCE GATE: this file walks the non-test.go source of core/chain AND core/node with go/ast,
-// resolving crypto/ed25519 by import path. It sees call sites and enclosing function names, not
+// resolving core/hybridsig by import path. It sees call sites and enclosing function names, not
 // behaviour. RUNTIME GATE: TestEra2CertificateAcceptedByEveryEra2Verifier (below) drives one
 // genuine era-2 certificate through every attestation verifier this allowlist marks
 // era-2-reachable.
 
-// o3tVerifyClass classifies one ed25519.Verify site.
+// o3tVerifyClass classifies one hybridsig.Verify site.
 type o3tVerifyClass string
 
 const (
 	o3tClassAttestation        o3tVerifyClass = "attestation"           // MUST be verifyAtt or signedBlock
 	o3tClassProposerSig        o3tVerifyClass = "proposer-sig"          // bare hash IS the proposer scheme
 	o3tClassBondRegSig         o3tVerifyClass = "bondreg-sig"           // r.signingBytes(nonce)
+	o3tClassBondInitSig        o3tVerifyClass = "bondinit-sig"          // e.signingBytes(chainID)
 	o3tClassIssuerKeySig       o3tVerifyClass = "issuerkey-sig"         // issuerKeyRegMsg(...)
 	o3tClassCuratorSig         o3tVerifyClass = "curator-sig"           // TakedownSigBytes(chainID, op, root)
+	o3tClassEndorsementSig     o3tVerifyClass = "endorsement-sig"       // endorsementMsg(chainID, EntryHash(e))
+	o3tClassPublishKeySig      o3tVerifyClass = "publishkey-sig"        // publishKeyRegMsg(chainID, key)
 	o3tClassRoundChangeSig     o3tVerifyClass = "roundchange-sig"       // core/node: the view-change envelope, rc.sigBytes
 	o3tClassRelayOpenSig       o3tVerifyClass = "relay-open-sig"        // core/node: the relay-open commitment
 	o3tClassDeliverySessionSig o3tVerifyClass = "delivery-session-sig"  // the durable fetcher's signature over the delivery session open/fund commitment
@@ -76,7 +78,7 @@ type o3tVerifySite struct {
 
 func (s o3tVerifySite) String() string { return s.Pkg + "/" + s.File }
 
-// o3tVerifyRow is one classified allowlist row. Count is the number of ed25519.Verify calls the
+// o3tVerifyRow is one classified allowlist row. Count is the number of hybridsig.Verify calls the
 // walk must find inside that function; Classes lists each call's class in source order.
 type o3tVerifyRow struct {
 	Count   int
@@ -88,20 +90,26 @@ type o3tVerifyRow struct {
 // o3tVerifyAllowlist is the CLASSIFIED inventory table, re-enumerated from the code — the research
 // was read; PR added carrier.go since, plus the two core/node sites classified 2026-09-04.
 var o3tVerifyAllowlist = map[o3tVerifySite]o3tVerifyRow{
-	{"chain", "chain.go", "verifyAtt"}: {Count: 3, Classes: []o3tVerifyClass{o3tClassAttestation, o3tClassAttestation, o3tClassAttestation},
-		Why: "THE era-aware attestation verifier, now THREE arms: era-1 (a.Round == 0 guard, bare hash), era-2 (consensusSigBytes(phase, round, h)) and era-4 (consensusSigBytesV5(chainID, phase, height, round, h)). The third arm is the dispatcher EXTENDED, which is the shape the pin demands: a fourth bare-hash verifier elsewhere would still be a new site. Every attestation verify in the package routes here except signedBlock's era-1-only arm."},
-	{"chain", "equivocation.go", "signedBlock"}: {Count: 2, Classes: []o3tVerifyClass{o3tClassProposerSig, o3tClassAttestation},
-		Why: "era-1 evidence ONLY: reachable from CheckEquivocation only when both evidence blocks are < BlockVersionRounds; era-2 evidence goes through consensusSigScopes -> verifyAtt. Folding the attestation arm into verifyAtt touches the evidence path and is out of scope here."},
-	{"chain", "chain.go", "ValidateProposal"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassProposerSig},
-		Why: "bare hash is the proposer scheme"},
-	{"chain", "chain.go", "validateStructural"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassProposerSig},
-		Why: "bare hash is the proposer scheme (the Reload path; its attester loop uses verifyAtt — the first-site fix)"},
-	{"chain", "chain.go", "AppendGenesis"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassProposerSig},
-		Why: "bare hash is the proposer scheme (genesis proposer)"},
-	{"chain", "chain.go", "validateBondReg"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassBondRegSig},
-		Why: "BondReg signature over r.signingBytes(nonce)"},
+	{"chain", "chain.go", "verifyAtt"}: {Count: 5, Classes: []o3tVerifyClass{o3tClassAttestation, o3tClassAttestation, o3tClassAttestation, o3tClassAttestation, o3tClassAttestation},
+		Why: "THE era-aware attestation verifier, now THREE arms: era-1 (a.Round == 0 guard, bare hash), era-2 (consensusSigBytes(phase, round, h)) and era-4 (consensusSigBytesV5(chainID, phase, height, round, h)). The third arm is the dispatcher EXTENDED, which is the shape the pin demands: a fourth bare-hash verifier elsewhere would still be a new site. Every attestation verify in the package routes here except signedBlock's era-1-only arm. Five calls since the hybrid signatures: the era-1 and era-2 arms each verify their era's bare Ed25519 form (legacyEd) or the hybrid form; the era-4 arm is hybrid only."},
+	{"chain", "equivocation.go", "signedBlock"}: {Count: 4, Classes: []o3tVerifyClass{o3tClassProposerSig, o3tClassProposerSig, o3tClassAttestation, o3tClassAttestation},
+		Why: "era-1 evidence ONLY: reachable from CheckEquivocation only when both evidence blocks are < BlockVersionRounds; era-2 evidence goes through consensusSigScopes -> verifyAtt. Folding the attestation arm into verifyAtt touches the evidence path and is out of scope here. Each arm verifies its pre-v5 bare Ed25519 form (legacyEd) or the hybrid form, so each arm is two calls of the same class."},
+	{"chain", "chain.go", "ValidateProposal"}: {Count: 2, Classes: []o3tVerifyClass{o3tClassProposerSig, o3tClassProposerSig},
+		Why: "bare hash is the proposer scheme Two calls: the pre-v5 bare Ed25519 form (legacyEd) or the hybrid form."},
+	{"chain", "chain.go", "validateStructural"}: {Count: 2, Classes: []o3tVerifyClass{o3tClassProposerSig, o3tClassProposerSig},
+		Why: "bare hash is the proposer scheme (the Reload path; its attester loop uses verifyAtt — the first-site fix) Two calls: the pre-v5 bare Ed25519 form (legacyEd) or the hybrid form."},
+	{"chain", "chain.go", "AppendGenesis"}: {Count: 2, Classes: []o3tVerifyClass{o3tClassProposerSig, o3tClassProposerSig},
+		Why: "bare hash is the proposer scheme (genesis proposer) Two calls: the pre-v5 bare Ed25519 form (legacyEd) or the hybrid form."},
+	{"chain", "chain.go", "validateBondReg"}: {Count: 2, Classes: []o3tVerifyClass{o3tClassBondRegSig, o3tClassBondRegSig},
+		Why: "BondReg signature over r.signingBytes(nonce). Two calls: a registration in a pre-v5 block may carry its era's bare Ed25519 form (legacyEd); otherwise hybrid."},
+	{"chain", "bondinit.go", "bondInitNext"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassBondInitSig},
+		Why: "BondInit (stacked-plot initialization step) signature over e.signingBytes(chainID): a payload signature, like BondReg's, not an attestation"},
 	{"chain", "issuerkey.go", "VerifyIssuerKeyReg"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassIssuerKeySig},
 		Why: "IssuerKey registration signature over issuerKeyRegMsg(id, epoch, fp)"},
+	{"chain", "publishkey.go", "checkPublishKeys"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassPublishKeySig},
+		Why: "a publish-key registration's hybrid signature over publishKeyRegMsg(chainID, SHA-256(key)), domain silt/publish-key/v1; a payload signature, not an attestation. Shared by the node's validatePublishKeys and the floor box's v5ValidatePublishKeys"},
+	{"chain", "endorse.go", "VerifyEndorsement"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassEndorsementSig},
+		Why: "a token issuer's endorsement of a publish entry over endorsementMsg(chainID, EntryHash(e)), domain silt/endorse/v1; a payload signature, not an attestation. Shared by the node's ValidateEntry and the floor box's v5ValidateEntry (checkEndorsements), and by a publisher checking what it gathered"},
 	{"chain", "curator.go", "verify"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassCuratorSig},
 		Why: "a takedown curator's signature over TakedownSigBytes(chainID, op, root), domain-separated; shared by the node's validateTakedowns and the floor box's v5ValidateTakedowns"},
 	// The era-4 (v5) accept composition MIRRORS the node's proposer-signature and bond-reg-signature
@@ -112,8 +120,15 @@ var o3tVerifyAllowlist = map[o3tVerifySite]o3tVerifyRow{
 		Why: "bare hash is the proposer scheme (P3 of the v5 composition — the mirror of ValidateProposal's proposer check)"},
 	{"chain", "validate_v5_quorum.go", "v5ValidateBondReg"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassBondRegSig},
 		Why: "BondReg signature over r.signingBytes(nonce) (the v5 composition's mirror of validateBondReg)"},
-	{"chain", "floorbox_box_v5.go", "NewBox"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassProposerSig},
-		Why: "the box's PARENT block's bare-hash ProposerSig over its own hash, checked once at construction (floor-box structure round 1A step 6: the head record is DERIVED from that parent; same proposer arithmetic as ValidateProposal, over the parent's hash). Not an attestation verify."},
+	// The light client (13b) counts a head's AUTHOR toward its commit, as the chain's own anchor and
+	// weight rules do (v5CountAnchorSupport, v5RequireEpochWeightQuorum): the author's bare-hash
+	// signature over the head's computed hash. Every attestation it counts goes through verifyAtt.
+	{"chain", "lightclient.go", "VerifyLaunchCommittedHead"}: {Count: 2, Classes: []o3tVerifyClass{o3tClassProposerSig, o3tClassProposerSig},
+		Why: "bare hash is the proposer scheme (a light client counting the head's author, launch rule); attestations use verifyAtt Two calls: the pre-v5 bare Ed25519 form (legacyEd) or the hybrid form."},
+	{"chain", "lightmature.go", "VerifyMatureCommittedHead"}: {Count: 2, Classes: []o3tVerifyClass{o3tClassProposerSig, o3tClassProposerSig},
+		Why: "bare hash is the proposer scheme (a light client counting the head's author, epoch-weight rule); attestations use verifyAtt Two calls: the pre-v5 bare Ed25519 form (legacyEd) or the hybrid form."},
+	{"chain", "floorbox_box_v5.go", "NewBox"}: {Count: 2, Classes: []o3tVerifyClass{o3tClassProposerSig, o3tClassProposerSig},
+		Why: "the box's PARENT block's bare-hash ProposerSig over its own hash, checked once at construction (floor-box structure round 1A step 6: the head record is DERIVED from that parent; same proposer arithmetic as ValidateProposal, over the parent's hash). Not an attestation verify. Two calls: the pre-v5 bare Ed25519 form (legacyEd) or the hybrid form."},
 	// core/node — neither site verifies an attestation.
 	{"node", "rounds.go", "verifyRoundChange"}: {Count: 1, Classes: []o3tVerifyClass{o3tClassRoundChangeSig},
 		Why: "the round-change ENVELOPE signature over rc.sigBytes() = roundChangeSigDomain || height || newRound || lockRound || H(lockBlock) — a domain-separated view-change message, not a block certificate. The lock QC the envelope carries is verified by chain.VerifyPrepareQC -> collectQuorumSigs -> verifyAtt (chain.go:2967), i.e. through the one era-aware verifier."},
@@ -129,36 +144,46 @@ var o3tVerifyAllowlist = map[o3tVerifySite]o3tVerifyRow{
 		Marker: o3tMustBeDeletedByTMarker},
 }
 
-// o3tVerifyHit is one ed25519.Verify call the walk found.
+// o3tVerifyHit is one hybridsig.Verify call the walk found.
 type o3tVerifyHit struct {
 	Site o3tVerifySite
 	Line int
 }
 
-// o3tEd25519Verifiers is the set of crypto/ed25519 functions that verify a signature.
+// o3tEd25519Verifiers is the set of functions, in either signature package, that verify a
+// signature. (The name is kept from the Ed25519 era so the record's references resolve.)
 var o3tEd25519Verifiers = map[string]bool{"Verify": true, "VerifyWithOptions": true}
 
-// o3tWalkVerifySites collects every crypto/ed25519 Verify / VerifyWithOptions call in the given
+// o3tSigPackages are the signature packages the walk resolves by import path: core/hybridsig, the
+// one scheme, and crypto/ed25519, which only the pre-v5 legacy arms still call (legacyEd). A verify
+// in either is a site. o3tSigPackages_default is each one's identifier when imported unnamed.
+var (
+	o3tSigPackages         = map[string]bool{`"github.com/nerolabs/silt/core/hybridsig"`: true, `"crypto/ed25519"`: true}
+	o3tSigPackages_default = map[string]string{`"github.com/nerolabs/silt/core/hybridsig"`: "hybridsig", `"crypto/ed25519"`: "ed25519"}
+)
+
+// o3tWalkVerifySites collects every core/hybridsig Verify call in the given
 // parsed files with its enclosing function. Shared by the pin and the teeth test so the two
 // cannot drift.
 //
 // The package is resolved through the IMPORT PATH, not the local identifier: `import e
-// "crypto/ed25519"; e.Verify(.)` is a hit and `import ed25519 "elsewhere"; ed25519.Verify(.)` is
+// "github.com/nerolabs/silt/core/hybridsig"; e.Verify(.)` is a hit and `import hybridsig "elsewhere";
+// hybridsig.Verify(.)` is
 // not. A dot import makes the bare `Verify(.)` a hit. Known limit, by design: a verify wrapped
 // in ANOTHER package (a ports helper) is out of reach of any single-package AST walk; that
 // wrapper is a new verifier and belongs in the allowlist of the package that owns it.
 func o3tWalkVerifySites(fset *token.FileSet, files map[string]*ast.File) []o3tVerifyHit {
 	var hits []o3tVerifyHit
 	for name, af := range files {
-		local := map[string]bool{} // identifiers bound to crypto/ed25519 in this file
+		local := map[string]bool{} // identifiers bound to a signature package in this file
 		dot := false
 		for _, im := range af.Imports {
-			if im.Path == nil || im.Path.Value != `"crypto/ed25519"` {
+			if im.Path == nil || !o3tSigPackages[im.Path.Value] {
 				continue
 			}
 			switch {
 			case im.Name == nil:
-				local["ed25519"] = true
+				local[o3tSigPackages_default[im.Path.Value]] = true
 			case im.Name.Name == ".":
 				dot = true
 			case im.Name.Name == "_":
@@ -229,7 +254,7 @@ func o3tClassifyVerifySites(hits []o3tVerifyHit) []string {
 		row, ok := o3tVerifyAllowlist[site]
 		switch {
 		case !ok:
-			violations = append(violations, "UNCLASSIFIED ed25519.Verify site: "+site.String()+":"+itoa(firstLine[site])+
+			violations = append(violations, "UNCLASSIFIED signature verify site: "+site.String()+":"+itoa(firstLine[site])+
 				" in "+site.Func+" ("+itoa(n)+" call(s)). Classify it: if it verifies an ATTESTATION it must be "+
 				"verifyAtt or the era-1-gated signedBlock — a third bare-hash attestation verifier is again.")
 		case row.Marker == o3tMustBeDeletedByTMarker:
@@ -237,7 +262,7 @@ func o3tClassifyVerifySites(hits []o3tVerifyHit) []string {
 				" in "+site.Func+" still verifies ("+string(row.Classes[0])+"). "+row.Why)
 		case n != row.Count:
 			violations = append(violations, "COUNT DRIFT: "+site.String()+" "+site.Func+" has "+itoa(n)+
-				" ed25519.Verify call(s), allowlist says "+itoa(row.Count)+". Re-classify every call in that function.")
+				" signature verify call(s), allowlist says "+itoa(row.Count)+". Re-classify every call in that function.")
 		}
 	}
 	for site, row := range o3tVerifyAllowlist {
@@ -246,7 +271,7 @@ func o3tClassifyVerifySites(hits []o3tVerifyHit) []string {
 		}
 		if counts[site] == 0 {
 			violations = append(violations, "STALE ALLOWLIST ROW: "+site.String()+" "+site.Func+
-				" has no ed25519.Verify call any more. If the verify moved, move the row; if it was deleted, delete the row — a stale row is a hole.")
+				" has no signature verify call any more. If the verify moved, move the row; if it was deleted, delete the row — a stale row is a hole.")
 		}
 	}
 	sort.Strings(violations)
@@ -322,7 +347,7 @@ func o3tParseVerifyPackages(t *testing.T) (*token.FileSet, map[string]*ast.File)
 	return fset, files
 }
 
-// TestVerifierInventoryPin is gate (a1): the walked set of crypto/ed25519 Verify sites in every
+// TestVerifierInventoryPin is gate (a1): the walked set of core/hybridsig Verify sites in every
 // non-test core/chain AND core/node file equals the classified allowlist, and the tombstoned
 // blockWeight site is GONE. RED on main (chain.go blockWeight); GREEN after T.
 //
@@ -332,13 +357,13 @@ func TestVerifierInventoryPin(t *testing.T) {
 	fset, files := o3tParseVerifyPackages(t)
 	hits := o3tWalkVerifySites(fset, files)
 	if len(hits) < 10 {
-		t.Fatalf("SOURCE GATE: PIN VACUOUS — walk found only %d ed25519.Verify call(s); the allowlist expects at least the 10 non-tombstone rows' calls", len(hits))
+		t.Fatalf("SOURCE GATE: PIN VACUOUS — walk found only %d signature verify call(s); the allowlist expects at least the 10 non-tombstone rows' calls", len(hits))
 	}
 	var inv []string
 	for _, h := range hits {
 		inv = append(inv, "  "+h.Site.String()+":"+itoa(h.Line)+"  "+h.Site.Func)
 	}
-	t.Logf("crypto/ed25519 Verify inventory (%d calls):\n%s", len(hits), strings.Join(inv, "\n"))
+	t.Logf("signature verify inventory (%d calls):\n%s", len(hits), strings.Join(inv, "\n"))
 	if v := o3tClassifyVerifySites(hits); len(v) > 0 {
 		t.Fatalf("SOURCE GATE: R-558-VERIFIER-INVENTORY — %d violation(s):\n  %s\n\n"+
 			"  Do NOT widen the allowlist to green this. An attestation verify belongs in verifyAtt; the\n"+
@@ -352,22 +377,22 @@ func TestVerifierInventoryPin(t *testing.T) {
 //
 //	chain.go a bare-hash attestation verify in a new function -> UNCLASSIFIED; a
 //	 re-appearing blockWeight -> the tombstone
-//	aliased.go G: `import e "crypto/ed25519"; e.Verify` plus e.VerifyWithOptions
+//	aliased.go G: `import e "github.com/nerolabs/silt/core/hybridsig"; e.Verify`, twice
 //	 -> UNCLASSIFIED (2 calls). Passed the lexical pin.
-//	dotimport.go `import. "crypto/ed25519"; Verify(...)` -> UNCLASSIFIED
-//	decoy.go `import ed25519 "example.com/other/sig"; ed25519.Verify` -> NOT a hit
+//	dotimport.go `import . "github.com/nerolabs/silt/core/hybridsig"; Verify(...)` -> UNCLASSIFIED
+//	decoy.go `import hybridsig "example.com/other/sig"; hybridsig.Verify` -> NOT a hit
 //	fastpath.go package node: a bare-hash attestation pre-check -> UNCLASSIFIED under node/
 func TestVerifierInventoryPinHasTeeth(t *testing.T) {
 	srcs := map[string]string{
 		"chain.go": `package chain
 
-import "crypto/ed25519"
+import "github.com/nerolabs/silt/core/hybridsig"
 
 func (c *Chain) reInjectedWeight(b *Block) int64 {
 	h := b.Hash
 	var n int64
 	for _, a := range b.Atts {
-		if !ed25519.Verify(ed25519.PublicKey(a.PubKey), h[:], a.Sig) { // the shape, re-injected
+		if !hybridsig.Verify(a.PubKey, VoteSigDomain, h[:], a.Sig) { // the shape, re-injected
 			continue
 		}
 		n++
@@ -378,7 +403,7 @@ func (c *Chain) reInjectedWeight(b *Block) int64 {
 func (c *Chain) blockWeight(b *Block) int64 {
 	h := b.Hash
 	for _, a := range b.Atts {
-		if ed25519.Verify(ed25519.PublicKey(a.PubKey), h[:], a.Sig) {
+		if hybridsig.Verify(a.PubKey, VoteSigDomain, h[:], a.Sig) {
 			return 1
 		}
 	}
@@ -387,16 +412,16 @@ func (c *Chain) blockWeight(b *Block) int64 {
 `,
 		"aliased.go": `package chain
 
-import e "crypto/ed25519"
+import e "github.com/nerolabs/silt/core/hybridsig"
 
 func aliasedVerify(b *Block) int {
 	h := b.Hash()
 	n := 0
 	for _, a := range b.Atts {
-		if e.Verify(e.PublicKey(a.PubKey), h[:], a.Sig) {
+		if e.Verify(a.PubKey, VoteSigDomain, h[:], a.Sig) {
 			n++
 		}
-		if e.VerifyWithOptions(e.PublicKey(a.PubKey), h[:], a.Sig, &e.Options{}) {
+		if e.Verify(a.PubKey, BlockSigDomain, h[:], a.Sig) {
 			n++
 		}
 	}
@@ -405,30 +430,30 @@ func aliasedVerify(b *Block) int {
 `,
 		"dotimport.go": `package chain
 
-import . "crypto/ed25519"
+import . "github.com/nerolabs/silt/core/hybridsig"
 
 func dotVerify(b *Block) bool {
 	h := b.Hash()
-	return Verify(PublicKey(b.Proposer), h[:], b.ProposerSig)
+	return Verify(b.Proposer, BlockSigDomain, h[:], b.ProposerSig)
 }
 `,
 		"decoy.go": `package chain
 
-import ed25519 "example.com/other/sig"
+import hybridsig "example.com/other/sig"
 
 func decoyVerify(b *Block) bool {
 	h := b.Hash()
-	return ed25519.Verify(b.Proposer, h[:], b.ProposerSig)
+	return hybridsig.Verify(b.Proposer, BlockSigDomain, h[:], b.ProposerSig)
 }
 `,
 		"fastpath.go": `package node
 
-import "crypto/ed25519"
+import "github.com/nerolabs/silt/core/hybridsig"
 
 func (n *Node) fastPathPrecheck(b *chain.Block) bool {
 	h := b.Hash()
 	for _, a := range b.Atts {
-		if !ed25519.Verify(ed25519.PublicKey(a.PubKey), h[:], a.Sig) {
+		if !hybridsig.Verify(a.PubKey, chain.VoteSigDomain, h[:], a.Sig) {
 			return false
 		}
 	}
@@ -455,17 +480,17 @@ func (n *Node) fastPathPrecheck(b *chain.Block) bool {
 	}
 	for _, h := range hits {
 		if h.Site.File == "decoy.go" {
-			t.Fatalf("SOURCE GATE: PIN IS LEXICAL — decoy.go binds the identifier ed25519 to a DIFFERENT import path and was still counted at line %d", h.Line)
+			t.Fatalf("SOURCE GATE: PIN IS LEXICAL — decoy.go binds the identifier hybridsig to a DIFFERENT import path and was still counted at line %d", h.Line)
 		}
 	}
 	v := o3tClassifyVerifySites(hits)
 	joined := strings.Join(v, "\n")
 	for _, want := range []string{
-		"UNCLASSIFIED ed25519.Verify site: chain/chain.go:", "reInjectedWeight",
+		"UNCLASSIFIED signature verify site: chain/chain.go:", "reInjectedWeight",
 		o3tMustBeDeletedByTMarker + ": chain/chain.go:", "blockWeight",
-		"UNCLASSIFIED ed25519.Verify site: chain/aliased.go:", "in aliasedVerify (2 call(s))",
-		"UNCLASSIFIED ed25519.Verify site: chain/dotimport.go:", "dotVerify",
-		"UNCLASSIFIED ed25519.Verify site: node/fastpath.go:", "fastPathPrecheck",
+		"UNCLASSIFIED signature verify site: chain/aliased.go:", "in aliasedVerify (2 call(s))",
+		"UNCLASSIFIED signature verify site: chain/dotimport.go:", "dotVerify",
+		"UNCLASSIFIED signature verify site: node/fastpath.go:", "fastPathPrecheck",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("SOURCE GATE: PIN HAS NO TEETH — expected %q in the violations:\n%s", want, joined)
@@ -539,7 +564,7 @@ func TestEra2CertificateAcceptedByEveryEra2Verifier(t *testing.T) {
 
 	// 4. The slash path's era-2 branch: consensusSigScopes must see every signer's two slots.
 	for i, k := range keys {
-		pub := []byte(k.Public().(ed25519.PublicKey))
+		pub := k.Public()
 		scopes := consensusSigScopes(pub, b, c.ChainID(), h)
 		want := 2 // one prepare + one precommit, both at round 0
 		if len(scopes) != want {

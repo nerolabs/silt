@@ -14,6 +14,9 @@ A storage node keeps encrypted pieces of other people's files and serves them to
 - **Your node is visible.** Peers see your IP address, and you see theirs. silt does not hide
   addresses; it is not an anonymity network.
 
+Run a public node on a separate machine or a server, not on your home connection or a computer
+that holds anything you care about.
+
 In many countries, storing and serving other people's data makes you a hosting provider, with
 duties when you are told that something you host is unlawful. The rest of this guide covers the
 tools silt gives you to meet those duties. Check what applies where you run the node.
@@ -46,7 +49,9 @@ silt daemon -floor-box -ws-checkpoint HEIGHT:HASH \
 ```
 
 The checkpoint is the block your box starts trusting from. Take it from a node you trust:
-`silt chain-status` prints its head height and hash. A box refuses to start without one.
+`silt chain-status` prints its head height and hash. On a network this release ships a checkpoint
+for, the box uses that one unless you pass a newer one; on any other network it refuses to start
+without one and names the remedy.
 
 Name several witness providers. Your box's safety never depends on them: it checks every proof
 against block roots it already trusts. Its liveness does, so a box with one unreachable provider
@@ -109,14 +114,99 @@ Only the curator that listed a file can lift its listing.
 Report a file to the operators and curators who can act on it, with its link or root hash.
 
 To report abuse of silt to the project, write to **abuse@silthq.com** with the link or root hash.
-The project hosts no files, runs no network, maintains no denylist and has no takedown authority,
-so it cannot remove a file from anyone's node. It will point you to the operators and curators who
-can act.
+
+The project provides software only. On every network but its own test network, it hosts no files,
+runs no nodes, keeps no denylist and has no takedown authority, so it cannot remove a file from
+anyone's node. It will point you to the operators and curators who can act.
+
+The exception is one test network that AE Laboratories runs for the
+[flixz.com](https://flixz.com) demo. Anyone may join it to fetch and serve its content; only AE
+Laboratories publishes to it, so it holds only the maintainer's own files. Its nodes keep logs that
+include peers' IP addresses for 30 days, then delete them. Reports about it follow three rules:
+
+- Nobody at the project opens or downloads a reported link, and no automated tool fetches it.
+- Reports of child sexual abuse material go to the NCMEC CyberTipline the same day.
+- A reported file's root hash goes on the test network's own denylist.
 
 Report child sexual abuse material to your national hotline as well, such as NCMEC in the US or the
 IWF in the UK.
 
 To report a security problem in the software itself, see [`SECURITY.md`](../SECURITY.md).
+
+## Joining the test network
+
+AE Laboratories' test network serves the [flixz.com](https://flixz.com) films. Anyone may join it to
+fetch and serve them; only AE Laboratories publishes to it. Its nodes keep logs that include peers'
+IP addresses for 30 days.
+
+Its genesis predates stacked bonds, so join it with silt built at commit
+`2ae72212169570070fb1c93dad64a9e50f965303`, the last commit that can join it. Releases after it use
+stacked bonds from height 1 and join stacked networks only.
+
+```
+git checkout 2ae72212169570070fb1c93dad64a9e50f965303 && go build -o silt ./cmd/silt
+silt daemon -network-name silt-experiment -stacked-activation-height=0 -strict-payloads=false \
+  -capacity 2G -listen 0.0.0.0:4001 \
+  -registry 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@https://34.83.79.67:4100 \
+  -bootstrap 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@34.83.79.67:4001,8c40460b988f10ded0c3e99c32981d2cb8fc1b4bb4cea59f785b753a5f006951@34.83.79.67:4004
+```
+
+The `-stack…` and `-strict-payloads` flags match this network's genesis, which predates stacked
+bonds and strict payloads; that commit still has them. To create a
+network of your own, or join one in a single step with `-join`, see
+[Create a new silt network](NETWORKS.md).
+
+Like every proof-of-stake chain, joining needs a recent checkpoint from sources you trust; any node prints one. On a network older
+than 30 days, run `silt chain-status` on several nodes you trust and add the `checkpoint:` line's
+value as `-ws-checkpoint HEIGHT:HASH`. Without it, the node stops, prints this remedy and exits.
+
+Each of the test network's six nodes serves a peer at most 2 MB a second, and 3 GB a day in all. A node started with
+`-serve-fetched` keeps the films it fetches and serves them to other viewers. It then announces
+itself as a holder of those films, so other nodes can see which films it has watched.
+
+## Letting others read but not write
+
+`-writers` lists the addresses (IPs or CIDRs) that may write to your node. Anyone else can
+still join, look files up, fetch, sync the chain, check blocks as a floor box, and serve what
+they hold. They cannot write:
+
+- store a piece on your node;
+- get a publish token from it;
+- register a bond or an issuer key with it, which is how an identity gains standing;
+- submit an entry, or publish through its registry.
+
+```
+silt daemon … -writers 203.0.113.7,10.0.0.0/8
+```
+
+Set the same list on every node you run. A node that leaves it out lets anyone write to it.
+A connection through a relay is never a writer, because its address is the relay's. The node's
+status (`writers.refused`) counts what it turned away, and its log names each peer the first
+time it is refused.
+
+## Limiting what you serve
+
+Serving costs you bandwidth, and on a cloud host bandwidth is billed. Three flags put a bound on
+it. Each covers everything your node sends in bulk: pieces, chain sync and witnesses.
+
+- `-serve-rate 2M` limits how many bytes a second one peer identity can be served.
+- `-serve-ip-rate 4M` limits how many bytes a second all the peers connecting directly from one
+  address can be served together: one IPv4 address, or one IPv6 /64. A new identity costs nothing
+  to make, so this is the rate a stranger actually gets. It defaults to twice `-serve-rate`; `0`
+  turns it off. A peer that reaches you through a relay has only its identity's limit, because
+  its address is the relay's, which many joiners share.
+- `-serve-daily 200G` caps the total your node serves in a UTC day. It can run over by one chain
+  window at most. Chain sync and witnesses for a validator with a committed bond are outside this
+  total, though not outside the two rates: a busy day for readers must not stop validators keeping
+  up and renewing their bonds.
+
+A peer past a limit is declined: a piece is answered "not found", and a chain-sync or witness
+request is refused. Either way the peer asks another node. A chain sync larger than a peer's
+allowance still finishes, a window at a time, as its allowance refills.
+
+With `-writers` set, the limits apply only to peers outside your writer list. Your own nodes, such
+as a website's gateway node, are never throttled. Without `-writers`, they apply to every peer.
+The node's status counts refusals (`stats.ServeRefusedRate`, `stats.ServeRefusedDaily`).
 
 ## Updates
 
@@ -124,3 +214,29 @@ Maintainers can publish a signed advisory that sets a minimum version. A node be
 operator in its log. Update when you see one. At the advisory's enforce tier, after its grace
 period, the network refuses consensus messages from nodes below the floor. An old node keeps
 storing, serving and fetching; it stops counting in consensus.
+
+To update, stop the daemon, replace the binary and start it again with the same flags. A
+validator stopped in the middle of a vote usually rejoins consensus within about two minutes; in
+field tests it has sometimes taken more than five. If the
+network was waiting for its vote, blocks pause meanwhile: validators move to a new voting round
+only after two quiet sync sweeps (30 seconds each), which keeps validators whose clocks drift
+apart from starting new rounds out of step.
+
+## When the chain stops
+
+A chain commits a block only when enough of its validators sign it. When too many are gone, it
+stops committing. It does not fork. Nodes keep storing, serving and fetching what is already
+published; publishing and takedowns wait.
+
+- **Before the hand-off** (launch): a block needs a strict majority of the launch validators named
+  in the genesis. If more than half of them are down, the chain stops until enough return.
+- **After the hand-off** (mature): a block needs more than two thirds of the bonded weight in the
+  current epoch's frozen validator set. If validators holding more than a third of that weight
+  stop, the chain stops until they return.
+
+If they are not coming back (their bonds have lapsed), the chain cannot recover on its own. The
+operators recover it together: they confirm out of band that the loss is a real outage and not a
+partition or an attack, agree on one epoch-boundary height, and each restart with
+`-liveness-recovery-height HEIGHT`. Every honest operator must set the same height, or their
+replicas diverge. A floor box does not follow this recovery: it needs a fresh `-ws-checkpoint`
+from its operator to continue. `silt daemon -help` describes both flags in full.

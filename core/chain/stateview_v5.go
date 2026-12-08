@@ -219,6 +219,9 @@ type Params struct {
 // equality with filter(bonded, slashed, MinBond) is the era-4 maintenance claim. The
 // composition reads Qualified; it does not re-filter Bonded in a second place.
 type StateView interface {
+	// PublishKeyLeaf reads one committed publish-key leaf (tagPublishKey, tagPublishKeyPrev or
+	// tagPublishKeyOwner) by its raw key: the leaf bytes, or absent.
+	PublishKeyLeaf(tag string, rawKey []byte) ([]byte, Availability)
 	// ---- class 3: own config and own capability. Never witnessed, never a parameter. ----
 	Params() Params
 	Objective() bool
@@ -247,6 +250,19 @@ type StateView interface {
 	// self-authenticating and NOT a class-4 fact. NoWitness ⇒ the composition stalls on any
 	// block carrying BondRegs.
 	Ancestors(k int) ([]ports.Hash, Availability)
+	// BondInitOf is the identity's stacked-plot initialization record (tagBondInit); a
+	// ProvenAbsent read returns the zero record. StackedActive mirrors Chain.stackedActive.
+	// VerifyLayer and VerifyPossession are the injected v6 verifiers, as VerifyBond is for v5.
+	BondInitOf(id ports.NodeID) (BondInitRec, Availability)
+	StackedActive(h uint64) bool
+	VerifyLayer(pk []byte, size int64, layers int, attempt uint64, layer int, root, below, chal ports.Hash, k int, proof []byte) bool
+	VerifyPossession(root ports.Hash, size int64, nonce uint64, answer []byte) bool
+	// Beacon is the committed init-challenge beacon state (tagBeacon, beacon.go); ProvenAbsent ⇒
+	// the zero state. OnionOf is a proposer's committed onion (tagOnion) and DrawOf a closed
+	// draw (tagBeaconDraw); for both, a ProvenAbsent read returns ok=false.
+	Beacon() (BeaconState, Availability)
+	OnionOf(id ports.NodeID) (OnionState, bool, Availability)
+	DrawOf(ms uint64) (BeaconDraw, bool, Availability)
 
 	// ---- LEGACY: the local reputation view. Not a committed leaf. ----
 	// The node's liveView answers (c.rep(id), Present); the box's provenView answers (0,
@@ -275,6 +291,10 @@ type StateView interface {
 	BondRootOwner(r ports.Hash) (ports.NodeID, Availability)
 	BondRegHeight(id ports.NodeID) (uint64, Availability)
 	BondDomain(id ports.NodeID) (uint64, Availability)
+	// FrozenKey is the epochKey[id] leaf: the key a Signer-form attestation resolves to, Present,
+	// or ProvenAbsent when the epoch's frozen set does not hold id (an inline attestation's
+	// canonical-form check reads exactly that absence).
+	FrozenKey(id ports.NodeID) ([]byte, Availability)
 
 	// ---- class 2: committed SCALARS, in their committed leaf encoding ----
 	// tags: tagEverMature, tagMatureEpoch, tagGateLockedIn, tagGateHeight, tagEra3LockedIn,

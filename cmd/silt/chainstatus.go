@@ -85,6 +85,9 @@ func cmdChainStatus(args []string) error {
 	}
 	fmt.Printf("  head height:  %d\n", head.Height)
 	fmt.Printf("  head hash:    %s\n", headHash)
+	// A copy-pasteable weak-subjectivity checkpoint: a joining or long-offline node pins one with
+	// -ws-checkpoint, cross-checked across nodes its operator trusts.
+	fmt.Printf("  checkpoint:   %d:%s\n", head.Height, headHash)
 	// COMPARING REPLICAS AT A COMMON HEIGHT. A live chain keeps committing, so two
 	// replicas read moments apart report different heads even when they agree on
 	// every block. The hash at a height both hold is the comparison that means
@@ -106,6 +109,19 @@ func cmdChainStatus(args []string) error {
 	}
 	fmt.Printf("  blocks:       %d (incl. genesis)\n", len(blocks))
 	fmt.Printf("  entries:      %d committed\n", entries)
+	// The largest block as this replica stores it (a shed proof no longer counts), so a
+	// field sheet can compare the heaviest committed block against a strict network's
+	// block-size ceiling.
+	largest, largestAt := 0, uint64(0)
+	for i := range blocks {
+		if n := len(chain.Encode(&blocks[i])); n > largest {
+			largest, largestAt = n, blocks[i].Height
+		}
+	}
+	fmt.Printf("  largest:      %d bytes at height %d (as stored)\n", largest, largestAt)
+	if len(blocks) > 0 && blocks[0].Params != nil && len(blocks[0].Params.TokenIssuers) > 0 {
+		fmt.Printf("  publishing:   closed to the %d token issuers its genesis names; anyone may bond\n", len(blocks[0].Params.TokenIssuers))
+	}
 	// The retention prune sheds the heavy bond proofs of blocks below the rolling
 	// horizon while keeping headers + consensus sigs, so on-disk and resident chain
 	// weight stays bounded to a recent finalized window. A nonzero count here is how

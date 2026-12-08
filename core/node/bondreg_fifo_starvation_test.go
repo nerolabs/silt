@@ -2,7 +2,6 @@ package node
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -52,7 +51,7 @@ func TestBondRegFIFONoIDSortStarvation(t *testing.T) {
 	}
 	mkReg := func(id *identity.Identity, prev ports.Hash) chain.BondReg {
 		sgn := id.Signer()
-		pub := append([]byte(nil), sgn.Public().(ed25519.PublicKey)...)
+		pub := append([]byte(nil), sgn.Public()...)
 		return chain.NewBondReg(sgn, ports.HashBytes(pub), 2<<20, []byte("stub"), prev, 0)
 	}
 

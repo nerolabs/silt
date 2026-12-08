@@ -10,7 +10,7 @@ package node
 
 import (
 	"bytes"
-	"crypto/ed25519"
+	"errors"
 	"fmt"
 
 	"github.com/fxamacker/cbor/v2"
@@ -111,6 +111,7 @@ func (n *Node) proposeAndCommitTo(b *chain.Block, target ports.NodeID, done func
 			b.CommitRound = 0
 			b.PrepareQC = qc
 			b.Atts = []chain.Attestation{chain.AttestAt(b, n.signer, 0, chain.PhasePrecommit, n.chainID()), pc}
+			n.chain.CanonicalCertificate(b)
 			n.request(target, ports.Message{Kind: ports.MsgCommitBlock, Data: chain.Encode(b)}, func(ack ports.Message, err3 error) {
 				if err3 != nil {
 					done(false, err3)
@@ -128,7 +129,7 @@ func (n *Node) proposeAndCommitTo(b *chain.Block, target ports.NodeID, done func
 // target's head with a valid entry, so the ONLY thing wrong is the fault under test:
 //
 // - forge=true (forged-block→reject): the proposer signature is corrupted AFTER
-// signing, so ValidateProposal's ed25519.Verify fails — refused for a bad signature,
+// signing, so ValidateProposal's hybrid signature check fails — refused for a bad signature,
 // regardless of this node's standing.
 // - forge=false (low-bond→reject): the block is correctly signed and well-formed, so
 // The only reason to refuse is that this node is not a qualified (sufficiently
@@ -142,21 +143,54 @@ func (n *Node) ProposeBadBlock(target ports.NodeID, forge bool, done func(refuse
 		done(false, ErrNoChain)
 		return
 	}
-	prev, height := n.chain.Head()
-	b, berr := n.mintAdversaryBlock(height, prev, "badproposal")
-	if berr != nil {
-		done(false, berr)
-		return
-	}
-	if forge && len(b.ProposerSig) > 0 {
-		b.ProposerSig[0] ^= 0xFF // corrupt the signature so ValidateProposal's verify fails
-	}
-	n.request(target, ports.Message{Kind: ports.MsgProposeBlock, Data: chain.Encode(b)}, func(resp ports.Message, err error) {
-		if err != nil {
-			done(false, err)
+	n.atTargetHead(target, func(herr error) {
+		if herr != nil {
+			done(false, herr)
 			return
 		}
-		done(!resp.OK, nil) // OK:false = refused to attest = the defence held
+		prev, height := n.chain.Head()
+		b, berr := n.mintAdversaryBlock(height, prev, "badproposal", true)
+		if berr != nil {
+			done(false, berr)
+			return
+		}
+		if forge && len(b.ProposerSig) > 0 {
+			b.ProposerSig[0] ^= 0xFF // corrupt the signature so ValidateProposal's verify fails
+		}
+		n.request(target, ports.Message{Kind: ports.MsgProposeBlock, Data: chain.Encode(b)}, func(resp ports.Message, err error) {
+			if err != nil {
+				done(false, err)
+				return
+			}
+			done(!resp.OK, nil) // OK:false = refused to attest = the defence held
+		})
+	})
+}
+
+// ErrNotAtTargetHead is returned by the proposal drills while this node's head differs from the
+// target's. The caller retries; this node's chain sync closes the gap meanwhile.
+var ErrNotAtTargetHead = errors.New("node: adversary drill: this node's head is not the target's yet")
+
+// atTargetHead calls then(nil) once this node's head is the target's, so a drill's block is built
+// at the target's head. A block built anywhere else is refused for its parent, which would let a
+// drill pass on a refusal that has nothing to do with the fault under test.
+func (n *Node) atTargetHead(target ports.NodeID, then func(error)) {
+	n.request(target, ports.Message{Kind: ports.MsgGetChainHead}, func(resp ports.Message, err error) {
+		if err != nil {
+			then(err)
+			return
+		}
+		var theirs ports.Hash
+		if resp.Kind != ports.MsgChainHeadReply || !resp.OK || len(resp.Data) != len(theirs) {
+			then(ErrNotAtTargetHead)
+			return
+		}
+		copy(theirs[:], resp.Data)
+		if ours, _ := n.chain.Head(); ours != theirs {
+			then(ErrNotAtTargetHead)
+			return
+		}
+		then(nil)
 	})
 }
 
@@ -173,18 +207,24 @@ func (n *Node) ProposeGoodBlock(target ports.NodeID, done func(accepted bool, er
 		done(false, ErrNoChain)
 		return
 	}
-	prev, height := n.chain.Head()
-	b, berr := n.mintAdversaryBlock(height, prev, "goodproposal")
-	if berr != nil {
-		done(false, berr)
-		return
-	}
-	n.request(target, ports.Message{Kind: ports.MsgProposeBlock, Data: chain.Encode(b)}, func(resp ports.Message, err error) {
-		if err != nil {
-			done(false, err)
+	n.atTargetHead(target, func(herr error) {
+		if herr != nil {
+			done(false, herr)
 			return
 		}
-		done(resp.OK, nil) // OK:true = attested = the target accepts a well-formed, bonded proposal
+		prev, height := n.chain.Head()
+		b, berr := n.mintAdversaryBlock(height, prev, "goodproposal", true)
+		if berr != nil {
+			done(false, berr)
+			return
+		}
+		n.request(target, ports.Message{Kind: ports.MsgProposeBlock, Data: chain.Encode(b)}, func(resp ports.Message, err error) {
+			if err != nil {
+				done(false, err)
+				return
+			}
+			done(resp.OK, nil) // OK:true = attested = the target accepts a well-formed, bonded proposal
+		})
 	})
 }
 
@@ -215,12 +255,27 @@ func (n *Node) ProposeGoodBlock(target ports.NodeID, done func(accepted bool, er
 // only with a less legible error. Signing is LAST — every field the preimage folds must
 // already be in place. A caller that wants a FORGERY corrupts the signature after this
 // returns, so the forgery is the only thing wrong with the block.
-func (n *Node) mintAdversaryBlock(height uint64, prev ports.Hash, tag string) (*chain.Block, error) {
+func (n *Node) mintAdversaryBlock(height uint64, prev ports.Hash, tag string, beacon bool) (*chain.Block, error) {
 	b := &chain.Block{
 		Version: n.chain.MintVersion(height),
 		Height:  height,
 		Prev:    prev,
 		Entries: []ports.Entry{advEntry(tag)},
+	}
+	// The proposal drills carry the beacon fields an honest proposal carries (proposeBlockAt folds
+	// them before the roots). Without them a drill block above the beacon's activation is refused
+	// for its timestamp, and a drill would pass, or its positive control fail, for a reason the
+	// drill is not about. The double-sign drill builds blocks off the live head (Z sits above a
+	// fork block it never committed), so it keeps its blocks as they were.
+	if beacon {
+		n.foldBeacon(b)
+		// The roots are computed over the block as applied, and the beacon fields apply under the
+		// proposer (its onion) and the carried certificate seats its signers, so both are set
+		// before the roots exactly as proposeBlockAt sets them.
+		b.Proposer = append([]byte(nil), n.signer.Public()...)
+		if b.Version >= chain.BlockVersionWitnessable {
+			b.LastCommit = n.chain.HeadCarrier()
+		}
 	}
 	switch {
 	case b.Version >= chain.BlockVersionWitnessable:
@@ -304,12 +359,12 @@ func (n *Node) Equivocate(honestX, honestYZ ports.NodeID, done func(error)) {
 		// extending the pinned base, so both are minted against the state this chain
 		// holds now. Z is NOT built here — it extends Y, and Y's post-apply state does
 		// not exist until Y is placed (see the zDone leg).
-		x, xerr := n.mintAdversaryBlock(height, prev, "X")
+		x, xerr := n.mintAdversaryBlock(height, prev, "X", false)
 		if xerr != nil {
 			done(xerr)
 			return
 		}
-		y, yerr := n.mintAdversaryBlock(height, prev, "Y")
+		y, yerr := n.mintAdversaryBlock(height, prev, "Y", false)
 		if yerr != nil {
 			done(yerr)
 			return
@@ -351,7 +406,7 @@ func (n *Node) Equivocate(honestX, honestYZ ports.NodeID, done func(error)) {
 				return
 			}
 			prev, height := n.chain.Head()
-			z, zerr := n.mintAdversaryBlock(height, prev, "Z")
+			z, zerr := n.mintAdversaryBlock(height, prev, "Z", false)
 			if zerr != nil {
 				done(zerr)
 				return
@@ -435,7 +490,7 @@ func (n *Node) PlaceConflictingSigned() (uint64, error) {
 	if len(blocks) < 2 {
 		return 0, fmt.Errorf("place-conflicting-signed: no committed block above genesis to fork")
 	}
-	selfPub := n.signer.Public().(ed25519.PublicKey)
+	selfPub := n.signer.Public()
 
 	// Find the most recent committed block whose PrepareQC carries THIS node's
 	// prepare (as proposer or attester) — the signature the detection matches

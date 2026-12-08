@@ -2,7 +2,7 @@ package e2e
 
 // The cloud harness's EXACT posture for the delivery lane, proven on a laptop before a
 // fleet is paid for (on the cloud flow: every other proof of
-// "delivery receipts: ACCEPTING" used -objective=false with an explicit -epoch-blocks; the
+// "delivery receipts: ACCEPTING" used a non-objective validator with an explicit -epoch-blocks; the
 // derived-epoch OBJECTIVE path, the 90s window and the CLI were unproven). This boots ONE
 // objective validator with the flags integration/cloudtest/topology.py puts on the boot
 // validator — no explicit -epoch-blocks, so the epoch clock the paid-serial guard needs
@@ -22,7 +22,7 @@ package e2e
 // above genesis mints nothing: on the sibling paid-lane fixture, booted on its exact argv,
 // `silt chain-status` reports "no chain yet (0 blocks)" and the daemon's own banner reports
 // "head v2 at height 0" and "era-4 (v5): DARK". The same measurement on a
-// topology that DOES commit (the TestBondEarnedStandingCommitsOverTCP argv, stores kept)
+// topology that DOES commit (the TestObjectiveConsensusCommitsOverTCP argv, stores kept)
 // reports "head version: v5" and "era-4 (v5): ACTIVE — first v5 block at height 1". So the
 // activation default discharges the era-4 FORMAT only on fixtures that commit; on THIS one
 // it discharges nothing.

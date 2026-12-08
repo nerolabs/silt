@@ -2,9 +2,9 @@ package chain
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 
-	"github.com/nerolabs/silt/core/publishtoken"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -106,7 +106,7 @@ func v5EffectiveEpochSet(v StateView, h uint64) (map[ports.NodeID]int64, FloorBo
 		if av != Present {
 			return nil, IndeterminateTrustlessly, stall("qualified (whole set, liveness-recovery re-base)")
 		}
-		return q, Accept, nil
+		return countedWeights(p.Anchors, q), Accept, nil
 	}
 	set, av := v.EpochSet()
 	if av != Present {
@@ -329,7 +329,7 @@ func v5ValidateTakedowns(v StateView, b *Block) (FloorBoxOutcome, error) {
 			}
 			return ok
 		}
-		err := publishtoken.Verify(*tok, p.TokenQuorum, p.IssuerKey, qualified)
+		err := p.Config.verifyToken(v.Head().ChainID, *tok, p.TokenQuorum, p.IssuerKey, p.Config.tokenSigners(qualified), b.Height, viewPublishKeys{v})
 		if stallErr != nil {
 			return IndeterminateTrustlessly, stallErr
 		}
@@ -383,6 +383,28 @@ func v5ValidateSlashes(v StateView, b *Block) (FloorBoxOutcome, error) {
 		}
 		if err != nil {
 			return Reject, fmt.Errorf("%w: proof %d: %w", ErrBadSlash, i, err)
+		}
+		// Chain.validateSlashes' strict-payloads clauses, mirrored.
+		e := &b.Slashes[i]
+		if !v.Params().StrictPayloads {
+			if e.Votes != nil {
+				return Reject, fmt.Errorf("%w: proof %d: the compact vote form is valid only on a strict-payloads network", ErrBadSlash, i)
+			}
+			continue
+		}
+		if ferr := strictSlashForm(e); ferr != nil {
+			return Reject, fmt.Errorf("%w: proof %d: %w", ErrBadSlash, i, ferr)
+		}
+		var h uint64
+		if eh, ok := e.evidenceHeight(); ok {
+			h = eh
+		}
+		ok, out, qerr := v5AttesterQualifiedAt(v, e.CulpritID(), h)
+		if out != Accept {
+			return out, qerr
+		}
+		if !ok {
+			return Reject, fmt.Errorf("%w: proof %d: %w", ErrBadSlash, i, ErrStrictSlashCulprit)
 		}
 	}
 	return Accept, nil
@@ -445,6 +467,9 @@ func v5ValidateIssuerKeys(v StateView, b *Block) (FloorBoxOutcome, error) {
 		if r.Epoch < cur || r.Epoch > cur+issuerKeyPrePublish {
 			return Reject, fmt.Errorf("%w: epoch %d, block epoch %d, pre-publish window %d",
 				ErrIssuerKeyEpoch, r.Epoch, cur, issuerKeyPrePublish)
+		}
+		if len(p.TokenIssuers) > 0 && !p.IsTokenIssuer(r.IssuerID()) {
+			return Reject, fmt.Errorf("%w: %x", ErrIssuerKeyNotIssuer, r.IssuerID())
 		}
 		if p.MinBond > 0 {
 			sz, av := v.BondedOf(r.IssuerID())
@@ -559,13 +584,16 @@ func v5ValidateEntry(v StateView, p Params, e ports.Entry) (FloorBoxOutcome, err
 			}
 			return ok
 		}
-		err := publishtoken.Verify(*e.Token, p.TokenQuorum, p.IssuerKey, qualified)
+		err := p.Config.verifyToken(v.Head().ChainID, *e.Token, p.TokenQuorum, p.IssuerKey, p.Config.tokenSigners(qualified), v.Head().NextHeight, viewPublishKeys{v})
 		if stallErr != nil {
 			return IndeterminateTrustlessly, stallErr // a stall NEVER renders as a token failure
 		}
 		if err != nil {
 			return Reject, fmt.Errorf("chain: entry %s: %w", e.Root, err)
 		}
+	}
+	if err := p.Config.checkEndorsements(v.Head().ChainID, e, p.TokenQuorum); err != nil {
+		return Reject, err
 	}
 	return Accept, nil
 }
@@ -609,4 +637,31 @@ func v5EraActive(v StateView, h uint64, lockedTag, heightTag string, cfgHeight u
 		return false, out, err
 	}
 	return h >= at, Accept, nil
+}
+
+// v5ValidatePublishKeys mirrors Chain.validatePublishKeys over a StateView.
+func v5ValidatePublishKeys(v StateView, b *Block) (FloorBoxOutcome, error) {
+	if len(b.PublishKeys) == 0 {
+		return Accept, nil
+	}
+	p := v.Params()
+	var stall error
+	err := p.Config.checkPublishKeys(v.Head().ChainID, b, viewPublishKeys{v}, func(id ports.NodeID) (bool, error) {
+		qual := func(x ports.NodeID) bool {
+			ok, out, qErr := v5AttesterQualifiedAt(v, x, b.Height)
+			if out != Accept {
+				stall = qErr
+				return false
+			}
+			return ok
+		}
+		return p.Config.tokenSigners(qual)(id), stall
+	})
+	switch {
+	case err == nil:
+		return Accept, nil
+	case errors.Is(err, ErrViewNoWitness) || stall != nil:
+		return IndeterminateTrustlessly, err
+	}
+	return Reject, err
 }

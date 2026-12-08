@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -63,6 +64,12 @@ var (
 	// ErrBoxParentUnsigned is NewBox's refusal of a parent block whose proposer signature does not
 	// verify over its own hash. The head record is derived from the parent; a parent that is not
 	// even self-consistent cannot anchor anything.
+	// ErrBoxStackedUnwired is NewBox's refusal of a chain whose network activates stacked bonds
+	// but whose stacked verifiers are not wired. Past activation every registration is checked by
+	// possession and every initialization step by its layer proof; with no verifier the box would
+	// refuse blocks every full node committed, which reads as a consensus divergence. It refuses to
+	// start instead.
+	ErrBoxStackedUnwired = errors.New("chain: floor box on a stacked-bond network needs the stacked verifiers wired (node.WireChainVerifiers) — refused")
 	ErrBoxParentUnsigned = errors.New("chain: floor box parent block's proposer signature does not verify over its hash — refused")
 	// ErrBoxParentPruned is NewBox's refusal of a PRUNED parent: its Hash is a stored token,
 	// not a content digest (chain.go Hash), so a head record derived from it would bind b.Prev
@@ -88,6 +95,9 @@ type BoxConfig struct {
 	// number a deployment should use is not fixed here (the pony measurement is owed,
 	// build-plan).
 	BudgetBytes int
+	// KeyCache, if set, holds the frozen-key reads this box proves, for the next box over a parent
+	// in the same epoch to reuse (FrozenKeyCache says why a hit is sound). nil: no cache.
+	KeyCache *FrozenKeyCache
 	// ChainID is the box's NETWORK IDENTITY: the height-0 block's Hash of the chain it audits.
 	// The era-4 consensus preimage binds it (consensusSigBytesV5), so the box needs it to
 	// verify any v5 carrier entry or quorum signature. It MUST be non-zero: NewBox refuses the
@@ -116,6 +126,7 @@ type Box struct {
 	head   HeadRef
 	budget Budget
 	src    WitnessSource
+	keys   *FrozenKeyCache
 }
 
 // NewBox constructs a box over `ch` (its own config + injected bond verifier; NOT a state source),
@@ -125,6 +136,12 @@ type Box struct {
 func NewBox(ch *Chain, parent Block, cfg BoxConfig, src WitnessSource) (*Box, error) {
 	if !ch.objective() {
 		return nil, ErrBoxLegacyMode
+	}
+	if parent.Height == 0 && len(parent.PublishKeys) > 0 {
+		return nil, ErrGenesisPublishKeys // a box anchored on a genesis takes none that carries them
+	}
+	if ch.cfg.StackedActivationHeight > 0 && !ch.stackedVerifiersWired() {
+		return nil, ErrBoxStackedUnwired
 	}
 	bud, err := ByteBudget(cfg.BudgetBytes)
 	if err != nil {
@@ -138,11 +155,15 @@ func NewBox(ch *Chain, parent Block, cfg BoxConfig, src WitnessSource) (*Box, er
 	if parent.HeavyProofsShed() {
 		return nil, ErrBoxParentPruned
 	}
-	if len(parent.Proposer) != ed25519.PublicKeySize {
+	if !keyWidthOK(parent.Version, parent.Proposer) {
 		return nil, ErrBoxParentUnsigned
 	}
 	ph := parent.Hash()
-	if !ed25519.Verify(ed25519.PublicKey(parent.Proposer), ph[:], parent.ProposerSig) {
+	if legacyEd(parent.Version, parent.Proposer, parent.ProposerSig) {
+		if !ed25519.Verify(parent.Proposer, ph[:], parent.ProposerSig) {
+			return nil, ErrBoxParentUnsigned
+		}
+	} else if !hybridsig.Verify(parent.Proposer, BlockSigDomain, ph[:], parent.ProposerSig) {
 		return nil, ErrBoxParentUnsigned
 	}
 	// The box's NETWORK IDENTITY, taken from its OWN config (see BoxConfig.ChainID) and
@@ -153,7 +174,7 @@ func NewBox(ch *Chain, parent Block, cfg BoxConfig, src WitnessSource) (*Box, er
 	if cfg.ChainID == (ports.Hash{}) {
 		return nil, ErrBoxNoChainID
 	}
-	return &Box{c: ch, head: headRefOf(parent, cfg.ChainID), budget: bud, src: src}, nil
+	return &Box{c: ch, head: headRefOf(parent, cfg.ChainID), budget: bud, src: src, keys: cfg.KeyCache}, nil
 }
 
 // headRefOf derives the box's head record from the parent block it holds and its own chain id —
@@ -179,12 +200,15 @@ func (s *Box) Head() HeadRef { return s.head }
 // class-2 read Resolves against head.StateRoot through the source.
 func (s *Box) view() provenView {
 	return provenView{
-		params:     liveView{s.c}.Params(),
-		objective:  s.c.objective(),
-		verifyBond: s.c.verifyBond,
-		budget:     s.budget,
-		head:       s.head,
-		src:        s.src,
+		params:           liveView{s.c}.Params(),
+		objective:        s.c.objective(),
+		verifyBond:       s.c.verifyBond,
+		verifyLayer:      s.c.verifyLayer,
+		verifyPossession: s.c.verifyPossession,
+		budget:           s.budget,
+		head:             s.head,
+		src:              s.src,
+		keys:             s.keys,
 	}
 }
 

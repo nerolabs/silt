@@ -11,8 +11,9 @@
 package ports
 
 import (
-	"crypto/ed25519"
 	"fmt"
+
+	"github.com/nerolabs/silt/core/hybridsig"
 )
 
 // ProviderRecord is a self-certifying "I hold content under key Key" DHT
@@ -31,6 +32,9 @@ type ProviderRecord struct {
 	Expiry int64  `cbor:"4,keyasint,omitempty"`
 	Sig    []byte `cbor:"5,keyasint,omitempty"`
 }
+
+// ProviderSigDomain is the hybrid-signature domain of a provider record.
+const ProviderSigDomain = "silt/provider/v1"
 
 // ProviderSigningBytes is the domain-separated message a provider signs to claim
 // a record — binding the content key, the claimant's own NodeID, and the expiry
@@ -63,7 +67,7 @@ func (r ProviderRecord) Expired(now int64) bool { return r.Expiry != 0 && now > 
 // record never verifies — callers that accept legacy records must decide that
 // separately (see RequireSignedProviders).
 func (r ProviderRecord) Verify(now int64) bool {
-	if !r.Signed() || len(r.PubKey) != ed25519.PublicKeySize {
+	if !r.Signed() || len(r.PubKey) != hybridsig.PublicKeySize {
 		return false
 	}
 	if HashBytes(r.PubKey) != r.ID {
@@ -72,7 +76,7 @@ func (r ProviderRecord) Verify(now int64) bool {
 	if r.Expired(now) {
 		return false
 	}
-	return ed25519.Verify(ed25519.PublicKey(r.PubKey), ProviderSigningBytes(r.Key, r.ID, r.Expiry), r.Sig)
+	return hybridsig.Verify(r.PubKey, ProviderSigDomain, ProviderSigningBytes(r.Key, r.ID, r.Expiry), r.Sig)
 }
 
 // NodeID identifies a node. Same 256-bit space as chunk hashes, which
@@ -174,7 +178,7 @@ const (
 	// keep their numbers (TestMsgKindNumbersArePinned). A validator that never wins a
 	// proposal slot submits its per-epoch demand-issuer key registration to its peers, and
 	// whoever proposes next folds it (the MsgSubmitBondReg shape, one keyspace over).
-	MsgSubmitIssuerKeyReg    // Data: a block-CBOR wrapper carrying exactly ONE chain.IssuerKeyReg, the sender's own
+	MsgSubmitIssuerKeyReg    // Data: a block-CBOR wrapper carrying exactly ONE chain.IssuerKeyReg or ONE chain.PublishKeyReg, the sender's own
 	MsgSubmitIssuerKeyRegAck // OK: received (queued if valid for the receiver's head; every refusal is logged)
 	// The paid DELIVERY session (APPENDED). A durable fetcher opens one session per server with a demand-domain anchor spent at OPEN,
 	// tops it up with fresh anchors, and settles incrementally with cumulative-count receipts (receipt v3).
@@ -215,6 +219,15 @@ const (
 	// Data: canonical CBOR of ONE advisory.Signed, the maintainers' version-floor advisory
 	MsgSubmitAdvisory
 	MsgSubmitAdvisoryAck // OK: the advisory verified against this node's chain and is queued for a block
+	// APPENDED: a stacked bond's initialization step from a validator that is not proposing (a
+	// joiner is not a proposer until its bond is bound), for whichever validator proposes next to
+	// carry, as MsgSubmitBondReg carries a non-proposer's registration.
+	MsgSubmitBondInit    // Data: canonical CBOR of ONE chain.BondInit, the sender's own step
+	MsgSubmitBondInitAck // OK: the step verified against this node's head and is queued for a block
+	// The closed-publishing endorsement: a publisher asks a token issuer to sign its entry with the
+	// issuer's hybrid identity key (chain.Endorse). Closed to non-writers, like a token request.
+	MsgEndorseRequest // Data: a block-CBOR wrapper carrying exactly ONE entry, without endorsements
+	MsgEndorseReply   // OK + Data: canonical CBOR of the issuer's Endorsement; OK=false if refused
 )
 
 // StorageProof is a Merkle inclusion proof shipped alongside a chunk:
@@ -327,10 +340,14 @@ type Message struct {
 	// It is advisory and never authority: a receiver still rebuilds only bytes whose
 	// sha256 matches the digest the proposer SIGNED, so a false entry costs a round
 	// trip and can never substitute a proof.
-	HeldRegs  []Hash
-	PorOpen   [][]byte
-	PorPaths  [][]byte
-	PorBlocks int
+	HeldRegs []Hash
+	// IssuerKeys rides MsgCanonicalIssuersReply on a network that commits publish keys on chain:
+	// each listed issuer's committed key, aligned with Data's IDs (empty where none is committed).
+	// Present (even empty) only there, so a publisher knows to blind against nothing else.
+	IssuerKeys [][]byte
+	PorOpen    [][]byte
+	PorPaths   [][]byte
+	PorBlocks  int
 	// NeedBody is an attester's answer to a proposal whose heavy bond-registration
 	// proofs were relayed by DIGEST and which it could not reconstruct from what it
 	// already holds. It is a REFUSAL that names its own remedy: the proposer re-sends
@@ -438,6 +455,9 @@ func (k MsgKind) String() string {
 		MsgGetChain: "GetChain", MsgChainReply: "ChainReply",
 		MsgGetWitness: "GetWitness", MsgWitnessReply: "WitnessReply",
 		MsgSubmitSlash: "SubmitSlash", MsgSubmitSlashAck: "SubmitSlashAck",
+		MsgSubmitAdvisory: "SubmitAdvisory", MsgSubmitAdvisoryAck: "SubmitAdvisoryAck",
+		MsgSubmitBondInit: "SubmitBondInit", MsgSubmitBondInitAck: "SubmitBondInitAck",
+		MsgEndorseRequest: "EndorseRequest", MsgEndorseReply: "EndorseReply",
 		MsgHaveBondReg:  "HaveBondReg",
 		MsgGetChainHead: "GetChainHead", MsgChainHeadReply: "ChainHeadReply",
 		MsgCheckReachability: "CheckReachability", MsgReachabilityReply: "ReachabilityReply",
@@ -468,7 +488,7 @@ func (k MsgKind) String() string {
 // IsReply reports whether this kind terminates a pending request.
 func (m Message) IsReply() bool {
 	switch m.Kind {
-	case MsgFindNodeReply, MsgGetProvidersReply, MsgAddProviderAck, MsgStoreChunkAck, MsgFetchChunkReply, MsgHasChunkReply, MsgChallengeReply, MsgAttestReply, MsgCommitAck, MsgChainReply, MsgChainHeadReply, MsgBondReply, MsgTokenReply, MsgIssuerKeyReply, MsgSubmitBondRegAck, MsgSubmitEntryAck, MsgRepairVote, MsgDeliveryReceiptAck, MsgCanonicalIssuersReply, MsgPrecommitReply, MsgRoundChangeAck, MsgRelayOpenAck, MsgRelayPayAck, MsgDemandIssuerKeysReply, MsgDemandTokenReply, MsgSubmitIssuerKeyRegAck, MsgDeliveryOpenAck, MsgDeliveryFundAck, MsgDeliverySettleAck, MsgRoundCertAck, MsgWitnessReply, MsgSubmitSlashAck:
+	case MsgFindNodeReply, MsgGetProvidersReply, MsgAddProviderAck, MsgStoreChunkAck, MsgFetchChunkReply, MsgHasChunkReply, MsgChallengeReply, MsgAttestReply, MsgCommitAck, MsgChainReply, MsgChainHeadReply, MsgBondReply, MsgTokenReply, MsgIssuerKeyReply, MsgSubmitBondRegAck, MsgSubmitEntryAck, MsgRepairVote, MsgDeliveryReceiptAck, MsgCanonicalIssuersReply, MsgPrecommitReply, MsgRoundChangeAck, MsgRelayOpenAck, MsgRelayPayAck, MsgDemandIssuerKeysReply, MsgDemandTokenReply, MsgSubmitIssuerKeyRegAck, MsgDeliveryOpenAck, MsgDeliveryFundAck, MsgDeliverySettleAck, MsgRoundCertAck, MsgWitnessReply, MsgSubmitSlashAck, MsgSubmitBondInitAck, MsgEndorseReply:
 		return true
 	}
 	return false
@@ -506,6 +526,21 @@ const (
 // wire. known=false means "no completed conversation": the DHT treats such an
 // entry as unclassified, bounded by the reserve. Group 0 is exempt (loopback,
 // link-local, unspecified): never capped per group.
+// WriterOracle reports whether a peer's connection comes from an operator-listed writer
+// address (-writers). A node without one treats every peer as a writer.
+type WriterOracle interface {
+	IsWriter(id NodeID) bool
+}
+
 type PeerClassifier interface {
 	ClassOf(id NodeID) (class PeerClass, group uint64, known bool)
+}
+
+// PeerAddressKeyer is the OPTIONAL port through which the serve limits learn which peers share an
+// address: AddressKeyOf returns an opaque key for the address id's live DIRECT connection comes
+// from (one IPv4 address, or one IPv6 /64), salted per process and never on the wire. ok=false
+// for a peer reached only through a relay, one with no live connection, and loopback or
+// link-local addresses.
+type PeerAddressKeyer interface {
+	AddressKeyOf(id NodeID) (key uint64, ok bool)
 }

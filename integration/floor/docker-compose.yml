@@ -55,6 +55,7 @@ services:
     command:
       - silt
       - daemon
+      - -draw-window=5   # a 5-second draw window: this harness's stacked bonds initialize in minutes
       - -id-seed=9101
       - -listen=0.0.0.0:4001
       - -advertise=10.140.0.11:4001
@@ -88,6 +89,7 @@ services:
     command:
       - silt
       - daemon
+      - -draw-window=5   # a 5-second draw window: this harness's stacked bonds initialize in minutes
       - -id-seed=9102
       - -listen=0.0.0.0:4001
       - -advertise=10.140.0.12:4001
@@ -125,6 +127,7 @@ services:
     command:
       - silt
       - daemon
+      - -draw-window=5   # a 5-second draw window: this harness's stacked bonds initialize in minutes
       - -id-seed=9103
       - -listen=0.0.0.0:4001
       - -advertise=10.140.0.13:4001
@@ -170,6 +173,7 @@ services:
     command:
       - silt
       - daemon
+      - -draw-window=5   # a 5-second draw window: this harness's stacked bonds initialize in minutes
       - -id-seed=9104
       - -listen=0.0.0.0:4001
       - -advertise=10.140.0.14:4001
@@ -219,6 +223,7 @@ services:
     command:
       - silt
       - daemon
+      - -draw-window=5   # a 5-second draw window: this harness's stacked bonds initialize in minutes
       - -id-seed=9105
       - -listen=0.0.0.0:4001
       - -advertise=10.140.0.15:4001

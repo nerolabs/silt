@@ -1,9 +1,9 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -55,7 +55,7 @@ func allEra2Slots() []era2SigSlot {
 // PrepareQC / Atts by phase, exactly where collectQuorumSigs / consensusSigScopes
 // read them). The returned block's hash is fixed by `seed`, so two blocks with
 // the same seed share a hash (the idempotent case) and different seeds conflict.
-func blockWithCulpritSlots(culprit ed25519.PrivateKey, seed byte, slots []era2SigSlot) Block {
+func blockWithCulpritSlots(culprit *hybridsig.PrivateKey, seed byte, slots []era2SigSlot) Block {
 	b := Block{Version: BlockVersionRounds, Height: 1, Entries: []ports.Entry{entry(seed)}}
 	for _, s := range slots {
 		att := AttestAt(&b, culprit, s.round, s.phase, ports.Hash{})
@@ -86,7 +86,7 @@ func slotsIntersect(a, b []era2SigSlot) bool {
 // convicted, and no genuine same-slot double-sign is ever missed.
 func TestModelCheck_I5_AccountableSafety_Exhaustive(t *testing.T) {
 	culprit := key(9700)
-	pub := append([]byte(nil), culprit.Public().(ed25519.PublicKey)...)
+	pub := append([]byte(nil), culprit.Public()...)
 	slots := allEra2Slots()
 	subsets := era2SlotSubsets(slots) // 2^4 = 16 subsets
 
@@ -143,7 +143,7 @@ func TestModelCheck_I5_ForkChoiceDeterminism_AllPermutations(t *testing.T) {
 	// The fork set (built fresh per run so no shared mutation): a much-taller
 	// fork, a bare genesis, and two mid-height conflicts — the same shapes the
 	// scenario used, now swept over every order.
-	buildForks := func(g *Block, ak []ed25519.PrivateKey) [][]Block {
+	buildForks := func(g *Block, ak []*hybridsig.PrivateKey) [][]Block {
 		return [][]Block{
 			anchorFork(g, ak, 5, 130),
 			{*g},
@@ -222,7 +222,7 @@ func era2SlotSubsets(slots []era2SigSlot) [][]era2SigSlot {
 // adds a real same-slot consensus signature to both, it IS convicted.
 func TestModelCheck_I5_ProposerSigIsNotAVote_Exhaustive(t *testing.T) {
 	author := key(9701)
-	pub := append([]byte(nil), author.Public().(ed25519.PublicKey)...)
+	pub := append([]byte(nil), author.Public()...)
 
 	// Two different era-2 blocks, each merely AUTHORED (ProposerSig only).
 	mkAuthored := func(seed byte) Block {
@@ -305,7 +305,7 @@ func evidenceCopy(base Block, declaredHeight uint64, mode prunedMode, ownTrueHas
 // blockWithCulpritSlotsAtHeight is blockWithCulpritSlots (above) with an explicit height —
 // the §9 declared-vs-signed axis needs the two sides genuinely signed at DIFFERENT true
 // heights.
-func blockWithCulpritSlotsAtHeight(culprit ed25519.PrivateKey, h uint64, seed byte, slots []era2SigSlot) Block {
+func blockWithCulpritSlotsAtHeight(culprit *hybridsig.PrivateKey, h uint64, seed byte, slots []era2SigSlot) Block {
 	b := Block{Version: BlockVersionRounds, Height: h, Entries: []ports.Entry{entry(seed)}}
 	for _, s := range slots {
 		att := AttestAt(&b, culprit, s.round, s.phase, ports.Hash{})
@@ -366,7 +366,7 @@ func era1RolesOverlap(a, b []era1Role) bool { return len(a) > 0 && len(b) > 0 }
 // blockWithCulpritRolesAtHeight builds an era-1 block at height h over `seed` content,
 // carrying the culprit's genuine signature in each role in `roles`. `other` proposes when the
 // culprit does not, so the block stays well-formed.
-func blockWithCulpritRolesAtHeight(culprit, other ed25519.PrivateKey, h uint64, seed byte, roles []era1Role) Block {
+func blockWithCulpritRolesAtHeight(culprit, other *hybridsig.PrivateKey, h uint64, seed byte, roles []era1Role) Block {
 	b := Block{Version: 1, Height: h, Entries: []ports.Entry{entry(seed)}}
 	if hasEra1Role(roles, roleProposer) {
 		Sign(&b, culprit)
@@ -387,7 +387,7 @@ func blockWithCulpritRolesAtHeight(culprit, other ed25519.PrivateKey, h uint64, 
 // not.
 func TestModelCheck_I5_CrossHeightPrunedExtension_Era2(t *testing.T) {
 	culprit := key(9710)
-	pub := append([]byte(nil), culprit.Public().(ed25519.PublicKey)...)
+	pub := append([]byte(nil), culprit.Public()...)
 	slots := allEra2Slots()
 	subsets := era2SlotSubsets(slots)
 
@@ -462,7 +462,7 @@ func TestModelCheck_I5_CrossHeightPrunedExtension_Era2(t *testing.T) {
 func TestModelCheck_I5_CrossHeightPrunedExtension_Era1(t *testing.T) {
 	culprit := key(9711)
 	other := key(9712)
-	pub := append([]byte(nil), culprit.Public().(ed25519.PublicKey)...)
+	pub := append([]byte(nil), culprit.Public()...)
 	roleSubsets := era1RoleSubsets()
 
 	const trueHeightA, trueHeightB = uint64(1), uint64(2)

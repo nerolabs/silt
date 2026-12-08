@@ -138,6 +138,61 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	//	 representativeParams a value for it. The paramless
 	//	 literal did NOT move: a params change.
 	//
+	//	67c1a8a7…d8f7 -> 7f647b39…4bb1, 2026-12-01: stacked-plot activation (R3-7): ConsensusParams
+	//	 gained StackedActivationHeight at cbor key 23 (omitempty), and
+	//	 representativeParams a value for it. The production genesis did NOT move: omitempty
+	//	 keeps every genesis that leaves it unset byte-identical.
+	//
+	//	7f647b39…4bb1 -> 9d581675…f12d, 2026-12-01: the stacked init VDF delay (R3-7): ConsensusParams
+	//	 gained StackInitVDFDelay at cbor key 24 (omitempty), separate from BondVDFDelay so renewals
+	//	 do not pay it; representativeParams a value for it. The production genesis did NOT move.
+	//
+	//	9d581675…f12d -> 5429b279…c1e4, 2026-12-04: closed publishing: ConsensusParams gained
+	//	 TokenIssuers at cbor key 25 (omitempty), the only identities whose signatures count toward a
+	//	 token; representativeParams a value for it. The production genesis did NOT move.
+	//
+	//	5429b279…c1e4 -> 0caeda6e…bfe7, 2026-12-04: the bonded-set cap: ConsensusParams gained
+	//	 MaxBonded at cbor key 26 (omitempty); representativeParams a value for it. The production
+	//	 genesis did NOT move.
+	//
+	//	0caeda6e…bfe7 -> e755d4d5…c826, 2026-12-04: strict payloads: ConsensusParams gained
+	//	 StrictPayloads at cbor key 27 (omitempty); representativeParams a value for it. The production
+	//	 genesis did NOT move.
+	//
+	//	e755d4d5…c826 -> 0ec0002b…0ad5, 2026-12-05: pinned publish keys: ConsensusParams gained
+	//	 TokenIssuerKeys at cbor key 28 (omitempty); representativeParams a value for it. The
+	//	 production genesis did NOT move.
+	//
+	//	0ec0002b…0ad5 -> 814ce3bd…ec13, 2026-12-05: post-quantum bond proofs: ConsensusParams key 17
+	//	 (BondVDFDelay, the RSA-2048 VDF inside a bond answer) is RETIRED, not reused; the answer's
+	//	 samples come from one hash of the seed label. Key 17 was not omitempty, so the production
+	//	 genesis DID move: every network minted by this binary is a new network.
+	//
+	//	814ce3bd…ec13 -> b45c93ce…14b2, 2026-12-05: the init-challenge beacon: ConsensusParams key 24
+	//	 (StackInitVDFDelay, the RSA-2048 VDF a stacked layer's challenge came from) is RETIRED, not
+	//	 reused, and representativeParams no longer sets it. It was omitempty, so the production
+	//	 genesis did NOT move for this step.
+	//
+	//	b45c93ce…14b2 -> 319a7123…6bd1, 2026-12-05: quantized init-challenge draws: ConsensusParams
+	//	 key 29 (DrawWindowSeconds, the draw window T) is added and representativeParams sets it. It
+	//	 is omitempty and the daemon's default is 0 (= 12 hours), so a production genesis that does
+	//	 not set -draw-window did NOT move for this step.
+	//
+	//	319a7123…6bd1 -> ecf76953…b80f, and the paramless c445f7e0…37e5 ->
+	//	 c4d38e6d…9dc6, 2026-12-06: hybrid signatures (Ed25519 + ML-DSA-44) merged onto the steps
+	//	 above: the fixed public genesis key is now a hybrid key, so the genesis block's Proposer and
+	//	 ProposerSig, both hash-covered, grew to the hybrid widths. The production genesis MOVED for
+	//	 that reason only: no entry, root, chunk or parameter changed.
+	//	ecf76953…b80f -> b26f224f…7512, 2026-12-06: the strict entry ceiling and the token quorum merged
+	//	 onto the steps above: ConsensusParams gained EntryBytesCap (cbor key 30) and TokenQuorum
+	//	 (cbor key 31), both omitempty, and representativeParams sets both. The paramless and
+	//	 production genesis are unchanged (no params, no strict ceiling, no token quorum).
+	//	b26f224f…7512 -> 245fc5c9…f098, 2026-12-06: publish keys on chain merged onto the steps above:
+	//	 ConsensusParams gained PublishKeyRotationBlocks and PublishKeyOverlapBlocks at cbor keys 32
+	//	 and 33 (omitempty), and representativeParams sets both. The paramless and production
+	//	 genesis are unchanged (no params, or not a strict network without issuers). The move also
+	//	 adds a block field (PublishKeys, key 28) and three SMT tags, priced by the freeze gates.
+	//
 	// WHY IT IS PAID ONCE PER MOVE. Block.Hash covers Params and (*Chain).ChainID is
 	// blocks[0].Hash, so every field added here — and every byte of every Entry — re-mints
 	// every genesis and re-runs the graded set. Era 4 is open, no live network exists, and the
@@ -149,8 +204,8 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	// commitment are inside a sealed blob that no block field describes. A genesis-hash change
 	// and a block-format change have different prices; all three of these are the first kind.
 	const (
-		wantParamless  = "c445f7e05700cd330c7b4936cb6d017c6f586049c80cc56790f0908e3b9037e5"
-		wantWithParams = "67c1a8a761a0d23bd818cd721a9939b9f482f888aa8d0716d635b0867f99d8f7"
+		wantParamless  = "c4d38e6d35a294c0f11479a6b02ecb0d6cd4c4ce65f34d2a611b045784789dc6"
+		wantWithParams = "245fc5c9213fd750a6fc33838f74b8f7a8171602ac0c07686433ad9b7658f098"
 	)
 	p := representativeParams()
 	withParams, _, _, err := genesis.Build(memstore.New(), &p)
@@ -195,15 +250,24 @@ func representativeParams() chain.ConsensusParams {
 		Era4ActivationHeight:    300,
 		AllowPublisher:          true,
 		BondLabelSamples:        64,
-		BondVDFDelay:            1000,
 		// The name is the first member that reaches no validity verdict, so nothing else in this
 		// fixture would have moved if it were left at "" — which is precisely why the zero-value
 		// sweep above refuses a zero here. A value-equality pin is blind to any field its fixture
 		// leaves at zero, and a committed field nothing exercises is how an inert half ships green.
-		NetworkName:         "the fixture network",
-		Maintainers:         [][]byte{bytes.Repeat([]byte{0xa1}, 32), bytes.Repeat([]byte{0xb2}, 32)},
-		MaintainerThreshold: 2,
-		MatureBondedBytes:   16 << 40,
-		MatureWindowBlocks:  128,
+		NetworkName:              "the fixture network",
+		Maintainers:              [][]byte{bytes.Repeat([]byte{0xa1}, 32), bytes.Repeat([]byte{0xb2}, 32)},
+		MaintainerThreshold:      2,
+		MatureBondedBytes:        16 << 40,
+		MatureWindowBlocks:       128,
+		StackedActivationHeight:  4242,
+		TokenIssuers:             []ports.NodeID{{0xc3}, {0xd4}},
+		MaxBonded:                32,
+		EntryBytesCap:            24 << 10,
+		TokenQuorum:              3,
+		StrictPayloads:           true,
+		TokenIssuerKeys:          []chain.TokenIssuerKey{{ID: ports.NodeID{0xc3}, Pub: []byte{0x30, 0x01}}},
+		DrawWindowSeconds:        43200,
+		PublishKeyRotationBlocks: 1777,
+		PublishKeyOverlapBlocks:  55,
 	}
 }

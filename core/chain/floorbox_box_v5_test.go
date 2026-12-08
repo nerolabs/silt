@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/core/translog"
 	"github.com/nerolabs/silt/ports"
@@ -203,7 +203,7 @@ func structWitnessFor(t *testing.T, f structFixture, src *proverSource, b Block)
 		w.ChangedLeaves = append(w.ChangedLeaves, StateRootChangedLeafWitness{Key: k, OldValue: preValue(k), Proof: wit})
 	}
 	w.Maturity = latchedMaturityWitness(t, src.prover, preValue)
-	return w
+	return withKeyLeaves(t, f.c, src.prover, b, w)
 }
 
 // boxOver builds the box the door gates run: the struct fixture's committed h1 block as parent, a
@@ -317,7 +317,7 @@ func TestParentBindingPrecedesTheCarrierLeg(t *testing.T) {
 	// Arm 1: the stale valid replay.
 	stale := f.c.Blocks(1)[0]
 	sh := stale.Hash()
-	if !ed25519.Verify(stale.Proposer, sh[:], stale.ProposerSig) {
+	if !hybridsig.Verify(stale.Proposer, BlockSigDomain, sh[:], stale.ProposerSig) {
 		t.Fatal("fixture VACUOUS: the replayed block must carry a GENUINE proposer signature")
 	}
 	if err := f.c.ValidateCommit(&stale); !errors.Is(err, ErrWrongParent) {
@@ -335,7 +335,7 @@ func TestParentBindingPrecedesTheCarrierLeg(t *testing.T) {
 	fh := foreign.Hash()
 	forged := f.mkBlock(t, nil)
 	forged.Prev = fh
-	forged.LastCommit = []Attestation{{PubKey: pubOf(f.keys[1]), Sig: make([]byte, ed25519.SignatureSize), Round: 0, Phase: PhasePrecommit}}
+	forged.LastCommit = []Attestation{{PubKey: pubOf(f.keys[1]), Sig: make([]byte, hybridsig.SignatureSize), Round: 0, Phase: PhasePrecommit}}
 	forged.hashMemoSet = false
 	Sign(&forged, f.keys[0])
 	if err := validateCarrier(&forged, ports.Hash{}, 0); err == nil {
@@ -372,7 +372,7 @@ func TestBoxBudgetCoversTheWitness(t *testing.T) {
 	assertBoxAccepts(t, boxOver(t, f, src), b, w)
 	garbage := b
 	garbage.hashMemoSet = false
-	garbage.ProposerSig = make([]byte, ed25519.SignatureSize)
+	garbage.ProposerSig = make([]byte, hybridsig.SignatureSize)
 
 	// A ceiling that admits the frame but NOT frame + witness: the door stalls on the budget, by
 	// name, before the garbage signature is looked at.

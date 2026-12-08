@@ -89,14 +89,17 @@ b64url_to_hex() {
 # above 0). Default 2. A -token-quorum publish needs the PUBLISHER to reach that
 # many validators for signatures — distinct from validator<->validator reachability.
 # At genesis there are no committed bonds to rank canonical signers, so it falls back
-# to -peers order (a nominal-privacy note). Set TOKEN_QUORUM=1 (or 0) for a first
-# bootstrap run if publisher->validator egress is the thing under test.
+# to -peers order (a nominal-privacy note). The network's derived quorum is the floor: the client
+# raises a lower TOKEN_QUORUM to it rather than mint a token the chain refuses.
 #
 # H6 (blind field test 2026-08-12): a fresh network has no committed bonds, so a
 # token-quorum≥2 publish can't rank canonical signers and the headline publish→fetch
 # GAPs out of the box. The SMOKE path is precisely that first-bootstrap case, so
 # default it to 1 there (an explicit TOKEN_QUORUM= still wins); the full run keeps 2.
-if [ "${SMOKE:-0}" = 1 ]; then : "${TOKEN_QUORUM:=1}"; else : "${TOKEN_QUORUM:=2}"; fi
+# Since 2026-11-26 every untrusted network DERIVES its token quorum (at least 2) and the client
+# learns it from the validators, so the harness default is -1 (learn): a hard-coded 1 now mints a
+# token the chain refuses, and the whole smoke sheet failed on it. An explicit TOKEN_QUORUM= wins.
+: "${TOKEN_QUORUM:=-1}"
 
 # ft_reachable_peers NODE — from NODE, how many of the -peers validators are TCP-
 # reachable on the swarm port? Prints "OK/TOTAL"; lists unreachable refs on stderr.
@@ -153,8 +156,16 @@ ft_publish() { # ft_publish NODE SIZE_BYTES
   # 9-cross-nat FAIL left no clue which leg died).
   printf 0 > "$FT_DIR/.ft_publish_gap"; : > "$FT_DIR/.ft_publish_lasterr"
   local node="$1" size="${2:-1048576}" out link lasterr="" any_output=0
-  ssh_node "$node" "head -c $size </dev/urandom >/tmp/ft_src.bin; sha256sum /tmp/ft_src.bin | cut -d' ' -f1" >/tmp/ft_src_sha 2>/dev/null
-  local sha; sha="$(cat /tmp/ft_src_sha 2>/dev/null)"
+  # Creating the source file is one ssh call; a transient ssh failure there used to leave the
+  # publish loop below retrying `open /tmp/ft_src.bin: no such file` for its whole budget. Retry
+  # the creation until it reports the file's hash.
+  local sha="" try
+  for try in 1 2 3 4 5; do
+    ssh_node "$node" "head -c $size </dev/urandom >/tmp/ft_src.bin; sha256sum /tmp/ft_src.bin | cut -d' ' -f1" >/tmp/ft_src_sha 2>/dev/null
+    sha="$(cat /tmp/ft_src_sha 2>/dev/null)"
+    [ ${#sha} -eq 64 ] && break
+    sleep 5
+  done
   local deadline=$(( $(date +%s) + PUBLISH_RETRY_S ))
   while [ "$(date +%s)" -lt "$deadline" ]; do
     # 2>&1 INSIDE the remote command: ssh_node suppresses gcloud stderr (2>/dev/null),
@@ -225,8 +236,8 @@ ft_publish() { # ft_publish NODE SIZE_BYTES
     echo "  note: token-quorum needs the publisher to reach >= $TOKEN_QUORUM validators to"
     echo "        gather signatures. A shortfall here — not validator<->validator — is the"
     echo "        usual cause of 'could not gather enough publish-token signatures' and a"
-    echo "        chain stuck at height 0. Retry a bootstrap run with TOKEN_QUORUM=1, or"
-    echo "        fix publisher egress to the validators."
+    echo "        chain stuck at height 0. Fix publisher egress to the validators; a quorum below"
+    echo "        the network's derived requirement is raised by the client, not honoured."
   } | tee -a "$FT_DIR/publish-diag-${RUN_ID:-local}.log" >&2
   return 1
 }
@@ -418,7 +429,7 @@ flow_floor_box() {
   anchors="$(python3 -c "import json;print(json.load(open('$FT_TOPO'))['meta']['anchors'])")"
   local t0; t0="$(date +%s)"
   relaunch_with "$box" "-floor-box -witness-from $anchors -ws-checkpoint $h:$x -floor-box-interval 5s $follow_args"
-  if ! waitfor_since "$box" "anchored on the operator's checkpoint $h:" "$t0" 60 >/dev/null; then
+  if ! waitfor_since "$box" "anchored on the checkpoint $h:" "$t0" 60 >/dev/null; then
     record "20-floor-box" gap major "the floor box on $box never anchored on $h:${x:0:16}… — $(jlog "$box" 40 | tail -5 | tr '\n' ' ' | head -c 400)"
     restore_argv "$box"; return
   fi
@@ -568,7 +579,7 @@ flow_care_link() {
 }
 
 # ── Flow 4: become a validator (earned standing, not rubber-stamp) ──────────────
-# LOCAL_PROOF: go test ./e2e -run TestBondEarnedStandingCommitsOverTCP -count=1
+# LOCAL_PROOF: go test ./e2e -run TestObjectiveConsensusCommitsOverTCP -count=1
 flow_become_validator() {
   flow_evidence_nodes val-b val-c val-d
   local n ok=1 bad=""
@@ -1635,11 +1646,11 @@ flow_equivocation_island() {
   #  ledger evicting alone is not F2, which is the whole point of queuing the proof
   #  for on-chain recording.
   #
-  #  THE ISLAND IS THE RIGHT PLACE AND integration/redteam IS NOT. The drain that
-  #  carries a queued proof is gated on Objective() in its first line, and redteam's
-  #  equivocation seats run -objective=false, so there the proof can never ride
-  #  whatever the product does. The island is -objective with four anchors, so a
-  #  proposal can actually carry it.
+  #  THE ISLAND IS THE RIGHT PLACE. The drain that carries a queued proof is gated
+  #  on Objective() in its first line, and the island is -objective with four
+  #  anchors, so a proposal can actually carry it. (integration/redteam now runs
+  #  this same island shape as its equivocation scenario: reputation mode, where
+  #  its old seats ran, is removed.)
   #
   #  The wait is bounded and its failure is SEPARATED from the detection above, so a
   #  committed-set miss can never be read as "the slash did not fire".
@@ -1791,7 +1802,7 @@ print(','.join(n['nodeid'] for name,n in t['nodes'].items()
 }
 
 # ── adversarial: forged-block + low-bond proposals rejected ────────────────
-# LOCAL_PROOF: go test ./e2e -run 'TestForgedBlockRejectedOverTCP|TestLowBondProposerRejectedOverTCP|TestLowBondProposerRejectedObjectiveOverTCP' -count=1
+# LOCAL_PROOF: go test ./e2e -run 'TestForgedBlockRejectedOverTCP|TestLowBondProposerRejectedObjectiveOverTCP' -count=1
 adv_proposal_reject() {
   require_nodes "184-forged-block" major adversary || return
   local ida; ida="$(node_field val-a nodeid)"
@@ -2102,7 +2113,7 @@ flow_chain_takedown() {
   if [ ${#root} -ne 64 ]; then record "12-chain-takedown" gap minor "could not decode a 64-hex root from $link"; return; fi
 
   local curator
-  curator="$(ssh_node val-d "/usr/local/bin/silt id -store /var/lib/silt 2>/dev/null | head -1" 2>/dev/null | tr -d '[:space:]' || true)"
+  curator="$(node_field val-d nodeid 2>/dev/null | tr -d '[:space:]')"  # val-d signs as itself: its NodeID is the curator ID
   if [ ${#curator} -ne 64 ]; then record "12-chain-takedown" gap minor "could not read val-d's curator ID (silt id said '${curator}')"; return; fi
   local t0; t0="$(date +%s)"
   relaunch_with val-c "-honor-curators $curator"
@@ -3290,17 +3301,32 @@ flow_economy_repair() {
   # into "skim growth": floor both baselines at the prepay just confirmed.
   [ "$sk_base_c" -lt 400000 ] 2>/dev/null && sk_base_c=400000
   [ "$sk_base_j" -lt 400000 ] 2>/dev/null && sk_base_j=400000
-  # sk_poll: read both observers once; sets sk_seen_c/sk_seen_j to the max seen.
+  # The skim is 1/8 of the serve mint, one credit per 8*Dlambda = 3,145,728 object-aware bytes
+  # served on one (holder, object) lane. A 4 MiB object's shards spread over the fleet, so one
+  # observer serves only a few shards per fetch: the window drives fetches until an observer has
+  # served enough to owe a skim credit, and reads its object-aware served bytes so a gap says
+  # whether the serves happened at all.
+  sk_need=$((8 * 393216))
+  sk_num() { printf '%s' "$1" | grep -oE "\"$2\":[0-9]+" | grep -oE '[0-9]+' | sort -rn | head -1; }
+  sk_oa_base_c="$(sk_num "$(ssh_node "$care" "curl -s -H 'Authorization: Bearer $sk_tok_c' http://127.0.0.1:8098/api/status" 2>/dev/null)" serveBytesObjectAware)"; sk_oa_base_c="${sk_oa_base_c:-0}"
+  sk_oa_base_j="$(sk_num "$(ssh_node "$judge" "curl -s -H 'Authorization: Bearer $sk_tok_j' http://127.0.0.1:8098/api/status" 2>/dev/null)" serveBytesObjectAware)"; sk_oa_base_j="${sk_oa_base_j:-0}"
+  sk_oa_c="$sk_oa_base_c"; sk_oa_j="$sk_oa_base_j"; sk_sk_c=0; sk_sk_j=0; sk_fetches=0
+  # sk_poll: read both observers once; sets sk_seen_* (funded), sk_oa_* (object-aware bytes served)
+  # and sk_sk_* (skimmed credits, all objects) to the max seen.
   sk_poll() {
     local b v
     b="$(ssh_node "$care" "curl -s -H 'Authorization: Bearer $sk_tok_c' http://127.0.0.1:8098/api/status" 2>/dev/null || true)"
-    v="$(printf '%s' "$b" | grep -oE '"funded":[0-9]+' | grep -oE '[0-9]+' | sort -rn | head -1)"; v="${v:-0}"
-    [ "$v" -gt "$sk_seen_c" ] 2>/dev/null && sk_seen_c="$v"
+    v="$(sk_num "$b" funded)"; v="${v:-0}"; [ "$v" -gt "$sk_seen_c" ] 2>/dev/null && sk_seen_c="$v"
+    v="$(sk_num "$b" serveBytesObjectAware)"; v="${v:-0}"; [ "$v" -gt "$sk_oa_c" ] 2>/dev/null && sk_oa_c="$v"
+    v="$(sk_num "$b" skimmedCredits)"; v="${v:-0}"; [ "$v" -gt "$sk_sk_c" ] 2>/dev/null && sk_sk_c="$v"
     b="$(ssh_node "$judge" "curl -s -H 'Authorization: Bearer $sk_tok_j' http://127.0.0.1:8098/api/status" 2>/dev/null || true)"
-    v="$(printf '%s' "$b" | grep -oE '"funded":[0-9]+' | grep -oE '[0-9]+' | sort -rn | head -1)"; v="${v:-0}"
-    [ "$v" -gt "$sk_seen_j" ] 2>/dev/null && sk_seen_j="$v"
+    v="$(sk_num "$b" funded)"; v="${v:-0}"; [ "$v" -gt "$sk_seen_j" ] 2>/dev/null && sk_seen_j="$v"
+    v="$(sk_num "$b" serveBytesObjectAware)"; v="${v:-0}"; [ "$v" -gt "$sk_oa_j" ] 2>/dev/null && sk_oa_j="$v"
+    v="$(sk_num "$b" skimmedCredits)"; v="${v:-0}"; [ "$v" -gt "$sk_sk_j" ] 2>/dev/null && sk_sk_j="$v"
     return 0
   }
+  sk_served_enough() { [ $((sk_oa_c - sk_oa_base_c)) -ge $((2 * sk_need)) ] || [ $((sk_oa_j - sk_oa_base_j)) -ge $((2 * sk_need)) ]; }
+  sk_served_detail() { echo "object-aware bytes served in the window (node-wide): $care +$((sk_oa_c - sk_oa_base_c)), $judge +$((sk_oa_j - sk_oa_base_j)) (one skim credit per $sk_need on a lane); skimmedCredits $care $sk_sk_c, $judge $sk_sk_j; $sk_fetches driven fetches"; }
   sk_grew() { [ "$sk_seen_c" -gt "$sk_base_c" ] 2>/dev/null || [ "$sk_seen_j" -gt "$sk_base_j" ] 2>/dev/null; }
   sk_verdict_detail() {
     if [ "$sk_seen_c" -gt "$sk_base_c" ] 2>/dev/null; then
@@ -3309,21 +3335,29 @@ flow_economy_repair() {
       echo "funded $sk_base_j → $sk_seen_j on $judge: +$((sk_seen_j - sk_base_j))"
     fi
   }
-  # sk_window: drive fetches (≤90s) until an armed observer's reserve grows,
-  # then record the 11b verdict. Called AFTER the repair leg (order A), and on
-  # the repair-selection GAP path so 11b is never silently ungraded.
+  # sk_window: drive fetches (≤SKIM_WINDOW_S, default 600s) until an armed observer's reserve
+  # grows or one has served twice what a skim credit needs, then record the 11b verdict. Called
+  # AFTER the repair leg (order A), and on the repair-selection GAP path so 11b is never silently
+  # ungraded.
   sk_window() {
     local sk_t0; sk_t0="$(date +%s)"
-    while ! sk_grew && [ $(( $(date +%s) - sk_t0 )) -lt 90 ]; do
+    while ! sk_grew && ! sk_served_enough && [ $(( $(date +%s) - sk_t0 )) -lt "${SKIM_WINDOW_S:-600}" ]; do
       ssh_node fetch-1 "/usr/local/bin/silt swarm get '$link' -o /tmp/ft_econ_skim.bin -peers '$PEERS' -registry '$REGREF' >/dev/null 2>&1" || true
+      sk_fetches=$((sk_fetches + 1))
       sk_poll
       sk_grew && break
       sleep 6
     done
+    # A status snapshot can lag a serve by its refresh interval: one last read before grading.
+    sk_grew || { sleep 20; sk_poll; }
+    if ! sk_grew && sk_served_enough; then
+      record "11b-economy-skim" fail major "an observer served at least two skim credits' worth of this object's shards and its reserve did not grow: the skim leg is broken on the wire ($(sk_served_detail); funded $care ${sk_base_c}→${sk_seen_c}, $judge ${sk_base_j}→${sk_seen_j})"
+      return
+    fi
     if sk_grew; then
       slo_assert "11b-economy-skim" major "the SKIM leg closed on the wire: serve traffic (reconstruction reads + driven fetches) routed revenue into the object's durability reserve on the serving holder's ledger ($(sk_verdict_detail) pure skim above the prepay baseline) — the object pays for its own repair (S7)" 1
     else
-      record "11b-economy-skim" gap major "no skim grew EITHER armed observer's reserve above its prepay baseline (repair-window reads + 90s driven fetches; $care ${sk_base_c}→${sk_seen_c}, $judge ${sk_base_j}→${sk_seen_j}) — attribute from their journals (serve accounting / proofMeta root routing) before re-running (#7)"
+      record "11b-economy-skim" gap major "no skim grew EITHER armed observer's reserve above its prepay baseline, and neither served enough to owe one within ${SKIM_WINDOW_S:-600}s ($(sk_served_detail); funded $care ${sk_base_c}→${sk_seen_c}, $judge ${sk_base_j}→${sk_seen_j})"
     fi
   }
   # ORDER): REPAIR FIRST on a NEVER-FETCHED object,
@@ -3549,9 +3583,11 @@ EOF
 #  binding is committed (a skip keeps the RC gate reachable — the
 #  recommendation; OWNER RATIFICATION of skip-vs-gap is owed and
 #  recorded in the PR; the skip text says what is untested). The
-#  client is chain-less (`swarm receipt` runs on an ephemeral node),
-#  so it resolves no issuer key whatever the chain holds; this row
-#  stays a skip until the withdrawal runs under a chain-holding parent.
+#  client is chain-less (`swarm receipt` runs on an ephemeral node); it is
+#  given the genesis hash (-chain-id, read from the boot validator's own
+#  store) and verifies the issuer's committed E->key binding from the
+#  genesis itself (light verification, 4 Dec 2026). Banked = pass; a
+#  refusal naming the binding = FAIL; no readable genesis hash = skip.
 # SURFACES, items 1–2): the boot banner is a fmt.Printf -> journald,
 # read over the WHOLE unit journal (never the 800-line window — the boot validator emits
 # ~27 journald lines per block, 79 % TLS-handshake noise from the registry listener);
@@ -3560,7 +3596,7 @@ EOF
 # arrives there).
 # Substrate noise (a node the sheet killed, an ssh/dial timeout) GAPs, never FAILs
 # (lib.sh require_live discipline); the client call is retried before it is classified.
-# LOCAL_PROOF: go test ./e2e -run 'TestPaidDeliveryLaneArmsInTheHarnessPosture|TestPaidDeliveryLaneRefusesWithoutACommittedKeyBinding|TestDeliveryReceiptRefusedWhenLaneOff|TestPaidDeliverySessionEndToEnd' -count=1
+# LOCAL_PROOF: go test ./e2e -run 'TestChainlessReceiptBanksByLightVerification|TestPaidDeliveryLaneArmsInTheHarnessPosture|TestPaidDeliveryLaneRefusesWithoutACommittedKeyBinding|TestDeliveryReceiptRefusedWhenLaneOff|TestPaidDeliverySessionEndToEnd' -count=1
 flow_delivery_lane() {
   local boot; boot="$(python3 -c "import json;print(json.load(open('$FT_TOPO'))['meta']['boot'])")"
   # The lane-OFF control is store-2 in the full topology, store-1 under SMOKE (store-2
@@ -3639,10 +3675,15 @@ import json;t=json.load(open('$FT_TOPO'));n=t['nodes']['$offnode'];print(n['node
     record "13-delivery-lane" gap major "the boot validator's debug.log is empty or unreadable — the server-side assertions would be vacuous; property UNTESTED"
     record "13b-delivery-settlement" skip major "server surface unreadable (see 13-delivery-lane)"; return
   fi
+  # The network's identity for LIGHT VERIFICATION (13b): read from the boot validator's own store,
+  # i.e. from a node the operator runs, never from the peer being paid. With it the chain-less
+  # client verifies the issuer's committed E->key binding from the genesis and banks.
+  local chain_id
+  chain_id="$(ssh_node "$boot" "sudo /usr/local/bin/silt chain-status -store /var/lib/silt -at 0" 2>/dev/null | awk '/hash at 0:/{print $4}' | tr -dc '0-9a-f')"
   local out attempt=0
   while :; do
     attempt=$((attempt + 1))
-    out="$(ssh_node fetch-1 "/usr/local/bin/silt swarm receipt '$root' -peers '$bootref' -increments 4 2>&1" || true)"
+    out="$(ssh_node fetch-1 "/usr/local/bin/silt swarm receipt '$root' -peers '$bootref' -increments 4 ${chain_id:+-chain-id $chain_id} 2>&1" || true)"
     if printf '%s' "$out" | grep -qE "delivery receipt banked by|committed E->key binding|delivery receipt was NOT banked by"; then break; fi
     [ "$attempt" -ge 3 ] && break
     echo "    receipt attempt ${attempt} unclassified ($(printf '%s' "$out" | head -c 200)); retrying in 10s"
@@ -3706,7 +3747,14 @@ import json;t=json.load(open('$FT_TOPO'));n=t['nodes']['$offnode'];print(n['node
     # so it pins no served key whatever the issuer's chain commits (node.ErrNoChainToResolve,
     # "holds no chain replica"). Whether the boot validator committed its binding is not
     # read here; the predicate is gated in core/node.
-    record "13b-delivery-settlement" skip major "UNTESTED: the receipt client holds no chain replica, so it can check no key the issuer served against the committed E->key binding and withdraws nothing. The wire settlement needs the withdrawal to run under a chain-holding parent, which the CLI does not have; row 13 is what holds today." $((t1 - t0))
+    # With -chain-id the client verifies the binding from the genesis (light verification), so a
+    # refusal that names the binding is the property FAILING, not untested. Without a readable
+    # chain id the client could not be armed: that is substrate, a skip.
+    if [ -n "$chain_id" ]; then
+      slo_assert "13b-delivery-settlement" major "LIGHT VERIFICATION refused: the chain-less client, given the genesis hash ${chain_id:0:12}…, could not verify the issuer's committed E->key binding: $(printf '%s' "$out" | tail -1 | head -c 300)" 0 $((t1 - t0))
+    else
+      record "13b-delivery-settlement" skip major "UNTESTED: could not read the network's genesis hash from ${boot} (chain-status), so the client could not be armed for light verification"
+    fi
     return
   fi
   if [ -z "$out" ] || printf '%s' "$out" | grep -qiE "timeout|timed out|connection refused|no route|dial|i/o|unreachable|EOF"; then
@@ -3996,6 +4044,287 @@ print(" ".join(items))
 PY
 }
 
+# ── CAP SHEET (opt-in, CAPSHEET=1; run with FLOWS=capsheet) ─────────────────────
+# The bonded-set cap under load: 32 non-anchor validators (four fleet VMs, eight
+# instances each) bond against a genesis that caps the non-anchor set at 32 and closes
+# publishing to the anchors; cap-new hosts the newcomers and the fresh-identity flood.
+# Rows: cap-fill, cap-outbid, cap-publish-latency, cap-throttle, cap-flood,
+# cap-largest-block. Every threshold below is an env knob with its reason beside it.
+: "${CAP_FILL_S:=2400}"            # bonding 32 stacked bonds through 4 anchors; generous, polled
+: "${CAP_OUTBID_S:=900}"           # a newcomer's bond to seat (or be refused) on a busy chain
+: "${CAP_THROTTLE_S:=300}"         # the impaired window
+: "${CAP_THROTTLE_NETEM:=delay 200ms loss 1%}"
+: "${CAP_FLOOD_WAVE:=8}"           # flood processes alive at once on cap-new (memory)
+: "${CAP_FLOOD_WAVE_S:=120}"
+: "${CAP_FLOOD_RSS_MAX_MB:=1700}"  # the target anchor is an e2-small (2 GB); above this it is one spike from the OOM killer
+: "${CAP_PUBLISH_N:=5}"
+: "${CAP_PUBLISH_P50_MAX_S:=90}"   # gap above this: publishing works but strangers' load slows it past a usable bar
+: "${CAP_BLOCK_MAX_BYTES:=16777216}"   # the strict network's block-size ceiling
+
+cap_meta() { python3 -c "import json;m=json.load(open('$FT_TOPO'))['meta'];print(m$1)" 2>/dev/null; }
+
+# cap_instances — one line per fleet instance: VM STORE UI_PORT NODEID BOND_MIB UNIT
+cap_instances() {
+  python3 -c "
+import json
+t=json.load(open('$FT_TOPO'))
+for vm in t['meta'].get('cap_fleet',[]):
+    for i in t['nodes'][vm]['instances']:
+        print(vm, i['store'], i['ui_port'], i['nodeid'], i['bond_mib'], i['unit'])" 2>/dev/null
+}
+
+# cap_remote_bonded "STORE:UIPORT ..." — run on one VM; prints one True/False/ERR per pair,
+# each from that instance's own replica (/api/status chain.selfBonded).
+cap_remote_bonded() {
+  local pairs="$1"
+  cat <<REMOTE
+for sp in $pairs; do
+  st="\${sp%%:*}"; p="\${sp##*:}"
+  tok="\$(sudo cat "\$st/ui-token" 2>/dev/null)"
+  curl -s -m 10 -H "Authorization: Bearer \$tok" "http://127.0.0.1:\$p/api/status" | python3 -c 'import json,sys
+try:
+    print((json.load(sys.stdin).get("chain") or {}).get("selfBonded", False))
+except Exception:
+    print("ERR")'
+done
+REMOTE
+}
+
+# cap_bonded_map — "NODEID True|False|ERR" per fleet instance (one ssh per VM).
+cap_bonded_map() {
+  local vm pairs ids out
+  for vm in $(cap_meta "['cap_fleet']" | tr -d "[]',"); do
+    pairs="$(cap_instances | awk -v v="$vm" '$1==v{printf "%s:%s ", $2, $3}')"
+    ids="$(cap_instances | awk -v v="$vm" '$1==v{print $4}')"
+    out="$(ssh_node "$vm" "echo $(cap_remote_bonded "$pairs" | base64 | tr -d '\n') | base64 -d | bash" 2>/dev/null)"
+    paste <(printf '%s\n' $ids) <(printf '%s\n' $out) | awk '{print $1, ($2==""?"ERR":$2)}'
+  done
+}
+
+# cap_one_bonded NODE STORE UIPORT — True/False/ERR for a single process (the newcomers).
+cap_one_bonded() {
+  ssh_node "$1" "echo $(cap_remote_bonded "$2:$3" | base64 | tr -d '\n') | base64 -d | bash" 2>/dev/null | tail -1
+}
+
+# cap_start NODE UNIT STORE ARGV — run one extra silt process as a transient systemd unit.
+cap_start() {
+  ssh_node "$1" "sudo mkdir -p $3 && sudo systemctl stop $2 >/dev/null 2>&1; sudo systemctl reset-failed $2 >/dev/null 2>&1; sudo systemd-run --unit=$2 --property=WorkingDirectory=$3 /usr/local/bin/silt $4 >/dev/null 2>&1 && echo ok"
+}
+cap_stop() { ssh_node "$1" "sudo systemctl stop $2 >/dev/null 2>&1; true" >/dev/null 2>&1; }
+
+# cap_anchor_log_count PATTERN — matching lines across every anchor's debug.log (structured
+# refusals go there, never to journald).
+cap_anchor_log_count() {
+  local v total=0 c
+  for v in val-a val-b val-c val-d; do
+    node_exists "$v" || continue
+    c="$(ssh_node "$v" "sudo grep -c -- '$1' /var/lib/silt/debug.log 2>/dev/null || true")"
+    total=$(( total + ${c:-0} ))
+  done
+  printf '%s' "$total"
+}
+
+cap_fill() {
+  local seats deadline n_true n_err map
+  seats="$(cap_meta "['cap_seats']")"
+  deadline=$(( $(date +%s) + CAP_FILL_S ))
+  while :; do
+    map="$(cap_bonded_map)"
+    n_true="$(printf '%s\n' "$map" | grep -c ' True$' || true)"
+    n_err="$(printf '%s\n' "$map" | grep -c ' ERR$' || true)"
+    echo "    cap-fill: $n_true/$seats fleet instances bonded on their own replicas ($n_err unreadable)"
+    [ "$n_true" -ge "$seats" ] && break
+    [ "$(date +%s)" -ge "$deadline" ] && break
+    sleep 60
+  done
+  local c2; c2="$(jlog val-a 400 | grep -oE 'MiB bonded across [0-9]+' | tail -1 | grep -oE '[0-9]+$')"
+  if [ "$n_true" -ge "$seats" ]; then
+    record "cap-fill" pass major "all $seats non-anchor seats filled: every fleet instance reports its own bond on its own replica; val-a's C2 line counts ${c2:-?} attesting non-anchor bonds"
+    return 0
+  fi
+  record "cap-fill" gap major "premise not reached in ${CAP_FILL_S}s: $n_true/$seats fleet instances bonded ($n_err unreadable); val-a's C2 line counts ${c2:-?} — the outbid and flood rows need a full set"
+  return 1
+}
+
+cap_outbid() {
+  local eq big smallest_id smallest_mib refused0 refused1 deadline seated
+  eq="$(python3 -c "import json;print(json.dumps(json.load(open('$FT_TOPO'))['meta']['cap_equal']))")"
+  big="$(python3 -c "import json;print(json.dumps(json.load(open('$FT_TOPO'))['meta']['cap_bigger']))")"
+  smallest_mib="$(cap_meta "['cap_smallest_mib']")"
+  smallest_id="$(cap_instances | awk -v m="$smallest_mib" '$5==m{print $4; exit}')"
+  local eq_id eq_store eq_ui eq_argv big_id big_store big_ui big_argv
+  read -r eq_id eq_store eq_ui <<< "$(printf '%s' "$eq" | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["nodeid"], d["store"], d["ui_port"])')"
+  eq_argv="$(printf '%s' "$eq" | python3 -c 'import json,sys;print(json.load(sys.stdin)["argv"])')"
+  read -r big_id big_store big_ui <<< "$(printf '%s' "$big" | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["nodeid"], d["store"], d["ui_port"])')"
+  big_argv="$(printf '%s' "$big" | python3 -c 'import json,sys;print(json.load(sys.stdin)["argv"])')"
+
+  # (1) A newcomer bonding exactly the smallest seat's size: refused at submit, never seated.
+  refused0="$(cap_anchor_log_count 'bonded set full')"
+  [ "$(cap_start cap-new cap-equal "$eq_store" "$eq_argv")" = ok ] || { record "cap-outbid" gap major "could not start the equal-bond newcomer on cap-new"; return; }
+  deadline=$(( $(date +%s) + CAP_OUTBID_S ))
+  seated=False
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    sleep 60
+    seated="$(cap_one_bonded cap-new "$eq_store" "$eq_ui")"
+    refused1="$(cap_anchor_log_count 'bonded set full')"
+    [ "$seated" = True ] && break
+    [ "${refused1:-0}" -gt "${refused0:-0}" ] && break
+  done
+  cap_stop cap-new cap-equal
+  if [ "$seated" = True ]; then
+    record "cap-outbid" fail major "a newcomer bonding exactly the smallest seat's ${smallest_mib} MiB took a seat on a full set — the cap admits an equal bond"
+    return
+  fi
+  if [ "${refused1:-0}" -le "${refused0:-0}" ]; then
+    record "cap-outbid" gap major "the equal-bond newcomer (${eq_id:0:12}) neither seated nor was refused at submit within ${CAP_OUTBID_S}s — its registration never reached an anchor's submit gate, so the refusal is untested"
+    return
+  fi
+  echo "    cap-outbid: equal bond refused at submit (${refused0}→${refused1} 'bonded set full' refusals across the anchors), never seated"
+
+  # (2) A newcomer bonding above the largest seat: takes a seat, and the smallest loses its own.
+  [ "$(cap_start cap-new cap-bigger "$big_store" "$big_argv")" = ok ] || { record "cap-outbid" gap major "could not start the larger-bond newcomer on cap-new"; return; }
+  deadline=$(( $(date +%s) + CAP_OUTBID_S ))
+  seated=False
+  local small_now=True vm_small store_small ui_small
+  read -r vm_small store_small ui_small <<< "$(cap_instances | awk -v id="$smallest_id" '$4==id{print $1, $2, $3}')"
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    sleep 60
+    seated="$(cap_one_bonded cap-new "$big_store" "$big_ui")"
+    small_now="$(cap_one_bonded "$vm_small" "$store_small" "$ui_small")"
+    [ "$seated" = True ] && [ "$small_now" = False ] && break
+  done
+  local map n_true; map="$(cap_bonded_map)"; n_true="$(printf '%s\n' "$map" | grep -c ' True$' || true)"
+  if [ "$seated" = True ] && [ "$small_now" = False ]; then
+    record "cap-outbid" pass major "an equal bond was refused at submit and never seated; a larger bond (${big_id:0:12}) took a seat and the smallest member (${smallest_id:0:12}, ${smallest_mib} MiB) lost its own; fleet now $n_true bonded + the newcomer"
+  elif [ "$seated" = True ]; then
+    record "cap-outbid" fail major "the larger newcomer seated but the smallest member (${smallest_id:0:12}) still reports its bond — the set exceeds the cap (fleet $n_true bonded + the newcomer)"
+  else
+    record "cap-outbid" gap major "the larger-bond newcomer did not seat within ${CAP_OUTBID_S}s (smallest member bonded=$small_now) — the eviction is untested"
+  fi
+  # The newcomer keeps running: the later rows load a full set.
+}
+
+cap_publish_latency() {
+  local i t0 t1 res ok=0 lat=()
+  for i in $(seq 1 "$CAP_PUBLISH_N"); do
+    t0=$(date +%s); res="$(ft_publish fetch-1 262144)"; t1=$(date +%s)
+    if [ -n "$res" ]; then ok=$((ok + 1)); lat+=($((t1 - t0))); fi
+  done
+  if [ "$ok" = 0 ]; then
+    record "cap-publish-latency" fail major "no AE publish succeeded in $CAP_PUBLISH_N tries while 32 strangers validate"
+    return
+  fi
+  local p50 mx
+  p50="$(printf '%s\n' "${lat[@]}" | sort -n | awk '{a[NR]=$1} END{print a[int((NR+1)/2)]}')"
+  mx="$(printf '%s\n' "${lat[@]}" | sort -n | tail -1)"
+  if [ "$p50" -le "$CAP_PUBLISH_P50_MAX_S" ]; then
+    record "cap-publish-latency" pass major "AE publishes while 32 strangers validate: $ok/$CAP_PUBLISH_N succeeded, p50 ${p50}s, max ${mx}s (bar ${CAP_PUBLISH_P50_MAX_S}s)"
+  else
+    record "cap-publish-latency" gap major "AE publishes succeed ($ok/$CAP_PUBLISH_N) but slowly while 32 strangers validate: p50 ${p50}s, max ${mx}s (bar ${CAP_PUBLISH_P50_MAX_S}s)"
+  fi
+}
+
+cap_throttle() {
+  local h0 h1 vm applied="" wedge0 wedge1 off_bad=""
+  wedge0="$(cap_anchor_log_count 'rejected by own replica')"
+  h0="$(ft_commit_height val-a)"
+  for vm in cap-1 cap-2; do
+    IMPAIR_NETEM="$CAP_THROTTLE_NETEM" ft_impair_on "$vm" && applied="$applied $vm"
+  done
+  if [ -z "$applied" ]; then
+    record "cap-throttle" gap major "the impairment could not be applied to cap-1 or cap-2 — untested"
+    return
+  fi
+  local end=$(( $(date +%s) + CAP_THROTTLE_S ))
+  while [ "$(date +%s)" -lt "$end" ]; do ft_publish fetch-1 131072 >/dev/null 2>&1; sleep 20; done
+  h1="$(ft_commit_height val-a)"
+  for vm in $applied; do ft_impair_off "$vm" || off_bad="$off_bad $vm"; done
+  wedge1="$(cap_anchor_log_count 'rejected by own replica')"
+  if [ -n "$off_bad" ]; then
+    record "cap-throttle" fail major "the impairment did not come off$off_bad — later rows ran on a shaped wire"
+  elif [ "$h1" -le "$h0" ]; then
+    record "cap-throttle" fail major "no block committed in ${CAP_THROTTLE_S}s with [$CAP_THROTTLE_NETEM] on$applied (h${h0}→h${h1})"
+  elif [ "${wedge1:-0}" -gt "${wedge0:-0}" ]; then
+    record "cap-throttle" fail major "an anchor's own replica rejected its own proposal under impairment (${wedge0}→${wedge1}) — a proposer self-wedge"
+  else
+    record "cap-throttle" pass major "the chain kept committing (h${h0}→h${h1} in ${CAP_THROTTLE_S}s) with [$CAP_THROTTLE_NETEM] on$applied's egress; no proposer rejected its own block"
+  fi
+}
+
+cap_flood() {
+  local target n h0 h1 r0 r1 rss_max=0 rss refused0 refused1
+  target="$(cap_meta "['cap_flood_target']")"
+  n="$(cap_meta "['cap_flood'].__len__()")"
+  h0="$(ft_commit_height val-a)"
+  r0="$(ssh_node "$target" "systemctl show silt -p NRestarts --value" 2>/dev/null)"
+  refused0="$(ssh_node "$target" "sudo grep -c 'submit REFUSED' /var/lib/silt/debug.log 2>/dev/null || true")"
+  local j=0 wave
+  while [ "$j" -lt "$n" ]; do
+    wave=()
+    while [ "${#wave[@]}" -lt "$CAP_FLOOD_WAVE" ] && [ "$j" -lt "$n" ]; do
+      local argv; argv="$(python3 -c "import json;print(json.load(open('$FT_TOPO'))['meta']['cap_flood'][$j])")"
+      cap_start cap-new "cap-flood-$j" "/var/lib/silt-f$j" "$argv" >/dev/null
+      wave+=("cap-flood-$j"); j=$((j + 1))
+    done
+    local wend=$(( $(date +%s) + CAP_FLOOD_WAVE_S ))
+    while [ "$(date +%s)" -lt "$wend" ]; do
+      rss="$(ssh_node "$target" "ps -o rss= -p \$(systemctl show silt -p MainPID --value) 2>/dev/null" | tr -d ' ')"
+      [ -n "$rss" ] && [ "$((rss / 1024))" -gt "$rss_max" ] && rss_max=$((rss / 1024))
+      ft_publish fetch-1 65536 >/dev/null 2>&1
+      sleep 15
+    done
+    local u; for u in "${wave[@]}"; do cap_stop cap-new "$u"; done
+  done
+  h1="$(ft_commit_height val-a)"
+  r1="$(ssh_node "$target" "systemctl show silt -p NRestarts --value" 2>/dev/null)"
+  refused1="$(ssh_node "$target" "sudo grep -c 'submit REFUSED' /var/lib/silt/debug.log 2>/dev/null || true")"
+  local detail="$n fresh identities from cap-new's one address, $CAP_FLOOD_WAVE at a time, each a minimum-bond validator peered only with $target: $target restarts ${r0:-?}→${r1:-?}, peak RSS ${rss_max} MB (bar ${CAP_FLOOD_RSS_MAX_MB}), submit refusals ${refused0:-?}→${refused1:-?}, chain h${h0}→h${h1}"
+  if [ -n "$r0" ] && [ -n "$r1" ] && [ "$r1" -gt "$r0" ]; then
+    record "cap-flood" fail major "the target anchor restarted under the flood — $detail"
+  elif [ "$rss_max" -gt "$CAP_FLOOD_RSS_MAX_MB" ]; then
+    record "cap-flood" fail major "the target anchor's memory passed the bar under the flood — $detail"
+  elif [ "$h1" -le "$h0" ]; then
+    record "cap-flood" fail major "the chain stopped committing under the flood — $detail"
+  else
+    record "cap-flood" pass major "the target anchor stayed up and bounded and the chain kept committing — $detail"
+  fi
+}
+
+cap_largest_block() {
+  local line bytes at
+  line="$(ssh_node val-a "sudo /usr/local/bin/silt chain-status -store /var/lib/silt 2>/dev/null | grep 'largest:'")"
+  bytes="$(printf '%s' "$line" | grep -oE '[0-9]+ bytes' | grep -oE '[0-9]+')"
+  at="$(printf '%s' "$line" | grep -oE 'height [0-9]+' | grep -oE '[0-9]+')"
+  if [ -z "$bytes" ]; then
+    record "cap-largest-block" gap minor "chain-status on val-a reported no 'largest:' line (a build without it) — unmeasured"
+    return
+  fi
+  local pct=$(( bytes * 100 / CAP_BLOCK_MAX_BYTES ))
+  if [ "$bytes" -lt "$CAP_BLOCK_MAX_BYTES" ]; then
+    record "cap-largest-block" pass major "the largest committed block on val-a is $bytes bytes at height ${at:-?} (${pct}% of the ${CAP_BLOCK_MAX_BYTES}-byte strict ceiling), after the fill, the outbid and the flood"
+  else
+    record "cap-largest-block" fail major "a committed block of $bytes bytes at height ${at:-?} reaches the ${CAP_BLOCK_MAX_BYTES}-byte strict ceiling — honest load would be refused"
+  fi
+}
+
+# LOCAL_PROOF: go test ./core/chain -run '^(TestCap|TestBondRegSeatableMirrorsTheCapPass)' -count=1 (the cap and its floor-box mirror; the load rows are WAN-only)
+flow_capsheet() {
+  [ "$(cap_meta "['capsheet']")" = 1 ] || return 0
+  require_nodes "cap-fill" major val-a val-b val-c val-d fetch-1 cap-1 cap-2 cap-3 cap-4 cap-new || return
+  if ! cap_fill; then
+    local r; for r in cap-outbid cap-throttle cap-flood cap-publish-latency; do
+      record "$r" skip major "skipped — the fleet did not fill the cap (cap-fill gap)"
+    done
+    cap_largest_block
+    return
+  fi
+  cap_publish_latency
+  cap_outbid
+  cap_throttle
+  cap_flood
+  cap_largest_block
+}
+
 run_all_scenarios() {
   ft_init_refs
   echo "  peers=$PEERS"
@@ -4046,6 +4375,7 @@ run_all_scenarios() {
   # on. It unwinds what it applied and verifies the interfaces came back clean,
   # but a position inside a randomized order would put every later flow's verdict
   # downstream of that teardown succeeding.
+  run_flow flow_capsheet                  # opt-in (CAPSHEET=1 FLOWS=capsheet): the bonded-set cap under load
   run_flow flow_impaired_commit           # the chain commits under injected latency/jitter/loss/reordering (IMPAIR=0 opts out)
   run_flow flow_scale_publish             # opt-in (SCALE=1 FLOWS=scale): publish throughput under a stepped load, with a sweep-only control
   run_flow flow_soak_publish_drain        # opt-in (SOAK=1, MATURING=0): launch publish/drain soak

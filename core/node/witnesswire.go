@@ -48,6 +48,9 @@ const (
 	// the rest: the box derives the changed-key set itself and verifies every proof against
 	// prevStateRoot, so a short or forged bundle stalls.
 	witnessCallBundle witnessCall = 5
+	// witnessCallEpochRecords is the sixth: this node's epoch-handoff records at boundary heights
+	// >= K (epochrecords.go). Like the rest it is untrusted; a light client verifies each record.
+	witnessCallEpochRecords witnessCall = 6
 )
 
 // witnessReq is one accessor call against a named head.
@@ -93,6 +96,8 @@ type witnessResp struct {
 	// no head in particular learns not only WHICH head it was answered from but WHERE that head
 	// sits — which is what it needs to ask a source for the block above it.
 	NextHeight uint64 `cbor:"9,keyasint"`
+	// Records are epoch-handoff records (witnessCallEpochRecords only).
+	Records [][]byte `cbor:"10,keyasint"`
 }
 
 // witnessReqMaxBytes bounds a decoded request. A request is attacker-chosen and decoding
@@ -128,14 +133,19 @@ const witnessBundleMaxBytes = 16 << 20
 // treat it as a lie and not to retry blindly.
 var errWitnessHeadMoved = errors.New("node: witness request names a head this server no longer holds")
 
+// witnessDeclined is the OK=false witness answer: every witness client reads it as "this provider
+// has no witness to serve" and asks another.
+func witnessDeclined() ports.Message {
+	raw, _ := cbor.Marshal(witnessResp{OK: false})
+	return ports.Message{Kind: ports.MsgWitnessReply, OK: false, Data: raw}
+}
+
 // serveWitness answers one witness request from this node's own committed chain. It is the
 // serving side and it has no discretion: it either produces what the provider holds, or it
-// answers OK=false. It never judges the asker and never varies its answer by who asked.
+// answers OK=false. It never judges the asker and never varies its answer by who asked. (The
+// serve limits run before it and may decline a stranger with the same OK=false answer.)
 func (n *Node) serveWitness(msg ports.Message) ports.Message {
-	deny := func() ports.Message {
-		raw, _ := cbor.Marshal(witnessResp{OK: false})
-		return ports.Message{Kind: ports.MsgWitnessReply, OK: false, Data: raw}
-	}
+	deny := witnessDeclined
 	if len(msg.Data) > witnessBlockMaxBytes {
 		return deny()
 	}
@@ -150,6 +160,16 @@ func (n *Node) serveWitness(msg ports.Message) ports.Message {
 	}
 	if n.chain == nil {
 		return deny()
+	}
+	if req.Call == witnessCallEpochRecords {
+		if req.K < 0 {
+			return deny()
+		}
+		raw, err := cbor.Marshal(witnessResp{OK: true, Records: n.epochRecordsFrom(uint64(req.K))})
+		if err != nil {
+			return deny()
+		}
+		return ports.Message{Kind: ports.MsgWitnessReply, OK: true, Data: raw}
 	}
 	// The cache is asked for the head the REQUEST names, not for whatever head this node is on.
 	// A box names one head for the whole of one validation, and this node keeps committing under
@@ -197,14 +217,16 @@ func (n *Node) serveWitness(msg ports.Message) ports.Message {
 		}
 		resp.Hashes, resp.Incl = cons, incl
 	case witnessCallBundle:
-		blk, err := chain.Decode(req.Block)
+		blk, err := chain.DecodeIngress(req.Block)
 		if err != nil {
 			return deny()
 		}
 		w, bErr := p.Bundle(*blk)
 		if bErr != nil {
 			// A provider that cannot build this block's bundle says so. It is not a lie and not
-			// a proof of anything; the asker walks on to the next provider.
+			// a proof of anything; the asker walks on to the next provider. The asker sees only
+			// "no bundle", so the reason is logged here.
+			n.logf(ports.LogInfo, "witness: could not build a state-root bundle for a box", "height", blk.Height, "err", bErr)
 			return deny()
 		}
 		raw, eErr := chain.EncodeStateRootWitness(w)
@@ -254,4 +276,5 @@ func (n *Node) retainWitnessHead() {
 		return
 	}
 	n.witnessProviders.Retain(n.chain)
+	n.recordEpochBoundary()
 }

@@ -13,13 +13,15 @@ package chain
 // attack against `idQualifies` — the function that decides whether an identity holds standing at
 // all — and reports one of two verdicts:
 //
-//	DENIED   the attack was driven and the identity earned no standing from it
-//	UNWIRED  the axis does not enter the standing number, so there is nothing here to deny
+//	DENIED     the attack was driven and the identity earned no standing from it
+//	BY DESIGN  the axis does not enter the standing number, by design, and the arm names where the
+//	           design handles it instead (its note): driven here to show the axis cannot be used to
+//	           buy standing, and nothing more
 //
-// UNWIRED IS A RESULT, NOT A SKIP. An axis that cannot deny anything because it is not connected to
-// standing is a fact about this build, and saying so in a test that runs is the difference between
-// a gap the project reports and a gap a reader has to discover. A skipped arm would report the same
-// silence as an arm that passes.
+// BY DESIGN IS A RESULT, NOT A SKIP. An axis that is not connected to standing is a fact about this
+// build, and saying so in a test that runs is the difference between a design the project states
+// and a gap a reader has to discover. A skipped arm would report the same silence as an arm that
+// passes. (It was labelled UNWIRED until 29 Nov 2026, which read as a missing defence.)
 //
 // EVERY ARM CARRIES A POSITIVE CONTROL ON ITS OWN AXIS. A denial is only evidence if the same
 // fixture can be made to GRANT standing by removing exactly the attack. Without that, an arm passes
@@ -43,13 +45,13 @@ import (
 type sybilArm struct {
 	axis    string
 	economy string // the scale a Sybil farm would be buying
-	verdict string // DENIED or UNWIRED, set by the arm that drives it
+	verdict string // DENIED or BY DESIGN, set by the arm that drives it
 	note    string
 }
 
 const (
-	denied  = "DENIED"
-	unwired = "UNWIRED"
+	denied   = "DENIED"
+	byDesign = "BY DESIGN"
 )
 
 // censusChain is an objective chain whose bond verifier the caller supplies, so an arm can model a
@@ -183,14 +185,16 @@ func TestSybilArm_SyntheticBytesEarnNothing(t *testing.T) {
 // ARM 3 — SELF-DEALT DEMAND
 // ─────────────────────────────────────────────────────────────────────────────
 
-// TestSybilArm_DemandIsUnwiredForStanding reports the demand axis as UNWIRED rather than denied,
+// TestSybilArm_DemandIsUnwiredForStanding reports the demand axis as BY DESIGN rather than denied,
 // and drives the fact rather than asserting it: standing is a function of the bond alone, so there
 // is no demand quantity for a self-dealing farm to inflate — and equally, none for the composition
 // to charge a Sybil for.
 //
-// This is the arm the release-candidate list means when it says an arm must be "reported UNWIRED
-// rather than denied". Reporting it is the point: an axis that cannot deny anything is a fact about
-// the build, and a reader should not have to discover it.
+// The design puts demand at the ledger firewall: served demand earns balance-lane credit and never
+// standing (an e2e test drives self-dealt demand end to end and it buys none). The release-candidate
+// list asked for this arm to be "reported UNWIRED rather than denied"; it was relabelled BY DESIGN on
+// 29 Nov 2026, with the reason, because UNWIRED read as a missing defence. The test name keeps the
+// old word so the record's references still resolve.
 func TestSybilArm_DemandIsUnwiredForStanding(t *testing.T) {
 	c := censusChain(t, objectiveVerify, 0)
 	k := key(830001)
@@ -216,15 +220,15 @@ func TestSybilArm_DemandIsUnwiredForStanding(t *testing.T) {
 		t.Fatalf("an identity with no bond at all holds standing %d", got)
 	}
 	t.Logf("arm 3 (self-dealt demand): %s — standing is the bonded size and nothing else, so served "+
-		"demand neither earns standing nor can be inflated to buy it. There is no denial to make "+
-		"here until the axis enters the standing number.", unwired)
+		"demand neither earns standing nor can be inflated to buy it. By design it earns "+
+		"balance-lane credit at the ledger firewall instead.", byDesign)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ARM 4 — MASSING IDENTITIES IN ONE FAILURE DOMAIN
 // ─────────────────────────────────────────────────────────────────────────────
 
-// TestSybilArm_DiversityIsUnwiredForStanding reports the diversity axis as UNWIRED for STANDING and
+// TestSybilArm_DiversityIsUnwiredForStanding reports the diversity axis as BY DESIGN for STANDING and
 // drives where it does bind: the concentration metric. A farm that masses N identities behind one
 // declared domain earns N full standings; the declaration only moves C2, which gates the maturity
 // shed rather than who is qualified.
@@ -251,7 +255,7 @@ func TestSybilArm_DiversityIsUnwiredForStanding(t *testing.T) {
 		"declared domain each hold full standing. The domain is committed and enters the C2 "+
 		"concentration metric that gates the maturity shed, not idQualifies. It is also SELF-DECLARED: "+
 		"the registrant supplies the number, so a splitter separates into 4 domains at no cost.",
-		unwired)
+		byDesign)
 
 	// The self-declaration, driven rather than asserted: the same four identities declaring four
 	// DIFFERENT domains are indistinguishable at the standing level from the four above.
@@ -266,7 +270,7 @@ func TestSybilArm_DiversityIsUnwiredForStanding(t *testing.T) {
 		if standingOf(c, id) != standingOf(c2, id) {
 			t.Fatalf("identity %d holds different standing under one declared domain (%d) than under "+
 				"four (%d) — if the declaration moved the standing number, this arm would be DENIED "+
-				"rather than UNWIRED and the census must be re-derived",
+				"rather than BY DESIGN and the census must be re-derived",
 				i, standingOf(c, id), standingOf(c2, id))
 		}
 	}
@@ -335,9 +339,9 @@ func TestSybilCostCensusIsComplete(t *testing.T) {
 		{axis: "possession", economy: "synthetic bytes standing in for storage",
 			verdict: denied, note: "a failing space-time proof earns no standing"},
 		{axis: "demand", economy: "self-dealt demand buying standing",
-			verdict: unwired, note: "served demand does not enter idQualifies"},
+			verdict: byDesign, note: "by design at the ledger firewall: served demand earns balance-lane credit, never standing, so it does not enter idQualifies"},
 		{axis: "diversity", economy: "massing identities behind one operator or subnet",
-			verdict: unwired, note: "the declared domain moves C2, not the standing number, and is self-declared"},
+			verdict: byDesign, note: "by design at the DHT address cap (observed /24, shadow mode through the launch): diversity bounds eclipse, not standing; the declared domain moves C2 and is self-declared"},
 		{axis: "retention", economy: "coasting on a single one-time proof",
 			verdict: denied, note: "standing lapses without renewal on the re-challenge cadence"},
 	}
@@ -350,19 +354,18 @@ func TestSybilCostCensusIsComplete(t *testing.T) {
 		switch a.verdict {
 		case denied:
 			deniedCount++
-		case unwired:
+		case byDesign:
 		default:
-			t.Fatalf("arm %q carries verdict %q; an arm is DENIED or UNWIRED and nothing else — "+
+			t.Fatalf("arm %q carries verdict %q; an arm is DENIED or BY DESIGN and nothing else — "+
 				"there is no third state that lets an arm avoid saying which it is", a.axis, a.verdict)
 		}
-		t.Logf("  %-10s %-8s %s", a.axis, a.verdict, a.economy)
+		t.Logf("  %-10s %-9s %s — %s", a.axis, a.verdict, a.economy, a.note)
 	}
 	if deniedCount == 0 {
 		t.Fatal("no arm denies anything: the cost claim has no operative content at all")
 	}
-	t.Logf("CENSUS: %d of %d axes deny an economy of scale at the standing level; %d are UNWIRED — "+
-		"they do not enter the standing number, so they deny nothing yet. Consensus standing is "+
-		"gated by the bond axis and its time dimension; the multiplicative interlock across all five "+
-		"is the destination, not today's guarantee.",
+	t.Logf("CENSUS: %d of %d axes deny an economy of scale at the standing level; %d are BY DESIGN — "+
+		"they do not enter the standing number, and each note names where the design handles it "+
+		"instead. Consensus standing is gated by the bond axis and its time dimension.",
 		deniedCount, len(census), len(census)-deniedCount)
 }

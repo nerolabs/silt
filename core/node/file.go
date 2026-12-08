@@ -246,6 +246,7 @@ func (n *Node) distributeFrom(src ports.ChunkStore, entry ports.Entry, m *manife
 					func(target ports.NodeID) {
 						placed++
 						groupPlaced++
+						n.Stats.ShardsPlaced++
 						if grp.column && !claimed[target] {
 							claimed[target] = true
 							if d := n.domainOf(target); d != 0 {
@@ -464,10 +465,33 @@ func (n *Node) SurvivorNakamoto(key ports.ChunkID) int {
 // (timeout / relay refusal); a sweep where every provider cleanly answered
 // "don't have it" is a real miss and retrying it would just burn time.
 func (n *Node) fetchFrom(id ports.ChunkID, provs []ports.NodeID, done func(bool)) {
+	n.fetchFromPolicy(id, provs, dialSoleCandidate, done)
+}
+
+// soleCandidatePolicy says what a corpse-gated holder means when it is the ONLY candidate left.
+type soleCandidatePolicy int
+
+const (
+	// dialSoleCandidate: dial it anyway. The negative cache is an optimization and must never be
+	// the reason a foreground fetch, or a repair-claim judge's evidence, comes up empty.
+	dialSoleCandidate soleCandidatePolicy = iota
+	// gateSoleCandidate: skip it like any other cooled corpse. Only the caretaker's own repair
+	// sweep uses this. A shard whose only holders are corpses costs that sweep a full retry
+	// ladder per shard (and a FetchAttempts re-sweep on top), and the sweep re-runs every tick, so
+	// without the gate a lost stripe, or one whose sole holder died, re-paid the ladders on every
+	// sweep forever: measured at 77-121 s per sweep at a 35 s tick, with the decaying cooldown
+	// never engaging. Skipping is bounded: the cooldown is capped (corpseStreakCap), any inbound
+	// message from the holder clears it, and a sweep past the cooldown dials it again. The worst
+	// case is a live sole holder written off for one cooldown, so the caretaker rebuilds a shard
+	// that existed; a judge never takes this path, so no bounty is paid on that verdict.
+	gateSoleCandidate
+)
+
+func (n *Node) fetchFromPolicy(id ports.ChunkID, provs []ports.NodeID, sole soleCandidatePolicy, done func(bool)) {
 	attempt := 0
 	var sweep func()
 	sweep = func() {
-		if ok, _ := n.store.Has(bg(), id); ok {
+		if ok, _ := (workingStore{n}).Has(bg(), id); ok {
 			// Defer: the first sweep runs on the caller's stack, so an
 			// inline done here recurses a per-column chain O(ids) deep when the
 			// column is already held.
@@ -517,8 +541,9 @@ func (n *Node) fetchFrom(id ports.ChunkID, provs []ports.NodeID, done func(bool)
 			// it must not trigger the FetchAttempts re-sweep amplification;
 			// the shard just goes unfetched this round and a later sweep, past
 			// the holder's cooldown, re-probes in case it recovered. Guarded by
-			// anyLive so we never skip our only remaining candidate.
-			if anyLive {
+			// anyLive so we never skip our only remaining candidate, unless the caller is the
+			// caretaker's sweep (gateSoleCandidate).
+			if anyLive || sole == gateSoleCandidate {
 				if n.corpseGated(provs[i], now) {
 					n.Stats.HolderDialsSkipped++
 					try(i + 1)
@@ -529,7 +554,7 @@ func (n *Node) fetchFrom(id ports.ChunkID, provs []ports.NodeID, done func(bool)
 				func(resp ports.Message, err error) {
 					if err == nil && resp.Found {
 						c := ports.Chunk{ID: id, Data: resp.Data}
-						if c.Verify() && n.store.Put(bg(), c) == nil { // a node that trusts is a bug
+						if c.Verify() && n.putPulled(c) == nil { // a node that trusts is a bug
 							// Debug narration: fetch-pulls write bytes with NO
 							// provider record — name them so a disk census can tell a
 							// pulled copy from a placed one.
@@ -553,7 +578,7 @@ func (n *Node) fetchFrom(id ports.ChunkID, provs []ports.NodeID, done func(bool)
 // by its own id (manifest chunks and uncoded files). Column shards are
 // fetched via fetchColumn instead.
 func (n *Node) FetchChunk(id ports.ChunkID, done func(error)) {
-	if ok, _ := n.store.Has(bg(), id); ok {
+	if ok, _ := (workingStore{n}).Has(bg(), id); ok { // hosted, or already pulled into scratch
 		// Defer the held fast path through the loop: fetchAll /
 		// fetchColumn advance their chains from this callback, so an inline
 		// return here recurses O(ids) deep over a fully-held list.
@@ -611,7 +636,7 @@ func (n *Node) fetchColumn(root ports.Hash, col int, ids []ports.ChunkID, done f
 // Trimming refs to k up front would make any k shards being unreachable a failure
 // the judge could have avoided by asking one more holder. The walk still traverses
 // as far as it must; it just stops paying once the need is met.
-func (n *Node) fetchStripeByColumn(root ports.Hash, refs []shardRef, enough func(fetched int) bool, done func(unfetched []ports.ChunkID, usedDomains map[uint64]int)) {
+func (n *Node) fetchStripeByColumn(root ports.Hash, refs []shardRef, enough func(fetched int) bool, sole soleCandidatePolicy, done func(unfetched []ports.ChunkID, usedDomains map[uint64]int)) {
 	var unfetched []ports.ChunkID
 	usedDomains := map[uint64]int{}
 	fetched := 0
@@ -626,7 +651,7 @@ func (n *Node) fetchStripeByColumn(root ports.Hash, refs []shardRef, enough func
 		}
 		r := refs[i]
 		n.resolveProviders(colKey(root, r.pos), func(provs []ports.NodeID) {
-			n.fetchFrom(r.id, provs, func(ok bool) {
+			n.fetchFromPolicy(r.id, provs, sole, func(ok bool) {
 				if !ok {
 					unfetched = append(unfetched, r.id)
 				} else {
@@ -732,28 +757,18 @@ func (n *Node) netGetEntry(reg ports.Registry, entry ports.Entry, h link.Handle,
 		}
 	}
 	snapshot(entry.ManifestChunks)
+	n.wantWorking(entry.ManifestChunks)
+	var wantedLeaves []ports.ChunkID
 	// settle disposes of the working set (drop, or host+announce on a retained
 	// success), then reports err. leaves is nil on the early error paths.
 	settle := func(m *manifest.Manifest, getErr error, after func(error)) {
-		var pulled []ports.ChunkID
-		candidates := append([]ports.ChunkID(nil), entry.ManifestChunks...)
-		if m != nil {
-			candidates = append(candidates, m.Leaves()...)
-		}
-		for _, id := range candidates {
-			if held[id] {
-				continue
-			}
-			if ok, _ := n.store.Has(bg(), id); ok {
-				pulled = append(pulled, id)
-			}
-		}
-		if retain && getErr == nil && m != nil {
+		// Only the pieces this fetch pulled are its own to drop or retain (releasePulled). The
+		// in-memory overflow is never hosted, so it is released whatever happens next.
+		keep := retain && getErr == nil && m != nil
+		pulled := n.releasePulled(append(append([]ports.ChunkID(nil), entry.ManifestChunks...), wantedLeaves...), !keep)
+		if keep {
 			n.retainPulled(m, h, pulled, func() { after(nil) })
 			return
-		}
-		for _, id := range pulled {
-			n.dropHosted(id)
 		}
 		if len(pulled) > 0 {
 			n.logf(ports.LogDebug, "netget working set dropped", "root", h.Root, "chunks", len(pulled))
@@ -765,17 +780,19 @@ func (n *Node) netGetEntry(reg ports.Registry, entry ports.Entry, h link.Handle,
 			settle(nil, fmt.Errorf("netget: %d of %d manifest chunks unreachable", len(missing), len(entry.ManifestChunks)), done)
 			return
 		}
-		m, err := pipeline.LoadFull(bg(), n.store, entry, h)
+		m, err := pipeline.LoadFull(bg(), workingStore{n}, entry, h)
 		if err != nil {
 			settle(nil, fmt.Errorf("netget: %w", err), done)
 			return
 		}
 		snapshot(m.Leaves())
+		wantedLeaves = m.Leaves()
+		n.wantWorking(wantedLeaves)
 		// Whatever ends up in the local store, the pipeline is the judge:
 		// it verifies every hash against the root and repairs from parity
 		// where it can.
 		finish := func() {
-			err := pipeline.Get(bg(), n.store, reg, h, w)
+			err := pipeline.Get(bg(), workingStore{n}, reg, h, w)
 			if err == nil {
 				// No root: an INFO line is written to this node's disk by default,
 				// and a dated list of the roots it read is a reading history.
@@ -823,19 +840,26 @@ func (n *Node) netGetEntry(reg ports.Registry, entry ports.Entry, h link.Handle,
 		// redesign filed as; correctness first, the cheaper shape second.
 		cols := columnsOf(m)
 		present := func(id ports.ChunkID) bool {
-			c, err := n.store.Get(bg(), id)
+			c, err := workingStore{n}.Get(bg(), id) // hosted, scratch, or overflow
 			return err == nil && c.Verify()
 		}
+		// The data columns in parallel, as a ranged read does: each is its own provider
+		// lookup and holder, so a fetch waits for its slowest column, not for the sum of them.
+		// One after another, a stranger 170 ms from the network paid ten lookups in a row —
+		// 24 s for a 15 KB poster on the test network (29 Nov 2026).
 		fetchCols := func(list []int, after func()) {
-			var next func(i int)
-			next = func(i int) {
-				if i == len(list) {
-					after()
-					return
-				}
-				n.fetchColumn(h.Root, list[i], cols[list[i]], func([]ports.ChunkID) { next(i + 1) })
+			if len(list) == 0 {
+				n.clock.AfterFunc(0, after)
+				return
 			}
-			next(0)
+			pending := len(list)
+			for _, c := range list {
+				n.fetchColumn(h.Root, c, cols[c], func([]ports.ChunkID) {
+					if pending--; pending == 0 {
+						after()
+					}
+				})
+			}
 		}
 		dataIDs := m.ChunkIDs()
 		stripes := (len(dataIDs) + m.K - 1) / m.K
@@ -940,7 +964,8 @@ func (n *Node) retainPulled(m *manifest.Manifest, h link.Handle, pulled []ports.
 	seen := make(map[ports.Hash]bool)
 	var keys []ports.ChunkID
 	for _, id := range pulled {
-		c, err := n.store.Get(bg(), id)
+		c, err := n.scratchStore().Get(bg(), id)
+		n.dropScratch(id) // hosted below, or not at all: the scratch copy is done either way
 		if err != nil {
 			continue
 		}

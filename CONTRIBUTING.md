@@ -50,6 +50,25 @@ review. The branch is protected to enforce it.
    [@nerolabs](https://github.com/nerolabs)). Address the findings.
 5. **Merge.** Squash-merge once approved and green. Delete the branch.
 
+## Releasing
+
+A release is a tag `v…` on `main`. The release commit does three things:
+
+1. **Set `releaseDate`** in `cmd/silt/lightrelease.go` to the commit's date.
+   A light client of the release stops trusting a network's launch
+   validators 30 days after it.
+2. **Checkpoint every shipped network that has handed off or is older than 30
+   days.** Add or move forward its entry in `releaseCheckpoints`: a recent
+   epoch boundary's height and block hash, read from a node you run. Light
+   clients and full nodes of the release both use it for one weak-subjectivity
+   period (30 days) from `releaseDate`, so the network's published join
+   command works without a hand-made `-ws-checkpoint`. Without it, a new node
+   on that network needs `-ws-checkpoint`, and a light client cannot start once
+   its launch trust expires.
+3. **Ship at least every three weeks** while nodes depend on release
+   checkpoints. The period is `chain.WeakSubjectivityPeriodSeconds`, a safety
+   bound; do not lengthen it to cover a slower release cadence.
+
 ## Commits & PRs
 
 - Small, focused PRs review faster than large ones.
@@ -65,8 +84,9 @@ limit, not claimed as an absolute (immutable #4 in
 [docs/TENETS.md](docs/TENETS.md)). If a change touches
 storage, serving, the chain, or the takedown path, call out the
 safety implications in your PR. To report a security vulnerability,
-**do not open a public issue** — a private disclosure path will be
-published; until then, contact the maintainer directly.
+**do not open a public issue**. Report it privately first, through
+GitHub's private vulnerability reporting on this repository or to
+security@silthq.com; see [`SECURITY.md`](SECURITY.md).
 
 ## Scope
 

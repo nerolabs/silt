@@ -2,13 +2,13 @@ package chainstore
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/nerolabs/silt/core/chain"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -17,9 +17,12 @@ import (
 // node sheds and releases.
 type objectiveWorld struct {
 	cfg  chain.Config
-	prop ed25519.PrivateKey
+	prop *hybridsig.PrivateKey
 	// answer is the bond proof each renewal carries.
 	answer []byte
+	// carrier makes every block from height 2 carry its parent's commit certificate in LastCommit,
+	// as a live proposer's does (HeadCarrier), so the store keeps those carriers shed.
+	carrier bool
 }
 
 const renewEvery = 7
@@ -44,7 +47,7 @@ func (w objectiveWorld) fresh() *chain.Chain {
 }
 
 func (w objectiveWorld) bondRoot() ports.Hash {
-	return ports.HashBytes(w.prop.Public().(ed25519.PublicKey))
+	return ports.HashBytes(w.prop.Public())
 }
 
 func (w objectiveWorld) genesis(t *testing.T, c *chain.Chain) {
@@ -73,6 +76,9 @@ func (w objectiveWorld) commit(t *testing.T, c *chain.Chain, wr *Writer, i int) 
 			Token:          &ports.PublishToken{Serial: []byte(fmt.Sprintf("serial-%d", i))}}}}
 	if i%renewEvery == 0 {
 		b.BondRegs = []chain.BondReg{chain.NewBondReg(w.prop, w.bondRoot(), 8<<20, w.answer, prev, 1)}
+	}
+	if w.carrier {
+		b.LastCommit = c.HeadCarrier()
 	}
 	if err := c.PopulateEra4Roots(&b); err != nil {
 		t.Fatalf("roots at %d: %v", h, err)
@@ -300,4 +306,14 @@ func TestShedProofsLeaveTheFile(t *testing.T) {
 		t.Fatalf("%d of %d saves rewrote the file", rewrites, n)
 	}
 	t.Logf("file %d bytes, %d blocks shed on disk, %d stale proof bytes, %d rewrites in %d saves", size, shedOnDisk, stale, rewrites, n)
+}
+
+// TestALayerProofCountsAsShedWeight: a stacked initialization's layer proofs are heavy bond proofs a
+// prune sheds, so they count toward the weight that decides when the file is rewritten. Counting
+// only registration answers left a stacked network's file unrewritten.
+func TestALayerProofCountsAsShedWeight(t *testing.T) {
+	b := &chain.Block{BondInits: []chain.BondInit{{Proof: make([]byte, 700<<10)}}, BondRegs: []chain.BondReg{{Answer: make([]byte, 5<<10)}}}
+	if got, want := proofBytes(b), int64(705<<10); got != want {
+		t.Fatalf("proofBytes = %d, want %d (layer proof plus answer)", got, want)
+	}
 }

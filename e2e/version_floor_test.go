@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nerolabs/silt/adapters/identity"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/release"
 )
 
@@ -52,7 +53,10 @@ func readFloorStatus(t *testing.T, base, token string) floorStatus {
 	return s
 }
 
-var reMaintainerPub = regexp.MustCompile(`maintainer public key: ([0-9a-f]{64})`)
+// reMaintainerPub reads the whole hybrid public key keygen prints (1,344 bytes, 2,688 hex digits;
+// the caller checks the width). It once read exactly 64, an Ed25519 key's width, and handed the
+// daemon a truncated key it refuses.
+var reMaintainerPub = regexp.MustCompile(`maintainer public key: ([0-9a-f]+)`)
 
 // TestVersionFloorOverTCP is item 19's fourth clause on real processes: four validators on one
 // network whose genesis names three maintainer keys at threshold 2. Three present as upgraded to
@@ -77,6 +81,9 @@ func TestVersionFloorOverTCP(t *testing.T) {
 		m := reMaintainerPub.FindStringSubmatch(out)
 		if m == nil {
 			t.Fatalf("keygen printed no public key:\n%s", out)
+		}
+		if len(m[1]) != 2*hybridsig.PublicKeySize {
+			t.Fatalf("keygen printed a %d-hex-digit key, want a hybrid public key (%d)", len(m[1]), 2*hybridsig.PublicKeySize)
 		}
 		pubs = append(pubs, m[1])
 	}
@@ -131,6 +138,13 @@ func TestVersionFloorOverTCP(t *testing.T) {
 		}
 		return strings.Join(hs, "\n")
 	}
+
+	// Every validator bonds before the floor is raised, the old node included: once the floor is
+	// enforced, the upgraded validators refuse the old node's consensus messages, its stacked
+	// initialization steps among them, so a bond still initializing then would never complete.
+	// Four stacked bonds at the e2e draw window: about 91 s for three anchors and 2 min for a joiner
+	// (Try silt, 6 Dec 2026); 5 min for margin.
+	a.waitFor(t, regexp.MustCompile(`chain: saved .* bonded=4 `), 5*time.Minute)
 
 	// Content published while every node is current, so the old node holds some of it.
 	src := filepath.Join(t.TempDir(), "payload.bin")

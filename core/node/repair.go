@@ -121,7 +121,10 @@ func (n *Node) AnnounceHeld(done func(int)) {
 		if m, ok := n.proofMeta[id]; ok { // resident: Root+Column, no paging in this all-held sweep
 			key = placementKey(m.Root, id, m.Column)
 		}
-		n.provs.Add(n.providerRecord(key))
+		// No local record is signed here. Signing one per held piece up front — 300k hybrid
+		// signatures per sweep, on the loop — was 60% of a storage node's CPU on the test
+		// network. The node answers for what it holds on demand (withSelfIfHeld), and the paced
+		// announce below refreshes the local record as it reaches each key.
 		held++
 		if !seen[key] {
 			seen[key] = true
@@ -165,44 +168,79 @@ func (n *Node) StartReprovide() {
 // With domain diversity on (H5-B) the target set is the K NodeID-closest PLUS a
 // domain-SPREAD near set, so the record also lands on honest nodes in domains an
 // adversary surrounding the closest NodeIDs doesn't control — keeping it findable.
+// An announce sweep is PACED. A storage node holds ~10^5 keys, each a lookup plus an
+// announcement to each of its closest nodes; sweeping that as fast as the network answers
+// starved the test network's whole VM — six nodes on two vCPUs, a sweep every 15 minutes —
+// until its own network interface timed out. Discoverability does not ride on the sweep: a
+// holder answers for what it holds (withSelfIfHeld), and placement puts pieces on the nodes a
+// lookup asks. The sweep only refreshes records elsewhere, so it can take its time.
+const (
+	announceInFlight  = 4
+	announcePerSecond = 5 // 20 still kept six nodes on two vCPUs at ~27% CPU each: each key is ~10 RPCs
+)
+
 func (n *Node) announceAll(ids []ports.ChunkID, done func()) {
-	var next func(i int)
-	next = func(i int) {
-		if i == len(ids) {
-			done()
-			return
-		}
-		id := ids[i]
+	if len(ids) == 0 {
+		done()
+		return
+	}
+	next, finished := 0, 0
+	var start func()
+	one := func(id ports.ChunkID) {
 		n.IterativeFindNode(id, func(closest []ports.NodeID) {
-			targets := n.announceTargets(id, closest)
-			var send func(j int)
-			send = func(j int) {
-				if j == len(targets) {
-					next(i + 1)
-					return
+			var targets []ports.NodeID
+			for _, t := range n.announceTargets(id, closest) {
+				if t == n.id {
+					continue
 				}
-				if targets[j] == n.id {
-					send(j + 1)
-					return
-				}
-				// Don't re-announce to a cooled-dead target: planting a record on a
-				// holder we just failed to reach only eats another full RequestTimeout
-				// (the announce leak — the last ungated provider-record consumer;
-				// resolve/repair/walk are already gated). A dead announce target can't
-				// store the record anyway, so skipping loses nothing.
-				if n.corpseGated(targets[j], n.clock.Now()) {
+				if n.corpseGated(t, n.clock.Now()) {
 					n.Stats.HolderDialsSkipped++
-					send(j + 1)
+					continue
+				}
+				targets = append(targets, t)
+			}
+			finish := func() {
+				finished++
+				if finished == len(ids) {
+					done()
 					return
 				}
-				rec := n.providerRecord(id) // self-certifying announcement (H5)
-				n.request(targets[j], ports.Message{Kind: ports.MsgAddProvider, Target: id, Provider: &rec},
-					func(ports.Message, error) { send(j + 1) })
+				start()
 			}
-			send(0)
+			rec := n.providerRecord(id) // self-certifying announcement (H5)
+			n.provs.Add(rec)            // and this node's own record, refreshed at the paced rate
+			if len(targets) == 0 {
+				finish()
+				return
+			}
+			pending := len(targets)
+			for _, t := range targets { // a key's targets in parallel too
+				n.request(t, ports.Message{Kind: ports.MsgAddProvider, Target: id, Provider: &rec},
+					func(ports.Message, error) {
+						if pending--; pending == 0 {
+							finish()
+						}
+					})
+			}
 		})
 	}
-	next(0)
+	// At most announceInFlight keys at once, and at most announcePerSecond started per second.
+	gap := ports.Second / announcePerSecond
+	paused := false
+	start = func() {
+		if paused || next >= len(ids) || next-finished >= announceInFlight {
+			return
+		}
+		id := ids[next]
+		next++
+		one(id)
+		paused = true
+		n.clock.AfterFunc(gap, func() {
+			paused = false
+			start()
+		})
+	}
+	start()
 }
 
 // announceTargets is the set of nodes to plant a provider record on: the distance-
@@ -473,7 +511,7 @@ func (n *Node) probeShard(id ports.ChunkID, key ports.Hash, includeLocal bool, d
 	domains := map[uint64]bool{}
 	holders := map[ports.NodeID]bool{} // the PEERS that confirmed the bytes (never this node)
 	found := false
-	if includeLocal {
+	if includeLocal && !n.transient(id) { // a borrowed or fetch-only piece is not a holder
 		if ok, _ := n.store.Has(bg(), id); ok {
 			found = true
 			if n.domainID != 0 {
@@ -487,21 +525,11 @@ func (n *Node) probeShard(id ports.ChunkID, key ports.Hash, includeLocal bool, d
 		// sweep — the same dial-storm the fetch path fixed. Unfixed on
 		// the probe path it stalls a repair sweep so badly it never completes,
 		// so the caretaker never registers the loss and never repairs (the churn
-		// field-test stall). Guarded by anyLive so we never skip the only
-		// candidate: a lone holder that restarted and is re-announcing must
-		// still be probed, not written off as gone.
+		// field-test stall). Only the caretaker's sweep probes here, so a SOLE
+		// cooled holder is skipped too (gateSoleCandidate, file.go): the cooldown
+		// is capped and cleared by any inbound message, so a lone holder that
+		// restarted is re-probed once its cooldown lapses.
 		now := n.clock.Now()
-		anyLive := false
-		for _, p := range provs {
-			if p == n.id {
-				continue
-			}
-			if n.corpseGated(p, now) {
-				continue
-			}
-			anyLive = true
-			break
-		}
 		var try func(i int)
 		try = func(i int) {
 			if i >= len(provs) {
@@ -514,12 +542,10 @@ func (n *Node) probeShard(id ports.ChunkID, key ports.Hash, includeLocal bool, d
 			}
 			// A cooldown skip reports this holder as absent for this sweep; a
 			// later sweep past its cooldown re-probes in case it recovered.
-			if anyLive {
-				if n.corpseGated(provs[i], now) {
-					n.Stats.HolderDialsSkipped++
-					try(i + 1)
-					return
-				}
+			if n.corpseGated(provs[i], now) {
+				n.Stats.HolderDialsSkipped++
+				try(i + 1)
+				return
 			}
 			pr := provs[i]
 			n.request(pr, ports.Message{Kind: ports.MsgHasChunk, ChunkID: id},
@@ -726,7 +752,7 @@ func (n *Node) repairStripeFetch(m *manifest.Layout, p erasure.Params, stripeRef
 	// nil budget: repair wants EVERY surviving column, because usedDomains is a
 	// census the re-seed reads and a partial one would place a rebuilt shard into a
 	// domain the walk simply never looked at.
-	n.fetchStripeByColumn(root, stripeRefs, nil, func(unfetched []ports.ChunkID, usedDomains map[uint64]int) {
+	n.fetchStripeByColumn(root, stripeRefs, nil, gateSoleCandidate, func(unfetched []ports.ChunkID, usedDomains map[uint64]int) {
 		// Build the stripe from whatever actually arrived.
 		shards := make([][]byte, p.N)
 		for _, r := range stripeRefs {

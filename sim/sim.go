@@ -10,8 +10,6 @@ package sim
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/sha256"
 	"fmt"
 	"math/rand"
 
@@ -19,6 +17,7 @@ import (
 	"github.com/nerolabs/silt/adapters/simclock"
 	"github.com/nerolabs/silt/adapters/simnet"
 	"github.com/nerolabs/silt/core/crypto"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/node"
 	"github.com/nerolabs/silt/core/pipeline"
 	"github.com/nerolabs/silt/core/registry"
@@ -81,12 +80,12 @@ func newCluster(seed int64, nNodes int, netCfg simnet.Config, nodeCfg node.Confi
 
 	for i := 0; i < nNodes; i++ {
 		var id ports.NodeID
-		var key ed25519.PrivateKey
+		var key *hybridsig.PrivateKey
 		if keyed {
-			keySeed := make([]byte, ed25519.SeedSize)
-			rng.Read(keySeed)
-			key = ed25519.NewKeyFromSeed(keySeed)
-			id = sha256.Sum256(key.Public().(ed25519.PublicKey))
+			var keySeed [hybridsig.SeedSize]byte
+			rng.Read(keySeed[:])
+			key = hybridsig.MustPrivateKey(keySeed)
+			id = key.NodeID()
 		} else {
 			rng.Read(id[:])
 		}

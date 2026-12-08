@@ -8,8 +8,7 @@
 package node
 
 import (
-	"crypto/ed25519"
-
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -18,7 +17,7 @@ import (
 // SAME key whose hash is the NodeID, so a record it signs verifies against this
 // node's ID. EnableChain sets the same field for validators; calling both is
 // fine. No-op behavior when never called: records are left unsigned (legacy).
-func (n *Node) SetSigner(priv ed25519.PrivateKey) { n.signer = priv }
+func (n *Node) SetSigner(priv *hybridsig.PrivateKey) { n.signer = priv }
 
 func (n *Node) requireSignedProviders() bool { return n.cfg.RequireSignedProviders }
 
@@ -30,11 +29,11 @@ func (n *Node) requireSignedProviders() bool { return n.cfg.RequireSignedProvide
 func (n *Node) providerRecord(key ports.Hash) ports.ProviderRecord {
 	rec := ports.ProviderRecord{Key: key, ID: n.id}
 	if n.signer != nil {
-		rec.PubKey = append([]byte(nil), n.signer.Public().(ed25519.PublicKey)...)
+		rec.PubKey = append([]byte(nil), n.signer.Public()...)
 		if n.cfg.ProviderRecordTTL > 0 {
 			rec.Expiry = int64(n.clock.Now().Add(n.cfg.ProviderRecordTTL))
 		}
-		rec.Sig = ed25519.Sign(n.signer, ports.ProviderSigningBytes(key, n.id, rec.Expiry))
+		rec.Sig = n.signer.Sign(ports.ProviderSigDomain, ports.ProviderSigningBytes(key, n.id, rec.Expiry))
 	}
 	return rec
 }
@@ -86,4 +85,78 @@ func (n *Node) acceptedProviderIDs(key ports.Hash, recs []ports.ProviderRecord) 
 		}
 	}
 	return out
+}
+
+// SetWriterOracle tells the node which peers connect from operator-listed writer addresses
+// (-writers), so it can hold a non-writer's provider records to content it already knows.
+func (n *Node) SetWriterOracle(o ports.WriterOracle) { n.writers = o }
+
+// knownKeyFor reports whether to keep from's provider record for key. A writer's always; a
+// non-writer's only for a key this node, or a writer, already provides — content the operator
+// published. Otherwise a joiner could announce "I hold X" for any hash and make the operator's
+// nodes an index of who holds content the operator never published. A viewer re-serving the
+// operator's own files announces keys that are already known, and is kept.
+func (n *Node) knownKeyFor(from ports.NodeID, key ports.Hash) bool {
+	if n.writers == nil || n.writers.IsWriter(from) {
+		return true
+	}
+	for _, p := range n.provs.IDs(key) {
+		if p == n.id || n.writers.IsWriter(p) {
+			return true
+		}
+	}
+	return false
+}
+
+// heldKeyIndexAge is how stale the held-key index may get. A piece stored since the last
+// rebuild already has a fresh provider record from its store; one dropped since is answered
+// for at most this much longer, and a fetch that finds it gone moves on.
+const heldKeyIndexAge = 60 * ports.Second
+
+// withSelfIfHeld adds a fresh, signed record for this node to recs when it holds a piece
+// under key and recs does not already name it. A holder is the ground truth for what it
+// holds; its own stored record could lapse (a 30-minute TTL against a re-announce sweep that
+// took hours) and the node would answer "no providers" for content on its own disk — which
+// is how every film re-imported more than half an hour earlier became unfindable.
+func (n *Node) withSelfIfHeld(key ports.Hash, recs []ports.ProviderRecord) []ports.ProviderRecord {
+	for _, r := range recs {
+		if r.ID == n.id {
+			return recs
+		}
+	}
+	if !n.holdsKey(key) {
+		return recs
+	}
+	return append(recs, n.providerRecord(key))
+}
+
+// holdsKey reports whether this node holds a piece under placement key: a piece stored under
+// its own id (a manifest chunk, an uncoded chunk), or a coded shard of a column whose key it
+// is (an index over proofMeta, rebuilt at most every heldKeyIndexAge).
+func (n *Node) holdsKey(key ports.Hash) bool {
+	if n.chunkDenied(ports.ChunkID(key)) {
+		return false
+	}
+	// A piece in a fetch's working set is being READ, not hosted. Answering for it would name
+	// this node as a provider of what it is fetching — the (fetcher, content) link the privacy
+	// design forbids, and the leak TestPublishersAndFetchersCannotBeLinkedToTheirObjects caught.
+	// A node that keeps what it fetched (-serve-fetched) hosts it through retainPulled, which
+	// gives it a proof and announces it on purpose.
+	if n.workingWant[ports.ChunkID(key)] > 0 {
+		return false
+	}
+	if ok, _ := n.store.Has(bg(), ports.ChunkID(key)); ok {
+		return true
+	}
+	now := n.clock.Now()
+	// Rebuilt on age alone: rebuilding whenever proofMeta changed size meant a full pass over
+	// ~10^5 entries on every lookup while a node was still reloading or taking new pieces.
+	if n.heldKeys == nil || now >= n.heldKeysAt.Add(heldKeyIndexAge) {
+		idx := make(map[ports.Hash]bool, len(n.proofMeta))
+		for id, m := range n.proofMeta {
+			idx[placementKey(m.Root, id, m.Column)] = true
+		}
+		n.heldKeys, n.heldKeysAt, n.heldKeysLen = idx, now, len(n.proofMeta)
+	}
+	return n.heldKeys[key]
 }

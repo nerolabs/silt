@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache: true
       - name: gofmt
         run: |
@@ -29,6 +29,11 @@ jobs:
           fi
       - name: go vet
         run: go vet ./...
+      - name: cross-compile every release target (build.sh's list; a Unix-only call broke Windows unseen)
+        run: |
+          for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+            GOOS=${t%/*} GOARCH=${t#*/} go build -o /dev/null ./cmd/silt || { echo "silt does not build for $t"; exit 1; }
+          done
       - name: cloudtest shell lint (no unbraced $var before a multibyte char — bash-3.2 set -u crash)
         run: ./integration/cloudtest/check_shell_multibyte.sh
       - name: cloudtest local-proof parity lint (every graded flow declares its LOCAL_PROOF or an explicit n/a)
@@ -170,13 +175,20 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache: true
       - name: go test -race
         # -short skips e2e: its subprocesses aren't race-instrumented, so
         # the coverage isn't worth the minutes; the dedicated e2e job runs
         # the full form.
-        run: go test -race -short ./...
+        # -timeout 40m: core/node alone took about 454 s under -race on main, and the
+        # model-check arrangement sweeps (every seeded proposer order, every placement)
+        # took it past go test's default 10 minutes (5 Dec 2026). Hybrid signatures
+        # (Ed25519 + ML-DSA-44) cost about 2.6x under -race: core/node took 1187.9 s
+        # of the old 20m at 97a254fb and timed out at 3a02c929 with a test progressing
+        # normally (6 Dec 2026). 40m doubles the measured need. The job sets no
+        # timeout-minutes, so GitHub's 360-minute default cannot cut in first.
+        run: go test -race -short -timeout 40m ./...
 
   bbootstrap:
     name: Go — the `bbootstrap` build tag
@@ -185,7 +197,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache: true
       # THE DEFAULT BINARY MUST CONTAIN NO PART OF THE INSTRUMENT. No Go test can assert
       # this, because a test that can see the symbol is running in the build that has it.
@@ -270,7 +282,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache: true
       # THE OTHER DIRECTION OF THE bbootstrap CHECK ABOVE. That step reads the linked
       # binary to prove a mechanism is ABSENT; this one reads it to prove the lanes the
@@ -286,6 +298,50 @@ jobs:
       - name: Lint — a lane the release checklist claims must be reachable in ./cmd/silt
         run: python3 scripts/check_reachability.py
 
+  e2e-long:
+    name: Go — multi-process e2e, long drills (real TCP)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+      - name: go test ./e2e (long drills)
+        # The e2e job's four longest drills, split out by measured duration (6 Dec 2026, local:
+        # version floor 542 s, crash drill 255 s, repair bounty 239 s, false repair claim 218 s)
+        # so neither job nears 45 minutes. The e2e job skips exactly these four.
+        run: go test ./e2e/ -count=1 -v -timeout 45m -run '^(TestVersionFloorOverTCP|TestValidatorKilledMidConsensusRestartsWithoutContradictingItself|TestRepairBountyPaysOnTheWire|TestFalseRepairClaimIsSlashedOverTCP)$'
+
+  e2e-eras:
+    name: Go — era rehearsals (multi-process, real TCP)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+      - name: go test ./e2e (era rehearsals)
+        # A validator-activated era keeps every published file, after and before the
+        # hand-off. Split from the e2e job so neither job nears its timeout.
+        run: go test ./e2e/ -count=1 -v -timeout 30m -run '^(TestAValidatorActivatedEraKeepsTheCatalog|TestAnEraActivatesBeforeTheHandOffAndKeepsTheCatalog)$'
+
+  e2e-handoff:
+    name: Go — hand-off drills (multi-process, real TCP)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+      - name: go test ./e2e (hand-off drills)
+        # A frozen epoch set smaller than -quorum, a set that shrinks after the hand-off, and a
+        # restart in a small set: each waits out bond lapses and epoch boundaries, minutes apiece,
+        # so they run here and not in the e2e job.
+        run: go test ./e2e/ -count=1 -v -timeout 40m -run '^(TestAHandOffSetBelowTheQuorumFloorKeepsCommitting|TestASetThatShrinksBelowTheQuorumFloorKeepsCommitting|TestASmallSetResumesAfterAMemberRestarts)$'
+
   e2e:
     name: Go — multi-process e2e (real TCP)
     runs-on: ubuntu-latest
@@ -293,7 +349,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache: true
       - name: go test ./e2e
         # Builds the silt binary and drives real daemons over TCP:
@@ -305,7 +361,17 @@ jobs:
         # panic at the poll loop, not a test verdict). 35m since the package
         # took 22 of 25 minutes on a loaded runner and the crash drill may retry a
         # crash the network finished without its victim.
-        run: go test ./e2e/ -count=1 -v -timeout 35m
+        # 45m: the crash drill's aim window is 240 s per attempt (30 Nov 2026).
+        # The two era rehearsals run in their own job (e2e-eras below): together they
+        # take 7-8 minutes and pushed this package past 45 minutes on a loaded runner.
+        # The four longest drills run in e2e-long below: with every validator bonding through
+        # stacked initialization, the package took 45 minutes locally without the era
+        # rehearsals (6 Dec 2026), and those four were 21 of them.
+        # SILT_E2E_LOG_DIR: a failing test keeps every daemon's output and node log there, and
+        # the last step uploads them, so a CI-only failure can be read (6 Dec 2026).
+        env:
+          SILT_E2E_LOG_DIR: ${{ runner.temp }}/e2e-logs
+        run: mkdir -p "$SILT_E2E_LOG_DIR" && go test ./e2e/ -count=1 -v -timeout 45m -skip '^(TestAValidatorActivatedEraKeepsTheCatalog|TestAnEraActivatesBeforeTheHandOffAndKeepsTheCatalog|TestAHandOffSetBelowTheQuorumFloorKeepsCommitting|TestASetThatShrinksBelowTheQuorumFloorKeepsCommitting|TestASmallSetResumesAfterAMemberRestarts|TestVersionFloorOverTCP|TestValidatorKilledMidConsensusRestartsWithoutContradictingItself|TestRepairBountyPaysOnTheWire|TestFalseRepairClaimIsSlashedOverTCP)$'
       - name: go test -race ./e2e (in-process paid-relay seam)
         # The paid-relay e2e (TestPaidRelaySessionEndToEnd) is IN-PROCESS: it
         # runs real event loops + goroutines in this test binary, not spawned
@@ -323,6 +389,14 @@ jobs:
           echo "$out"
           echo "$out" | grep -q '^=== RUN   TestPaidRelaySessionEndToEnd$' || {
             echo "::error::the paid-relay -race step matched NO test — the -run filter is stale (was the test renamed?)"; exit 1; }
+      - name: Keep every failing e2e test's daemon logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-daemon-logs
+          path: ${{ runner.temp }}/e2e-logs/
+          retention-days: 14
+          if-no-files-found: warn
 
   nat-integration:
     name: Integration — cross-NAT over a real relay (docker)
@@ -331,7 +405,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache: true
       - name: Cross-NAT publish → fetch through the relay (+ restart survival)
         # Stands up two NATed daemons + a public relay in real container
@@ -351,7 +425,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache: true
       - name: Cone NAT is punchable — raw primitive (direct connection through both NATs)
         run: ./integration/nat/probe.sh
@@ -428,7 +502,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache: true
       - name: examples/try-a-local-network.sh --check
         # The first thing a newcomer runs: three objective validators and a storage node on
@@ -441,7 +515,21 @@ jobs:
         # minutes — one of them through a storage node. Every fetch must come back bit-perfect and
         # every floor box must accept the blocks it judges.
         timeout-minutes: 12
+        env:
+          # Kept in the runner's temp directory so the step below can upload it on failure.
+          SILT_LIVE_DIR: ${{ runner.temp }}/silt-live
         run: ./examples/live-network.sh --check 180
+      - name: Keep every node's and every floor box's logs when the live network fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: try-silt-live-network-logs
+          path: |
+            ${{ runner.temp }}/silt-live/*.out
+            ${{ runner.temp }}/silt-live/*/debug.log
+            ${{ runner.temp }}/silt-live/people.log
+          retention-days: 14
+          if-no-files-found: warn
 
   security:
     name: Security — govulncheck and a full-history secrets scan
@@ -452,7 +540,7 @@ jobs:
           fetch-depth: 0 # the secrets scan reads every commit, not only the tip
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache: true
       - name: govulncheck — known vulnerabilities in code silt calls
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...

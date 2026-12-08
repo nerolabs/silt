@@ -1,9 +1,9 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -44,7 +44,7 @@ var seamEras = []struct {
 // seamEra is one era's chain plus the keys that sign for it.
 type seamEra struct {
 	c      *Chain
-	ak, vk []ed25519.PrivateKey
+	ak, vk []*hybridsig.PrivateKey
 	era4   bool
 }
 
@@ -54,13 +54,13 @@ func newSeamEra(t *testing.T, nAnchors, nBonded int, era3, era4 uint64, epochBlo
 	t.Helper()
 	const bond = int64(20) << 20
 
-	ak := make([]ed25519.PrivateKey, nAnchors)
+	ak := make([]*hybridsig.PrivateKey, nAnchors)
 	anchors := map[ports.NodeID]bool{}
 	for i := range ak {
 		ak[i] = key(int64(9200 + i))
 		anchors[idOf(ak[i])] = true
 	}
-	vk := make([]ed25519.PrivateKey, nBonded)
+	vk := make([]*hybridsig.PrivateKey, nBonded)
 	for i := range vk {
 		vk[i] = key(int64(9300 + i))
 	}
@@ -76,6 +76,11 @@ func newSeamEra(t *testing.T, nAnchors, nBonded int, era3, era4 uint64, epochBlo
 	g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
 	for i, k := range vk {
 		g.BondRegs = append(g.BondRegs, bondRegDom(k, bond, ports.Hash{}, uint64(i+1)))
+	}
+	// The anchors bond too: from v5 the hand-off needs a strict majority of them bonded (rule (i),
+	// anchorMajorityIn). Anchors are skipped by the maturity metric, so this moves no coefficient.
+	for i, k := range ak {
+		g.BondRegs = append(g.BondRegs, bondRegDom(k, bond, ports.Hash{}, uint64(100+i)))
 	}
 	Sign(g, ak[0])
 	if err := c.AppendGenesis(*g); err != nil {
@@ -93,7 +98,7 @@ func newSeamEra(t *testing.T, nAnchors, nBonded int, era3, era4 uint64, epochBlo
 // over that hash. At v5 it moves to the LastCommit carrier, which IS folded into the
 // hash. Any consensus state derived from an un-hash-covered field can be rewritten by a
 // fork that matches our hashes block for block.
-func (w *seamEra) mint(t *testing.T, signers, seat []ed25519.PrivateKey, seed byte) *Block {
+func (w *seamEra) mint(t *testing.T, signers, seat []*hybridsig.PrivateKey, seed byte) *Block {
 	t.Helper()
 	prev, next := w.c.Head()
 	b := &Block{Height: next, Prev: prev, Entries: []ports.Entry{entry(seed)}}
@@ -122,7 +127,7 @@ func (w *seamEra) mint(t *testing.T, signers, seat []ed25519.PrivateKey, seed by
 	// Below v5 the attestations are the seating, so the seat set signs.
 	sign := signers
 	if !w.era4 {
-		sign = append(append([]ed25519.PrivateKey{}, signers...), seat...)
+		sign = append(append([]*hybridsig.PrivateKey{}, signers...), seat...)
 	}
 	twoPhaseSign(b, sign, w.c.ChainID())
 	return b
@@ -133,7 +138,7 @@ func (w *seamEra) mint(t *testing.T, signers, seat []ed25519.PrivateKey, seed by
 // only while the network is young — and the V validators carry real bonds in distinct
 // domains. That is the sharpest form of the seam, and the form a real launch takes:
 // anchors are expected to shed, not to have been quietly bonded all along.
-func seamNetwork(t *testing.T, nAnchors, nBonded int) (*Chain, []ed25519.PrivateKey, []ed25519.PrivateKey) {
+func seamNetwork(t *testing.T, nAnchors, nBonded int) (*Chain, []*hybridsig.PrivateKey, []*hybridsig.PrivateKey) {
 	return seamNetworkEpochs(t, nAnchors, nBonded, 0)
 }
 
@@ -141,17 +146,17 @@ func seamNetwork(t *testing.T, nAnchors, nBonded int) (*Chain, []ed25519.Private
 // epochBlocks 0 disables epochs — the live-recompute path a trusted/demo swarm takes.
 // Any positive cadence is the untrusted-validator posture, where the finality quorum and
 // the weight quorum are read from a snapshot frozen at the last finalized boundary.
-func seamNetworkEpochs(t *testing.T, nAnchors, nBonded int, epochBlocks uint64) (*Chain, []ed25519.PrivateKey, []ed25519.PrivateKey) {
+func seamNetworkEpochs(t *testing.T, nAnchors, nBonded int, epochBlocks uint64) (*Chain, []*hybridsig.PrivateKey, []*hybridsig.PrivateKey) {
 	t.Helper()
 	const bond = int64(20) << 20
 
-	ak := make([]ed25519.PrivateKey, nAnchors)
+	ak := make([]*hybridsig.PrivateKey, nAnchors)
 	anchors := map[ports.NodeID]bool{}
 	for i := range ak {
 		ak[i] = key(int64(9200 + i))
 		anchors[idOf(ak[i])] = true
 	}
-	vk := make([]ed25519.PrivateKey, nBonded)
+	vk := make([]*hybridsig.PrivateKey, nBonded)
 	for i := range vk {
 		vk[i] = key(int64(9300 + i))
 	}
@@ -181,11 +186,11 @@ func seamNetworkEpochs(t *testing.T, nAnchors, nBonded int, epochBlocks uint64) 
 // applied, carry the maturity coefficient over the bar and trip the one-way latch. The
 // proposer is an anchor because a young network admits no other proposer; the bonded
 // validators attest, and attesters (never the proposer) are what enter validatorsSeen.
-func maturingBlock(prev ports.Hash, ak, vk []ed25519.PrivateKey, seed byte) *Block {
+func maturingBlock(prev ports.Hash, ak, vk []*hybridsig.PrivateKey, seed byte) *Block {
 	return maturingBlockAt(prev, 1, ak, vk, seed)
 }
 
-func maturingBlockAt(prev ports.Hash, height uint64, ak, vk []ed25519.PrivateKey, seed byte) *Block {
+func maturingBlockAt(prev ports.Hash, height uint64, ak, vk []*hybridsig.PrivateKey, seed byte) *Block {
 	b := &Block{Version: 1, Height: height, Prev: prev, Entries: []ports.Entry{entry(seed)}}
 	Sign(b, ak[0])
 	b.Atts = append(b.Atts, Attest(b, ak[1]))
@@ -197,7 +202,7 @@ func maturingBlockAt(prev ports.Hash, height uint64, ak, vk []ed25519.PrivateKey
 
 // anchorBlock is a valid launch-phase commit carried by the unbonded anchors alone — the
 // block shape that is eligible before the handoff and ineligible after it.
-func anchorBlock(prev ports.Hash, height uint64, ak []ed25519.PrivateKey, seed byte) *Block {
+func anchorBlock(prev ports.Hash, height uint64, ak []*hybridsig.PrivateKey, seed byte) *Block {
 	b := &Block{Version: 1, Height: height, Prev: prev, Entries: []ports.Entry{entry(seed)}}
 	Sign(b, ak[0])
 	for _, k := range ak[1:] {
@@ -233,13 +238,13 @@ func TestModelCheck_HandoffRulesFollowHistoryNotDeliveryOrder(t *testing.T) {
 
 	// Order A: the maturing block lands. Order B: the plain block lands first and the
 	// maturing block arrives as a competing sibling at the same height.
-	if err := first.Append(*matures); err != nil {
+	if err := appendCanon(first, matures); err != nil {
 		t.Fatalf("order A: %v", err)
 	}
-	if err := second.Append(*plain); err != nil {
+	if err := appendCanon(second, plain); err != nil {
 		t.Fatalf("order B: %v", err)
 	}
-	_ = second.Append(*matures) // a same-height sibling: adopted or refused, both are fine
+	_ = appendCanon(second, matures) // a same-height sibling: adopted or refused, both are fine
 
 	// Whatever each replica ended up holding, the phase must be a function of THAT head,
 	// not of the order it saw. Replicas on the same head hold the same rules.
@@ -297,7 +302,7 @@ func assertShedHolds(t *testing.T, era3, era4, epochBlocks uint64) {
 	var driveErr error
 	for h := 0; h < 16 && !w.c.handedOff(); h++ {
 		b := w.mint(t, w.ak, w.vk, byte(0xB0+h))
-		if driveErr = w.c.Append(*b); driveErr != nil {
+		if driveErr = appendCanon(w.c, b); driveErr != nil {
 			break
 		}
 	}
@@ -324,7 +329,7 @@ func assertShedHolds(t *testing.T, era3, era4, epochBlocks uint64) {
 	rival := newSeamEra(t, 3, 4, era3, era4, epochBlocks)
 	for rival.c.blocks.Len() < w.c.blocks.Len()+2 {
 		b := rival.mint(t, rival.ak, rival.ak, byte(0xF0+rival.c.blocks.Len()))
-		if err := rival.c.Append(*b); err != nil {
+		if err := appendCanon(rival.c, b); err != nil {
 			t.Fatalf("building the rival history at height %d (v%d): %v", b.Height, b.Version, err)
 		}
 	}
@@ -359,8 +364,10 @@ func assertShedHolds(t *testing.T, era3, era4, epochBlocks uint64) {
 	// Reconcile saying no to everything.
 	ext := w.c.blocks.Slice(0)
 	for i := 0; i < 2; i++ {
-		b := w.mint(t, w.vk, w.vk, byte(0xE0+i))
-		if err := w.c.Append(*b); err != nil {
+		// Every bonded signer, the anchors included (they bond: rule (i)), so the extension carries
+		// the post-hand-off weight quorum.
+		b := w.mint(t, append(append([]*hybridsig.PrivateKey(nil), w.ak...), w.vk...), w.vk, byte(0xE0+i))
+		if err := appendCanon(w.c, b); err != nil {
 			t.Fatalf("extending our own history at height %d (v%d): %v", b.Height, b.Version, err)
 		}
 		ext = append(ext, *b)
@@ -383,15 +390,15 @@ func assertShedHolds(t *testing.T, era3, era4, epochBlocks uint64) {
 // eligible set does not change discontinuously, and coalitions drawn under either phase
 // rule must intersect.
 func TestModelCheck_HandoffBondedAnchorsIntersect(t *testing.T) {
-	build := func() (*Chain, []ed25519.PrivateKey) {
+	build := func() (*Chain, []*hybridsig.PrivateKey) {
 		const bond = int64(20) << 20
-		ak := make([]ed25519.PrivateKey, 3)
+		ak := make([]*hybridsig.PrivateKey, 3)
 		anchors := map[ports.NodeID]bool{}
 		for i := range ak {
 			ak[i] = key(int64(9400 + i))
 			anchors[idOf(ak[i])] = true
 		}
-		vk := make([]ed25519.PrivateKey, 4)
+		vk := make([]*hybridsig.PrivateKey, 4)
 		for i := range vk {
 			vk[i] = key(int64(9500 + i))
 		}
@@ -405,7 +412,7 @@ func TestModelCheck_HandoffBondedAnchorsIntersect(t *testing.T) {
 		g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
 		// EVERY signer banks a real bond, anchors included — the shed is then a change
 		// of privilege, not a change of membership.
-		all := append(append([]ed25519.PrivateKey{}, ak...), vk...)
+		all := append(append([]*hybridsig.PrivateKey{}, ak...), vk...)
 		for i, k := range all {
 			g.BondRegs = append(g.BondRegs, bondRegDom(k, bond, ports.Hash{}, uint64(i+1)))
 		}
@@ -445,7 +452,7 @@ func TestModelCheck_HandoffBondedAnchorsIntersect(t *testing.T) {
 // pool at the contested height and returns the signer-index set of each coalition whose
 // block passes ValidateCommit — every coalition that would finalize under the rules this
 // replica holds.
-func finalCoalitions(t *testing.T, c *Chain, pool []ed25519.PrivateKey, prev ports.Hash, contentSeed byte) [][]int {
+func finalCoalitions(t *testing.T, c *Chain, pool []*hybridsig.PrivateKey, prev ports.Hash, contentSeed byte) [][]int {
 	t.Helper()
 	var final [][]int
 	for p := range pool {

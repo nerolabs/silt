@@ -95,9 +95,9 @@ const (
 	// NOT FIXED HERE and NOT this file's to fix; recorded so the class
 	// doc stops asserting the opposite of what the wiring does.
 	// - tokenQuorum UNBOUND. Nothing in silt makes it uniform; see its row.
-	// - verifyBond Uniform only in the sense that matters: its two divergent
-	// INPUTS (BondLabelSamples, BondVDFDelay) are genesis-covered in
-	// ConsensusParams, and core/node's own divergence gate claims them.
+	// - verifyBond Uniform only in the sense that matters: its divergent
+	// INPUT (BondLabelSamples) is genesis-covered in ConsensusParams, and
+	// core/node's own divergence gate claims it.
 	//
 	// So: injected means injected. Any uniformity claim belongs on the ROW, with
 	// the mechanism that delivers it named.
@@ -162,9 +162,48 @@ var stateClass = map[string]struct {
 	// these, so the era-3 root stays byte-identical. They are set-valued derived
 	// state, so they classify committedSet: adopt swaps them, the dry-run clone copies
 	// them, and the v5 marshaller commits them. ----
+	"bondInit": {committedSet, "stacked-plot initialization records (bondinit.go): the layer each " +
+		"identity has reached, its roots, and the final root a v6 BondReg may register. Read by " +
+		"`validateBondInits` and `validateStackedBondReg`. v5 leaf (`tagBondInit`), empty until " +
+		"stacked initialization is active."},
+	"initDue": {committedSet, "strict-payloads reap index (strictpayloads.go): unfinished " +
+		"initialization records by the height their cooldown ends, when sweepInits removes them. " +
+		"Read by `sweepInits` and `reindexInit`. v5 leaf (`tagInitDue`), empty on a network " +
+		"without strict payloads."},
+	"beacon": {committedSet, "the init-challenge beacon's state (beacon.go): the running value R, " +
+		"the open draw and its distinct revealers, the prune floor and the highest draw a " +
+		"Commit awaits. Read by `validateBeacon`, `validateBondInits` (a Commit's ChalDraw) and the " +
+		"empty-block rule. v5 leaf (`tagBeacon`), absent while zero (before stacked initialization)."},
+	"onion": {committedSet, "each proposer's committed hash onion (beacon.go): generation, last " +
+		"reveal and reveals used. Read by `validateBeacon`. v5 leaf (`tagOnion`), empty until " +
+		"stacked initialization is active."},
+	"beaconDraw": {committedSet, "closed beacon draws still inside the prove window (beacon.go). " +
+		"Read by `validateBondInits` (a Prove's challenge) and `validateBeacon` (the prune floor). " +
+		"v5 leaf (`tagBeaconDraw`), empty until stacked initialization is active."},
 	"qualified": {committedSet, "era-4 4b (E-2) — live materialization of `liveQualifiedSet`; " +
 		"the boundary-computation accelerator `rotateEpoch` copies into the frozen `epochSet`. " +
 		"v5-only leaf (`tagQualified`)."},
+	"validatorKey": {committedSet, "the live key registry: each bonded identity's hybrid public " +
+		"key, written by a seated registration and removed by the TTL lapse and `evictBonded`. Its one " +
+		"reader is the boundary key freeze (`freezeEpochKeys`). v5-only leaf (`tagValidatorKey`) with a " +
+		"membership root (`tagValidatorKeyRoot`)."},
+	"publishKey": {committedSet, "each identity's current committed publish-token issuer key and the " +
+		"height it counts from (publishkey.go), on a strict network that pins no issuer keys. Written by " +
+		"`applyPublishKeys`, dropped by the TTL lapse, `evictBonded` and a slash. Read by the token rule " +
+		"(`committedTokenRule`) and the registration rate bound. v5-only leaf (`tagPublishKey`)."},
+	"publishKeyPrev": {committedSet, "the key each identity's last registration replaced and the last " +
+		"height it counts at (its overlap). Read by the token rule. v5-only leaf (`tagPublishKeyPrev`)."},
+	"publishKeyOwner": {committedSet, "the owner of every committed publish key, by SHA-256 of the key: " +
+		"refuses a key already committed to another identity. Read by the registration admission. " +
+		"v5-only leaf (`tagPublishKeyOwner`)."},
+	"epochKey": {committedSet, "the frozen key set: `validatorKey` copied at every epoch boundary, " +
+		"before and after the hand-off (`freezeEpochKeys`). Read by nothing yet; attestations will " +
+		"resolve a signer named by id against it. v5-only leaf (`tagEpochKey`) with a membership root " +
+		"(`tagEpochKeyRoot`)."},
+	"retiredEpochKey": {observable, "the frozen key set the last boundary replaced " +
+		"(`freezeEpochKeys`). Read only by `KnownKey`, which supplies key bytes to a proposer's " +
+		"carrier and certificate (`CanonicalCertificate`, `HeadCarrier`), never to a validity " +
+		"predicate: losing it can only make an honest carrier omit a precommit."},
 	"dueBucket": {committedSet, "era-4 4b (T-3) — due-height index; one bucket per occupied " +
 		"expiry height, committed as an MTH over the canonical id list. v5-only leaf (`tagDueBucket`)."},
 	"issuerKeyCommit": {committedSet, "the consensus-attested per-epoch demand-issuer " +
@@ -229,28 +268,31 @@ var stateClass = map[string]struct {
 	"rep": {injected, "local reputation view — the rule excludes it explicitly: " +
 		"local and divergent by design"},
 
-	// RE-DERIVED 2026-09-11. This row read "set by SetTokenQuorum". SetTokenQuorum does
-	// not exist and never did — grep the tree; the ONE hit is the sentence itself. The
-	// setter is `RequireTokens`. The backtick gate below exists because of this row.
-	"tokenQuorum": {injected, "set by `RequireTokens`, not derived from history. NOT " +
-		"genesis-covered and NOT a chain.Config field, so the config-in-consensus gate's " +
-		"reflection never sees it: nothing in silt makes it swarm-uniform. `ValidateEntry` " +
-		"reads it, so this row records the shape rather than claiming uniformity it cannot " +
-		"deliver."},
+	// RETIRED 2026-12-06: the "tokenQuorum" row. It recorded that the token quorum was set by
+	// RequireTokens, "NOT genesis-covered and NOT a chain.Config field ... nothing in silt makes it
+	// swarm-uniform". That hole is closed: the quorum is Config.TokenQuorum, committed in the genesis
+	// (ConsensusParams key 31), and the field is gone.
 
 	// RE-DERIVED 2026-09-11. "injected callback" is true and is the whole of what this row
 	// may claim. The class doc used to add "identical on every replica by configuration",
 	// which is FALSE here and not marginally: the wiring is (*node.Node).IssuerKeyOf,
 	// returning n.peerIssuerKeys[v]. NOT THIS FILE'S TO FIX — recorded, not repaired.
-	"issuerKey": {injected, "injected callback, set by `RequireTokens` alongside " +
-		"`tokenQuorum`. Wired in cmd/silt to (*node.Node).IssuerKeyOf, which answers from a " +
+	"soleProposer": {injected, "replica-local policy set by `SetSoleProposer` on a trusted validator (soleproposer.go): " +
+		"the one proposer this replica takes a block from. Never derived from history, never committed, and not " +
+		"carried by `adopt` because the adopting replica keeps its own."},
+	"soleProposerSet": {injected, "whether `SetSoleProposer` ran; see soleProposer."},
+	"issuerKey": {injected, "injected callback, set by `SetIssuerKeyFetch`. Wired in cmd/silt to (*node.Node).IssuerKeyOf, which answers from a " +
 		"PEER-POPULATED cache (node.peerIssuerKeys), and `ValidateEntry` reads it on the " +
 		"block-validity path. So it is injected AND divergent; this row states that rather " +
 		"than inheriting a uniformity premise the wiring contradicts."},
+	"verifyLayer": {injected, "injected stacked-plot layer verifier (core/bond.VerifyLayer), " +
+		"set by `SetStackedVerifiers`. Its parameters (StackLayers, StackInitK) are chain constants, " +
+		"so it is uniform across nodes."},
+	"verifyPossession": {injected, "injected stacked-plot possession verifier " +
+		"(core/bond.VerifyPossession), set by `SetStackedVerifiers`; uniform like verifyBond."},
 	"verifyBond": {injected, "injected bond verifier, set by `SetBondVerifier`. Uniform in " +
-		"the way that decides verdicts: its two divergent inputs (BondLabelSamples, " +
-		"BondVDFDelay) are carried in ConsensusParams and claimed by core/node's " +
-		"divergence gate."},
+		"the way that decides verdicts: its divergent input (BondLabelSamples) is carried " +
+		"in ConsensusParams and claimed by core/node's divergence gate."},
 
 	// RE-DERIVED 2026-09-11. Both line citations were stale — chain.go is revlog leaf
 	// bytes and retention.go is a doc comment. Symbols instead, so a move cannot
@@ -264,6 +306,9 @@ var stateClass = map[string]struct {
 		"kept, never what they are. Roots are the same in any store, so it cannot touch a " +
 		"verdict. `Reconcile` passes it to its scratch chain; dry-run clones keep their " +
 		"parent's tree and never build one."},
+	"archiveAnchor": {transient, "set only on the `Reconcile` scratch chain and read within " +
+		"that replay by `Append` to route a shed block to `validateCommitArchived`; the receiver's " +
+		"own anchor, never accumulated, and deliberately NOT copied by `adopt`"},
 	"trustFloorOverride": {transient, "set only on the `Reconcile` scratch chain and read " +
 		"within that replay by `trustFloor`; never accumulated across blocks, and " +
 		"deliberately NOT copied by `adopt`"},
@@ -399,9 +444,22 @@ func populateCommitted(c *Chain) {
 	c.matureSince = 9
 	// era-4 (v5) maintenance spine.
 	c.qualified = map[ports.NodeID]int64{id: 1 << 21}
+	// The key keyspaces: a distinctive key-width value. Nothing here checks that it hashes to
+	// the id; this enumeration only has to be non-zero.
+	c.validatorKey = map[ports.NodeID][]byte{id: []byte(strings.Repeat("K", 1344))}
+	c.epochKey = map[ports.NodeID][]byte{id: []byte(strings.Repeat("E", 1344))}
+	c.retiredEpochKey = map[ports.NodeID][]byte{id: []byte(strings.Repeat("R", 1344))}
 	c.dueBucket = map[uint64]map[ports.NodeID]struct{}{43: {id: struct{}{}}}
 	// per-epoch demand-issuer key binding: epoch -> issuer -> fingerprint.
 	c.issuerKeyCommit = map[uint64]map[ports.NodeID]ports.Hash{2: {id: ports.Hash{0xAB}}}
+	c.publishKey = map[ports.NodeID]publishKeyEntry{id: {Key: []byte(strings.Repeat("P", 270)), At: 3}}
+	c.publishKeyPrev = map[ports.NodeID]publishKeyEntry{id: {Key: []byte(strings.Repeat("Q", 270)), At: 4}}
+	c.publishKeyOwner = map[ports.Hash]ports.NodeID{{0xCD}: id}
+	c.bondInit = map[ports.NodeID]BondInitRec{id: {Size: 1 << 21, Layer: 2, Root: ports.Hash{0xB1}, Below: ports.Hash{0xB0}, CommitHeight: 7, Proved: true, ProvedHeight: 12}}
+	c.initDue = map[uint64]map[ports.NodeID]struct{}{97: {id: struct{}{}}}
+	c.beacon = BeaconState{R: ports.Hash{0xBE}, Draw: 3, DrawStart: 40, Revealers: []ports.NodeID{id}, DrawFloor: 1, Wanted: 4}
+	c.onion = map[ports.NodeID]OnionState{id: {Gen: 1, Last: ports.Hash{0x0E}, Used: 9}}
+	c.beaconDraw = map[uint64]BeaconDraw{2: {R: ports.Hash{0xA2}, Close: 33}}
 	c.versionFloor = &versionFloorState{Advisory: advisory.Advisory{Seq: 1, Floor: 2, Tier: advisory.TierNotice}, CommittedAt: 3}
 
 	rl := translog.New()
@@ -506,7 +564,7 @@ func TestAdoptCopiesEveryCommittedField(t *testing.T) {
 // indistinguishable from a passing check.
 //
 //	A0 baseline..................................................... GREEN exit 0
-//	A1 restore the real defect (`RequireTokens` -> `SetTokenQuorum`). RED exit 1
+//	A1 restore the real defect (`SetIssuerKeyFetch` -> `SetTokenQuorum`). RED exit 1
 //	A2 revert....................................................... GREEN exit 0
 //	A3 backtick a package-qualified name (`translog.MTH`)........... RED exit 1
 //	A4 revert....................................................... GREEN exit 0
@@ -516,7 +574,7 @@ func TestAdoptCopiesEveryCommittedField(t *testing.T) {
 // see. Collapsing them into one message would tell a reader to fix the wrong thing.
 //
 // The in-test self-check is the third leg: the resolver must answer NO to
-// `SetTokenQuorum` and YES to `RequireTokens` before it judges anything. A resolver that
+// `SetTokenQuorum` and YES to `SetIssuerKeyFetch` before it judges anything. A resolver that
 // says yes to everything passes every reason string, which is the vacuous-gate shape.
 
 // reasonBacktick captures a `token` inside a reason string.
@@ -592,8 +650,8 @@ func TestStateClassReasonSymbolsResolve(t *testing.T) {
 		t.Fatal("the resolver claims `SetTokenQuorum` is declared in package chain. It is not — " +
 			"that name is the defect this gate was built for. The declaration set is wrong.")
 	}
-	if !decls["RequireTokens"] {
-		t.Fatal("the resolver cannot find `RequireTokens`, which IS declared in package chain " +
+	if !decls["SetIssuerKeyFetch"] {
+		t.Fatal("the resolver cannot find `SetIssuerKeyFetch`, which IS declared in package chain " +
 			"(chain.go). The parse is not reaching the package's real sources.")
 	}
 
@@ -625,7 +683,7 @@ func TestStateClassReasonSymbolsResolve(t *testing.T) {
 			"in package chain: %v\n\n"+
 			"A reason string is the claim being made about a field, and a claim that names a symbol\n"+
 			"is a claim that the symbol exists. This table shipped \"set by SetTokenQuorum\" for months\n"+
-			"against a symbol that never existed; the setter is RequireTokens.\n\n"+
+			"against a symbol that never existed; the setter was RequireTokens (since 6 Dec 2026, SetIssuerKeyFetch).\n\n"+
 			"Fix the NAME, not this gate. If the symbol was renamed, use the new name. If it was\n"+
 			"removed, the claim it supported is gone too — re-derive the reason rather than deleting\n"+
 			"the backticks to go green.", len(unresolved), unresolved)

@@ -75,6 +75,10 @@ variable "nodes" {
     # publish-throughput topology gives its load generators bigger boxes, so a
     # step is limited by the network under test rather than by the clients.
     machine_type = optional(string, "")
+    # Extra silt instances on this VM, one argv per line (the cap sheet's
+    # multi-validator fleet); empty for every other node.
+    argv_extra = optional(string, "")
+    issuer_key = optional(string, "")
   }))
 }
 

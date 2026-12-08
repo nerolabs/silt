@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"testing"
-
-	"github.com/nerolabs/silt/core/vdf"
 )
 
 // sliceBlocks is a BlockStore over a plain slice — the store a test uses to
@@ -20,6 +18,13 @@ func (s *sliceBlocks) ReadBlock(i int, into []byte) error {
 	}
 	copy(into, s.b[i])
 	return nil
+}
+
+func (s *sliceBlocks) BlockRef(i int) []byte {
+	if i < 0 || i >= len(s.b) {
+		return nil
+	}
+	return s.b[i]
 }
 
 func (s *sliceBlocks) WriteBlock(i int, b []byte) error {
@@ -78,18 +83,18 @@ func TestSealIntoProducesTheSamePlot(t *testing.T) {
 			// The streamed commitment must answer a live challenge, which is the
 			// only thing a plot is for.
 			const nonce = uint64(4242)
-			a, ok := streamed.AnswerSpaceTime(nonce, vdf.Default(), stDelay, testK)
+			a, ok := streamed.AnswerSpaceTime(nonce, testK)
 			if !ok {
 				t.Fatal("the streamed plot could not answer a challenge — a plot that cannot answer proves nothing")
 			}
-			if !VerifySpaceTime(key, streamed.Root, size, nonce, a, vdf.Default(), stDelay, testK) {
+			if !VerifySpaceTime(key, streamed.Root, size, nonce, a, testK) {
 				t.Fatal("an answer from the streamed plot does not verify against its own committed root")
 			}
 
 			// Vacuity guard: the same challenge from a RELEASED plot must fail, so
 			// the check above is testing possession rather than passing on structure.
 			streamed.ReleaseBlocks()
-			if _, ok := streamed.AnswerSpaceTime(nonce, vdf.Default(), stDelay, testK); ok {
+			if _, ok := streamed.AnswerSpaceTime(nonce, testK); ok {
 				t.Fatal("GATE VACUOUS: a released plot still answered — this test is not observing possession")
 			}
 		})

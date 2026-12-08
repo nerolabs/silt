@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -102,6 +103,10 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "silt:", err)
+		var sb startupBindError
+		if errors.As(err, &sb) {
+			os.Exit(exitStartupBind)
+		}
 		os.Exit(1)
 	}
 }

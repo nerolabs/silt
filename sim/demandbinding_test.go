@@ -15,7 +15,6 @@ package sim
 // API honest (two parameters that must always be equal are a footgun).
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"testing"
@@ -24,6 +23,7 @@ import (
 	"github.com/nerolabs/silt/adapters/memstore"
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/demand"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/node"
 	"github.com/nerolabs/silt/ports"
 )
@@ -31,7 +31,7 @@ import (
 // identityNode adds a node to cl whose NodeID is DERIVED from its signing identity
 // (NodeID = sha256(pubkey)), the production shape. It joins the cluster's routing
 // tables like any other peer.
-func identityNode(cl *Cluster, seed int64) (*node.Node, ed25519.PrivateKey) {
+func identityNode(cl *Cluster, seed int64) (*node.Node, *hybridsig.PrivateKey) {
 	ident := identity.FromSeed(seed)
 	id := ident.NodeID()
 	nd := node.New(id, node.DefaultConfig(), cl.Sched, cl.Net.Endpoint(id), memstore.New())
@@ -53,7 +53,7 @@ func identityNode(cl *Cluster, seed int64) (*node.Node, ed25519.PrivateKey) {
 // fingerprint for epoch 0, plus any extra registrations the caller wants folded in.
 // Epochs stay OFF in these fixtures, so the consensus epoch is 0 throughout and one
 // binding covers the whole run.
-func issuerKeyGenesis(t *testing.T, issuerSigner ed25519.PrivateKey, issuerKey *rsa.PrivateKey) chain.Block {
+func issuerKeyGenesis(t *testing.T, issuerSigner *hybridsig.PrivateKey, issuerKey *rsa.PrivateKey) chain.Block {
 	t.Helper()
 	g := chain.Block{
 		Version: chain.BlockVersionWitnessable,
@@ -81,12 +81,12 @@ func issuerKeyGenesis(t *testing.T, issuerSigner ed25519.PrivateKey, issuerKey *
 // fail for a reason that has nothing to do with P3b.
 type demandFetcher struct {
 	nd     *node.Node
-	signer ed25519.PrivateKey
+	signer *hybridsig.PrivateKey
 }
 
 func wireDemandLane(t *testing.T, cl *Cluster, issuer, server *node.Node,
-	issuerSigner ed25519.PrivateKey, issuerKey *rsa.PrivateKey, serverChain *chain.Chain,
-	serverSigner ed25519.PrivateKey, fetchers ...demandFetcher) {
+	issuerSigner *hybridsig.PrivateKey, issuerKey *rsa.PrivateKey, serverChain *chain.Chain,
+	serverSigner *hybridsig.PrivateKey, fetchers ...demandFetcher) {
 	t.Helper()
 
 	issuer.SetDemandIssuerKey(rand.Reader, 0, issuerKey)

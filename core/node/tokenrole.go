@@ -19,6 +19,7 @@ import (
 	"sort"
 
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -128,6 +129,7 @@ var (
 func (n *Node) EnableTokenIssuer(rng io.Reader, key *rsa.PrivateKey) {
 	n.tokenIssuer = blindtoken.NewIssuer(rng, key)
 	n.issuerKeyDER = blindtoken.MarshalPub(&key.PublicKey)
+	n.tokenIssuerKey, n.ownPublishKeyReg = key, nil
 }
 
 func (n *Node) answerIssuerKey() ports.Message {
@@ -152,6 +154,47 @@ func (n *Node) FetchIssuerKey(v ports.NodeID, done func(error)) {
 			done(perr)
 		}
 	})
+}
+
+// issuerKeyRetry is how long IssuerKeyOrFetch waits before asking the same issuer again.
+const issuerKeyRetry = 10 * ports.Second
+
+// maxIssuerKeyAsked bounds issuerKeyAsked: an attacker can name arbitrary signers in a
+// token, and each one must not cost this node memory forever.
+const maxIssuerKeyAsked = 4096
+
+// IssuerKeyOrFetch is IssuerKeyOf for the chain's token check. A validator learns issuer
+// keys only for the peers it bond-audits and its configured attesters; once the network
+// matures, a token is gathered from whichever bonded validators are heaviest, and a
+// signer outside that set was silently ignored — so a takedown's fee token of "0 of 2"
+// known signers was refused round after round (field sheet c71e06b1-30404). An unknown
+// signer now triggers one fetch of its key (deduplicated, retried after issuerKeyRetry),
+// so the proposer's next round verifies. It never blocks the check it is called from.
+func (n *Node) IssuerKeyOrFetch(v ports.NodeID) *rsa.PublicKey {
+	if pub := n.IssuerKeyOf(v); pub != nil {
+		return pub
+	}
+	now := n.clock.Now()
+	if at, ok := n.issuerKeyAsked[v]; ok && now < at.Add(issuerKeyRetry) {
+		return nil
+	}
+	if len(n.issuerKeyAsked) >= maxIssuerKeyAsked {
+		for id, at := range n.issuerKeyAsked {
+			if now >= at.Add(issuerKeyRetry) {
+				delete(n.issuerKeyAsked, id)
+			}
+		}
+		if len(n.issuerKeyAsked) >= maxIssuerKeyAsked {
+			return nil
+		}
+	}
+	n.issuerKeyAsked[v] = now
+	n.FetchIssuerKey(v, func(err error) {
+		if err == nil {
+			delete(n.issuerKeyAsked, v)
+		}
+	})
+	return nil
 }
 
 // IssuerKeyOf returns v's token-issuer public key — this node's own, or one
@@ -213,7 +256,7 @@ func (n *Node) answerTokenRequest(from ports.NodeID, msg ports.Message) ports.Me
 		n.logCreditGuardRefusal(err) // F1: a full / broken / unloaded guard is loud on the issuer
 		return reply                 // no issuer to verify against, or the credit is invalid/spent
 	}
-	blindSig, err := n.tokenIssuer.Issue(charge, msg.Data)
+	blindSig, err := n.tokenIssuer.Issue(n.chainID(), charge, msg.Data)
 	if err != nil {
 		return reply // e.g. insufficient credit → OK=false, no token
 	}
@@ -251,7 +294,7 @@ func (n *Node) tokenChargeFor(from ports.NodeID, credit *ports.PublishCredit) (f
 	if n.tokenIssuer == nil {
 		return nil, errNoTokenIssuer // no key to verify the credit against — fail closed
 	}
-	if len(credit.Serial) != blindtoken.SerialSize || !blindtoken.VerifyCredit(n.tokenIssuer.Public(), credit.Epoch, credit.Serial, credit.Sig) {
+	if len(credit.Serial) != blindtoken.SerialSize || !blindtoken.VerifyCredit(n.tokenIssuer.Public(), n.chainID(), credit.Epoch, credit.Serial, credit.Sig) {
 		return nil, errCreditRefused // a credit was presented but does not verify
 	}
 	if n.creditStore != nil && !n.creditLoaded {
@@ -479,7 +522,11 @@ func (n *Node) LoadCreditSpent() error {
 func (n *Node) AcquireCredits(rng io.Reader, v ports.NodeID, count int,
 	issuerPub func(ports.NodeID) *rsa.PublicKey, done func([]ports.PublishCredit, error)) {
 
-	pub := issuerPub(v)
+	if !n.HasNetworkIdentity() {
+		done(nil, ErrNoNetworkIdentity) // a credit is bound to its network; this node knows none
+		return
+	}
+	pub := n.blindKey(v, issuerPub) // the committed key only, where the network commits them
 	// The two refusals are SPLIT because they are different diagnoses. No cached issuer key is
 	// the operator-visible one — it is what a client that never fetched the canonical issuer set
 	// hits, and it is the cause cmd/silt reports when a publish is refused. Self-issuer and a
@@ -505,7 +552,7 @@ func (n *Node) AcquireCredits(rng io.Reader, v ports.NodeID, count int,
 			return
 		}
 		epoch := creditEpochAt(n.clock.Now())
-		blinded, secret, err := blindtoken.BlindCredit(rng, pub, epoch, serial)
+		blinded, secret, err := blindtoken.BlindCredit(rng, pub, n.RequesterChainID(), epoch, serial)
 		if err != nil {
 			done(nil, err)
 			return
@@ -516,7 +563,7 @@ func (n *Node) AcquireCredits(rng io.Reader, v ports.NodeID, count int,
 					// RFC 9474 §4.4 Finalize: a credit that does not
 					// verify under the issuer's own key is dropped here, not carried
 					// forward as a credit that fails at spend time.
-					if sig, uerr := blindtoken.UnblindCredit(pub, epoch, serial, resp.Data, secret); uerr == nil {
+					if sig, uerr := blindtoken.UnblindCredit(pub, n.RequesterChainID(), epoch, serial, resp.Data, secret); uerr == nil {
 						credits = append(credits, ports.PublishCredit{Serial: serial, Sig: sig, Epoch: epoch})
 					}
 				}
@@ -580,6 +627,10 @@ func (n *Node) acquireToken(rng io.Reader, serial []byte, validators []ports.Nod
 		done(&ports.PublishToken{Serial: serial}, nil)
 		return
 	}
+	if !n.HasNetworkIdentity() {
+		done(nil, ErrNoNetworkIdentity) // a token is bound to its network; this node knows none
+		return
+	}
 	start := n.clock.Now()
 	sigs := make(map[int][]byte) // canonical index → unblinded signature
 	inflight := 0
@@ -619,7 +670,7 @@ func (n *Node) acquireToken(rng io.Reader, serial []byte, validators []ports.Nod
 			i := nextIdx
 			nextIdx++
 			v := validators[i]
-			pub := issuerPub(v)
+			pub := n.blindKey(v, issuerPub) // the committed key only, where the network commits them
 			if pub == nil || v == n.id {
 				continue
 			}
@@ -629,7 +680,7 @@ func (n *Node) acquireToken(rng io.Reader, serial []byte, validators []ports.Nod
 					continue // credit-backed acquisition, but none held for v
 				}
 			}
-			blinded, secret, err := blindtoken.Blind(rng, pub, serial)
+			blinded, secret, err := blindtoken.Blind(rng, pub, n.RequesterChainID(), serial)
 			if err != nil {
 				continue
 			}
@@ -640,7 +691,7 @@ func (n *Node) acquireToken(rng io.Reader, serial []byte, validators []ports.Nod
 					inflight--
 					if rerr == nil && resp.OK && len(resp.Data) > 0 {
 						// RFC 9474 §4.4 Finalize.
-						if sig, uerr := blindtoken.Unblind(pub, serial, resp.Data, secret); uerr == nil {
+						if sig, uerr := blindtoken.Unblind(pub, n.RequesterChainID(), serial, resp.Data, secret); uerr == nil {
 							sigs[i] = sig
 						}
 					}
@@ -695,3 +746,77 @@ func (n *Node) logCreditGuardRefusal(err error) {
 // IsNoChainAnswer reports whether err is a peer's answer that it holds no chain (and so no
 // publish requirements), as opposed to a failure to reach it.
 func IsNoChainAnswer(err error) bool { return errors.Is(err, errNoCanonicalIssuers) }
+
+// maxPrefetchSigners bounds the issuer keys one submission may make this node fetch: a token
+// carries at most a few signatures, and a forged one must not fan out into many requests.
+const maxPrefetchSigners = 16
+
+// PrefetchTokenIssuerKeys fetches the issuer key of every signer of e's token this node has not
+// learned yet, then calls done. The chain's token check (IssuerKeyOrFetch) cannot count a
+// signature whose key is still being fetched, and a consensus round simply verifies it next
+// round; a publish has one try, so its submission waits for the fetch instead of being refused
+// "1 of 2" while it is in flight.
+//
+// Anyone can submit an entry, so the fetches are bounded: only for a signer whose signature could
+// count (chain.TokenSignerMayCount: a qualified attester, or a genesis issuer on a closed network),
+// never for an arbitrary ID a token names; at most maxPrefetchSigners per submission; and a signer
+// asked within issuerKeyRetry is not asked again, whether that fetch is in flight or failed, so a
+// signer that does not answer costs one request budget per window, not one per submission.
+func (n *Node) PrefetchTokenIssuerKeys(e ports.Entry, done func()) {
+	n.prefetchTokenSigners([]*ports.PublishToken{e.Token}, done)
+}
+
+// PrefetchBlockTokenIssuerKeys is PrefetchTokenIssuerKeys over every token a proposed block carries,
+// under the same bounds (maxPrefetchSigners for the whole block). An attester calls it before it
+// judges a proposal, so a token signer it has not met yet costs a fetch, not a round.
+func (n *Node) PrefetchBlockTokenIssuerKeys(b *chain.Block, done func()) {
+	n.prefetchTokenSigners(blockTokens(b), done)
+}
+
+func (n *Node) prefetchTokenSigners(toks []*ports.PublishToken, done func()) {
+	if n.chain == nil || n.keysCommitted() { // committed keys decide; a fetched one never would
+		done()
+		return
+	}
+	now := n.clock.Now()
+	var missing []ports.NodeID
+	seen := map[ports.NodeID]bool{}
+	for _, tok := range toks {
+		if tok == nil {
+			continue
+		}
+		for _, s := range tok.Sigs {
+			if len(missing) >= maxPrefetchSigners {
+				break
+			}
+			v := s.Validator
+			if seen[v] || n.IssuerKeyOf(v) != nil || !n.chain.TokenSignerMayCount(v) {
+				continue
+			}
+			seen[v] = true
+			if at, ok := n.issuerKeyAsked[v]; ok && now < at.Add(issuerKeyRetry) {
+				continue // asked recently: in flight, or it failed
+			}
+			if len(n.issuerKeyAsked) >= maxIssuerKeyAsked {
+				continue
+			}
+			missing = append(missing, v)
+		}
+	}
+	if len(missing) == 0 {
+		done()
+		return
+	}
+	pending := len(missing)
+	for _, v := range missing {
+		n.issuerKeyAsked[v] = now
+		n.FetchIssuerKey(v, func(err error) {
+			if err == nil {
+				delete(n.issuerKeyAsked, v)
+			}
+			if pending--; pending == 0 {
+				done()
+			}
+		})
+	}
+}
