@@ -69,7 +69,18 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Full P0 gate (substrate + adversarial) under [${{ matrix.netem || 'CLEAN' }}]
+        # A failing drill keeps every daemon's output and node log (integration/adversarial/run.sh).
+        env:
+          SILT_E2E_LOG_DIR: ${{ runner.temp }}/e2e-logs
         run: SUITE=all NETEM="${{ matrix.netem }}" ./integration/adversarial/run.sh
+      - name: Keep the failing drills' daemon logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: netem-p0-${{ matrix.arm }}-daemon-logs
+          path: ${{ runner.temp }}/e2e-logs
+          retention-days: 14
+          if-no-files-found: ignore
 
   privacy-netem:
     # The unlinkability and seizure drills, in their own jobs: under loss a UI read
@@ -99,7 +110,18 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Privacy drills under [${{ matrix.netem || 'CLEAN' }}]
+        # A failing drill keeps every daemon's output and node log (integration/adversarial/run.sh).
+        env:
+          SILT_E2E_LOG_DIR: ${{ runner.temp }}/e2e-logs
         run: SUITE=privacy NETEM="${{ matrix.netem }}" ./integration/adversarial/run.sh
+      - name: Keep the failing drills' daemon logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: netem-privacy-${{ matrix.arm }}-daemon-logs
+          path: ${{ runner.temp }}/e2e-logs
+          retention-days: 14
+          if-no-files-found: ignore
 
   flakynet:
     name: Flaky-network consensus bootstrap (docker + netem)

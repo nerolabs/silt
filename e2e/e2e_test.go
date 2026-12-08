@@ -149,6 +149,12 @@ func (d *daemon) launch(t *testing.T) {
 	// minutes; a test that needs another sets the flag itself (a later flag wins). It is genesis
 	// config, so every daemon of one network must carry the same value.
 	pre := []string{"daemon", "-draw-window=5"}
+	// SILT_E2E_DAEMON_LOG gives every daemon a node log at that level (a test's own -log, later on
+	// the line, still wins), so a failure that happens only in CI can be read from the node's side:
+	// saveFailedDaemonLogs keeps it beside the daemon's output under SILT_E2E_LOG_DIR.
+	if lv := os.Getenv("SILT_E2E_DAEMON_LOG"); lv != "" {
+		pre = append(pre, "-log="+lv)
+	}
 	cmd := exec.Command(siltBin, append(pre, d.args...)...)
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {

@@ -125,10 +125,18 @@ echo "   tests: ${TESTS}"
 # which is the behaviour a local dev loop wants anyway.
 mc_mount=()
 [ -n "$MODCACHE" ] && [ -d "$MODCACHE" ] && mc_mount=(-v "$MODCACHE":/go/pkg/mod)
+# SILT_E2E_LOG_DIR (host path): every failing drill's daemon output, and its node log when
+# SILT_E2E_DAEMON_LOG sets a level, lands there (e2e saveFailedDaemonLogs), so a finding under
+# netem can be read from the nodes' side. CI uploads it on failure.
+log_args=()
+if [ -n "${SILT_E2E_LOG_DIR:-}" ]; then
+  mkdir -p "$SILT_E2E_LOG_DIR"
+  log_args=(-v "$SILT_E2E_LOG_DIR":/e2e-logs -e SILT_E2E_LOG_DIR=/e2e-logs -e SILT_E2E_DAEMON_LOG="${SILT_E2E_DAEMON_LOG:-}")
+fi
 
 set +e
 docker run --rm --cap-add NET_ADMIN \
-  -v "$ROOT":/silt:ro "${mc_mount[@]}" \
+  -v "$ROOT":/silt:ro "${mc_mount[@]}" "${log_args[@]}" \
   -e NETEM="$NETEM" -e TESTS="$TESTS" -e TIMEOUT="$TIMEOUT" -e KIND="$kind" \
   -e GOFLAGS=-buildvcs=false \
   -e GOCACHE=/tmp/go-build \
