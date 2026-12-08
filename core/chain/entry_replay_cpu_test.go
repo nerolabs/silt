@@ -39,24 +39,31 @@ func TestValidateEntry_SpentTokenRejectedBeforeVerify(t *testing.T) {
 	}
 	c := New(Config{MinProposerRep: 100, MinAttesterRep: 100, Quorum: 2},
 		func(n ports.NodeID) int64 { return reps[n] })
-	c.RequireTokens(2, func(n ports.NodeID) *rsa.PublicKey {
+	c.cfg.TokenQuorum = 2
+	c.SetIssuerKeyFetch(func(n ports.NodeID) *rsa.PublicKey {
 		if k, ok := issuers[n]; ok {
 			return &k.PublicKey
 		}
 		return nil
 	})
+	// A token is bound to its network, so the chain needs a genesis (an identity) first.
+	gen := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(250)}}
+	Sign(gen, prop)
+	if err := c.AppendGenesis(*gen); err != nil {
+		t.Fatal(err)
+	}
 
 	rng := mrand.New(mrand.NewSource(1))
 	mint := func(serial []byte, signers []*hybridsig.PrivateKey) *ports.PublishToken {
 		tok := &ports.PublishToken{Serial: serial}
 		for _, v := range signers {
 			iss := blindtoken.NewIssuer(rand.Reader, issuers[idOf(v)])
-			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), serial)
+			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), c.ChainID(), serial)
 			if err != nil {
 				t.Fatal(err)
 			}
-			blindSig, _ := iss.Issue(func() error { return nil }, blinded)
-			sig, uerr := blindtoken.Unblind(iss.Public(), serial, blindSig, secret)
+			blindSig, _ := iss.Issue(c.ChainID(), func() error { return nil }, blinded)
+			sig, uerr := blindtoken.Unblind(iss.Public(), c.ChainID(), serial, blindSig, secret)
 			if uerr != nil {
 				t.Fatalf("unblind: %v", uerr)
 			}

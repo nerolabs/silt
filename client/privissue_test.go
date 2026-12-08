@@ -22,15 +22,15 @@ func mintCredit(t *testing.T, issuer *blindtoken.Issuer) ports.PublishCredit {
 	t.Helper()
 	pub := issuer.Public()
 	serial, _ := blindtoken.NewSerial(rand.Reader)
-	blinded, secret, err := blindtoken.BlindCredit(rand.Reader, pub, 0, serial)
+	blinded, secret, err := blindtoken.BlindCredit(rand.Reader, pub, testNet, 0, serial)
 	if err != nil {
 		t.Fatalf("blind credit: %v", err)
 	}
-	sig, err := issuer.Issue(func() error { return nil }, blinded)
+	sig, err := issuer.Issue(testNet, func() error { return nil }, blinded)
 	if err != nil {
 		t.Fatalf("issue credit: %v", err)
 	}
-	csig, uerr := blindtoken.UnblindCredit(pub, 0, serial, sig, secret)
+	csig, uerr := blindtoken.UnblindCredit(pub, testNet, 0, serial, sig, secret)
 	if uerr != nil {
 		t.Fatalf("unblind credit: %v", uerr)
 	}
@@ -62,7 +62,7 @@ func mockIssuerHandlerEpoch(tr *tcpnet.Transport, issuer *blindtoken.Issuer, saw
 		if msg.Kind != ports.MsgDemandTokenRequest {
 			return
 		}
-		if msg.Credit == nil || !blindtoken.VerifyCredit(pub, 0, msg.Credit.Serial, msg.Credit.Sig) || spent[string(msg.Credit.Serial)] {
+		if msg.Credit == nil || !blindtoken.VerifyCredit(pub, testNet, 0, msg.Credit.Serial, msg.Credit.Sig) || spent[string(msg.Credit.Serial)] {
 			tr.Send(from, ports.Message{Kind: ports.MsgDemandTokenReply, RID: msg.RID, OK: false})
 			return
 		}
@@ -71,7 +71,7 @@ func mockIssuerHandlerEpoch(tr *tcpnet.Transport, issuer *blindtoken.Issuer, saw
 		case sawFrom <- from:
 		default:
 		}
-		sig, ierr := issuer.Issue(func() error { return nil }, msg.Data)
+		sig, ierr := issuer.Issue(testNet, func() error { return nil }, msg.Data)
 		if ierr != nil {
 			tr.Send(from, ports.Message{Kind: ports.MsgDemandTokenReply, RID: msg.RID, OK: false})
 			return
@@ -143,13 +143,13 @@ func TestPrivateWithdrawalUsesEphemeralIdentity(t *testing.T) {
 	tr.SetHandler(mockIssuerHandler(tr, issuer, sawFrom))
 
 	// The private withdrawal: over a fresh ephemeral identity, paying with the credit.
-	tok, ephID, err := WithdrawDemandTokenPrivately(rng, issuerID, tr.Addr(), issuerPub, demandIssueEpoch, credit, 10*time.Second)
+	tok, ephID, err := WithdrawDemandTokenPrivately(rng, issuerID, tr.Addr(), issuerPub, testNet, demandIssueEpoch, credit, 10*time.Second)
 	if err != nil {
 		t.Fatalf("private withdrawal: %v", err)
 	}
 
 	// The token is a real, verifiable demand token.
-	if !demand.VerifyToken(issuerPub, demandIssueEpoch, tok) {
+	if !demand.VerifyToken(issuerPub, testNet, demandIssueEpoch, tok) {
 		t.Fatal("privately-withdrawn token does not verify under the issuer key")
 	}
 	// The issuer authenticated the EPHEMERAL identity, never the issuer's own or any
@@ -190,17 +190,17 @@ func TestPrivateWithdrawalRefusedWithoutCredit(t *testing.T) {
 		if msg.Kind != ports.MsgTokenRequest {
 			return
 		}
-		if msg.Credit == nil || !blindtoken.VerifyCredit(issuerPub, 0, msg.Credit.Serial, msg.Credit.Sig) {
+		if msg.Credit == nil || !blindtoken.VerifyCredit(issuerPub, testNet, 0, msg.Credit.Serial, msg.Credit.Sig) {
 			tr.Send(from, ports.Message{Kind: ports.MsgTokenReply, RID: msg.RID, OK: false})
 			return
 		}
-		sig, _ := issuer.Issue(func() error { return nil }, msg.Data)
+		sig, _ := issuer.Issue(testNet, func() error { return nil }, msg.Data)
 		tr.Send(from, ports.Message{Kind: ports.MsgTokenReply, RID: msg.RID, OK: true, Data: sig})
 	})
 
 	// An INVALID credit (not signed by the issuer) → refused → the withdrawal errors.
 	bogus := ports.PublishCredit{Serial: []byte("nope"), Sig: []byte("bad")}
-	_, _, err = WithdrawDemandTokenPrivately(rng, issuerIdent.NodeID(), tr.Addr(), issuerPub, demandIssueEpoch, bogus, 5*time.Second)
+	_, _, err = WithdrawDemandTokenPrivately(rng, issuerIdent.NodeID(), tr.Addr(), issuerPub, testNet, demandIssueEpoch, bogus, 5*time.Second)
 	if err == nil {
 		t.Fatal("a withdrawal with no valid credit must fail (an ephemeral identity has no account to charge)")
 	}
@@ -249,11 +249,11 @@ func TestPrivateWithdrawalThroughRelay(t *testing.T) {
 	// fetcher is told to reach it.
 	issuerRelayAddr := registerWithRelay(t, issuerIdent, relayIdent.NodeID(), srv.Addr(), tr)
 
-	tok, ephID, err := WithdrawDemandTokenPrivately(rng, issuerID, issuerRelayAddr, issuerPub, demandIssueEpoch, credit, 15*time.Second)
+	tok, ephID, err := WithdrawDemandTokenPrivately(rng, issuerID, issuerRelayAddr, issuerPub, testNet, demandIssueEpoch, credit, 15*time.Second)
 	if err != nil {
 		t.Fatalf("relayed private withdrawal: %v", err)
 	}
-	if !demand.VerifyToken(issuerPub, demandIssueEpoch, tok) {
+	if !demand.VerifyToken(issuerPub, testNet, demandIssueEpoch, tok) {
 		t.Fatal("relay-routed token does not verify")
 	}
 	// End-to-end TLS survived the relay: the issuer still authenticated the ephemeral key.

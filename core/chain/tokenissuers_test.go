@@ -34,17 +34,18 @@ func TestTokenIssuersCloseBondedPublishing(t *testing.T) {
 		reps[idOf(v)] = 1000
 	}
 	rng := mrand.New(mrand.NewSource(7))
+	var tokenNet ports.Hash // the network of the chain a token is minted for (newChain sets it)
 	mint := func(signers ...*hybridsig.PrivateKey) *ports.PublishToken {
 		serial, _ := blindtoken.NewSerial(rng)
 		tok := &ports.PublishToken{Serial: serial}
 		for _, v := range signers {
 			iss := blindtoken.NewIssuer(rand.Reader, rsaKeys[idOf(v)])
-			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), serial)
+			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), tokenNet, serial)
 			if err != nil {
 				t.Fatal(err)
 			}
-			blindSig, _ := iss.Issue(func() error { return nil }, blinded)
-			sig, err := blindtoken.Unblind(iss.Public(), serial, blindSig, secret)
+			blindSig, _ := iss.Issue(tokenNet, func() error { return nil }, blinded)
+			sig, err := blindtoken.Unblind(iss.Public(), tokenNet, serial, blindSig, secret)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -55,12 +56,20 @@ func TestTokenIssuersCloseBondedPublishing(t *testing.T) {
 	newChain := func(issuers []ports.NodeID) *Chain {
 		c := New(Config{MinProposerRep: 100, MinAttesterRep: 100, Quorum: 2, TokenIssuers: issuers},
 			func(n ports.NodeID) int64 { return reps[n] })
-		c.RequireTokens(2, func(n ports.NodeID) *rsa.PublicKey {
+		c.cfg.TokenQuorum = 2
+		c.SetIssuerKeyFetch(func(n ports.NodeID) *rsa.PublicKey {
 			if k, ok := rsaKeys[n]; ok {
 				return &k.PublicKey
 			}
 			return nil
 		})
+		// A token is bound to its network, so the chain needs a genesis (an identity) first.
+		g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(200)}}
+		Sign(g, prop)
+		if err := c.AppendGenesis(*g); err != nil {
+			t.Fatal(err)
+		}
+		tokenNet = c.ChainID()
 		return c
 	}
 	commit := func(c *Chain, b byte, tok *ports.PublishToken) error {

@@ -1,8 +1,11 @@
 package chain
 
 import (
+	"crypto/rsa"
+	"math/big"
 	"testing"
 
+	"github.com/nerolabs/silt/core/blindtoken"
 	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
@@ -73,12 +76,18 @@ const beaconTypicalBlocksPerWindow = 16
 //   - BEACON: Track B's adversarial ceiling on work-free (beacon-only) blocks: B = max(64, 2n)
 //     per draw window T, at the largest such block. Reached only under attack; ordinary use is
 //     about 16 per window.
+//   - PUBLISH KEYS: on a network that commits publish keys on chain, every signer re-registering
+//     as often as the rotation window allows (DefaultPublishKeyRotationBlocks), each record at the
+//     largest key a registrant may choose (blindtoken.MaxModulusBits), its proof of possession
+//     included. Measured on the shipped encoding.
 //
 // THE CLAIM AND ITS ASSUMPTIONS. "Full history fits a 600 GiB volunteer archive for 5 years up to
-// N signers", assuming a block every 45.9 s, archives that shed the PrepareQC past 30 days,
+// N signers", assuming a block every 45.9 s, archives that shed the PrepareQC past 60 days, entries
+// at most the strict genesis ceiling of 32 KiB a block (priced full in every block),
 // EpochBlocks > 0 (keys freeze only at boundaries; with
 // no epochs every attestation is inline), honest attesters' clocks within ±30 s of each other
-// (Track B's beacon), and a network that caps its signer count. It is priced at the capped count,
+// (Track B's beacon), publish keys re-registered at most once per rotation window, and a network
+// that caps its signer count. It is priced at the capped count,
 // 37 on Aslan, and the margin there is stated. N is derived, not asserted: the largest signer count
 // whose total fits. Beyond N, a larger archive or the council's shed tier.
 func TestTrustPlaneGrowthFitsAVolunteerArchivalTier(t *testing.T) {
@@ -135,19 +144,42 @@ func TestTrustPlaneGrowthFitsAVolunteerArchivalTier(t *testing.T) {
 	stored := func(whole, shed int) float64 {
 		return (depth*float64(whole) + (horizonBlocks-depth)*float64(shed)) / horizonBlocks
 	}
-	type terms struct{ light, lightUnshed, heavy, heavyUnbounded, beacon, beaconTypical, total float64 }
+	// ENTRIES AT THEIR WORST CASE. A strict network's genesis caps one block's encoded entries
+	// (Config.EntryBytesCap, DefaultEntryBytesCap = 32 KiB), and nothing sheds them, so every block,
+	// the beacon's work-free ones included, is priced carrying a full ceiling of entries: the most a
+	// Byzantine proposer holding valid tokens can add, not the rate an honest network expects.
+	entryCeiling := float64(DefaultEntryBytesCap)
+	// publishKeyRecordBytes is one publish-key registration's encoded size at its largest: an
+	// 8192-bit key, so a 1 KiB proof of possession beside the hybrid identity and signature. The
+	// bytes need not verify; only their length is priced.
+	publishKeyRecordBytes := func(bits int) int {
+		n := new(big.Int).Lsh(big.NewInt(1), uint(bits-1))
+		n.SetBit(n, 0, 1)
+		pub := blindtoken.MarshalPub(&rsa.PublicKey{N: n, E: 65537})
+		r := PublishKeyReg{Validator: append([]byte(nil), keys[1].Public()...), Key: pub,
+			PoP: make([]byte, bits/8), Sig: keys[1].Sign(PublishKeySigDomain, publishKeyRegMsg(chainID, pub))}
+		with := &Block{Version: BlockVersionWitnessable, Height: 2, Prev: prev, PublishKeys: []PublishKeyReg{r}}
+		without := &Block{Version: BlockVersionWitnessable, Height: 2, Prev: prev}
+		return len(EncodeBlocks([]Block{*with})) - len(EncodeBlocks([]Block{*without}))
+	}
+	pkRecord := publishKeyRecordBytes(blindtoken.MaxModulusBits)
+	if pkSmall := publishKeyRecordBytes(blindtoken.MinModulusBits); pkRecord <= pkSmall || pkRecord-pkSmall < blindtoken.MaxModulusBits/8 {
+		t.Fatal("GATE VACUOUS: the publish-key record does not grow with its key and proof — the measurement is not observing the encoding")
+	}
+	type terms struct{ light, lightUnshed, heavy, heavyUnbounded, beacon, beaconTypical, publishKeys, total float64 }
 	price := func(n int) terms {
 		w, sh := lightBlockBytes(n)
-		lb := stored(w, sh)
+		lb := stored(w, sh) + entryCeiling
 		var tm terms
 		tm.light = lb * horizonBlocks
-		tm.lightUnshed = float64(w) * horizonBlocks
+		tm.lightUnshed = (float64(w) + entryCeiling) * horizonBlocks
 		heavyPerBlock := float64(n) / float64(bondRenewalBlocks) * float64(bondAnswerBytes)
 		tm.heavy = heavyPerBlock * float64(DefaultArchiveProofHeavyWindow)
 		tm.heavyUnbounded = heavyPerBlock * blocksPerYear * archivalHorizonYears
 		tm.beacon = windows * float64(beaconWorkFreeBlocks(n)) * lb
 		tm.beaconTypical = windows * beaconTypicalBlocksPerWindow * lb
-		tm.total = tm.light + tm.heavy + tm.beacon
+		tm.publishKeys = float64(n) / float64(DefaultPublishKeyRotationBlocks) * float64(pkRecord) * horizonBlocks
+		tm.total = tm.light + tm.heavy + tm.beacon + tm.publishKeys
 		return tm
 	}
 
@@ -168,12 +200,15 @@ func TestTrustPlaneGrowthFitsAVolunteerArchivalTier(t *testing.T) {
 		t.Fatalf("GATE VACUOUS: every signer count up to %d fits, so the probe does not reach the ceiling", maxProbe)
 	}
 	margin := enthusiastArchivalBudgetBytes - at.total
+	t.Logf("entries priced at the genesis ceiling, %d bytes in every block: %.1f GiB of the light term", DefaultEntryBytesCap, gib(entryCeiling*horizonBlocks))
 	t.Logf("at %d signers (the cap), a block every %.1f s, the PrepareQC shed below %d blocks: light %.1f GiB "+
 		"(%.1f unshed) + heavy %.1f GiB resident over a %d-block window + beacon ceiling %.1f GiB (typical %.1f GiB) = "+
 		"%.1f GiB over %d years; margin %.1f GiB (%.1f%%) of %d GiB. Fits up to %d signers.",
 		cappedSigners, secondsPerBlock, PrepareQCShedDepth, gib(at.light), gib(at.lightUnshed), gib(at.heavy), DefaultArchiveProofHeavyWindow,
 		gib(at.beacon), gib(at.beaconTypical), gib(at.total), archivalHorizonYears,
 		gib(margin), 100*margin/enthusiastArchivalBudgetBytes, enthusiastArchivalBudgetBytes>>30, maxFit)
+	t.Logf("publish keys on chain: %d bytes a record at %d-bit keys (%d at %d-bit), every signer rotating every %d blocks: %.2f GiB of the total",
+		pkRecord, blindtoken.MaxModulusBits, publishKeyRecordBytes(blindtoken.MinModulusBits), blindtoken.MinModulusBits, DefaultPublishKeyRotationBlocks, gib(at.publishKeys))
 	t.Logf("for scale, at 100 signers the total would be %.1f GiB", gib(price(100).total))
 
 	if at.total > enthusiastArchivalBudgetBytes {
@@ -181,13 +216,17 @@ func TestTrustPlaneGrowthFitsAVolunteerArchivalTier(t *testing.T) {
 			"%.1f GiB over %d years against a %d GiB volunteer budget (light %.1f, heavy %.1f, beacon ceiling %.1f GiB). "+
 			"The claim assumes a block every %.1f s, EpochBlocks > 0 (keys freeze at boundaries, so certificates name "+
 			"signers by id), honest attesters' clocks within ±30 s, a capped signer count, and archives that shed the "+
-			"PrepareQC to its author's prepare below %d blocks (30 days). The beacon term is the sequential-work beacon's "+
+			"PrepareQC to its author's prepare below %d blocks (60 days), and entries <= %d bytes per block (the strict genesis "+
+			"entry ceiling, DefaultEntryBytesCap, priced full in every block). A network whose genesis raises the ceiling to C "+
+			"gets a smaller N: N(C) is the largest n with base(n) + C x (H + W x max(64, 2n)) <= %d GiB, where base(n) is "+
+			"this total without entries, H = %.0f blocks in %d years and W = %.0f beacon windows. The beacon term is the sequential-work beacon's "+
 			"adversarial ceiling, max(64, 2n) work-free blocks per %d h draw window at the largest block, reached only "+
 			"under attack (typical use: about %d per window, %.1f GiB). Each bonded validator also re-publishes a %d KiB "+
 			"possession proof every %d blocks, so the stored volume grows with the number of independent operators, "+
 			"and the deep past ends up held by whoever can afford terabytes rather than by the many.",
 			cappedSigners, gib(at.total), archivalHorizonYears, enthusiastArchivalBudgetBytes>>30,
-			gib(at.light), gib(at.heavy), gib(at.beacon), secondsPerBlock, PrepareQCShedDepth, beaconDrawWindowHours,
+			gib(at.light), gib(at.heavy), gib(at.beacon), secondsPerBlock, PrepareQCShedDepth, DefaultEntryBytesCap,
+			enthusiastArchivalBudgetBytes>>30, horizonBlocks, archivalHorizonYears, windows, beaconDrawWindowHours,
 			beaconTypicalBlocksPerWindow, gib(at.beaconTypical), bondAnswerBytes>>10, bondRenewalBlocks)
 	}
 	if maxFit < cappedSigners {

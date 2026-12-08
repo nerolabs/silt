@@ -24,13 +24,13 @@ func atCreditEpoch(iss *Node, e uint64) {
 }
 
 // epochCredit mints a credit for epoch e under key, as a publisher would.
-func epochCredit(t *testing.T, key *rsa.PrivateKey, e uint64) ports.PublishCredit {
+func epochCredit(t *testing.T, net ports.Hash, key *rsa.PrivateKey, e uint64) ports.PublishCredit {
 	t.Helper()
 	serial, err := blindtoken.NewSerial(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	blinded, secret, err := blindtoken.BlindCredit(rand.Reader, &key.PublicKey, e, serial)
+	blinded, secret, err := blindtoken.BlindCredit(rand.Reader, &key.PublicKey, net, e, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func epochCredit(t *testing.T, key *rsa.PrivateKey, e uint64) ports.PublishCredi
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig, err := blindtoken.UnblindCredit(&key.PublicKey, e, serial, bs, secret)
+	sig, err := blindtoken.UnblindCredit(&key.PublicKey, net, e, serial, bs, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestCreditIsSpendableOnlyWithinItsWindow(t *testing.T) {
 		epoch uint64
 		ok    bool
 	}{{now - 2, false}, {now - 1, true}, {now, true}, {now + 1, true}, {now + 2, false}} {
-		err := spendCredit(iss, epochCredit(t, publishKey, tc.epoch))
+		err := spendCredit(iss, epochCredit(t, iss.chainID(), publishKey, tc.epoch))
 		if tc.ok && err != nil {
 			t.Errorf("a credit of epoch %d at epoch %d was refused: %v", tc.epoch, now, err)
 		}
@@ -83,7 +83,7 @@ func TestCreditSweepDropsOnlyRecordsThatCanNoLongerBeSpent(t *testing.T) {
 	store := guardstore.NewMem()
 	iss, _ := csBootIssuer(t, csIssuerSeed, publishKey, committed, store)
 	atCreditEpoch(iss, 10)
-	old, cur := epochCredit(t, publishKey, 9), epochCredit(t, publishKey, 10)
+	old, cur := epochCredit(t, iss.chainID(), publishKey, 9), epochCredit(t, iss.chainID(), publishKey, 10)
 	for _, cr := range []ports.PublishCredit{old, cur} {
 		if err := spendCredit(iss, cr); err != nil {
 			t.Fatalf("spend at epoch 10: %v", err)
@@ -91,7 +91,7 @@ func TestCreditSweepDropsOnlyRecordsThatCanNoLongerBeSpent(t *testing.T) {
 	}
 
 	atCreditEpoch(iss, 11)
-	if err := spendCredit(iss, epochCredit(t, publishKey, 11)); err != nil {
+	if err := spendCredit(iss, epochCredit(t, iss.chainID(), publishKey, 11)); err != nil {
 		t.Fatalf("spend at epoch 11: %v", err)
 	}
 	if iss.creditFloor != 10 {
@@ -125,12 +125,12 @@ func TestCreditFloorOutlivesARestartAndAClockSetBack(t *testing.T) {
 	store := guardstore.NewMem()
 	iss, _ := csBootIssuer(t, csIssuerSeed, publishKey, committed, store)
 	atCreditEpoch(iss, 10)
-	old := epochCredit(t, publishKey, 9)
+	old := epochCredit(t, iss.chainID(), publishKey, 9)
 	if err := spendCredit(iss, old); err != nil {
 		t.Fatal(err)
 	}
 	atCreditEpoch(iss, 11)
-	if err := spendCredit(iss, epochCredit(t, publishKey, 11)); err != nil {
+	if err := spendCredit(iss, epochCredit(t, iss.chainID(), publishKey, 11)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -150,8 +150,8 @@ func TestCreditSerialMustBeCreditSized(t *testing.T) {
 	publishKey, committed := csKeys(t)
 	iss, _ := csBootIssuer(t, csIssuerSeed, publishKey, committed, guardstore.NewMem())
 	atCreditEpoch(iss, 10)
-	cr := epochCredit(t, publishKey, 10)
-	blinded, secret, err := blindtoken.BlindCredit(rand.Reader, &publishKey.PublicKey, 11, creditFloorSerial)
+	cr := epochCredit(t, iss.chainID(), publishKey, 10)
+	blinded, secret, err := blindtoken.BlindCredit(rand.Reader, &publishKey.PublicKey, iss.chainID(), 11, creditFloorSerial)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestCreditSerialMustBeCreditSized(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig, err := blindtoken.UnblindCredit(&publishKey.PublicKey, 11, creditFloorSerial, bs, secret)
+	sig, err := blindtoken.UnblindCredit(&publishKey.PublicKey, iss.chainID(), 11, creditFloorSerial, bs, secret)
 	if err != nil {
 		t.Fatal(err)
 	}

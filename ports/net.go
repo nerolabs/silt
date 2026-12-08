@@ -178,7 +178,7 @@ const (
 	// keep their numbers (TestMsgKindNumbersArePinned). A validator that never wins a
 	// proposal slot submits its per-epoch demand-issuer key registration to its peers, and
 	// whoever proposes next folds it (the MsgSubmitBondReg shape, one keyspace over).
-	MsgSubmitIssuerKeyReg    // Data: a block-CBOR wrapper carrying exactly ONE chain.IssuerKeyReg, the sender's own
+	MsgSubmitIssuerKeyReg    // Data: a block-CBOR wrapper carrying exactly ONE chain.IssuerKeyReg or ONE chain.PublishKeyReg, the sender's own
 	MsgSubmitIssuerKeyRegAck // OK: received (queued if valid for the receiver's head; every refusal is logged)
 	// The paid DELIVERY session (APPENDED). A durable fetcher opens one session per server with a demand-domain anchor spent at OPEN,
 	// tops it up with fresh anchors, and settles incrementally with cumulative-count receipts (receipt v3).
@@ -224,6 +224,10 @@ const (
 	// carry, as MsgSubmitBondReg carries a non-proposer's registration.
 	MsgSubmitBondInit    // Data: canonical CBOR of ONE chain.BondInit, the sender's own step
 	MsgSubmitBondInitAck // OK: the step verified against this node's head and is queued for a block
+	// The closed-publishing endorsement: a publisher asks a token issuer to sign its entry with the
+	// issuer's hybrid identity key (chain.Endorse). Closed to non-writers, like a token request.
+	MsgEndorseRequest // Data: a block-CBOR wrapper carrying exactly ONE entry, without endorsements
+	MsgEndorseReply   // OK + Data: canonical CBOR of the issuer's Endorsement; OK=false if refused
 )
 
 // StorageProof is a Merkle inclusion proof shipped alongside a chunk:
@@ -336,10 +340,14 @@ type Message struct {
 	// It is advisory and never authority: a receiver still rebuilds only bytes whose
 	// sha256 matches the digest the proposer SIGNED, so a false entry costs a round
 	// trip and can never substitute a proof.
-	HeldRegs  []Hash
-	PorOpen   [][]byte
-	PorPaths  [][]byte
-	PorBlocks int
+	HeldRegs []Hash
+	// IssuerKeys rides MsgCanonicalIssuersReply on a network that commits publish keys on chain:
+	// each listed issuer's committed key, aligned with Data's IDs (empty where none is committed).
+	// Present (even empty) only there, so a publisher knows to blind against nothing else.
+	IssuerKeys [][]byte
+	PorOpen    [][]byte
+	PorPaths   [][]byte
+	PorBlocks  int
 	// NeedBody is an attester's answer to a proposal whose heavy bond-registration
 	// proofs were relayed by DIGEST and which it could not reconstruct from what it
 	// already holds. It is a REFUSAL that names its own remedy: the proposer re-sends
@@ -449,6 +457,7 @@ func (k MsgKind) String() string {
 		MsgSubmitSlash: "SubmitSlash", MsgSubmitSlashAck: "SubmitSlashAck",
 		MsgSubmitAdvisory: "SubmitAdvisory", MsgSubmitAdvisoryAck: "SubmitAdvisoryAck",
 		MsgSubmitBondInit: "SubmitBondInit", MsgSubmitBondInitAck: "SubmitBondInitAck",
+		MsgEndorseRequest: "EndorseRequest", MsgEndorseReply: "EndorseReply",
 		MsgHaveBondReg:  "HaveBondReg",
 		MsgGetChainHead: "GetChainHead", MsgChainHeadReply: "ChainHeadReply",
 		MsgCheckReachability: "CheckReachability", MsgReachabilityReply: "ReachabilityReply",
@@ -479,7 +488,7 @@ func (k MsgKind) String() string {
 // IsReply reports whether this kind terminates a pending request.
 func (m Message) IsReply() bool {
 	switch m.Kind {
-	case MsgFindNodeReply, MsgGetProvidersReply, MsgAddProviderAck, MsgStoreChunkAck, MsgFetchChunkReply, MsgHasChunkReply, MsgChallengeReply, MsgAttestReply, MsgCommitAck, MsgChainReply, MsgChainHeadReply, MsgBondReply, MsgTokenReply, MsgIssuerKeyReply, MsgSubmitBondRegAck, MsgSubmitEntryAck, MsgRepairVote, MsgDeliveryReceiptAck, MsgCanonicalIssuersReply, MsgPrecommitReply, MsgRoundChangeAck, MsgRelayOpenAck, MsgRelayPayAck, MsgDemandIssuerKeysReply, MsgDemandTokenReply, MsgSubmitIssuerKeyRegAck, MsgDeliveryOpenAck, MsgDeliveryFundAck, MsgDeliverySettleAck, MsgRoundCertAck, MsgWitnessReply, MsgSubmitSlashAck, MsgSubmitBondInitAck:
+	case MsgFindNodeReply, MsgGetProvidersReply, MsgAddProviderAck, MsgStoreChunkAck, MsgFetchChunkReply, MsgHasChunkReply, MsgChallengeReply, MsgAttestReply, MsgCommitAck, MsgChainReply, MsgChainHeadReply, MsgBondReply, MsgTokenReply, MsgIssuerKeyReply, MsgSubmitBondRegAck, MsgSubmitEntryAck, MsgRepairVote, MsgDeliveryReceiptAck, MsgCanonicalIssuersReply, MsgPrecommitReply, MsgRoundChangeAck, MsgRelayOpenAck, MsgRelayPayAck, MsgDemandIssuerKeysReply, MsgDemandTokenReply, MsgSubmitIssuerKeyRegAck, MsgDeliveryOpenAck, MsgDeliveryFundAck, MsgDeliverySettleAck, MsgRoundCertAck, MsgWitnessReply, MsgSubmitSlashAck, MsgSubmitBondInitAck, MsgEndorseReply:
 		return true
 	}
 	return false

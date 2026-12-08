@@ -298,13 +298,13 @@ func TestStrictTokenSignersAreTheGenesisIssuers(t *testing.T) {
 	tok := ports.PublishToken{Serial: make([]byte, 32), Sigs: []ports.TokenSig{{Validator: stranger, Sig: []byte("x")}}}
 	none := func(ports.NodeID) *rsa.PublicKey { return nil }
 	yes := func(ports.NodeID) bool { return true }
-	if err := cfg.verifyToken(tok, 1, none, yes); err == nil {
+	if err := cfg.verifyToken(testNet, tok, 1, none, yes, 0, nil); err == nil {
 		t.Fatal("a signer outside the genesis issuer list must be refused")
 	}
 	// No pinned keys: every token is refused, never checked against a fetched key.
 	held := func(ports.NodeID) *rsa.PublicKey { k, _ := rsa.GenerateKey(rand.Reader, 1024); return &k.PublicKey }
 	issued := ports.PublishToken{Serial: make([]byte, 32), Sigs: []ports.TokenSig{{Validator: issuer, Sig: []byte("x")}}}
-	if err := cfg.verifyToken(issued, 1, held, yes); err == nil {
+	if err := cfg.verifyToken(testNet, issued, 1, held, yes, 0, nil); err == nil {
 		t.Fatal("a closed-publishing network with no pinned keys must accept no token")
 	}
 }
@@ -322,12 +322,12 @@ func TestPinnedIssuerKeysDecideEveryTokenAlike(t *testing.T) {
 	rng := mrand.New(mrand.NewSource(9))
 	serial, _ := blindtoken.NewSerial(rng)
 	iss := blindtoken.NewIssuer(rand.Reader, keyA)
-	blinded, secret, err := blindtoken.Blind(rng, iss.Public(), serial)
+	blinded, secret, err := blindtoken.Blind(rng, iss.Public(), testNet, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bs, _ := iss.Issue(func() error { return nil }, blinded)
-	sig, err := blindtoken.Unblind(iss.Public(), serial, bs, secret)
+	bs, _ := iss.Issue(testNet, func() error { return nil }, blinded)
+	sig, err := blindtoken.Unblind(iss.Public(), testNet, serial, bs, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,18 +340,18 @@ func TestPinnedIssuerKeysDecideEveryTokenAlike(t *testing.T) {
 		"a node holding the key": func(ports.NodeID) *rsa.PublicKey { return &keyA.PublicKey },
 		"a node without it":      func(ports.NodeID) *rsa.PublicKey { return nil },
 	} {
-		if err := cfg.verifyToken(good, 1, cache, yes); err != nil {
+		if err := cfg.verifyToken(testNet, good, 1, cache, yes, 0, nil); err != nil {
 			t.Fatalf("%s: a valid token must pass: %v", name, err)
 		}
-		if err := cfg.verifyToken(forged, 1, cache, yes); err == nil {
+		if err := cfg.verifyToken(testNet, forged, 1, cache, yes, 0, nil); err == nil {
 			t.Fatalf("%s: a bad signature must fail", name)
 		}
 	}
 	dup := ports.PublishToken{Serial: serial, Sigs: []ports.TokenSig{good.Sigs[0], good.Sigs[0]}}
-	if err := cfg.verifyToken(dup, 1, nil, yes); err == nil {
+	if err := cfg.verifyToken(testNet, dup, 1, nil, yes, 0, nil); err == nil {
 		t.Fatal("a repeated signer must fail")
 	}
-	if err := cfg.verifyToken(good, 2, nil, yes); err == nil {
+	if err := cfg.verifyToken(testNet, good, 2, nil, yes, 0, nil); err == nil {
 		t.Fatal("fewer signatures than the quorum must fail")
 	}
 }

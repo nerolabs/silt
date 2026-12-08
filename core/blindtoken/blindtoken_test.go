@@ -21,7 +21,7 @@ func mustSign(t *testing.T, priv *rsa.PrivateKey, blinded []byte) []byte {
 
 func mustUnblind(t *testing.T, pub *rsa.PublicKey, serial, blindSig, secret []byte) []byte {
 	t.Helper()
-	sig, err := Unblind(pub, serial, blindSig, secret)
+	sig, err := Unblind(pub, testChainID, serial, blindSig, secret)
 	if err != nil {
 		t.Fatalf("Unblind: %v", err)
 	}
@@ -45,12 +45,12 @@ func TestBlindRoundTrip(t *testing.T) {
 	rng := mrand.New(mrand.NewSource(1))
 
 	serial, _ := NewSerial(rng)
-	blinded, secret, err := Blind(rng, pub, serial)
+	blinded, secret, err := Blind(rng, pub, testChainID, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sig := mustUnblind(t, pub, serial, mustSign(t, priv, blinded), secret)
-	if !Verify(pub, serial, sig) {
+	if !Verify(pub, testChainID, serial, sig) {
 		t.Fatal("a blind-signed token must verify on its plain serial")
 	}
 }
@@ -63,18 +63,18 @@ func TestForgeryAndTamperFail(t *testing.T) {
 	rng := mrand.New(mrand.NewSource(2))
 
 	serial, _ := NewSerial(rng)
-	if Verify(pub, serial, []byte{1, 2, 3}) {
+	if Verify(pub, testChainID, serial, []byte{1, 2, 3}) {
 		t.Fatal("a forged signature must not verify")
 	}
-	blinded, secret, _ := Blind(rng, pub, serial)
+	blinded, secret, _ := Blind(rng, pub, testChainID, serial)
 	sig := mustUnblind(t, pub, serial, mustSign(t, priv, blinded), secret)
 
 	other, _ := NewSerial(rng)
-	if Verify(pub, other, sig) {
+	if Verify(pub, testChainID, other, sig) {
 		t.Fatal("a signature must not verify against a different serial")
 	}
 	stranger := testKey(t)
-	if Verify(&stranger.PublicKey, serial, sig) {
+	if Verify(&stranger.PublicKey, testChainID, serial, sig) {
 		t.Fatal("a token must not verify under a different issuer key")
 	}
 }
@@ -89,9 +89,9 @@ func TestIssuerSeesNothingLinkable(t *testing.T) {
 	rng := mrand.New(mrand.NewSource(3))
 
 	serial, _ := NewSerial(rng)
-	fdh := fullDomainHash(pub, serial)
-	b1, s1, _ := Blind(rng, pub, serial)
-	b2, s2, _ := Blind(rng, pub, serial)
+	fdh, _ := fullDomainHash(pub, testChainID, serial)
+	b1, s1, _ := Blind(rng, pub, testChainID, serial)
+	b2, s2, _ := Blind(rng, pub, testChainID, serial)
 
 	if new(big.Int).SetBytes(b1).Cmp(fdh) == 0 {
 		t.Fatal("the issuer must not see FDH(serial) — that would be linkable")
@@ -102,7 +102,7 @@ func TestIssuerSeesNothingLinkable(t *testing.T) {
 	// Both still unblind to valid tokens on the same serial.
 	for _, p := range []struct{ b, s []byte }{{b1, s1}, {b2, s2}} {
 		sig := mustUnblind(t, pub, serial, mustSign(t, priv, p.b), p.s)
-		if !Verify(pub, serial, sig) {
+		if !Verify(pub, testChainID, serial, sig) {
 			t.Fatal("both blindings must unblind to a valid token")
 		}
 	}

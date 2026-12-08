@@ -11,6 +11,7 @@ import (
 	"github.com/nerolabs/silt/adapters/simclock"
 	"github.com/nerolabs/silt/adapters/simnet"
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/core/node"
 	"github.com/nerolabs/silt/ports"
@@ -47,12 +48,24 @@ func TestPrepaidCreditDecouplesFeeOverTheNetwork(t *testing.T) {
 	}
 	issuer.EnableTokenIssuer(rand.Reader, rsaKey)
 	issuerReg[issuerID] = &rsaKey.PublicKey
+	// Every token and credit is bound to its network: the issuer holds the network's chain, and
+	// the chainless publisher is told the network's identity (as an operator's -chain-id does).
+	ch := chain.New(chain.Config{Quorum: 1}, func(ports.NodeID) int64 { return 1 << 30 })
+	g := chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{{Root: ports.HashBytes([]byte("sim-credit-net"))}}}
+	chain.Sign(&g, issuerIdent.Signer())
+	if err := ch.AppendGenesis(g); err != nil {
+		t.Fatal(err)
+	}
+	issuer.EnableChain(ch, issuerIdent.Signer())
 
 	// The publisher (its durable standing key is what must not be re-charged).
 	pubIdent := identity.FromSeed(seed*1000 + 2)
 	durable := pubIdent.NodeID()
 	publisher := node.New(durable, node.DefaultConfig(), sched, net.Endpoint(durable), memstore.New())
 	publisher.SetLedger(ledger)
+	if err := publisher.SetNetworkIdentity(ch.ChainID()); err != nil {
+		t.Fatal(err)
+	}
 	publisher.Bootstrap([]ports.NodeID{issuerID}, func() {})
 	sched.Run()
 
@@ -95,7 +108,7 @@ func TestPrepaidCreditDecouplesFeeOverTheNetwork(t *testing.T) {
 	if !done || tok == nil || len(tok.Sigs) < 1 {
 		t.Fatal("a credit-backed publish token should be acquired over the wire")
 	}
-	if !blindtoken.Verify(issuerPub(issuerID), serial, tok.Sigs[0].Sig) {
+	if !blindtoken.Verify(issuerPub(issuerID), ch.ChainID(), serial, tok.Sigs[0].Sig) {
 		t.Fatal("the issued publish token must verify")
 	}
 

@@ -73,7 +73,8 @@ func TestCanonicalIssuersAreTheGoverningEpochSet(t *testing.T) {
 // publishing resumes from validators that are there.
 func TestRecoveryBoundaryCommitsWithNoIssuerReachable(t *testing.T) {
 	c, ak, mk, yk, fresh := setup535Fix3(t, 2)
-	c.RequireTokens(2, func(ports.NodeID) *rsa.PublicKey { return nil }) // no frozen issuer answers
+	c.cfg.TokenQuorum = 2
+	c.SetIssuerKeyFetch(func(ports.NodeID) *rsa.PublicKey { return nil }) // no frozen issuer answers
 
 	b := boundary535Fix3(c, ak, mk, yk, fresh, true, 7)
 	// Nothing to publish (the bled set signs no token); a lapsed maturer's re-registration is the
@@ -132,7 +133,8 @@ func TestATokenStaleAcrossABoundaryRecoversByRefetchingIssuers(t *testing.T) {
 	if err := c.AppendGenesis(*g); err != nil {
 		t.Fatal(err)
 	}
-	c.RequireTokens(2, func(n ports.NodeID) *rsa.PublicKey {
+	c.cfg.TokenQuorum = 2
+	c.SetIssuerKeyFetch(func(n ports.NodeID) *rsa.PublicKey {
 		if k, ok := issuers[n]; ok {
 			return &k.PublicKey
 		}
@@ -144,12 +146,12 @@ func TestATokenStaleAcrossABoundaryRecoversByRefetchingIssuers(t *testing.T) {
 		tok := &ports.PublishToken{Serial: serial}
 		for _, id := range signers[:2] {
 			iss := blindtoken.NewIssuer(rand.Reader, issuers[id])
-			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), serial)
+			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), c.ChainID(), serial)
 			if err != nil {
 				t.Fatal(err)
 			}
-			blindSig, _ := iss.Issue(func() error { return nil }, blinded)
-			sig, err := blindtoken.Unblind(iss.Public(), serial, blindSig, secret)
+			blindSig, _ := iss.Issue(c.ChainID(), func() error { return nil }, blinded)
+			sig, err := blindtoken.Unblind(iss.Public(), c.ChainID(), serial, blindSig, secret)
 			if err != nil {
 				t.Fatal(err)
 			}
