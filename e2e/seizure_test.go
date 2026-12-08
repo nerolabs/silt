@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"github.com/nerolabs/silt/core/link"
 	"io/fs"
@@ -184,13 +185,47 @@ func TestSeizedNetworkYieldsNoPlaintextWhileTheKeyHolderReadsIt(t *testing.T) {
 		t.Fatal("the confirmation attack did not find the CONVERGENT publish, which its help text says it is open to: the attack is not reaching the data, so its failure on the private publish proves nothing")
 	}
 
+	// A WARM RESTART, every time. A holder that has run 30 s has saved its routing table to
+	// peers.json (cmd/silt's persist tick, the adapters/discovery format: a JSON list of ID@addr)
+	// and restarts dialling every peer in it, two of which are still down when it comes back here,
+	// since the holders restart one at a time. Whether a holder outlived that tick depended on how
+	// fast the run went, so the drill sometimes restarted cold; each holder's store now gets the
+	// peers.json that tick would have written, so the restart always meets peers that refuse it,
+	// and its join must not wait on them.
+	known := make([]string, len(all))
+	for i, d := range all {
+		m := d.out.find(rePeer)
+		if m == nil {
+			t.Fatalf("setup: %s printed no peer line for the warm restart", d.name)
+		}
+		known[i] = m[1] + "@" + ports[i]
+	}
+	for i := 1; i < len(stores); i++ {
+		var others []string
+		for j, p := range known {
+			if j != i {
+				others = append(others, p)
+			}
+		}
+		raw, err := json.Marshal(others)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stores[i], "peers.json"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// Restart the same disks for the remaining arms.
 	a = restartDaemon(t, "seize-0-again", "-listen", ports[0], "-advertise", ports[0], "-store", stores[0],
 		"-mdns=false", "-id-seed", seeds[0],
 		"-serve-registry", regPort, "-validator", "-quorum", "0", "-min-rep", "0", "-capacity", "1")
 	a.waitFor(t, reRegistry, 20*time.Second)
+	reWarm := regexp.MustCompile(`discovery: 3 peer\(s\) via peers\.json \(warm restart\)`)
 	for i := 1; i < 4; i++ {
-		holder(i, fmt.Sprintf("seize-%d-again", i))
+		if d := holder(i, fmt.Sprintf("seize-%d-again", i)); d.out.find(reWarm) == nil {
+			t.Fatalf("setup: seize-%d-again did not restart warm from the peers.json written for it", i)
+		}
 	}
 
 	// Attack 3: the care link is a repair capability, not a read one.
