@@ -492,10 +492,11 @@ func v5RequireEpochWeightQuorum(v StateView, proposer ports.NodeID, seen map[por
 
 // v5RequireDeMatureSuperQuorum is Q4 — Chain.requireDeMatureSuperQuorum.
 func v5RequireDeMatureSuperQuorum(v StateView, b *Block, seen map[ports.NodeID]bool) (FloorBoxOutcome, error) {
-	bonded, av := v.Bonded()
+	raw, av := v.Bonded()
 	if av != Present {
 		return IndeterminateTrustlessly, stall("bonded (whole set, de-mature super-quorum)")
 	}
+	bonded := countedWeights(v.Params().Anchors, raw) // Chain.requireDeMatureSuperQuorum's v5 arm
 	var total int64
 	for _, w := range bonded {
 		total += w

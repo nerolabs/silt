@@ -103,7 +103,8 @@ Three properties shape everything else:
 - **Capabilities, not infrastructure.** Store, relay, registry, validate, caretake
   are capabilities *any node can offer*, never special nodes baked into the binary.
   No node is load-bearing by design. On a young network the launch validators are, until
-  the hand-off its genesis defines.
+  the hand-off its genesis defines. Until the hand-off, the founders' anchors decide what enters the chain; a network hands off when its founders let it. silt makes that visible on chain; it can't force it. The hand-off also needs a strict majority of
+  the anchors bonded; a running node's status prints how many are.
 - **The naming boundary.** silt core resolves *hashes*, never *names*. Turning an
   opaque root into human meaning — names, descriptions, curation — is a separate
   resolver layer, and core carries zero meaning. A link guarantees the bytes it

@@ -36,6 +36,13 @@ The genesis cannot be edited. Changing a network's rules means creating a new ne
   commit blocks alone. Until the hand-off, a block needs every anchor but a third of them
   (rounded down): 2 of 2, 3 of 3, 3 of 4, 4 of 5. So a network keeps running with one anchor
   down only from four anchors up; with two or three, every anchor must be up.
+- Until the hand-off, the founders' anchors decide what enters the chain; a network hands off when its founders let it. silt makes that visible on chain; it can't force it. The hand-off happens at an epoch boundary once the network meets its maturity bar
+  and a strict majority of its anchors (3 of 5) hold a bond at or above the network's minimum. An
+  anchor that has not finished bonding holds the hand-off back, so the set it hands to always
+  includes the founders. A running node's status prints `hand-off held: N of A anchors bonded` until then.
+- After the hand-off, both 2/3 rules bite on a small validator set. A validator holding a third of
+  the counted weight can veto an era activation, and in a five-validator set, restarting one
+  validator can pause commits until it is back. Size your set accordingly.
 
 ## Create the network
 
@@ -66,6 +73,11 @@ The genesis cannot be edited. Changing a network's rules means creating a new ne
 
    Every `GENESIS CONFIG` flag must be identical on every anchor, including `-network-name` and the
    order-independent `-anchors` list. An anchor with a different value creates a different network.
+
+   A network with `-anchors` must run epochs: `-epoch-blocks 0` with anchors is refused when the
+   network is created, when a genesis is adopted and on `-join`. After the hand-off the quorum is
+   the frozen epoch set's counted weight, and with epochs off it would fall back to a head count
+   the anchors' cap can't bound. Leave `-epoch-blocks` at its default (8) unless you have a reason.
 
 4. **Check that they agree.** Each anchor prints its network on start-up:
 

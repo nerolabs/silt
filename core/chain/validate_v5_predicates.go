@@ -106,7 +106,7 @@ func v5EffectiveEpochSet(v StateView, h uint64) (map[ports.NodeID]int64, FloorBo
 		if av != Present {
 			return nil, IndeterminateTrustlessly, stall("qualified (whole set, liveness-recovery re-base)")
 		}
-		return q, Accept, nil
+		return countedWeights(p.Anchors, q), Accept, nil
 	}
 	set, av := v.EpochSet()
 	if av != Present {
