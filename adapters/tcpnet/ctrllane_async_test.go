@@ -134,8 +134,8 @@ func TestALaneQueueIsBoundedAndSpillsToTheSharedConn(t *testing.T) {
 // QUEUED LANE FRAMES WHOSE FALLBACK ALSO FAILS ARE REPORTED UNDELIVERABLE, EACH AS ITS MESSAGE.
 //
 // The lane dial fails (the peer's port refuses), the queued frames go to the shared conn, and that
-// fails too (the same port): every one is reported, with its RID and kind, as #1031's reporter
-// promises, rather than dropped with nothing said.
+// fails too (the same port): every one is reported, with its RID and kind, as the undeliverable
+// reporter promises, rather than dropped with nothing said.
 func TestQueuedLaneFramesThatCannotBeDeliveredAreReported(t *testing.T) {
 	tr, loop := newTransport(t, 730)
 	defer func() { tr.Close(); loop.Stop() }()
