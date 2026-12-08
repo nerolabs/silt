@@ -30,7 +30,7 @@ func TestUnloadedCreditStoreRefusesCreditBearingRequests(t *testing.T) {
 	iss.SetCreditSpentStore(store)
 
 	// Credit-FREE requests are served while unloaded: minting a credit is one.
-	cr, burned := csMintCredit(t, iss, ledger, &publishKey.PublicKey, durable)
+	cr, burned := csMintCredit(t, iss.chainID(), iss, ledger, &publishKey.PublicKey, durable)
 	if burned != 50_000 {
 		t.Fatalf("credit-free request while unloaded: burned %d, want the 50000 fee (the request must be served)", burned)
 	}
@@ -39,7 +39,7 @@ func TestUnloadedCreditStoreRefusesCreditBearingRequests(t *testing.T) {
 	if _, err := iss.tokenChargeFor(eph, &cr); !errors.Is(err, errCreditGuardUnloaded) {
 		t.Fatalf("unloaded guard: tokenChargeFor returned %v, want errors.Is errCreditGuardUnloaded", err)
 	}
-	if _, ok := csWithdraw(t, iss, eph, &committed.PublicKey, &cr); ok {
+	if _, ok := csWithdraw(t, iss.chainID(), iss, eph, &committed.PublicKey, &cr); ok {
 		t.Fatal("unloaded guard: the wire handler issued a demand token for a credit the guard cannot check against its store")
 	}
 	if iss.creditSpent[creditSpentKey(0, cr.Serial)] {
@@ -53,13 +53,13 @@ func TestUnloadedCreditStoreRefusesCreditBearingRequests(t *testing.T) {
 	if err := iss.LoadCreditSpent(); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := csWithdraw(t, iss, eph, &committed.PublicKey, &cr); !ok {
+	if _, ok := csWithdraw(t, iss.chainID(), iss, eph, &committed.PublicKey, &cr); !ok {
 		t.Fatal("after LoadCreditSpent the unspent credit was refused")
 	}
 	if n, has := csStoreHas(t, store, cr.Serial); !has || n != 1 {
 		t.Fatalf("after the loaded spend the store holds %d entries (has serial: %v), want exactly 1", n, has)
 	}
-	if _, ok := csWithdraw(t, iss, eph, &committed.PublicKey, &cr); ok {
+	if _, ok := csWithdraw(t, iss.chainID(), iss, eph, &committed.PublicKey, &cr); ok {
 		t.Fatal("the credit was spent twice after load")
 	}
 }

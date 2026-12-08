@@ -411,10 +411,17 @@ func spentProbe(serial []byte, mint func([]byte) *ports.PublishToken) probe {
 	return probe{
 		name:   "re-spending a committed serial on a fresh root must be rejected; a snapshot that lost spent accepts the double-spend",
 		detect: []string{"spent"},
+		// The snapshot model carries no block history, so a booted node's chain ID is zero and no
+		// token signature verifies there (every token is bound to its network). The probe therefore
+		// asks only whether the double-spend is refused AS A DOUBLE-SPEND, which ValidateEntry
+		// decides before any signature check (TestValidateEntry_SpentTokenRejectedBeforeVerify).
 		ask: func(c *Chain) string {
 			e := entry(99) // a fresh, never-published root
 			e.Token = mint(serial)
-			return verdict(c.ValidateEntry(e))
+			if errors.Is(c.ValidateEntry(e), ErrTokenSpent) {
+				return "refused as spent"
+			}
+			return "not refused as spent"
 		},
 	}
 }
@@ -2226,6 +2233,7 @@ func buildLeaveOneOutWorlds(t *testing.T) []worldGroup {
 	keyC := v5RootWorld(t)
 	versionFloorC, versionFloorReplay := versionFloorWorld(t)
 	matureSinceC := matureSinceWorld(t)
+	pkC, pkProbes := publishKeyWorld(t)
 
 	return []worldGroup{
 		{"launch", func(*testing.T) *Chain { return replayed }, probes(revokedRoot, keys, prev)},
@@ -2251,6 +2259,7 @@ func buildLeaveOneOutWorlds(t *testing.T) []worldGroup {
 		{"v5-key-roots", func(*testing.T) *Chain { return keyC }, []probe{keyRootProbe(t, keyC, "validatorKey"), keyRootProbe(t, keyC, "epochKey")}},
 		{"v5-version-floor", func(*testing.T) *Chain { return versionFloorC }, []probe{versionFloorProbe(versionFloorReplay)}},
 		{"maturity-window", func(*testing.T) *Chain { return matureSinceC }, []probe{matureSinceProbe(matureSinceC)}},
+		{"publish-keys", func(*testing.T) *Chain { return pkC }, pkProbes},
 	}
 }
 

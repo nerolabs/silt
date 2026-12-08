@@ -220,27 +220,27 @@ func (f *composedFixture) advanceEpochs(t *testing.T, n int) {
 // the credit the redeem later conserves.
 func (f *composedFixture) mintToken(t *testing.T) demand.Token {
 	t.Helper()
-	return f.mintTokenAt(t, 0, f.issuerPriv)
+	return f.mintTokenAt(t, f.chain.ChainID(), 0, f.issuerPriv)
 }
 
 // mintTokenAt withdraws under priv for ISSUE EPOCH epoch — the (b1) shape: the epoch
 // is inside the blind-signed message, so the token verifies under the pair
 // (priv, epoch) and under no other epoch, whatever else priv is bound to.
-func (f *composedFixture) mintTokenAt(t *testing.T, epoch uint64, priv *rsa.PrivateKey) demand.Token {
+func (f *composedFixture) mintTokenAt(t *testing.T, net ports.Hash, epoch uint64, priv *rsa.PrivateKey) demand.Token {
 	t.Helper()
 	serial := make([]byte, 32)
 	if _, err := rand.Read(serial); err != nil {
 		t.Fatalf("serial: %v", err)
 	}
 	pub := &priv.PublicKey
-	blinded, secret, err := demand.Withdraw(rand.Reader, pub, epoch, serial)
+	blinded, secret, err := demand.Withdraw(rand.Reader, pub, net, epoch, serial)
 	if err != nil {
 		t.Fatalf("withdraw: %v", err)
 	}
 	if err := f.ledger.ChargePublish(f.fetcher.NodeID()); err != nil {
 		t.Fatalf("the fetcher must pay the withdrawal fee: %v", err)
 	}
-	tok, uerr := demand.Unblind(pub, epoch, serial, demand.SignWithdrawal(rand.Reader, priv, blinded), secret)
+	tok, uerr := demand.Unblind(pub, net, epoch, serial, demand.SignWithdrawal(rand.Reader, priv, net, blinded), secret)
 	if uerr != nil {
 		t.Fatalf("unblind: %v", uerr)
 	}

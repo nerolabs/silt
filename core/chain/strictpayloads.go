@@ -159,6 +159,36 @@ func strictSlashForm(e *Equivocation) error {
 // sheet measures the largest honest block against it.
 const strictBlockBytesMax = 16 << 20
 
+// DefaultEntryBytesCap is the entry ceiling a strict network's genesis commits by default: 32 KiB of
+// encoded entries per block. At a block every 45.9 s that is about 5,600 publishes a day carrying
+// two issuer endorsements (8.6 KB each) or about 75,000 token-only ones (815 B), and it keeps the
+// archival tier's 5-year history inside its budget (TestTrustPlaneGrowthFitsAVolunteerArchivalTier).
+const DefaultEntryBytesCap = 32 << 10
+
+// EntryBytes is one entry's size as the entry ceiling counts it: its canonical encoding.
+func EntryBytes(e ports.Entry) int {
+	raw, err := encMode.Marshal(e)
+	if err != nil {
+		return 0
+	}
+	return len(raw)
+}
+
+// EntryBytesCap is the ceiling on one block's entry bytes this chain enforces, 0 when it enforces
+// none (a network without strict payloads).
+func (c *Chain) EntryBytesCap() int { return c.cfg.entryBytesCap() }
+
+func (cfg Config) entryBytesCap() int {
+	switch {
+	case !cfg.StrictPayloads:
+		return 0
+	case cfg.EntryBytesCap > 0:
+		return cfg.EntryBytesCap
+	default:
+		return DefaultEntryBytesCap
+	}
+}
+
 // strictRoundMax bounds a vote's round on a strict network. Rounds advance on timeouts, so an
 // honest height reaches a handful; 65536 is far past any live round and leaves a signer at most
 // two chosen bytes per vote.
@@ -203,6 +233,16 @@ func strictPayload(cfg Config, chainID ports.Hash, b *Block) error {
 	}
 	if n := len(Encode(b)); n > strictBlockBytesMax {
 		return fmt.Errorf("%w: block of %d bytes exceeds %d", ErrStrictPayload, n, strictBlockBytesMax)
+	}
+	// The entry ceiling: the archive's entry history grows by at most this much a block.
+	if capBytes := cfg.entryBytesCap(); capBytes > 0 {
+		sum := 0
+		for _, e := range b.Entries {
+			sum += EntryBytes(e)
+		}
+		if sum > capBytes {
+			return fmt.Errorf("%w: %d entries of %d encoded bytes exceed the %d-byte entry ceiling", ErrStrictPayload, len(b.Entries), sum, capBytes)
+		}
 	}
 	limit := cfg.strictSignerCap()
 	// Attestation lists: every entry a distinct, well-formed signature over THIS block. A skipped
@@ -323,9 +363,17 @@ func strictPayload(cfg Config, chainID ports.Hash, b *Block) error {
 // signatures Verify would skip. On a strict closed-publishing network with pinned keys, every
 // signature is checked against its genesis-pinned key and none is skipped (pinnedTokenRule): the
 // verdict then depends only on the chain, never on which keys a node has fetched.
-func (cfg Config) verifyToken(tok ports.PublishToken, k int, issuerKey func(ports.NodeID) *rsa.PublicKey, signers func(ports.NodeID) bool) error {
+//
+// chainID is this network's identity: every token signature is over chainID ‖ serial, so a token
+// signed for another network verifies nowhere here, whatever key it was signed under.
+func (cfg Config) verifyToken(chainID ports.Hash, tok ports.PublishToken, k int, issuerKey func(ports.NodeID) *rsa.PublicKey, signers func(ports.NodeID) bool,
+	h uint64, committed publishKeyView) error {
 	if !cfg.StrictPayloads {
-		return publishtoken.Verify(tok, k, issuerKey, signers)
+		return publishtoken.Verify(chainID, tok, k, issuerKey, signers)
+	}
+	if cfg.publishKeysOnChain() {
+		// An open-publishing strict network: committed keys only, never a fetched one.
+		return committedTokenRule(chainID, tok, k, cfg.strictSignerCap(), h, committed, signers)
 	}
 	if len(cfg.TokenIssuers) > 0 {
 		// A strict closed-publishing network always checks tokens from its genesis. One that names
@@ -334,15 +382,15 @@ func (cfg Config) verifyToken(tok ports.PublishToken, k int, issuerKey func(port
 		if len(cfg.TokenIssuerKeys) == 0 {
 			return fmt.Errorf("%w: this network names token issuers but pins no publish keys", publishtoken.ErrBadSig)
 		}
-		return cfg.pinnedTokenRule(tok, k)
+		return cfg.pinnedTokenRule(chainID, tok, k)
 	}
-	return publishtoken.VerifyStrict(tok, k, cfg.strictSignerCap(), issuerKey, signers)
+	return publishtoken.VerifyStrict(chainID, tok, k, cfg.strictSignerCap(), issuerKey, signers)
 }
 
 // pinnedTokenRule checks a token entirely from the genesis: an exact serial, at least k and at
 // most one signature per issuer, every signer a named issuer with a pinned key, and every
 // signature valid under that key. Nothing is skipped and nothing is fetched.
-func (cfg Config) pinnedTokenRule(tok ports.PublishToken, k int) error {
+func (cfg Config) pinnedTokenRule(chainID ports.Hash, tok ports.PublishToken, k int) error {
 	if len(tok.Serial) != blindtoken.SerialSize {
 		return fmt.Errorf("%w: serial of %d bytes", publishtoken.ErrBadSig, len(tok.Serial))
 	}
@@ -359,7 +407,7 @@ func (cfg Config) pinnedTokenRule(tok ports.PublishToken, k int) error {
 		if pub == nil || !cfg.IsTokenIssuer(s.Validator) {
 			return fmt.Errorf("%w: %s has no publish key pinned in this network's genesis", publishtoken.ErrBadSig, s.Validator)
 		}
-		if !blindtoken.Verify(pub, tok.Serial, s.Sig) {
+		if !blindtoken.Verify(pub, chainID, tok.Serial, s.Sig) {
 			return fmt.Errorf("%w: validator %s", publishtoken.ErrBadSig, s.Validator)
 		}
 	}

@@ -124,6 +124,11 @@ start unless the result hashes to the network's identity.
   the flag and the committed value.
 - The genesis is saved in the store, so restarts need no peer.
 
+A validator or follower started with `-bootstrap` but without `-join` builds its genesis from its
+own flags. If its peers serve a different genesis, it refuses to start and names both networks,
+rather than run alone on a network of one. Use `-join`, or point `-bootstrap` at peers of its own
+network. A peer that serves no genesis, such as a storage node, is not a mismatch.
+
 Like every proof-of-stake chain, joining needs a recent checkpoint from sources you trust; any node prints one. On a network older
 than the weak-subjectivity period (30 days), take the checkpoint from `silt chain-status` on several
 nodes you trust and pass it with `-ws-checkpoint`:
@@ -166,3 +171,22 @@ which lets a closed group run registry nodes that only its members can publish t
 
 Every node checks its rules against its chain's genesis at start-up. A node whose flags no longer
 match refuses to start, rather than quietly applying different rules to the history it holds.
+
+### Publish keys on an open network
+
+On a network with `-strict-payloads` and no `-token-issuers`, any qualified validator may sign
+publish tokens. Each validator registers its token-signing key on chain, and a token signature
+counts only under a key its signer committed there. No node fetches a key to judge a token, so a
+validator, a follower and a floor box always reach the same verdict. Publishers blind only against
+committed keys, and refuse a validator that serves a different one.
+
+Two genesis rules set how keys change:
+
+- `-publish-key-rotation-blocks` (default 1,882, about a day): the fewest blocks between two
+  registrations by one validator.
+- `-publish-key-overlap-blocks` (default one epoch, or 64 blocks with epochs off): how long a
+  replaced key still counts.
+
+A token's validity depends on the height of the block that includes it. After a validator rotates
+its key, signatures under the old key stop counting once the overlap ends. Publish within an epoch
+of collecting a token, or collect fresh signatures.

@@ -89,6 +89,9 @@ type wireMsg struct {
 	// Release is the sender's software release (ports.Message.Release). omitempty, so an old
 	// peer's frame and a new frame with release 0 decode alike.
 	Release uint32 `cbor:"37,keyasint,omitempty"`
+	// 38: the committed publish keys beside a canonical issuer list (ports.Message.IssuerKeys).
+	// Not omitempty: an empty list still says the network commits keys. An old peer ignores it.
+	IssuerKeys *[][]byte `cbor:"38,keyasint,omitempty"`
 }
 
 // wireCredit mirrors ports.PublishCredit for the wire. Epoch is signed into the
@@ -140,6 +143,9 @@ type wireProof struct {
 // allocation per message flat.
 const maxHeldRegs = 1024
 
+// maxIssuerKeysOnWire bounds the committed publish keys a canonical issuer answer may carry.
+const maxIssuerKeysOnWire = 256
+
 var encMode cbor.EncMode
 
 func init() {
@@ -167,6 +173,11 @@ func toWire(m ports.Message) wireMsg {
 	w.Providers = idsToBytes(m.Providers)
 	for _, h := range m.HeldRegs {
 		w.HeldRegs = append(w.HeldRegs, append([]byte(nil), h[:]...))
+	}
+	if m.IssuerKeys != nil {
+		keys := make([][]byte, len(m.IssuerKeys))
+		copy(keys, m.IssuerKeys)
+		w.IssuerKeys = &keys
 	}
 	if m.Provider != nil {
 		r := toWireRec(*m.Provider)
@@ -253,6 +264,16 @@ func fromWire(w wireMsg) ports.Message {
 	// validator — and a sender past it simply has the excess ignored rather than
 	// the message refused, because the digests are advisory: losing them costs a
 	// carried proof, never correctness.
+	// The committed publish keys beside a canonical issuer list: bounded like the list itself (a
+	// validator serves at most a few dozen). Over the bound the field arrives empty, never absent,
+	// so the receiver's alignment check refuses the answer: an absent field would read as "this
+	// network commits no keys" and let the publisher blind against served ones.
+	if w.IssuerKeys != nil {
+		m.IssuerKeys = [][]byte{}
+		if len(*w.IssuerKeys) <= maxIssuerKeysOnWire {
+			m.IssuerKeys = append(m.IssuerKeys, (*w.IssuerKeys)...)
+		}
+	}
 	if n := len(w.HeldRegs); n > 0 {
 		if n > maxHeldRegs {
 			n = maxHeldRegs

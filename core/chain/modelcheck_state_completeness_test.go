@@ -177,6 +177,15 @@ var stateClass = map[string]struct {
 		"key, written by a seated registration and removed by the TTL lapse and `evictBonded`. Its one " +
 		"reader is the boundary key freeze (`freezeEpochKeys`). v5-only leaf (`tagValidatorKey`) with a " +
 		"membership root (`tagValidatorKeyRoot`)."},
+	"publishKey": {committedSet, "each identity's current committed publish-token issuer key and the " +
+		"height it counts from (publishkey.go), on a strict network that pins no issuer keys. Written by " +
+		"`applyPublishKeys`, dropped by the TTL lapse, `evictBonded` and a slash. Read by the token rule " +
+		"(`committedTokenRule`) and the registration rate bound. v5-only leaf (`tagPublishKey`)."},
+	"publishKeyPrev": {committedSet, "the key each identity's last registration replaced and the last " +
+		"height it counts at (its overlap). Read by the token rule. v5-only leaf (`tagPublishKeyPrev`)."},
+	"publishKeyOwner": {committedSet, "the owner of every committed publish key, by SHA-256 of the key: " +
+		"refuses a key already committed to another identity. Read by the registration admission. " +
+		"v5-only leaf (`tagPublishKeyOwner`)."},
 	"epochKey": {committedSet, "the frozen key set: `validatorKey` copied at every epoch boundary, " +
 		"before and after the hand-off (`freezeEpochKeys`). Read by nothing yet; attestations will " +
 		"resolve a signer named by id against it. v5-only leaf (`tagEpochKey`) with a membership root " +
@@ -249,21 +258,16 @@ var stateClass = map[string]struct {
 	"rep": {injected, "local reputation view — the rule excludes it explicitly: " +
 		"local and divergent by design"},
 
-	// RE-DERIVED 2026-09-11. This row read "set by SetTokenQuorum". SetTokenQuorum does
-	// not exist and never did — grep the tree; the ONE hit is the sentence itself. The
-	// setter is `RequireTokens`. The backtick gate below exists because of this row.
-	"tokenQuorum": {injected, "set by `RequireTokens`, not derived from history. NOT " +
-		"genesis-covered and NOT a chain.Config field, so the config-in-consensus gate's " +
-		"reflection never sees it: nothing in silt makes it swarm-uniform. `ValidateEntry` " +
-		"reads it, so this row records the shape rather than claiming uniformity it cannot " +
-		"deliver."},
+	// RETIRED 2026-12-06: the "tokenQuorum" row. It recorded that the token quorum was set by
+	// RequireTokens, "NOT genesis-covered and NOT a chain.Config field ... nothing in silt makes it
+	// swarm-uniform". That hole is closed: the quorum is Config.TokenQuorum, committed in the genesis
+	// (ConsensusParams key 31), and the field is gone.
 
 	// RE-DERIVED 2026-09-11. "injected callback" is true and is the whole of what this row
 	// may claim. The class doc used to add "identical on every replica by configuration",
 	// which is FALSE here and not marginally: the wiring is (*node.Node).IssuerKeyOf,
 	// returning n.peerIssuerKeys[v]. NOT THIS FILE'S TO FIX — recorded, not repaired.
-	"issuerKey": {injected, "injected callback, set by `RequireTokens` alongside " +
-		"`tokenQuorum`. Wired in cmd/silt to (*node.Node).IssuerKeyOf, which answers from a " +
+	"issuerKey": {injected, "injected callback, set by `SetIssuerKeyFetch`. Wired in cmd/silt to (*node.Node).IssuerKeyOf, which answers from a " +
 		"PEER-POPULATED cache (node.peerIssuerKeys), and `ValidateEntry` reads it on the " +
 		"block-validity path. So it is injected AND divergent; this row states that rather " +
 		"than inheriting a uniformity premise the wiring contradicts."},
@@ -435,6 +439,9 @@ func populateCommitted(c *Chain) {
 	c.dueBucket = map[uint64]map[ports.NodeID]struct{}{43: {id: struct{}{}}}
 	// per-epoch demand-issuer key binding: epoch -> issuer -> fingerprint.
 	c.issuerKeyCommit = map[uint64]map[ports.NodeID]ports.Hash{2: {id: ports.Hash{0xAB}}}
+	c.publishKey = map[ports.NodeID]publishKeyEntry{id: {Key: []byte(strings.Repeat("P", 270)), At: 3}}
+	c.publishKeyPrev = map[ports.NodeID]publishKeyEntry{id: {Key: []byte(strings.Repeat("Q", 270)), At: 4}}
+	c.publishKeyOwner = map[ports.Hash]ports.NodeID{{0xCD}: id}
 	c.bondInit = map[ports.NodeID]BondInitRec{id: {Size: 1 << 21, Layer: 2, Root: ports.Hash{0xB1}, Below: ports.Hash{0xB0}, CommitHeight: 7, Proved: true, ProvedHeight: 12}}
 	c.initDue = map[uint64]map[ports.NodeID]struct{}{97: {id: struct{}{}}}
 	c.versionFloor = &versionFloorState{Advisory: advisory.Advisory{Seq: 1, Floor: 2, Tier: advisory.TierNotice}, CommittedAt: 3}
@@ -541,7 +548,7 @@ func TestAdoptCopiesEveryCommittedField(t *testing.T) {
 // indistinguishable from a passing check.
 //
 //	A0 baseline..................................................... GREEN exit 0
-//	A1 restore the real defect (`RequireTokens` -> `SetTokenQuorum`). RED exit 1
+//	A1 restore the real defect (`SetIssuerKeyFetch` -> `SetTokenQuorum`). RED exit 1
 //	A2 revert....................................................... GREEN exit 0
 //	A3 backtick a package-qualified name (`translog.MTH`)........... RED exit 1
 //	A4 revert....................................................... GREEN exit 0
@@ -551,7 +558,7 @@ func TestAdoptCopiesEveryCommittedField(t *testing.T) {
 // see. Collapsing them into one message would tell a reader to fix the wrong thing.
 //
 // The in-test self-check is the third leg: the resolver must answer NO to
-// `SetTokenQuorum` and YES to `RequireTokens` before it judges anything. A resolver that
+// `SetTokenQuorum` and YES to `SetIssuerKeyFetch` before it judges anything. A resolver that
 // says yes to everything passes every reason string, which is the vacuous-gate shape.
 
 // reasonBacktick captures a `token` inside a reason string.
@@ -627,8 +634,8 @@ func TestStateClassReasonSymbolsResolve(t *testing.T) {
 		t.Fatal("the resolver claims `SetTokenQuorum` is declared in package chain. It is not — " +
 			"that name is the defect this gate was built for. The declaration set is wrong.")
 	}
-	if !decls["RequireTokens"] {
-		t.Fatal("the resolver cannot find `RequireTokens`, which IS declared in package chain " +
+	if !decls["SetIssuerKeyFetch"] {
+		t.Fatal("the resolver cannot find `SetIssuerKeyFetch`, which IS declared in package chain " +
 			"(chain.go). The parse is not reaching the package's real sources.")
 	}
 
@@ -660,7 +667,7 @@ func TestStateClassReasonSymbolsResolve(t *testing.T) {
 			"in package chain: %v\n\n"+
 			"A reason string is the claim being made about a field, and a claim that names a symbol\n"+
 			"is a claim that the symbol exists. This table shipped \"set by SetTokenQuorum\" for months\n"+
-			"against a symbol that never existed; the setter is RequireTokens.\n\n"+
+			"against a symbol that never existed; the setter was RequireTokens (since 6 Dec 2026, SetIssuerKeyFetch).\n\n"+
 			"Fix the NAME, not this gate. If the symbol was renamed, use the new name. If it was\n"+
 			"removed, the claim it supported is gone too — re-derive the reason rather than deleting\n"+
 			"the backticks to go green.", len(unresolved), unresolved)

@@ -343,6 +343,25 @@ type Config struct {
 	// validator set a stranger can grow, and with it every all-to-all cost. 0 = no cap.
 	// Genesis-committed (ConsensusParams key 26, omitempty).
 	MaxBonded int
+	// TokenQuorum is how many token signatures every publish entry carries (0: no token required)
+	// and, on a closed-publishing network, how many issuer endorsements. It is committed in the
+	// genesis so every node's validity reads the same number; a node's own -require-tokens is no
+	// validity input. Genesis-committed (ConsensusParams key 31, omitempty).
+	TokenQuorum int
+	// PublishKeyRotationBlocks is how many blocks must pass between two publish-key registrations
+	// by one validator on a strict open network (PublishKeyReg); PublishKeyOverlapBlocks is how
+	// long a replaced key still counts for token signatures. 0 = the defaults (1,882 blocks, about
+	// a day; one epoch, or 64 blocks with epochs off). Genesis-committed (ConsensusParams keys 32
+	// and 33, omitempty): a release-changeable consensus number would be a silent fork.
+	PublishKeyRotationBlocks uint64
+	PublishKeyOverlapBlocks  uint64
+	// EntryBytesCap is a strict network's ceiling on one block's publish entries: the sum of their
+	// canonical encodings (EntryBytes). It is what bounds the archive's entry history, since nothing
+	// else does short of the block cap; the proposer's own budget is a local choice a Byzantine
+	// proposer ignores. 0 = DefaultEntryBytesCap. The daemon commits the value on every strict
+	// genesis, so a network never depends on this build's default. Genesis-committed
+	// (ConsensusParams key 30, omitempty).
+	EntryBytesCap int
 	// StrictPayloads, when set, makes every field a stranger can fill verified structure with a cap
 	// (strictpayloads.go): slash evidence in the compact vote form against a qualified culprit,
 	// canonical attestation lists, empty unverified fields, strict proof encodings, and a block-size
@@ -784,6 +803,9 @@ type Block struct {
 	// Slashes ship). VALID ONLY IN A v5 BLOCK — the era-3 leaf set does not commit
 	// this keyspace, so a v4 block carrying one is rejected (validateIssuerKeys).
 	IssuerKeys []IssuerKeyReg `cbor:"17,keyasint,omitempty"`
+	// PublishKeys are publish-token issuer keys registered on chain, on a strict network that pins
+	// none in its genesis (publishkey.go). v5 only. cbor key 28 (27 is Track B's).
+	PublishKeys []PublishKeyReg `cbor:"28,keyasint,omitempty"`
 
 	// LastCommit republishes the PARENT block's precommit attestations. It is the era-4
 	// (v5) ATTESTATION CARRIER and it
@@ -1159,13 +1181,13 @@ func (b *Block) bodyHash() ports.Hash {
 		// sha256 of its content — so coverage of Answer/Slashes on v5 is TRANSITIVE through that
 		// rule, not direct. Mutating either makes the block INVALID rather than differently
 		// hashed, which is the property the era-aware runtime pin encodes.
-		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: v5PreimageBondRegs(b.BondRegs), Slashes: nil, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: lc, LastCommitSigsDigest: lcDigest, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: v5PreimageBondInits(b.BondInits)}
+		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: v5PreimageBondRegs(b.BondRegs), Slashes: nil, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, PublishKeys: b.PublishKeys, LastCommit: lc, LastCommitSigsDigest: lcDigest, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: v5PreimageBondInits(b.BondInits)}
 	} else {
 		// pre-v5: BYTE-IDENTICAL to before the digests landed. AnswerDigest and SlashesDigest are POINTERS and
 		// are nil on every pre-v5 block (validity refuses a pre-v5 block that carries either), so
 		// omitempty omits them and no committed v2/v4 hash moves. That is the frozen-format
 		// immutable, and TestCarrierHashDriftGuard's WITH-a-bond-reg cases are what hold it.
-		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: b.BondRegs, Slashes: b.Slashes, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, LastCommitSigsDigest: b.LastCommitSigsDigest, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: b.BondInits}
+		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: b.BondRegs, Slashes: b.Slashes, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, PublishKeys: b.PublishKeys, LastCommit: b.LastCommit, LastCommitSigsDigest: b.LastCommitSigsDigest, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: b.BondInits}
 	}
 	buf := hashBufPool.Get().(*bytes.Buffer)
 	buf.Reset()
@@ -1760,13 +1782,12 @@ type Chain struct {
 	// AFTER the latch is carried by the real-bond super-quorum fallback
 	// (RequiredQuorum), never by re-arming anchors. See.
 	everMature bool
-	// Publisher-privacy publish tokens (F1): when tokenQuorum > 0 every entry
+	// Publisher-privacy publish tokens (F1): when cfg.TokenQuorum > 0 every entry
 	// must carry a PublishToken blind-signed by that many distinct qualified
 	// validators (issuer keys from issuerKey), and spent records each serial so
 	// it can be spent only once (double-spend rejected chain-wide).
-	tokenQuorum int
-	issuerKey   func(ports.NodeID) *rsa.PublicKey
-	spent       pmap[string, struct{}]
+	issuerKey func(ports.NodeID) *rsa.PublicKey
+	spent     pmap[string, struct{}]
 	// bonded is the OBJECTIVE validator set for fork-choice (F6): NodeID → the
 	// bonded size from its latest on-chain BondReg. A pure function of the blocks,
 	// so every replica computes it identically — which is the whole point.
@@ -1984,6 +2005,13 @@ type Chain struct {
 	// consensus — no validity predicate, quorum, fork-choice rule, or floor-box
 	// recompute reads it. See issuerkey.go.
 	issuerKeyCommit map[uint64]map[ports.NodeID]ports.Hash
+	// publishKey / publishKeyPrev / publishKeyOwner are the committed publish-token issuer keys of
+	// an open-publishing strict network (publishkey.go): each identity's current key (counting from
+	// its height), the key it replaced (counting through its overlap), and the owner of each
+	// committed key's hash. v5 leaves.
+	publishKey      map[ports.NodeID]publishKeyEntry
+	publishKeyPrev  map[ports.NodeID]publishKeyEntry
+	publishKeyOwner map[ports.Hash]ports.NodeID
 	// versionFloor is the version-floor advisory in force and the height that committed it, nil
 	// until one is (versionfloor.go). Committed as the v5-only leaf tagVersionFloor, emitted only
 	// when set, so no root of a chain without an advisory moves.
@@ -2055,7 +2083,10 @@ func New(cfg Config, rep func(ports.NodeID) int64) *Chain {
 		// Per-epoch demand-issuer key binding. Always initialised so apply
 		// and the dry-run clone operate on a real map even on a chain that never
 		// sees one.
-		issuerKeyCommit: make(map[uint64]map[ports.NodeID]ports.Hash)}
+		issuerKeyCommit: make(map[uint64]map[ports.NodeID]ports.Hash),
+		publishKey:      map[ports.NodeID]publishKeyEntry{},
+		publishKeyPrev:  map[ports.NodeID]publishKeyEntry{},
+		publishKeyOwner: map[ports.Hash]ports.NodeID{}}
 }
 
 // SetBondVerifier wires the objective-fork-choice bond check (F6): given a
@@ -3253,19 +3284,18 @@ func (cfg Config) IsTokenIssuer(id ports.NodeID) bool {
 // PublishingClosed reports whether this network's genesis names its only token issuers.
 func (c *Chain) PublishingClosed() bool { return len(c.cfg.TokenIssuers) > 0 }
 
-// RequireTokens turns on publisher-privacy publish tokens (F1): every entry
-// must carry a PublishToken blind-signed by `quorum` distinct qualified
-// validators (their issuer keys via issuerKey), and each serial spends exactly
-// once (double-spend rejected across the whole chain). Off by default quorum
-// 0) — existing behavior is unchanged, so a Publisher-NodeID entry still works.
-func (c *Chain) RequireTokens(quorum int, issuerKey func(ports.NodeID) *rsa.PublicKey) {
-	c.tokenQuorum = quorum
+// SetIssuerKeyFetch gives the chain the issuer public keys a token is checked against on a network
+// that pins none in its genesis (a strict closed-publishing network checks only its pinned keys).
+// How many signatures a token needs is not set here: it is the genesis-committed
+// Config.TokenQuorum, so no node's local setting can change what its validity accepts.
+func (c *Chain) SetIssuerKeyFetch(issuerKey func(ports.NodeID) *rsa.PublicKey) {
 	c.issuerKey = issuerKey
 }
 
 // TokenQuorum is how many validator signatures a publish token must carry for an entry to be
-// accepted on this chain; 0 when tokens are not required.
-func (c *Chain) TokenQuorum() int { return c.tokenQuorum }
+// accepted on this chain, as its genesis commits (Config.TokenQuorum); 0 when tokens are not
+// required. On a closed-publishing network it is also how many issuer endorsements an entry carries.
+func (c *Chain) TokenQuorum() int { return c.cfg.TokenQuorum }
 
 // Mature reports whether the network has decentralized enough for the launch-
 // window anchors to no longer be required: its NAKAMOTO COEFFICIENT over the
@@ -3807,7 +3837,7 @@ func (c *Chain) ValidateProposal(b *Block) error {
 		return fmt.Errorf("%w: proposer %s has %d, needs %d",
 			ErrLowReputation, b.ProposerID(), c.rep(b.ProposerID()), c.cfg.MinProposerRep)
 	}
-	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
+	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && len(b.PublishKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
 		return errors.New("chain: empty block")
 	}
 	if err := strictPayload(c.cfg, c.ChainID(), b); err != nil {
@@ -3826,6 +3856,9 @@ func (c *Chain) ValidateProposal(b *Block) error {
 		return err
 	}
 	if err := c.validateIssuerKeys(b); err != nil {
+		return err
+	}
+	if err := c.validatePublishKeys(b); err != nil {
 		return err
 	}
 	if err := c.validateVersionFloor(b); err != nil {
@@ -3917,7 +3950,7 @@ func (c *Chain) ValidateEntry(e ports.Entry) error {
 	if !c.cfg.AllowPublisher && e.Publisher != (ports.NodeID{}) {
 		return fmt.Errorf("%w: entry %s", ErrPublisherEntry, e.Root)
 	}
-	if c.tokenQuorum > 0 {
+	if c.cfg.TokenQuorum > 0 {
 		if e.Token == nil {
 			return fmt.Errorf("%w: entry %s", ErrTokenRequired, e.Root)
 		}
@@ -3934,9 +3967,24 @@ func (c *Chain) ValidateEntry(e ports.Entry) error {
 			return fmt.Errorf("%w: %x", ErrTokenSpent, e.Token.Serial)
 		}
 		qualified := c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualified(v) })
-		if err := c.cfg.verifyToken(*e.Token, c.tokenQuorum, c.issuerKey, qualified); err != nil {
+		_, next := c.Head()
+		if err := c.cfg.verifyToken(c.ChainID(), *e.Token, c.cfg.TokenQuorum, c.issuerKey, qualified, next, chainPublishKeys{c}); err != nil {
 			return fmt.Errorf("chain: entry %s: %w", e.Root, err)
 		}
+	}
+	// The endorsements, LAST: every other rule has passed when this one runs, which is what
+	// ValidateEntryToEndorse relies on.
+	return c.cfg.checkEndorsements(c.ChainID(), e, c.cfg.TokenQuorum)
+}
+
+// ValidateEntryToEndorse is what a token issuer checks before it endorses an entry: every entry rule
+// but the endorsements, on the entry with its endorsements removed. An issuer endorses only an entry
+// that would be valid but for the endorsements it is gathering. The endorsement rule runs last in
+// ValidateEntry, so an endorsement refusal means every other rule passed.
+func (c *Chain) ValidateEntryToEndorse(e ports.Entry) error {
+	e.Endorsements = nil
+	if err := c.ValidateEntry(e); err != nil && !errors.Is(err, ErrEndorsement) {
+		return err
 	}
 	return nil
 }
@@ -3984,7 +4032,7 @@ func (c *Chain) validateTakedowns(b *Block) error {
 		}
 		// The fee: a curated takedown on a network that requires publish tokens pays with one,
 		// checked exactly as a publish's is — the cheap spent check first, then the signatures.
-		if t.Auth == nil || c.tokenQuorum == 0 {
+		if t.Auth == nil || c.cfg.TokenQuorum == 0 {
 			continue
 		}
 		tok := t.Auth.Token
@@ -3996,7 +4044,7 @@ func (c *Chain) validateTakedowns(b *Block) error {
 		}
 		serials[string(tok.Serial)] = true
 		qualified := c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualified(v) })
-		if err := c.cfg.verifyToken(*tok, c.tokenQuorum, c.issuerKey, qualified); err != nil {
+		if err := c.cfg.verifyToken(c.ChainID(), *tok, c.cfg.TokenQuorum, c.issuerKey, qualified, b.Height, chainPublishKeys{c}); err != nil {
 			return fmt.Errorf("chain: takedown of %s: %w", t.Root, err)
 		}
 	}
@@ -4504,7 +4552,7 @@ func (c *Chain) validateStructural(b *Block) error {
 	} else if !hybridsig.Verify(b.Proposer, BlockSigDomain, h[:], b.ProposerSig) {
 		return fmt.Errorf("%w: proposer", ErrBadSignature)
 	}
-	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
+	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && len(b.PublishKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
 		return errors.New("chain: empty block")
 	}
 	if err := strictPayload(c.cfg, c.ChainID(), b); err != nil {
@@ -4517,6 +4565,9 @@ func (c *Chain) validateStructural(b *Block) error {
 		return err
 	}
 	if err := c.validateIssuerKeys(b); err != nil {
+		return err
+	}
+	if err := c.validatePublishKeys(b); err != nil {
 		return err
 	}
 	if err := c.validateVersionFloor(b); err != nil {
@@ -4613,6 +4664,9 @@ func (c *Chain) AppendGenesis(b Block) error {
 		if err := b.Params.HandOffNeedsEpochs(); err != nil {
 			return err
 		}
+	}
+	if len(b.PublishKeys) > 0 {
+		return ErrGenesisPublishKeys
 	}
 	// The same door, for the STRONGER lever. AppendGenesis skips
 	// validateSlashes, and apply unconditionally evicts every Slashes culprit
@@ -4825,6 +4879,9 @@ func (c *Chain) apply(b Block) {
 		seat(r, id)
 	}
 	c.seatCapped(deferred, seat, b.Height)
+	// Publish-key registrations, after the bonds they ride on and BEFORE the TTL sweep, so a
+	// registrant whose bond lapses in this block leaves no key behind (publishkey.go).
+	c.applyPublishKeys(b)
 	// OBJECTIVE RE-CHALLENGE: standing lapses if not renewed with a
 	// fresh proof within BondTTLBlocks. A validator that registers once and then
 	// releases its plot cannot answer the fresh challenge to renew, so its vote
@@ -4840,6 +4897,8 @@ func (c *Chain) apply(b Block) {
 				c.qualifiedMaintain(id)  // era-4 site 3: an expired bond leaves qualified
 				// The live key lapses with the bond; a frozen copy holds to the next boundary.
 				delete(c.validatorKey, id)
+				c.dropPublishKeys(id) // its publish keys lapse with it
+
 			}
 		}
 	}
@@ -4850,6 +4909,7 @@ func (c *Chain) apply(b Block) {
 		culprit := b.Slashes[i].CulpritID()
 		c.slashed[culprit] = true    // era-4 site 4: slashed ⟹ never qualified
 		delete(c.bonded, culprit)    // era-4 site 5: evict from bonded
+		c.dropPublishKeys(culprit)   // a culprit's publish keys go with its standing
 		c.qualifiedMaintain(culprit) // covers both 4 and 5: filter now excludes culprit
 	}
 	// commit this block's per-epoch demand-issuer key registrations
@@ -5052,6 +5112,7 @@ func (c *Chain) evictBonded(id ports.NodeID) {
 	delete(c.bonded, id)
 	delete(c.bondRegHeight, id)
 	delete(c.validatorKey, id)
+	c.dropPublishKeys(id)
 	delete(c.regVersion, id)
 	c.qualifiedMaintain(id)
 }
@@ -5503,7 +5564,7 @@ func (c *Chain) Reconcile(fork []Block) (bool, error) {
 	}
 	// Re-validate the candidate history end to end in a fresh replica.
 	tmp := New(c.cfg, c.rep)
-	tmp.tokenQuorum, tmp.issuerKey = c.tokenQuorum, c.issuerKey
+	tmp.issuerKey = c.issuerKey
 	tmp.verifyBond = c.verifyBond // so the fork's bond registrations re-verify (F6)
 	tmp.verifyLayer, tmp.verifyPossession = c.verifyLayer, c.verifyPossession
 	tmp.openNodes = c.openNodes
@@ -5642,6 +5703,7 @@ func (c *Chain) adopt(t *Chain) {
 	// adopted truth. A forgotten swap here reddens
 	// TestAdoptCopiesEveryCommittedField.
 	c.issuerKeyCommit = t.issuerKeyCommit
+	c.publishKey, c.publishKeyPrev, c.publishKeyOwner = t.publishKey, t.publishKeyPrev, t.publishKeyOwner
 	// The advisory in force is derived state like everything above.
 	c.versionFloor = t.versionFloor
 }
@@ -5655,9 +5717,10 @@ func (c *Chain) LookupRoot(root ports.Hash) (ports.Entry, bool) {
 	return c.byRoot.Get(root)
 }
 
-// indexedEntry is e as the root index keeps it: without its token.
+// indexedEntry is e as the root index keeps it: without its token or its endorsements.
 func indexedEntry(e ports.Entry) ports.Entry {
 	e.Token = nil
+	e.Endorsements = nil
 	return e
 }
 

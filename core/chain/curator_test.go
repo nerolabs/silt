@@ -156,7 +156,8 @@ func TestATakedownPaysAFee(t *testing.T) {
 		}
 		issuers[idOf(k)] = rk
 	}
-	f.c.RequireTokens(2, func(n ports.NodeID) *rsa.PublicKey {
+	f.c.cfg.TokenQuorum = 2
+	f.c.SetIssuerKeyFetch(func(n ports.NodeID) *rsa.PublicKey {
 		if k, ok := issuers[n]; ok {
 			return &k.PublicKey
 		}
@@ -168,12 +169,12 @@ func TestATakedownPaysAFee(t *testing.T) {
 		tok := &ports.PublishToken{Serial: serial}
 		for _, k := range f.keys[:2] {
 			iss := blindtoken.NewIssuer(rand.Reader, issuers[idOf(k)])
-			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), serial)
+			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), f.c.ChainID(), serial)
 			if err != nil {
 				t.Fatal(err)
 			}
-			blindSig, _ := iss.Issue(func() error { return nil }, blinded)
-			sig, err := blindtoken.Unblind(iss.Public(), serial, blindSig, secret)
+			blindSig, _ := iss.Issue(f.c.ChainID(), func() error { return nil }, blinded)
+			sig, err := blindtoken.Unblind(iss.Public(), f.c.ChainID(), serial, blindSig, secret)
 			if err != nil {
 				t.Fatal(err)
 			}

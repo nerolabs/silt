@@ -49,6 +49,8 @@ import (
 // a false order-dependence. Minting each serial ONCE and committing the identical
 // token in both orderings keeps byRoot genuinely order-independent.
 type orderIssuers struct {
+	// net is the network the issuers mint for: orderWorld sets it to the chain it builds.
+	net    ports.Hash
 	keys   []*hybridsig.PrivateKey
 	issuer func(ports.NodeID) *rsa.PublicKey
 	mint   func(serial []byte) *ports.PublishToken
@@ -78,12 +80,12 @@ func newOrderIssuers(t *testing.T) *orderIssuers {
 		tok := &ports.PublishToken{Serial: serial}
 		for _, v := range keys[:2] { // 2-of-4 quorum; both anchors qualify as issuers
 			iss := blindtoken.NewIssuer(rand.Reader, priv[idOf(v)])
-			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), serial)
+			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), oi.net, serial)
 			if err != nil {
 				t.Fatalf("blind: %v", err)
 			}
-			blindSig, _ := iss.Issue(func() error { return nil }, blinded)
-			sig, uerr := blindtoken.Unblind(iss.Public(), serial, blindSig, secret)
+			blindSig, _ := iss.Issue(oi.net, func() error { return nil }, blinded)
+			sig, uerr := blindtoken.Unblind(iss.Public(), oi.net, serial, blindSig, secret)
 			if uerr != nil {
 				t.Fatalf("unblind: %v", uerr)
 			}
@@ -91,6 +93,9 @@ func newOrderIssuers(t *testing.T) *orderIssuers {
 		}
 		return tok
 	}
+	// The issuers mint for the default ordering world's network; a test that builds a different
+	// genesis builds it first (orderWorld sets net) and mints after.
+	orderWorld(t, oi, ports.Hash{}, nil)
 	return oi
 }
 
@@ -116,7 +121,8 @@ func orderWorld(t *testing.T, oi *orderIssuers, squatRoot ports.Hash, squatKey *
 		Anchors: anchors, AnchorQuorum: 1, MatureValidators: 99}
 	c := New(cfg, func(ports.NodeID) int64 { return 0 })
 	c.SetBondVerifier(objectiveVerify)
-	c.RequireTokens(2, oi.issuer)
+	c.cfg.TokenQuorum = 2
+	c.SetIssuerKeyFetch(oi.issuer)
 	g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
 	if squatRoot != (ports.Hash{}) {
 		// The squatter DECLARES squatRoot at genesis with no proof: bondRootOwner
@@ -127,6 +133,7 @@ func orderWorld(t *testing.T, oi *orderIssuers, squatRoot ports.Hash, squatKey *
 	if err := c.AppendGenesis(*g); err != nil {
 		t.Fatalf("genesis: %v", err)
 	}
+	oi.net = c.ChainID()
 	return c, g
 }
 
@@ -238,6 +245,7 @@ func twoOrderings(t *testing.T) (*Chain, *Chain) {
 	// Mint each serial's token ONCE, up front, so the identical token bytes are
 	// committed in both orderings — byRoot[root] is then order-independent for a
 	// real reason, not made to differ by re-randomized blind signatures.
+	orderWorld(t, oi, rootShared, squatKey) // this test's genesis, so the tokens bind its network
 	tok31 := oi.mint([]byte("order-serial-31"))
 	tok32 := oi.mint([]byte("order-serial-32"))
 
@@ -695,6 +703,15 @@ var orderVacuous = map[string]string{
 		"TestIssuerKeyFirstWriteWinsIsOrderIndependent (issuerkey_test.go). A covering fixture " +
 		"here would have to mint a v5 block and flip its IssuerKeys slice order.",
 
+	"publishKey": "a validator's committed publish key (publishkey.go). Populated only by a block carrying " +
+		"PublishKeys on a strict network that pins no issuer keys, v5 only; neither ordering world is one, so both " +
+		"leave it empty. Order cannot matter within a block: validity requires the registrations sorted by " +
+		"registrant, one each, so a block has exactly one admissible order, and each write touches only its own " +
+		"registrant's leaves and its own key's index entry (the index refuses a key committed to another " +
+		"identity, so no two registrants share an entry). Drops on lapse, eviction and slash are per identity " +
+		"for the same reason.",
+	"publishKeyPrev":  "the key a registration replaced; written with publishKey by the same registration (see publishKey).",
+	"publishKeyOwner": "the owner index of committed publish keys; one entry per key, owned by one identity (see publishKey).",
 	"versionFloor": "the version-floor advisory in force. Populated only by a block carrying an " +
 		"Advisory, which is v5-ONLY, so both orderings leave it empty. There is no within-block order " +
 		"to flip: a block carries at most one advisory. Across blocks, validity admits an advisory " +

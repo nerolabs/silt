@@ -51,7 +51,7 @@ func TestDaemonRefusesToStartOnAnUnreplayableChain(t *testing.T) {
 	if !strings.Contains(line[0], chainPath) || !strings.Contains(line[0], "-accept-chain-loss") {
 		t.Fatalf("the refusal must name the file and the flag: %q", line[0])
 	}
-	err := a.cmd.Wait()
+	err := a.wait()
 	var ee *exec.ExitError
 	if !errors.As(err, &ee) || ee.ExitCode() != 3 {
 		t.Fatalf("the daemon must EXIT 3 on an unreplayable chain.cbor, got err=%v\n--- output ---\n%s", err, a.out.dump())

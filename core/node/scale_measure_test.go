@@ -391,7 +391,7 @@ func TestMeasure_PublishEntryCost(t *testing.T) {
 	tok := ports.PublishToken{Serial: serial}
 	var signTotal time.Duration
 	for i, k := range keys {
-		blinded, secret, err := blindtoken.Blind(rand.Reader, &k.PublicKey, serial)
+		blinded, secret, err := blindtoken.Blind(rand.Reader, &k.PublicKey, testNet, serial)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -401,7 +401,7 @@ func TestMeasure_PublishEntryCost(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sig, err := blindtoken.Unblind(&k.PublicKey, serial, bsig, secret)
+		sig, err := blindtoken.Unblind(&k.PublicKey, testNet, serial, bsig, secret)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -419,7 +419,7 @@ func TestMeasure_PublishEntryCost(t *testing.T) {
 	const verifies = 200
 	start := time.Now()
 	for i := 0; i < verifies; i++ {
-		if !blindtoken.Verify(&keys[0].PublicKey, tok.Serial, tok.Sigs[0].Sig) {
+		if !blindtoken.Verify(&keys[0].PublicKey, testNet, tok.Serial, tok.Sigs[0].Sig) {
 			t.Fatal("a real signature did not verify")
 		}
 	}

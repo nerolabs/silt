@@ -73,7 +73,14 @@ func (p *WitnessProvider) Bundle(b Block) (StateRootWitness, error) {
 	// (1) THE CHANGED LEAVES, as the diff of the committed leaf set across the payload. Every leaf
 	// is served with its delete siblings, because whether a derived write is a delete is the box's
 	// derivation and not the provider's.
-	for _, key := range p.bundleKeys(b, postValue) {
+	keys := p.bundleKeys(b, postValue)
+	keys = append(keys, p.publishKeyReadKeys(b, post)...) // class PK reads these whether or not they change
+	seenKey := map[string]bool{}
+	for _, key := range keys {
+		if seenKey[string(key)] {
+			continue
+		}
+		seenKey[string(key)] = true
 		cl, cErr := p.changedLeaf(key)
 		if cErr != nil {
 			return StateRootWitness{}, cErr

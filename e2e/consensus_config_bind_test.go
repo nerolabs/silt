@@ -120,7 +120,7 @@ func TestDaemonRefusesToStartOnADivergentConsensusConfig(t *testing.T) {
 	d := startDaemon(t, "cfgbind-refuse", cfgBindArgs(store, "4844", "-bond-label-k", "32")...)
 	d.waitFor(t, regexp.MustCompile(`consensus config: REFUSING TO START`), 30*time.Second)
 	d.waitFor(t, regexp.MustCompile(`^\s*-bond-label-k: this node has 32, the chain's genesis commits 64$`), 10*time.Second)
-	err = d.cmd.Wait()
+	err = d.wait()
 	var ee *exec.ExitError
 	if !errors.As(err, &ee) || ee.ExitCode() != 1 {
 		t.Fatalf("the daemon must EXIT on a divergent consensus config, not warn and serve: err=%v\n--- output ---\n%s", err, d.out.dump())

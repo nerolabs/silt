@@ -128,6 +128,7 @@ var (
 func (n *Node) EnableTokenIssuer(rng io.Reader, key *rsa.PrivateKey) {
 	n.tokenIssuer = blindtoken.NewIssuer(rng, key)
 	n.issuerKeyDER = blindtoken.MarshalPub(&key.PublicKey)
+	n.tokenIssuerKey, n.ownPublishKeyReg = key, nil
 }
 
 func (n *Node) answerIssuerKey() ports.Message {
@@ -254,7 +255,7 @@ func (n *Node) answerTokenRequest(from ports.NodeID, msg ports.Message) ports.Me
 		n.logCreditGuardRefusal(err) // F1: a full / broken / unloaded guard is loud on the issuer
 		return reply                 // no issuer to verify against, or the credit is invalid/spent
 	}
-	blindSig, err := n.tokenIssuer.Issue(charge, msg.Data)
+	blindSig, err := n.tokenIssuer.Issue(n.chainID(), charge, msg.Data)
 	if err != nil {
 		return reply // e.g. insufficient credit → OK=false, no token
 	}
@@ -292,7 +293,7 @@ func (n *Node) tokenChargeFor(from ports.NodeID, credit *ports.PublishCredit) (f
 	if n.tokenIssuer == nil {
 		return nil, errNoTokenIssuer // no key to verify the credit against — fail closed
 	}
-	if len(credit.Serial) != blindtoken.SerialSize || !blindtoken.VerifyCredit(n.tokenIssuer.Public(), credit.Epoch, credit.Serial, credit.Sig) {
+	if len(credit.Serial) != blindtoken.SerialSize || !blindtoken.VerifyCredit(n.tokenIssuer.Public(), n.chainID(), credit.Epoch, credit.Serial, credit.Sig) {
 		return nil, errCreditRefused // a credit was presented but does not verify
 	}
 	if n.creditStore != nil && !n.creditLoaded {
@@ -520,7 +521,11 @@ func (n *Node) LoadCreditSpent() error {
 func (n *Node) AcquireCredits(rng io.Reader, v ports.NodeID, count int,
 	issuerPub func(ports.NodeID) *rsa.PublicKey, done func([]ports.PublishCredit, error)) {
 
-	pub := issuerPub(v)
+	if !n.HasNetworkIdentity() {
+		done(nil, ErrNoNetworkIdentity) // a credit is bound to its network; this node knows none
+		return
+	}
+	pub := n.blindKey(v, issuerPub) // the committed key only, where the network commits them
 	// The two refusals are SPLIT because they are different diagnoses. No cached issuer key is
 	// the operator-visible one — it is what a client that never fetched the canonical issuer set
 	// hits, and it is the cause cmd/silt reports when a publish is refused. Self-issuer and a
@@ -546,7 +551,7 @@ func (n *Node) AcquireCredits(rng io.Reader, v ports.NodeID, count int,
 			return
 		}
 		epoch := creditEpochAt(n.clock.Now())
-		blinded, secret, err := blindtoken.BlindCredit(rng, pub, epoch, serial)
+		blinded, secret, err := blindtoken.BlindCredit(rng, pub, n.RequesterChainID(), epoch, serial)
 		if err != nil {
 			done(nil, err)
 			return
@@ -557,7 +562,7 @@ func (n *Node) AcquireCredits(rng io.Reader, v ports.NodeID, count int,
 					// RFC 9474 §4.4 Finalize: a credit that does not
 					// verify under the issuer's own key is dropped here, not carried
 					// forward as a credit that fails at spend time.
-					if sig, uerr := blindtoken.UnblindCredit(pub, epoch, serial, resp.Data, secret); uerr == nil {
+					if sig, uerr := blindtoken.UnblindCredit(pub, n.RequesterChainID(), epoch, serial, resp.Data, secret); uerr == nil {
 						credits = append(credits, ports.PublishCredit{Serial: serial, Sig: sig, Epoch: epoch})
 					}
 				}
@@ -621,6 +626,10 @@ func (n *Node) acquireToken(rng io.Reader, serial []byte, validators []ports.Nod
 		done(&ports.PublishToken{Serial: serial}, nil)
 		return
 	}
+	if !n.HasNetworkIdentity() {
+		done(nil, ErrNoNetworkIdentity) // a token is bound to its network; this node knows none
+		return
+	}
 	start := n.clock.Now()
 	sigs := make(map[int][]byte) // canonical index → unblinded signature
 	inflight := 0
@@ -660,7 +669,7 @@ func (n *Node) acquireToken(rng io.Reader, serial []byte, validators []ports.Nod
 			i := nextIdx
 			nextIdx++
 			v := validators[i]
-			pub := issuerPub(v)
+			pub := n.blindKey(v, issuerPub) // the committed key only, where the network commits them
 			if pub == nil || v == n.id {
 				continue
 			}
@@ -670,7 +679,7 @@ func (n *Node) acquireToken(rng io.Reader, serial []byte, validators []ports.Nod
 					continue // credit-backed acquisition, but none held for v
 				}
 			}
-			blinded, secret, err := blindtoken.Blind(rng, pub, serial)
+			blinded, secret, err := blindtoken.Blind(rng, pub, n.RequesterChainID(), serial)
 			if err != nil {
 				continue
 			}
@@ -681,7 +690,7 @@ func (n *Node) acquireToken(rng io.Reader, serial []byte, validators []ports.Nod
 					inflight--
 					if rerr == nil && resp.OK && len(resp.Data) > 0 {
 						// RFC 9474 §4.4 Finalize.
-						if sig, uerr := blindtoken.Unblind(pub, serial, resp.Data, secret); uerr == nil {
+						if sig, uerr := blindtoken.Unblind(pub, n.RequesterChainID(), serial, resp.Data, secret); uerr == nil {
 							sigs[i] = sig
 						}
 					}

@@ -321,8 +321,7 @@ func TestPaidRelaySessionEndToEnd(t *testing.T) {
 	}
 
 	// ---- Dial the paid byte leg through the relay Server (the marker connect).
-	certF, _ := fID.Certificate()
-	pipe, err := relay.DialThroughPaid(certF, identity.FromSeed(9102).NodeID(), relaySrv.Addr(), identity.FromSeed(9103).NodeID(), handle)
+	pipe, err := relay.DialThroughPaid(fID, identity.FromSeed(9102).NodeID(), relaySrv.Addr(), identity.FromSeed(9103).NodeID(), handle)
 	if err != nil {
 		t.Fatalf("paid connect refused: %v", err)
 	}
@@ -458,8 +457,7 @@ func TestPaidRelaySessionEndToEnd(t *testing.T) {
 	// ---- (d) FREE RELAY STILL WORKS with payments on (the Option-B witness). A
 	// Second connector reaches the origin through FREE relay (no paid marker),
 	// under the same caps, while --accept-relay-payments is on.
-	certFree, _ := identity.FromSeed(9199).Certificate()
-	freePipe, err := relay.DialThrough(certFree, identity.FromSeed(9102).NodeID(), relaySrv.Addr(), identity.FromSeed(9103).NodeID())
+	freePipe, err := relay.DialThrough(identity.FromSeed(9199), identity.FromSeed(9102).NodeID(), relaySrv.Addr(), identity.FromSeed(9103).NodeID())
 	if err != nil {
 		t.Fatalf("FREE relay refused while payments are on — Option B violated (free must be unchanged): %v", err)
 	}
