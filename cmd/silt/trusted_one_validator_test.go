@@ -40,8 +40,8 @@ func TestTrustedValidatorTakesNoQuorumOrAttesters(t *testing.T) {
 // gate after it and before chain.New (on the final -quorum); the network's sole proposer is resolved
 // before chain.New and passed into its config, for every role; and a restart checks that a trusted
 // genesis names its validator before it compares the committed params. It sees only text and order.
-// RUNTIME GATES: TestTrustedValidatorTakesNoQuorumOrAttesters, TestTrustedSoleProposerResolution,
-// TestARestartRefusesAnOldTrustedGenesis and TestTwoTrustedValidatorsKeepTheirOwnChains (e2e).
+// RUNTIME GATE: TestTrustedValidatorRefusesAQuorumOrAttesters and TestASecondTrustedValidatorIsRefused
+// (e2e), with TestTrustedSoleProposerResolution and TestARestartRefusesAnOldTrustedGenesis.
 func TestTrustedOneValidatorGatesAreInPlace(t *testing.T) {
 	src, err := os.ReadFile("daemon.go")
 	if err != nil {
@@ -63,6 +63,6 @@ func TestTrustedOneValidatorGatesAreInPlace(t *testing.T) {
 			early, join, gate, resolve, build, field, restart, params)
 	}
 	if strings.Contains(s, "SetSoleProposer") {
-		t.Fatal("SOURCE GATE: the sole proposer comes from the genesis; no role sets it on its own replica")
+		t.Fatal("SOURCE GATE: daemon.go contains the string SetSoleProposer; the sole proposer comes from the genesis, and no role sets it on its own replica")
 	}
 }
