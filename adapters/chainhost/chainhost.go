@@ -110,6 +110,10 @@ func (h *Host) Publish(ctx context.Context, e ports.Entry) error {
 // guillotined the ~1.5 MB genesis round; the client polls Lookup until the entry commits.
 // Only the slow gather is async — every refusal is still synchronous. nil = accepted.
 func (h *Host) PublishAsync(_ context.Context, e ports.Entry) error {
+	// Learn the token's signers' issuer keys first: the check below cannot count a signature
+	// whose key this node has not fetched yet, and a publish has one try. A timeout here only
+	// means the check runs with what was learned.
+	_ = h.onLoop(func(done func()) { h.Node.PrefetchTokenIssuerKeys(e, done) })
 	var vErr error
 	forwarded := false
 	err := h.onLoop(func(done func()) {

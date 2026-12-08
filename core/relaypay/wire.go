@@ -21,8 +21,8 @@ import (
 	"fmt"
 
 	"github.com/fxamacker/cbor/v2"
-
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/hybridsig"
 )
 
 // ShippedAnchorFace is the face of one anchor at the shipped fee: cmd/silt's default
@@ -64,12 +64,12 @@ type Anchor struct {
 // relay's chain-committed key, bought by a durable identity the relay cannot link to
 //
 // v2 fields: Anchors, the k ≤ MaxAnchorsPerSession prepayment credentials
-// the root is committed under; Fetcher, the session ephemeral's ed25519 public key
+// the root is committed under; Fetcher, the session ephemeral's hybrid public key
 // (sha256(Fetcher) MUST equal the authenticated sender); and Sig, its signature over
 // the commitment M = sha256("silt/relay/open/v1" ‖ relayID ‖ Root ‖ uint32BE(S) ‖
 // uint32BE(k) ‖ serial_1 ‖ … ‖ serial_k) (core/node relayOpenCommitment). M binds the
 // root, the length, the anchor set and the relay the commitment was made to, so a
-// tampered field or a replay at another relay fails one ed25519 verify before any
+// tampered field or a replay at another relay fails one hybrid verify before any
 // RSA work.
 //
 // Version skew fails safe both ways: a v1 open at a v2 relay decodes with
@@ -97,15 +97,15 @@ const (
 	// maxAnchorSigBytes bounds an anchor signature to the largest modulus the lane
 	// will ever verify under (blindtoken.MaxModulusBits / 8 = 1,024 B).
 	maxAnchorSigBytes = blindtoken.MaxModulusBits / 8
-	// fetcherPubBytes / openSigBytes are the fixed ed25519 widths.
-	fetcherPubBytes = 32
-	openSigBytes    = 64
+	// fetcherPubBytes / openSigBytes are the fixed hybrid widths.
+	fetcherPubBytes = hybridsig.PublicKeySize
+	openSigBytes    = hybridsig.SignatureSize
 )
 
 // UnmarshalRelayOpen decodes a RelayOpen from MsgRelayOpen.Data and enforces the
 // v2 bounds: len(Anchors) ≤ MaxAnchorsPerSession, each Serial ≤
-// blindtoken.SerialSize, each Sig ≤ MaxModulusBits/8, Fetcher == 32 and Sig == 64
-// when present. A v1 payload (no v2 fields) decodes and is refused at
+// blindtoken.SerialSize, each Sig ≤ MaxModulusBits/8, Fetcher and Sig at the fixed hybrid
+// widths when present. A v1 payload (no v2 fields) decodes and is refused at
 // OpenRelaySession with a named reason, not here.
 func UnmarshalRelayOpen(b []byte) (RelayOpen, error) {
 	var o RelayOpen

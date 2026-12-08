@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -19,8 +19,8 @@ import (
 // commit Atts.
 
 // bondRegV is bondReg with the readiness signal stamped and signed.
-func bondRegV(priv ed25519.PrivateKey, size int64, prev ports.Hash, version uint8) BondReg {
-	pub := priv.Public().(ed25519.PublicKey)
+func bondRegV(priv *hybridsig.PrivateKey, size int64, prev ports.Hash, version uint8) BondReg {
+	pub := priv.Public()
 	r := BondReg{
 		Validator: append([]byte(nil), pub...),
 		Root:      ports.HashBytes(pub),
@@ -28,17 +28,17 @@ func bondRegV(priv ed25519.PrivateKey, size int64, prev ports.Hash, version uint
 		Answer:    []byte("valid"),
 		Version:   version,
 	}
-	r.Sig = ed25519.Sign(priv, r.signingBytes(BondRegNonce(prev)))
+	r.Sig = priv.Sign(BondRegSigDomain, r.signingBytes(BondRegNonce(prev)))
 	return r
 }
 
 // preLatchChain builds an objective chain of prop + 3 attesters with the
 // pre-latch genesis activation boundary set (no epochs — the trusted-fleet
 // deployment mode). BondTTLBlocks 40 ⇒ R = max(40/4, K+2) = 10 < TTL/2 = 20.
-func preLatchChain(t *testing.T, activation uint64) (*Chain, ed25519.PrivateKey, []ed25519.PrivateKey) {
+func preLatchChain(t *testing.T, activation uint64) (*Chain, *hybridsig.PrivateKey, []*hybridsig.PrivateKey) {
 	t.Helper()
 	prop := key(50601)
-	atts := []ed25519.PrivateKey{key(50602), key(50603), key(50604)}
+	atts := []*hybridsig.PrivateKey{key(50602), key(50603), key(50604)}
 	cfg := Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true,
 		BondTTLBlocks: 40, RegGateActivationHeight: activation}
 	c := New(cfg, func(ports.NodeID) int64 { return 0 })
@@ -57,7 +57,7 @@ func preLatchChain(t *testing.T, activation uint64) (*Chain, ed25519.PrivateKey,
 
 // commit appends one block with the given regs, proposed by prop and attested
 // by every att (whole-weight coalition, so the weight quorum never interferes).
-func commit(t *testing.T, c *Chain, prop ed25519.PrivateKey, atts []ed25519.PrivateKey, regs ...BondReg) *Block {
+func commit(t *testing.T, c *Chain, prop *hybridsig.PrivateKey, atts []*hybridsig.PrivateKey, regs ...BondReg) *Block {
 	t.Helper()
 	b := tryCommit(t, c, prop, atts, regs...)
 	if err := c.Append(*b); err != nil {
@@ -67,7 +67,7 @@ func commit(t *testing.T, c *Chain, prop ed25519.PrivateKey, atts []ed25519.Priv
 }
 
 // tryCommit builds + signs the next block without appending it.
-func tryCommit(t *testing.T, c *Chain, prop ed25519.PrivateKey, atts []ed25519.PrivateKey, regs ...BondReg) *Block {
+func tryCommit(t *testing.T, c *Chain, prop *hybridsig.PrivateKey, atts []*hybridsig.PrivateKey, regs ...BondReg) *Block {
 	t.Helper()
 	prev, next := c.Head()
 	b := &Block{Version: 1, Height: next, Prev: prev, Entries: []ports.Entry{entry(byte(next))}, BondRegs: regs}
@@ -137,14 +137,14 @@ func mustHead(c *Chain) ports.Hash { h, _ := c.Head(); return h }
 
 // commitSlash commits a block carrying a self-verifying equivocation slash for
 // culprit (two conflicting signed headers at one height — the F2 evidence shape).
-func commitSlash(t *testing.T, c *Chain, prop ed25519.PrivateKey, atts []ed25519.PrivateKey, culprit ed25519.PrivateKey) {
+func commitSlash(t *testing.T, c *Chain, prop *hybridsig.PrivateKey, atts []*hybridsig.PrivateKey, culprit *hybridsig.PrivateKey) {
 	t.Helper()
 	prev, next := c.Head()
 	a := &Block{Version: 1, Height: 99, Prev: prev, Entries: []ports.Entry{entry(201)}}
 	b := &Block{Version: 1, Height: 99, Prev: prev, Entries: []ports.Entry{entry(202)}}
 	Sign(a, culprit)
 	Sign(b, culprit)
-	ev := Equivocation{Culprit: append([]byte(nil), culprit.Public().(ed25519.PublicKey)...), A: *a, B: *b}
+	ev := Equivocation{Culprit: append([]byte(nil), culprit.Public()...), A: *a, B: *b}
 	blk := &Block{Version: 1, Height: next, Prev: prev, Entries: []ports.Entry{entry(byte(next))}, Slashes: []Equivocation{ev}}
 	Sign(blk, prop)
 	for _, at := range atts {
@@ -171,7 +171,7 @@ func commitSlash(t *testing.T, c *Chain, prop ed25519.PrivateKey, atts []ed25519
 // not-rule-aware throughout — the safe default.
 func TestRegGateLockInIsWeightCountedAndBoundaryExact(t *testing.T) {
 	whale := key(50611)
-	minnows := []ed25519.PrivateKey{key(50612), key(50613), key(50614)}
+	minnows := []*hybridsig.PrivateKey{key(50612), key(50613), key(50614)}
 	const whaleMiB = 8 << 20
 	cfg := Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true,
 		EpochBlocks: 4, BondTTLBlocks: 64}
@@ -277,7 +277,7 @@ func TestRegGateSignalIsSignedAndPruneSurvives(t *testing.T) {
 // the committed chain, regardless of when it upgraded.
 func TestRegGateReplayDerivesIdenticalActivation(t *testing.T) {
 	whale := key(50631)
-	minnows := []ed25519.PrivateKey{key(50632), key(50633), key(50634)}
+	minnows := []*hybridsig.PrivateKey{key(50632), key(50633), key(50634)}
 	cfg := Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true,
 		EpochBlocks: 4, BondTTLBlocks: 64}
 	c := New(cfg, func(ports.NodeID) int64 { return 0 })

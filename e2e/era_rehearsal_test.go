@@ -13,8 +13,11 @@ package e2e
 //     Its only rule change is the version: it signals 6 in its bond registrations, counts the
 //     era-5 readiness tally the way the era-4 tally is counted, mints v6 once that tally locks in
 //     and its notice epoch passes, and refuses a v6 block before then.
-//  4. Four of the five validators (80% of the weight) restart on it. The fifth stays on the
-//     shipped binary.
+//  4. Four of the five validators restart on it. The fifth, an anchor, stays on the shipped
+//     binary: after the hand-off the anchors count for under a third of every tally
+//     (countedWeights), so the four hold about 89% of the counted weight. A joiner left behind
+//     would hold a third of it (each joiner bonds as much as an anchor), and the >2/3 tally could
+//     never lock in.
 //  5. The tally locks in from the signals the shipped validators accepted, and v6 blocks commit.
 //  6. Every file published before the boundary still fetches bit-perfect.
 //  7. The validator left behind stalls at the boundary, says why, and does not crash or fork.
@@ -90,8 +93,8 @@ var rehearsalPatches = []rehearsalPatch{
 	// Before the hand-off the anchors govern, so the era-5 tally counts them: enough anchors
 	// signalling 6 to commit a block on their own.
 	{"core/chain/chain.go",
-		"func (c *Chain) rotateEpoch(h uint64) {\n\tc.epochStart = h\n\tif !c.everMature {\n\t\treturn\n\t}\n",
-		"func (c *Chain) rotateEpoch(h uint64) {\n\tc.epochStart = h\n\tif !c.everMature {\n\t\tc.tallyEra5Anchors(h)\n\t\treturn\n\t}\n"},
+		"\tc.freezeEpochKeys()\n\tif !c.everMature {\n\t\treturn\n\t}\n",
+		"\tc.freezeEpochKeys()\n\tif !c.everMature {\n\t\tc.tallyEra5Anchors(h)\n\t\treturn\n\t}\n"},
 	// After the hand-off the era-5 tally runs at every boundary, after the era-4 tally.
 	{"core/chain/chain.go",
 		"\t\t\tc.era4Height = h + c.cfg.EpochBlocks\n\t\t}\n\t}\n}\n",
@@ -362,6 +365,10 @@ func readChainStatus(t *testing.T, bin, store string, at uint64) chainStatus {
 	return s
 }
 
+// reHandedOff is a committed block's save line once the network has handed off: the frozen epoch
+// set governs from that block on.
+var reHandedOff = regexp.MustCompile(`chain: saved \d+ block\(s\) \[\w+\] head=\d+:\S+ \(everMature=true matureEpoch=true `)
+
 func TestAValidatorActivatedEraKeepsTheCatalog(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e spawns processes; skipped under -short")
@@ -369,7 +376,7 @@ func TestAValidatorActivatedEraKeepsTheCatalog(t *testing.T) {
 	v6 := buildRehearsalBinary(t)
 
 	const anchorsN, joinersN, epoch = 3, 2, 4
-	const holdout = 4 // a joiner stays on the shipped binary
+	const holdout = 2 // an anchor stays on the shipped binary (see step 4 above)
 	N := anchorsN + joinersN
 	ids := make([]string, N)
 	port := make([]string, N)
@@ -492,12 +499,20 @@ func TestAValidatorActivatedEraKeepsTheCatalog(t *testing.T) {
 	t.Logf("catalog: %d files published on the shipped binary, head %d", len(catalog), ds[0].headSeen())
 
 	// Upgrade only after the hand-off: the tally counts the frozen epoch set, which exists only
-	// once the network is mature.
-	ds[0].waitFor(t, regexp.MustCompile(`matureEpoch=true`), 4*time.Minute)
+	// once the network is mature. The hand-off is the block whose save first reports
+	// matureEpoch=true; under rule (i) it waits for a strict majority of the anchors' bonds too.
+	// Measured on the integrated launch stack (6 Dec 2026): 25 s and 26 s after the catalog, at
+	// head 36, in two runs. The 4-minute wait is about ten times that, and the run logs how long
+	// it took so the margin stays visible.
+	handOffStart := time.Now()
+	ds[0].waitFor(t, reHandedOff, 4*time.Minute)
+	t.Logf("handed off after %s (head %d)", time.Since(handOffStart).Round(time.Second), ds[0].headSeen())
 
-	// Four of five validators restart on the rehearsal binary, one at a time, so the network keeps
-	// a commit quorum throughout. The registry node goes last.
-	for _, i := range []int{1, 2, 3, 0} {
+	// Four of five validators restart on the rehearsal binary, one at a time, the registry node
+	// last. While a joiner restarts its third of the counted weight is away and the network
+	// pauses; it commits again when the joiner is back, which the loop below waits for.
+	upgraded := []int{1, 3, 4, 0} // every validator but the holdout; the registry node (0) last
+	for _, i := range upgraded {
 		before := ds[i].headSeen()
 		ds[i].stop()
 		ds[i] = startEraDaemon(t, v6, fmt.Sprintf("v6-val%d", i), argsFor(i)...)
@@ -573,15 +588,15 @@ func TestAValidatorActivatedEraKeepsTheCatalog(t *testing.T) {
 	// THE RECORD, read from each store after the processes stop.
 	hold := readChainStatus(t, v6, stores[holdout], 0)
 	var ref chainStatus
-	for _, i := range []int{0, 1, 2, 3} {
+	for _, i := range upgraded {
 		s := readChainStatus(t, v6, stores[i], hold.head)
 		if s.firstV6 == 0 {
 			t.Fatalf("upgraded validator %d holds no v6 block:\n%s", i, s.statusRaw)
 		}
-		if i == 0 {
+		if i == upgraded[0] {
 			ref = s
 		} else if s.firstV6 != ref.firstV6 {
-			t.Fatalf("upgraded validators disagree on the boundary: validator %d says %d, validator 0 says %d", i, s.firstV6, ref.firstV6)
+			t.Fatalf("upgraded validators disagree on the boundary: validator %d says %d, validator %d says %d", i, s.firstV6, upgraded[0], ref.firstV6)
 		}
 		// No fork: the holdout's head is a block every upgraded validator holds.
 		if s.hashAt != hold.headHash {

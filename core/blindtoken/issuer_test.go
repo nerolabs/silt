@@ -20,11 +20,11 @@ func TestIssueChargesFeeSpendUnlinkableOnce(t *testing.T) {
 	// Publisher blinds a serial and asks the issuer for a token; the fee is
 	// charged to the DURABLE identity here (modeled by the charge callback).
 	serial, _ := NewSerial(rng)
-	blinded, secret, _ := Blind(rng, pub, serial)
+	blinded, secret, _ := Blind(rng, pub, testChainID, serial)
 
 	charged := 0
 	ok := func() error { charged++; return nil }
-	blindSig, err := iss.Issue(ok, blinded)
+	blindSig, err := iss.Issue(testChainID, ok, blinded)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,11 +34,11 @@ func TestIssueChargesFeeSpendUnlinkableOnce(t *testing.T) {
 	sig := mustUnblind(t, pub, serial, blindSig, secret)
 
 	// OUTCOME: the token spends (the issuer never saw this serial at issuance).
-	if err := iss.Spend(serial, sig); err != nil {
+	if err := iss.Spend(testChainID, serial, sig); err != nil {
 		t.Fatalf("a validly-issued token must spend: %v", err)
 	}
 	// OUTCOME: it can't be spent twice.
-	if err := iss.Spend(serial, sig); !errors.Is(err, ErrDoubleSpend) {
+	if err := iss.Spend(testChainID, serial, sig); !errors.Is(err, ErrDoubleSpend) {
 		t.Fatalf("re-spending a token must fail with ErrDoubleSpend, got %v", err)
 	}
 }
@@ -49,10 +49,10 @@ func TestNoFeeNoToken(t *testing.T) {
 	iss := NewIssuer(rand.Reader, priv)
 	rng := mrand.New(mrand.NewSource(5))
 	serial, _ := NewSerial(rng)
-	blinded, _, _ := Blind(rng, iss.Public(), serial)
+	blinded, _, _ := Blind(rng, iss.Public(), testChainID, serial)
 
 	brokeErr := errors.New("insufficient credit")
-	if _, err := iss.Issue(func() error { return brokeErr }, blinded); !errors.Is(err, brokeErr) {
+	if _, err := iss.Issue(testChainID, func() error { return brokeErr }, blinded); !errors.Is(err, brokeErr) {
 		t.Fatalf("a failed fee charge must mint no token; got %v", err)
 	}
 }
@@ -63,7 +63,7 @@ func TestForgedTokenCannotSpend(t *testing.T) {
 	iss := NewIssuer(rand.Reader, priv)
 	rng := mrand.New(mrand.NewSource(6))
 	serial, _ := NewSerial(rng)
-	if err := iss.Spend(serial, []byte{9, 9, 9}); !errors.Is(err, ErrBadToken) {
+	if err := iss.Spend(testChainID, serial, []byte{9, 9, 9}); !errors.Is(err, ErrBadToken) {
 		t.Fatalf("spending a token the issuer never signed must fail; got %v", err)
 	}
 }

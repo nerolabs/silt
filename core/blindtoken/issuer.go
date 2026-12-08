@@ -368,7 +368,14 @@ func (i *Issuer) Public() *rsa.PublicKey { return &i.key.PublicKey }
 // before the modexp, so an unfunded requester cannot make the issuer do RSA work for
 // free. The only remaining charge-without-token path is a verify-after-sign fault,
 // which is a hardware fault rather than anything a requester can trigger.
-func (i *Issuer) Issue(charge func() error, blinded []byte) ([]byte, error) {
+//
+// chainID is the issuer's own network. A blind issuer cannot see the message it signs, so it cannot
+// check that a requester bound this network into it; what it can do is refuse to be a signing
+// oracle while it does not know its own network, so a zero chain ID issues nothing.
+func (i *Issuer) Issue(chainID ChainID, charge func() error, blinded []byte) ([]byte, error) {
+	if chainID == (ChainID{}) {
+		return nil, ErrZeroChainID
+	}
 	if _, err := canonicalRep(blinded, i.key.N); err != nil {
 		return nil, err
 	}
@@ -381,8 +388,8 @@ func (i *Issuer) Issue(charge func() error, blinded []byte) ([]byte, error) {
 // Spend accepts a token for a publish: it must verify against the issuer key
 // and not have been spent before. The (serial, sig) carries no link to the
 // identity that paid at issuance.
-func (i *Issuer) Spend(serial, sig []byte) error {
-	if !Verify(&i.key.PublicKey, serial, sig) {
+func (i *Issuer) Spend(chainID ChainID, serial, sig []byte) error {
+	if !Verify(&i.key.PublicKey, chainID, serial, sig) {
 		return ErrBadToken
 	}
 	if i.spent[string(serial)] {

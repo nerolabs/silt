@@ -29,6 +29,14 @@
   <p class="lead">What changed, newest first. There is no binary release; every entry is on the
   <code>main</code> branch, and you build it from source.</p>
 
+  <h2>Upcoming</h2>
+  <ul>
+    <li><b>Fixed: followers and floor boxes accepted publish entries without a valid token on networks
+      that require one; validators always refused them.</b> A floor box relied on to catch a
+      dishonest majority could have missed such writes. The number of token signatures an entry needs
+      is now set in the genesis, so every node, in every role, applies the same rule.</li>
+  </ul>
+
   <h2>5 December 2026</h2>
   <ul>
     <li><b>Every node judges a publish token the same way.</b> On a network that names its token

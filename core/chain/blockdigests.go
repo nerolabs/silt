@@ -36,6 +36,9 @@ var (
 	ErrBlockDigestMissing = errors.New("chain: v5 payload carries no digest")
 	// ErrBlockDigestPreV5 is a pre-v5 block carrying an era-4 digest field.
 	ErrBlockDigestPreV5 = errors.New("chain: pre-v5 block carries a v5-only digest field")
+	// ErrPrunedTokenV5 is a v5 block carrying the Pruned token. A v5 body proves its own hash, so
+	// the token is refused rather than honoured.
+	ErrPrunedTokenV5 = errors.New("chain: v5 block carries the Pruned token; a v5 body proves its own hash")
 )
 
 // slashesDigestOf is sha256 over the canonical encoding of s — the same canonical CBOR
@@ -71,6 +74,12 @@ func validateBlockDigests(b *Block) error {
 			return fmt.Errorf("%w: v%d block carries SlashesDigest", ErrBlockDigestPreV5, b.Version)
 		}
 		return nil
+	}
+	// v5 blocks never carry the Pruned token: a v5 body reproduces its own hash from what it keeps
+	// (the payloads by digest, the carrier by IDs and a signature digest), so a declared hash has
+	// no use and would only let a body be rewritten under it (the council's Must 1, 2026-12-05).
+	if b.IsPruned() {
+		return fmt.Errorf("%w: a v%d block carries the Pruned token", ErrPrunedTokenV5, b.Version)
 	}
 
 	// v5: every registration commits its Answer by digest, present or pruned.

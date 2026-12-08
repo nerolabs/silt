@@ -1,6 +1,9 @@
 package chain
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 
@@ -69,7 +72,7 @@ var (
 	// ErrCarrierTooLarge marks a carrier holding more precommits than the chain's own rules allow a
 	// qualified set to contain. It is a COST rule before it is a correctness one: validateCarrier
 	// verifies every entry, so without a count checked FIRST the work a block can demand is bounded
-	// only by the transport frame — about 1.3M entries, ~68 s of single-core ed25519 at the measured
+	// only by the transport frame — about 1.3M entries, ~68 s of single-core Ed25519 at the measured (more with the hybrid's ML-DSA half)
 	// 52.6 us/op, from one block any peer may send. The ceiling below is not a new number; it is the
 	// most entries a carrier could ever legitimately hold, which is one per qualified validator.
 	ErrCarrierTooLarge = errors.New("chain: LastCommit carries more precommits than the chain's qualified set can contain")
@@ -139,10 +142,16 @@ var (
 // which is the honest reading when the chain runs no re-challenge cadence and therefore has no
 // bounded qualified set to derive a ceiling from — see carrierCap.
 func validateCarrier(b *Block, chainID ports.Hash, maxEntries int) error {
+	// The shed (storage) form is never live: a block arriving to be validated carries every
+	// signature and no stored digest. This also refuses a stray digest on an empty carrier and on
+	// any pre-v5 block, so the field has exactly one meaning.
+	if b.LastCommitSigsDigest != nil {
+		return ErrCarrierShedForm
+	}
 	if len(b.LastCommit) == 0 {
 		return nil // the empty carrier is always valid — including at height 1 and on every prior era
 	}
-	// THE COUNT, FIRST. Every check below this line costs an ed25519 verify per entry; this one
+	// THE COUNT, FIRST. Every check below this line costs a hybrid verify per entry; this one
 	// costs a comparison. A carrier can hold at most one precommit per qualified validator (the
 	// duplicate-id refusal below enforces the "at most one"), and the qualified set is bounded by
 	// the per-block registration cap and the re-challenge cadence together, so a carrier larger
@@ -164,6 +173,12 @@ func validateCarrier(b *Block, chainID ports.Hash, maxEntries int) error {
 		if !isCarrierPrecommit(a.Phase) {
 			return fmt.Errorf("%w: entry %d has phase %d, want PhasePrecommit (%d) or PhasePrecommitV5 (%d)",
 				ErrCarrierBadSignature, i, a.Phase, PhasePrecommit, PhasePrecommitV5)
+		}
+		// Every caller resolves the carrier against its frozen key set first (resolveBlockAtts),
+		// so an entry still named by id here was never checked against one: refused, never
+		// verified against an empty key.
+		if a.Signer != nil {
+			return fmt.Errorf("%w: entry %d names its signer by id and was not resolved", ErrAttForm, i)
 		}
 		// verifyAtt is the SAME era-aware arithmetic the live commit path uses
 		// (collectQuorumSigs, validateStructural) — the fix's shared function, never a
@@ -275,6 +290,16 @@ func (c *Chain) HeadCarrier() []Attestation {
 	out := make([]Attestation, 0, len(head.Atts))
 	for i := range head.Atts {
 		a := head.Atts[i]
+		// The head's certificate names its frozen signers by id, against the set the HEAD was
+		// validated under. Read them back inline from any key this node holds (KnownKey covers
+		// the generation a boundary head just retired), then verify as always.
+		if a.Signer != nil && len(a.PubKey) == 0 {
+			k, ok := c.KnownKey(*a.Signer)
+			if !ok || !keyHashesTo(k, *a.Signer) {
+				continue
+			}
+			a.PubKey, a.Signer = k, nil
+		}
 		if !isCarrierPrecommit(a.Phase) || !verifyAtt(a, s, h) {
 			continue
 		}
@@ -288,7 +313,9 @@ func (c *Chain) HeadCarrier() []Attestation {
 	if len(out) == 0 {
 		return nil
 	}
-	return out
+	// The carrier is judged against THIS head's frozen set (the carrying block's parent state):
+	// a signer still frozen is named by id, a signer this head's boundary dropped rides inline.
+	return canonicalAtts(out, c.epochKey, c.KnownKey)
 }
 
 // headBlock returns this chain's head block by value.
@@ -297,4 +324,156 @@ func (c *Chain) headBlock() (Block, bool) {
 		return Block{}, false
 	}
 	return *c.blocks.Last(), true
+}
+
+// carrierSigsDomain separates the carrier-signature digest from every other digest the chain takes.
+const carrierSigsDomain = "silt/carrier-sigs/v1"
+
+// carrierSigsDigest commits a carrier's signatures, in entry order, each length-prefixed so no two
+// different lists share a preimage.
+func carrierSigsDigest(lc []Attestation) ports.Hash {
+	h := sha256.New()
+	h.Write([]byte(carrierSigsDomain))
+	var n [4]byte
+	for i := range lc {
+		binary.BigEndian.PutUint32(n[:], uint32(len(lc[i].Sig)))
+		h.Write(n[:])
+		h.Write(lc[i].Sig)
+	}
+	var out ports.Hash
+	copy(out[:], h.Sum(nil))
+	return out
+}
+
+// carrierPreimage is how a v5 block's hash commits its LastCommit carrier: every entry with its
+// signature removed (signer id, round, phase), plus ONE digest over the signatures. That is the
+// council's Must 1 (2026-12-05 consult): the block's hash commits its full content and still
+// recomputes once the signatures are shed, because a shed block keeps the entries and the digest.
+//
+// A whole carrier derives the digest from its signatures; a shed one (every Sig removed) supplies
+// the stored digest. The two produce the same preimage for the same content, so a block hashes the
+// same whole or shed, and any change to a shed block's entries or digest moves its hash. A carrier
+// that is neither (some signatures present, some removed, or signatures present alongside a stored
+// digest) has no canonical preimage; validateCarrier refuses it, and the zero digest here makes its
+// hash differ from any whole block's.
+func carrierPreimage(lc []Attestation, stored *ports.Hash) ([]Attestation, *ports.Hash) {
+	if len(lc) == 0 {
+		return nil, stored
+	}
+	out := make([]Attestation, len(lc))
+	shed, whole := 0, 0
+	for i, a := range lc {
+		if len(a.Sig) == 0 {
+			shed++
+		} else {
+			whole++
+		}
+		// The signer is committed by its id, whichever form names it: an inline key and the
+		// Signer it hashes to are the same signer, so the two forms hash alike and a block can be
+		// re-encoded either way (resolved for a reader that holds no key set) without moving its
+		// hash. Which form is VALID is a validity rule (attKeyCanonical), not a hash property.
+		id := a.AttesterID()
+		out[i] = Attestation{Signer: &id, Round: a.Round, Phase: a.Phase}
+	}
+	var d ports.Hash
+	switch {
+	case whole == len(lc) && stored == nil:
+		d = carrierSigsDigest(lc)
+	case shed == len(lc) && stored != nil:
+		d = *stored
+	}
+	return out, &d
+}
+
+// ErrCarrierShedForm is a live block whose carrier is in the shed form (signatures removed, digest
+// stored) or a mix. The shed form exists for storage; a block arriving to be validated must carry
+// every signature, because validateCarrier verifies each one.
+var ErrCarrierShedForm = errors.New("chain: LastCommit carrier is in its shed (storage) form; a live block carries every signature")
+
+// ShedCarrierSignatures returns b with its carrier's signatures removed and their digest stored: the
+// storage form a retention policy could keep. It hashes exactly as b does. It is the format's
+// capability, not a policy: no node path sheds a carrier today (2026-12-05 council consult: shedding
+// is accepted in principle, not built).
+func (b Block) ShedCarrierSignatures() Block {
+	if b.Version < BlockVersionWitnessable || len(b.LastCommit) == 0 || b.LastCommitSigsDigest != nil {
+		return b
+	}
+	d := carrierSigsDigest(b.LastCommit)
+	out := b
+	out.LastCommit = make([]Attestation, len(b.LastCommit))
+	for i, a := range b.LastCommit {
+		a.Sig = nil
+		out.LastCommit[i] = a
+	}
+	out.LastCommitSigsDigest = &d
+	out.hashMemoSet = false
+	return out
+}
+
+// attKey names an attestation by who signed what: the signer, the round and the phase. A carrier
+// entry and the parent's certificate entry it republishes share it.
+func attKey(a Attestation) string {
+	var b [9]byte
+	binary.BigEndian.PutUint64(b[:8], a.Round)
+	b[8] = a.Phase
+	id := a.AttesterID()
+	return string(id[:]) + string(b[:])
+}
+
+// CarrierRestorableFrom reports whether every entry of b's carrier appears, signature and all, in
+// parentAtts — the parent's own commit certificate, which an honest proposer's carrier republishes
+// (HeadCarrier). When it does, a store may keep b in its shed form and restore the signatures from
+// the parent it already holds: carrier deduplication at rest, with no information lost.
+func CarrierRestorableFrom(b Block, parentAtts []Attestation) bool {
+	if b.Version < BlockVersionWitnessable || len(b.LastCommit) == 0 || b.LastCommitSigsDigest != nil {
+		return false
+	}
+	have := make(map[string][]byte, len(parentAtts))
+	for _, a := range parentAtts {
+		have[attKey(a)] = a.Sig
+	}
+	for _, a := range b.LastCommit {
+		if s, ok := have[attKey(a)]; !ok || !bytes.Equal(s, a.Sig) {
+			return false
+		}
+	}
+	return true
+}
+
+// ErrCarrierNotRestorable is a shed carrier whose signatures cannot be restored exactly from the
+// parent it is paired with: an entry with no match, or a restored set whose digest differs from the
+// one the shed block committed.
+var ErrCarrierNotRestorable = errors.New("chain: shed carrier cannot be restored exactly from its parent's certificate")
+
+// RestoreCarrierSignatures returns b whole again: each shed carrier entry takes its signature from
+// the parent certificate entry with the same signer, round and phase, and the result must reproduce
+// the committed signature digest exactly, or it is refused. The block then hashes as before (the
+// preimage is the same either way) and validates like any whole block.
+func RestoreCarrierSignatures(b Block, parentAtts []Attestation) (Block, error) {
+	if b.LastCommitSigsDigest == nil {
+		return b, nil
+	}
+	have := make(map[string][]byte, len(parentAtts))
+	for _, a := range parentAtts {
+		have[attKey(a)] = a.Sig
+	}
+	out := b
+	out.LastCommit = make([]Attestation, len(b.LastCommit))
+	for i, a := range b.LastCommit {
+		if len(a.Sig) != 0 {
+			return b, fmt.Errorf("%w: entry %d is not shed", ErrCarrierNotRestorable, i)
+		}
+		s, ok := have[attKey(a)]
+		if !ok {
+			return b, fmt.Errorf("%w: entry %d has no match in the parent's certificate", ErrCarrierNotRestorable, i)
+		}
+		a.Sig = append([]byte(nil), s...)
+		out.LastCommit[i] = a
+	}
+	if carrierSigsDigest(out.LastCommit) != *b.LastCommitSigsDigest {
+		return b, fmt.Errorf("%w: the restored signatures do not reproduce the committed digest", ErrCarrierNotRestorable)
+	}
+	out.LastCommitSigsDigest = nil
+	out.hashMemoSet = false
+	return out, nil
 }

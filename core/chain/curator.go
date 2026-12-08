@@ -1,16 +1,16 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
 // Curator-signed takedowns (ADVERSARY.md claim 2).
 //
-// A takedown names a root and a CURATOR: an ed25519 key that signs the takedown and is the party
+// A takedown names a root and a CURATOR: a hybrid key that signs the takedown and is the party
 // accountable for it. Anyone may be a curator; operators choose which curators they follow, so the
 // effect of a list is proportional to who trusts it. On a witnessable block every revocation and
 // un-revocation carries its curator's signature and, on a network that requires publish tokens, a
@@ -28,7 +28,7 @@ import (
 // not to re-list a root the curator lifted, nor to lift one it re-listed. A curator that lists the
 // same root again signs with a fresh nonce.
 type TakedownAuth struct {
-	Curator []byte              `cbor:"1,keyasint"` // ed25519 public key
+	Curator []byte              `cbor:"1,keyasint"` // hybrid public key
 	Sig     []byte              `cbor:"2,keyasint"`
 	Token   *ports.PublishToken `cbor:"3,keyasint,omitempty"`
 	Nonce   uint64              `cbor:"4,keyasint"`
@@ -68,17 +68,17 @@ func TakedownSigBytes(chainID ports.Hash, op byte, root ports.Hash, nonce uint64
 
 // SignTakedown makes a curator's authority for one operation on root under a fresh nonce (the
 // token, the fee, is attached by the caller).
-func SignTakedown(priv ed25519.PrivateKey, chainID ports.Hash, op byte, root ports.Hash, nonce uint64) TakedownAuth {
+func SignTakedown(priv *hybridsig.PrivateKey, chainID ports.Hash, op byte, root ports.Hash, nonce uint64) TakedownAuth {
 	return TakedownAuth{
-		Curator: append([]byte(nil), priv.Public().(ed25519.PublicKey)...),
-		Sig:     ed25519.Sign(priv, TakedownSigBytes(chainID, op, root, nonce)),
+		Curator: append([]byte(nil), priv.Public()...),
+		Sig:     priv.Sign(TakedownSigDomain, TakedownSigBytes(chainID, op, root, nonce)),
 		Nonce:   nonce,
 	}
 }
 
 func (a TakedownAuth) verify(chainID ports.Hash, op byte, root ports.Hash) bool {
-	return len(a.Curator) == ed25519.PublicKeySize && len(a.Sig) == ed25519.SignatureSize &&
-		ed25519.Verify(ed25519.PublicKey(a.Curator), TakedownSigBytes(chainID, op, root, a.Nonce), a.Sig)
+	return len(a.Curator) == hybridsig.PublicKeySize && len(a.Sig) == hybridsig.SignatureSize &&
+		hybridsig.Verify(a.Curator, TakedownSigDomain, TakedownSigBytes(chainID, op, root, a.Nonce), a.Sig)
 }
 
 // AuthDigest is the key under which a committed authority is spent: a digest of the curator and the

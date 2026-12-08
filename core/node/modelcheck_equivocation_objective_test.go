@@ -2,7 +2,6 @@ package node
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -87,7 +86,7 @@ func TestModelCheck_ObjectiveEquivocationSlashedOnDetection(t *testing.T) {
 	// consensus signature. This models the wire equivocator: a bonded validator
 	// INSIDE the consensus set (an anchor or epoch member), not an outsider.
 	pubKeyOf := func(id *identity.Identity) []byte {
-		return append([]byte(nil), id.Signer().Public().(ed25519.PublicKey)...)
+		return append([]byte(nil), id.Signer().Public()...)
 	}
 	var culprit *identity.Identity
 	var culpritRound uint64

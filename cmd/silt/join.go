@@ -122,6 +122,19 @@ var genesisFlags = []genesisFlag{
 		return strings.Join(pairs, ","), true
 	}, sameSet},
 	{"strict-payloads", func(p *chain.ConsensusParams) (string, bool) { return strconv.FormatBool(p.StrictPayloads), true }, sameString},
+	{"require-tokens", func(p *chain.ConsensusParams) (string, bool) { return gitoa(p.TokenQuorum), true }, sameString},
+	// The publish-key windows: committed only by a genesis that takes registrations.
+	{"publish-key-rotation-blocks", func(p *chain.ConsensusParams) (string, bool) {
+		return gitoa(p.PublishKeyRotationBlocks), p.PublishKeyRotationBlocks > 0
+	}, sameString},
+	{"publish-key-overlap-blocks", func(p *chain.ConsensusParams) (string, bool) {
+		return gitoa(p.PublishKeyOverlapBlocks), p.PublishKeyOverlapBlocks > 0
+	}, sameString},
+	{"entry-bytes-cap", func(p *chain.ConsensusParams) (string, bool) {
+		// Only a strict genesis commits the ceiling; one without the field (no strict payloads)
+		// leaves the flag alone, and the daemon commits nothing for it.
+		return gitoa(p.EntryBytesCap), p.StrictPayloads
+	}, sameString},
 }
 
 // joinNetwork reads the network's genesis (saved, else from a peer), checks it against
@@ -164,8 +177,16 @@ func joinNetwork(fs *flag.FlagSet, storeDir, bootstrap, expect string) (ports.Ha
 			return none, "", nil, fmt.Errorf("-join: the peers serve %s, not the expected network [%s]", display, expect)
 		}
 	}
+	if len(g.PublishKeys) > 0 {
+		return none, "", nil, fmt.Errorf("-join: %s: %w", display, chain.ErrGenesisPublishKeys)
+	}
 	if g.Height != 0 || g.Params == nil {
 		return none, "", nil, fmt.Errorf("-join: %s has a genesis that commits no rules (it predates committed parameters); join it with its founder's flags instead", display)
+	}
+	// A genesis that could hand off with epochs off is refused here as AppendGenesis refuses it,
+	// before any flag is adopted from it.
+	if err := g.Params.HandOffNeedsEpochs(); err != nil {
+		return none, "", nil, fmt.Errorf("-join: refusing %s: %w", display, err)
 	}
 
 	// An operator may still type a genesis flag, but only one that agrees with the network.

@@ -163,6 +163,23 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	//	 TokenIssuerKeys at cbor key 28 (omitempty); representativeParams a value for it. The
 	//	 production genesis did NOT move.
 	//
+	//	0ec0002b…0ad5 -> 423bddc9…083f, and the paramless c445f7e0…37e5 -> c4d38e6d…9dc6,
+	//	 2026-12-05: hybrid signatures (Ed25519 + ML-DSA-44): the fixed public genesis key is now a
+	//	 hybrid key, so the genesis block's Proposer and ProposerSig, both hash-covered, grew to the
+	//	 hybrid widths. The production genesis MOVED too, for the same reason and only that one: no
+	//	 entry, root, chunk or parameter changed.
+	//	423bddc9…083f -> 6dd898e6…d044, 2026-12-06: the strict entry ceiling: ConsensusParams gained
+	//	 EntryBytesCap at cbor key 30 (omitempty; key 29 is Track B's); representativeParams a value
+	//	 for it. The paramless and production genesis are unchanged (no params, or no strict ceiling).
+	//	6dd898e6…d044 -> 08745b56…ced6, 2026-12-06: the token quorum, committed so validity reads no
+	//	 node-local value: ConsensusParams gained TokenQuorum at cbor key 31 (omitempty);
+	//	 representativeParams a value for it. Paramless and production genesis unchanged.
+	//	08745b56…ced6 -> 68b5fa7f…17c4, 2026-12-06: publish keys on chain: ConsensusParams gained
+	//	 PublishKeyRotationBlocks and PublishKeyOverlapBlocks at cbor keys 32 and 33 (omitempty);
+	//	 representativeParams values for them. Paramless and production genesis unchanged (no params,
+	//	 or not a strict network without issuers). This move also adds a block field (PublishKeys,
+	//	 key 28) and three SMT tags, priced by the freeze gates, not here.
+	//
 	// WHY IT IS PAID ONCE PER MOVE. Block.Hash covers Params and (*Chain).ChainID is
 	// blocks[0].Hash, so every field added here — and every byte of every Entry — re-mints
 	// every genesis and re-runs the graded set. Era 4 is open, no live network exists, and the
@@ -174,8 +191,8 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	// commitment are inside a sealed blob that no block field describes. A genesis-hash change
 	// and a block-format change have different prices; all three of these are the first kind.
 	const (
-		wantParamless  = "c445f7e05700cd330c7b4936cb6d017c6f586049c80cc56790f0908e3b9037e5"
-		wantWithParams = "0ec0002bd7a0087f1c639ea764f823642962602519a1552f3700533e34290ad5"
+		wantParamless  = "c4d38e6d35a294c0f11479a6b02ecb0d6cd4c4ce65f34d2a611b045784789dc6"
+		wantWithParams = "68b5fa7ffab801f3cc39993809d323ea64a3601d4882655d229a82f1b52617c4"
 	)
 	p := representativeParams()
 	withParams, _, _, err := genesis.Build(memstore.New(), &p)
@@ -225,16 +242,20 @@ func representativeParams() chain.ConsensusParams {
 		// fixture would have moved if it were left at "" — which is precisely why the zero-value
 		// sweep above refuses a zero here. A value-equality pin is blind to any field its fixture
 		// leaves at zero, and a committed field nothing exercises is how an inert half ships green.
-		NetworkName:             "the fixture network",
-		Maintainers:             [][]byte{bytes.Repeat([]byte{0xa1}, 32), bytes.Repeat([]byte{0xb2}, 32)},
-		MaintainerThreshold:     2,
-		MatureBondedBytes:       16 << 40,
-		MatureWindowBlocks:      128,
-		StackedActivationHeight: 4242,
-		StackInitVDFDelay:       31337,
-		TokenIssuers:            []ports.NodeID{{0xc3}, {0xd4}},
-		MaxBonded:               32,
-		StrictPayloads:          true,
-		TokenIssuerKeys:         []chain.TokenIssuerKey{{ID: ports.NodeID{0xc3}, Pub: []byte{0x30, 0x01}}},
+		NetworkName:              "the fixture network",
+		Maintainers:              [][]byte{bytes.Repeat([]byte{0xa1}, 32), bytes.Repeat([]byte{0xb2}, 32)},
+		MaintainerThreshold:      2,
+		MatureBondedBytes:        16 << 40,
+		MatureWindowBlocks:       128,
+		StackedActivationHeight:  4242,
+		StackInitVDFDelay:        31337,
+		TokenIssuers:             []ports.NodeID{{0xc3}, {0xd4}},
+		MaxBonded:                32,
+		EntryBytesCap:            24 << 10,
+		TokenQuorum:              3,
+		PublishKeyRotationBlocks: 1777,
+		PublishKeyOverlapBlocks:  55,
+		StrictPayloads:           true,
+		TokenIssuerKeys:          []chain.TokenIssuerKey{{ID: ports.NodeID{0xc3}, Pub: []byte{0x30, 0x01}}},
 	}
 }

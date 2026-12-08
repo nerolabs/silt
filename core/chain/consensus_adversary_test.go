@@ -1,9 +1,9 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -29,15 +29,15 @@ func objectiveVerify(_ []byte, _ ports.Hash, _ int64, _ uint64, answer []byte) b
 
 // bondReg builds a signed, verifier-accepted registration for priv at the given
 // parent hash (its fresh nonce), bonding `size` bytes.
-func bondReg(priv ed25519.PrivateKey, size int64, prev ports.Hash) BondReg {
-	pub := priv.Public().(ed25519.PublicKey)
+func bondReg(priv *hybridsig.PrivateKey, size int64, prev ports.Hash) BondReg {
+	pub := priv.Public()
 	r := BondReg{
 		Validator: append([]byte(nil), pub...),
 		Root:      ports.HashBytes(pub),
 		Size:      size,
 		Answer:    []byte("valid"),
 	}
-	r.Sig = ed25519.Sign(priv, r.signingBytes(BondRegNonce(prev)))
+	r.Sig = priv.Sign(BondRegSigDomain, r.signingBytes(BondRegNonce(prev)))
 	return r
 }
 
@@ -48,7 +48,7 @@ const twoMiB = int64(2) << 20
 // reputation view — deliberately made irrelevant by objective mode. Returns the
 // chain and the shared genesis (identical across replicas, so forks branch from
 // the same hash).
-func objectiveChain(prop ed25519.PrivateKey, vals []ed25519.PrivateKey, rep func(ports.NodeID) int64) (*Chain, *Block) {
+func objectiveChain(prop *hybridsig.PrivateKey, vals []*hybridsig.PrivateKey, rep func(ports.NodeID) int64) (*Chain, *Block) {
 	c := New(Config{Quorum: 3, MinBond: 1 << 20}, rep)
 	c.SetBondVerifier(objectiveVerify)
 	g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
@@ -63,7 +63,7 @@ func objectiveChain(prop ed25519.PrivateKey, vals []ed25519.PrivateKey, rep func
 	return c, g
 }
 
-func attestedFork(prop ed25519.PrivateKey, vals []ed25519.PrivateKey, prev ports.Hash, e ports.Entry, nAtt int) *Block {
+func attestedFork(prop *hybridsig.PrivateKey, vals []*hybridsig.PrivateKey, prev ports.Hash, e ports.Entry, nAtt int) *Block {
 	b := &Block{Version: 1, Height: 1, Prev: prev, Entries: []ports.Entry{e}}
 	Sign(b, prop)
 	for _, v := range vals[:nAtt] {
@@ -90,7 +90,7 @@ func attestedFork(prop ed25519.PrivateKey, vals []ed25519.PrivateKey, prev ports
 // compared the retired Weight; re-grounded on the preserved admission property.)
 func TestObjectiveForkChoiceAgreesAcrossDivergentReplicas(t *testing.T) {
 	prop := key(1)
-	vals := []ed25519.PrivateKey{key(2), key(3), key(4), key(5)}
+	vals := []*hybridsig.PrivateKey{key(2), key(3), key(4), key(5)}
 
 	r1, g := objectiveChain(prop, vals, func(ports.NodeID) int64 { return 0 })         // audited nobody
 	r2, _ := objectiveChain(prop, vals, func(ports.NodeID) int64 { return 1_000_000 }) // trusts everyone
@@ -154,7 +154,7 @@ func TestObjectiveForkChoiceConvergesByCatchUp(t *testing.T) {
 	// objectivity property F6 protected (honest replicas agree on ONE history), realized
 	// under finality instead of the old heaviest-chain heal of conflicting forks.
 	prop := key(1)
-	vals := []ed25519.PrivateKey{key(2), key(3), key(4), key(5)}
+	vals := []*hybridsig.PrivateKey{key(2), key(3), key(4), key(5)}
 	r1, g := objectiveChain(prop, vals, func(ports.NodeID) int64 { return 0 })
 	r2, _ := objectiveChain(prop, vals, func(ports.NodeID) int64 { return 1_000_000 })
 
@@ -213,7 +213,7 @@ func TestObjectiveForkChoiceConvergesByCatchUp(t *testing.T) {
 // asks the same validators and the subset it chose leaks nothing.
 func TestCanonicalIssuersDeterministicAndObjective(t *testing.T) {
 	prop := key(1)
-	vals := []ed25519.PrivateKey{key(2), key(3), key(4), key(5)}
+	vals := []*hybridsig.PrivateKey{key(2), key(3), key(4), key(5)}
 	build := func(rep func(ports.NodeID) int64) *Chain {
 		c := New(Config{Quorum: 3, MinBond: 1 << 20}, rep)
 		c.SetBondVerifier(objectiveVerify)
@@ -264,7 +264,7 @@ func TestCanonicalIssuersDeterministicAndObjective(t *testing.T) {
 // register standing it did not prove.
 func TestForgedBondRegDenied(t *testing.T) {
 	prop := key(1)
-	vals := []ed25519.PrivateKey{key(2), key(3), key(4), key(5)}
+	vals := []*hybridsig.PrivateKey{key(2), key(3), key(4), key(5)}
 	c, g := objectiveChain(prop, vals, func(ports.NodeID) int64 { return 0 })
 
 	newcomer := key(9)
@@ -273,7 +273,7 @@ func TestForgedBondRegDenied(t *testing.T) {
 	badProof := bondReg(newcomer, twoMiB, g.Hash())
 	badProof.Answer = []byte("forged")
 	// re-sign so only the PROOF is bad, isolating the space-time check
-	badProof.Sig = ed25519.Sign(newcomer, badProof.signingBytes(BondRegNonce(g.Hash())))
+	badProof.Sig = newcomer.Sign(BondRegSigDomain, badProof.signingBytes(BondRegNonce(g.Hash())))
 	blkA := &Block{Version: 1, Height: 1, Prev: g.Hash(), BondRegs: []BondReg{badProof}}
 	Sign(blkA, prop)
 	for _, v := range vals[:3] {

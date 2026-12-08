@@ -2,13 +2,13 @@ package chainstore
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/nerolabs/silt/core/chain"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -17,9 +17,12 @@ import (
 // node sheds and releases.
 type objectiveWorld struct {
 	cfg  chain.Config
-	prop ed25519.PrivateKey
+	prop *hybridsig.PrivateKey
 	// answer is the bond proof each renewal carries.
 	answer []byte
+	// carrier makes every block from height 2 carry its parent's commit certificate in LastCommit,
+	// as a live proposer's does (HeadCarrier), so the store keeps those carriers shed.
+	carrier bool
 }
 
 const renewEvery = 7
@@ -44,7 +47,7 @@ func (w objectiveWorld) fresh() *chain.Chain {
 }
 
 func (w objectiveWorld) bondRoot() ports.Hash {
-	return ports.HashBytes(w.prop.Public().(ed25519.PublicKey))
+	return ports.HashBytes(w.prop.Public())
 }
 
 func (w objectiveWorld) genesis(t *testing.T, c *chain.Chain) {
@@ -73,6 +76,9 @@ func (w objectiveWorld) commit(t *testing.T, c *chain.Chain, wr *Writer, i int) 
 			Token:          &ports.PublishToken{Serial: []byte(fmt.Sprintf("serial-%d", i))}}}}
 	if i%renewEvery == 0 {
 		b.BondRegs = []chain.BondReg{chain.NewBondReg(w.prop, w.bondRoot(), 8<<20, w.answer, prev, 1)}
+	}
+	if w.carrier {
+		b.LastCommit = c.HeadCarrier()
 	}
 	if err := c.PopulateEra4Roots(&b); err != nil {
 		t.Fatalf("roots at %d: %v", h, err)

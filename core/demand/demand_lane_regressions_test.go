@@ -4,7 +4,6 @@ package demand
 // the CLOSE.
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
@@ -12,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -26,11 +26,11 @@ func rtKey(t *testing.T) *rsa.PrivateKey {
 
 func rtMint(t *testing.T, k *rsa.PrivateKey, epoch uint64, serial []byte) Token {
 	t.Helper()
-	blinded, secret, err := Withdraw(rand.Reader, &k.PublicKey, epoch, serial)
+	blinded, secret, err := Withdraw(rand.Reader, &k.PublicKey, testChainID, epoch, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok, uerr := Unblind(&k.PublicKey, epoch, serial, SignWithdrawal(rand.Reader, k, blinded), secret)
+	tok, uerr := Unblind(&k.PublicKey, testChainID, epoch, serial, SignWithdrawal(rand.Reader, k, testChainID, blinded), secret)
 	if uerr != nil {
 		t.Fatal(uerr)
 	}
@@ -52,7 +52,7 @@ func TestEpochBindingHoldsUnderOneKey(t *testing.T) {
 	tok := rtMint(t, k, 4, serial)
 	for cur := uint64(4); cur <= 8; cur++ {
 		ks.Prune(cur)
-		e, ok := ks.VerifyInWindow(cur, tok)
+		e, ok := ks.VerifyInWindow(testChainID, cur, tok)
 		switch {
 		case cur-4 <= DefaultWindow && (!ok || e != 4):
 			t.Fatalf("cur=%d: in-window token must verify at epoch 4, got ok=%v e=%d", cur, ok, e)
@@ -63,7 +63,7 @@ func TestEpochBindingHoldsUnderOneKey(t *testing.T) {
 			if e2 == 4 {
 				continue
 			}
-			if blindtoken.VerifyDemand(&k.PublicKey, e2, tok.Serial, tok.Sig) {
+			if blindtoken.VerifyDemand(&k.PublicKey, testChainID, e2, tok.Serial, tok.Sig) {
 				t.Fatalf("CROSS-EPOCH REPLAY: epoch-4 token verified at epoch %d under the same key", e2)
 			}
 		}
@@ -109,13 +109,13 @@ func TestDegenerateKeysAreRefusedEverywhere(t *testing.T) {
 					"(serial, sig) pair, which is a universal forgery behind a valid pin")
 			}
 			// (3) And the primitives themselves refuse: never a panic, never a true.
-			if blindtoken.VerifyDemand(tc.key, 3, []byte("not-a-serial"), []byte{0x00}) {
+			if blindtoken.VerifyDemand(tc.key, testChainID, 3, []byte("not-a-serial"), []byte{0x00}) {
 				t.Fatalf("VerifyDemand accepted a forged (serial, sig) pair under a degenerate key")
 			}
-			if _, _, err := blindtoken.BlindDemand(rand.Reader, tc.key, 3, []byte("s")); err == nil {
+			if _, _, err := blindtoken.BlindDemand(rand.Reader, tc.key, testChainID, 3, []byte("s")); err == nil {
 				t.Fatalf("BlindDemand ran the modexp against a degenerate modulus")
 			}
-			if _, uerr := blindtoken.Unblind(tc.key, []byte("s"), []byte{1}, []byte{1}); uerr == nil {
+			if _, uerr := blindtoken.Unblind(tc.key, testChainID, []byte("s"), []byte{1}, []byte{1}); uerr == nil {
 				t.Fatalf("Unblind ran the modexp against a degenerate modulus")
 			}
 		})
@@ -125,7 +125,7 @@ func TestDegenerateKeysAreRefusedEverywhere(t *testing.T) {
 	ks := NewKeyset(DefaultWindow)
 	ks.Put(0, &good.PublicKey)
 	serial, _ := blindtoken.NewSerial(rand.Reader)
-	if _, ok := ks.VerifyInWindow(0, rtMint(t, good, 0, serial)); !ok {
+	if _, ok := ks.VerifyInWindow(testChainID, 0, rtMint(t, good, 0, serial)); !ok {
 		t.Fatalf("a well-formed 2048-bit key no longer verifies its own token")
 	}
 }
@@ -154,7 +154,7 @@ func TestDegenerateKeysAreRefusedEverywhere(t *testing.T) {
 // ---------------------------------------------------------------------------
 func TestOversizedSerialIsRefusedAtTheSessionWire(t *testing.T) {
 	k := rtKey(t)
-	fpriv := ed25519.NewKeyFromSeed(make([]byte, 32))
+	fpriv := hybridsig.NewKeyFromSeed(make([]byte, 32))
 	server := ports.HashBytes([]byte{9})
 
 	const oversized = 1 << 20 // 1 MiB; the wire frame allows ~132x this

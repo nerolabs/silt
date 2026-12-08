@@ -897,7 +897,7 @@ func (t *Transport) dialPeerLane(to ports.NodeID, addr string, ctrl bool) (*tls.
 	cfg := identity.ClientConfig(t.cert, to)
 	cfg.NextProtos = lanesFor(ctrl)
 	if relayID, relayAddr, ok := relay.SplitAddr(addr); ok {
-		raw, err := relay.DialThrough(t.cert, relayID, relayAddr, to)
+		raw, err := relay.DialThrough(t.ident, relayID, relayAddr, to)
 		if err != nil {
 			t.logf(ports.LogWarn, "relay dial failed", "to", to, "addr", addr, "err", err)
 			return nil, err
@@ -910,6 +910,11 @@ func (t *Transport) dialPeerLane(to ports.NodeID, addr string, ctrl bool) (*tls.
 			return nil, err
 		}
 		conn.SetDeadline(time.Time{})
+		if err := t.proveSession(conn, to); err != nil {
+			t.logf(ports.LogWarn, "relayed session proof failed", "to", to, "addr", addr, "err", err)
+			conn.Close()
+			return nil, err
+		}
 		return conn, nil
 	}
 	// Instrument the dial: log the budget + how long we actually
@@ -924,7 +929,29 @@ func (t *Transport) dialPeerLane(to ports.NodeID, addr string, ctrl bool) (*tls.
 			"budget", dialBudget, "elapsed", time.Since(dialStart))
 		return nil, err
 	}
+	if err := t.proveSession(conn, to); err != nil {
+		t.logf(ports.LogWarn, "session proof failed", "to", to, "addr", addr, "err", err)
+		conn.Close()
+		return nil, err
+	}
 	return conn, nil
+}
+
+// sessionProofTimeout bounds the identity-proof exchange that follows every handshake.
+const sessionProofTimeout = 5 * time.Second
+
+// proveSession runs the post-handshake identity proof on a conn this node dialed (identity
+// ExchangeSessionProof) and checks the peer it proves is the one dialled. Every dial passes here
+// before its first frame, so a peer's frames never arrive ahead of its proof.
+func (t *Transport) proveSession(conn *tls.Conn, to ports.NodeID) error {
+	id, err := identity.ExchangeSessionProof(conn, t.ident, sessionProofTimeout)
+	if err != nil {
+		return err
+	}
+	if id != to {
+		return fmt.Errorf("tcpnet: the session proved %s, dialled %s", id, to)
+	}
+	return nil
 }
 
 // adopt records conn as the live conversation with id. The newest conn
@@ -1036,10 +1063,18 @@ func (t *Transport) readLoopWith(conn *tls.Conn, viaRelay bool, dialed *peerConn
 		conn.Close()
 		return
 	}
-	// The sender's identity comes from the TLS handshake, not from
-	// anything it writes in a frame. (Handshake is a no-op on a conn we
-	// dialed ourselves; PeerID works on either end's certificate.)
-	from, err := identity.PeerID(conn.ConnectionState())
+	// The sender's identity comes from the TLS handshake and the session proof that follows
+	// it, not from anything it writes in a frame. A conn this node dialed proved both ways in
+	// dialPeerLane before its first frame, so its certificate names the peer; every other conn
+	// (an accept, a relayed accept, either end of a hole-punch) exchanges the proof here,
+	// before reading a frame.
+	var from ports.NodeID
+	var err error
+	if dialed != nil {
+		from, err = identity.PeerID(conn.ConnectionState())
+	} else {
+		from, err = identity.ExchangeSessionProof(conn, t.ident, sessionProofTimeout)
+	}
 	if err != nil {
 		t.logf(ports.LogDebug, "inbound peer id rejected", "remote", conn.RemoteAddr(), "err", err)
 		conn.Close()

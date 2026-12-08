@@ -1,7 +1,6 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/binary"
@@ -10,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -18,7 +18,7 @@ import (
 // and an unqualified proposer.
 func TestValidateSubmissionRefusesWhatAProposalWould(t *testing.T) {
 	prop, weak := key(1), key(9)
-	vals := []ed25519.PrivateKey{key(2), key(3), key(4)}
+	vals := []*hybridsig.PrivateKey{key(2), key(3), key(4)}
 	issuers := map[ports.NodeID]*rsa.PrivateKey{}
 	reps := map[ports.NodeID]int64{idOf(prop): 1000, idOf(weak): 1}
 	for _, v := range vals {
@@ -31,25 +31,32 @@ func TestValidateSubmissionRefusesWhatAProposalWould(t *testing.T) {
 	}
 	c := New(Config{MinProposerRep: 100, MinAttesterRep: 100, Quorum: 2},
 		func(n ports.NodeID) int64 { return reps[n] })
-	c.RequireTokens(2, func(n ports.NodeID) *rsa.PublicKey {
+	c.cfg.TokenQuorum = 2
+	c.SetIssuerKeyFetch(func(n ports.NodeID) *rsa.PublicKey {
 		if k, ok := issuers[n]; ok {
 			return &k.PublicKey
 		}
 		return nil
 	})
+	// A token is bound to its network, so the chain needs a genesis (an identity) first.
+	gen := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(250)}}
+	Sign(gen, prop)
+	if err := c.AppendGenesis(*gen); err != nil {
+		t.Fatal(err)
+	}
 
 	rng := mrand.New(mrand.NewSource(7))
-	mint := func(signers []ed25519.PrivateKey) *ports.PublishToken {
+	mint := func(signers []*hybridsig.PrivateKey) *ports.PublishToken {
 		serial, _ := blindtoken.NewSerial(rng)
 		tok := &ports.PublishToken{Serial: serial}
 		for _, v := range signers {
 			iss := blindtoken.NewIssuer(rand.Reader, issuers[idOf(v)])
-			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), serial)
+			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), c.ChainID(), serial)
 			if err != nil {
 				t.Fatal(err)
 			}
-			blindSig, _ := iss.Issue(func() error { return nil }, blinded)
-			sig, err := blindtoken.Unblind(iss.Public(), serial, blindSig, secret)
+			blindSig, _ := iss.Issue(c.ChainID(), func() error { return nil }, blinded)
+			sig, err := blindtoken.Unblind(iss.Public(), c.ChainID(), serial, blindSig, secret)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -62,7 +69,7 @@ func TestValidateSubmissionRefusesWhatAProposalWould(t *testing.T) {
 		e.Token = tok
 		return e
 	}
-	block := func(by ed25519.PrivateKey, e ports.Entry) *Block {
+	block := func(by *hybridsig.PrivateKey, e ports.Entry) *Block {
 		prev, height := c.Head()
 		b := &Block{Version: 1, Height: height, Prev: prev, Entries: []ports.Entry{e}}
 		Sign(b, by)
@@ -83,7 +90,7 @@ func TestValidateSubmissionRefusesWhatAProposalWould(t *testing.T) {
 
 	cases := []struct {
 		name string
-		by   ed25519.PrivateKey
+		by   *hybridsig.PrivateKey
 		e    ports.Entry
 		want error // nil: accepted; errAny: refused for a reason with no sentinel
 	}{
@@ -99,7 +106,7 @@ func TestValidateSubmissionRefusesWhatAProposalWould(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			full := c.ValidateProposal(block(tc.by, tc.e))
-			got := c.ValidateSubmission(tc.by.Public().(ed25519.PublicKey), tc.e)
+			got := c.ValidateSubmission(tc.by.Public(), tc.e)
 			switch {
 			case tc.want == nil:
 				if full != nil || got != nil {
@@ -124,7 +131,7 @@ var errAny = errors.New("any refusal")
 // loop, so it must not copy or rehash committed state: its work is the same on an
 // empty chain as on one holding thousands of entries.
 func TestValidateSubmissionCostIsFlatInChainSize(t *testing.T) {
-	prop, att := key(1), []ed25519.PrivateKey{key(2), key(3)}
+	prop, att := key(1), []*hybridsig.PrivateKey{key(2), key(3)}
 	reps := map[ports.NodeID]int64{idOf(prop): 1000, idOf(att[0]): 1000, idOf(att[1]): 1000}
 	c := New(Config{MinProposerRep: 100, MinAttesterRep: 100, Quorum: 2},
 		func(n ports.NodeID) int64 { return reps[n] })
@@ -136,7 +143,7 @@ func TestValidateSubmissionCostIsFlatInChainSize(t *testing.T) {
 			ManifestChunks: []ports.ChunkID{ports.HashBytes(append(b[:], 1))}, FileSize: 1}
 	}
 	probe := nth(-1)
-	pub := prop.Public().(ed25519.PublicKey)
+	pub := prop.Public()
 	allocs := func() float64 {
 		return testing.AllocsPerRun(50, func() {
 			if err := c.ValidateSubmission(pub, probe); err != nil {

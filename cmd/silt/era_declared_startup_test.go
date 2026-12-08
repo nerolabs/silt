@@ -1,12 +1,12 @@
 package main
 
 import (
-	"crypto/ed25519"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/nerolabs/silt/core/chain"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -28,7 +28,7 @@ func startupChain(t *testing.T, cfg chain.Config) *chain.Chain {
 	t.Helper()
 	c := chain.New(cfg, func(ports.NodeID) int64 { return 0 })
 	g := &chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{{Root: ports.HashBytes([]byte("g"))}}}
-	chain.Sign(g, ed25519.NewKeyFromSeed(make([]byte, 32)))
+	chain.Sign(g, hybridsig.NewKeyFromSeed(make([]byte, 32)))
 	if err := c.AppendGenesis(*g); err != nil {
 		t.Fatalf("genesis: %v", err)
 	}

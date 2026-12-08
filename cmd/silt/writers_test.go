@@ -20,7 +20,7 @@ func TestOpenKindsAreExactlyTheGoldenList(t *testing.T) {
 		// replies to this node's own requests
 		"AddProviderAck", "AttestReply", "BondReply", "CanonicalIssuersReply", "ChainHeadReply",
 		"ChainReply", "ChallengeReply", "CommitAck", "DeliveryFundAck", "DeliveryOpenAck",
-		"DeliveryReceiptAck", "DeliverySettleAck", "DemandIssuerKeysReply", "DemandTokenReply",
+		"DeliveryReceiptAck", "DeliverySettleAck", "DemandIssuerKeysReply", "DemandTokenReply", "EndorseReply",
 		"FetchChunkReply", "FindNodeReply", "GetProvidersReply", "HasChunkReply", "IssuerKeyReply",
 		"PrecommitReply", "ReachabilityReply", "RelayOpenAck", "RelayPayAck", "RoundCertAck",
 		"RoundChangeAck", "StoreChunkAck", "SubmitBondInitAck", "SubmitBondRegAck", "SubmitEntryAck",

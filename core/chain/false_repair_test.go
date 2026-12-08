@@ -1,10 +1,11 @@
 package chain
 
 import (
-	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/manifest"
 	"github.com/nerolabs/silt/core/repairproof"
 	"github.com/nerolabs/silt/ports"
@@ -27,8 +28,8 @@ func TestFalseRepairProofConvictsOnlyASignedFalseClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	chainID := ports.HashBytes([]byte("network"))
-	_, priv, _ := ed25519.GenerateKey(nil)
-	_, other, _ := ed25519.GenerateKey(nil)
+	_, priv, _ := hybridsig.GenerateKey(rand.Reader)
+	_, other, _ := hybridsig.GenerateKey(rand.Reader)
 	floor := EraFloor(func(uint64) uint64 { return 0 })
 
 	claim := repairproof.RepairClaim{Root: root, Stripe: 1, ShardPos: 1, LeafIndex: leaf,
@@ -68,7 +69,7 @@ func TestFalseRepairProofConvictsOnlyASignedFalseClaim(t *testing.T) {
 	refuse("another network's claim", proof(signed), ports.HashBytes([]byte("elsewhere")))
 
 	framed := proof(signed)
-	framed.Culprit = other.Public().(ed25519.PublicKey)
+	framed.Culprit = other.Public()
 	refuse("a culprit other than the signer", framed, chainID)
 
 	wrongLeaf := proof(signed)

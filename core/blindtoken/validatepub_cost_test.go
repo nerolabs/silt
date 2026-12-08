@@ -65,18 +65,18 @@ func TestValidatePubCostBudget(t *testing.T) {
 	priv := testKey(t)
 	vpub := &priv.PublicKey
 	serial, _ := NewSerial(rand.Reader)
-	blinded, secret, berr := Blind(rand.Reader, vpub, serial)
+	blinded, secret, berr := Blind(rand.Reader, vpub, testChainID, serial)
 	if berr != nil {
 		t.Fatal(berr)
 	}
-	sig, uerr := Unblind(vpub, serial, mustSign(t, priv, blinded), secret)
+	sig, uerr := Unblind(vpub, testChainID, serial, mustSign(t, priv, blinded), secret)
 	if uerr != nil {
 		t.Fatal(uerr)
 	}
 	const verifies = 200
 	vstart := time.Now()
 	for i := 0; i < verifies; i++ {
-		if !Verify(vpub, serial, sig) {
+		if !Verify(vpub, testChainID, serial, sig) {
 			t.Fatal("setup: the signature must verify")
 		}
 	}

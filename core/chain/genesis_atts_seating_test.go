@@ -1,7 +1,6 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -38,13 +38,13 @@ import (
 // common competitor".
 
 // gasStub is a signature nobody made: priv's REAL public key with 64 zero bytes.
-func gasStub(priv ed25519.PrivateKey) Attestation {
+func gasStub(priv *hybridsig.PrivateKey) Attestation {
 	return Attestation{PubKey: pubOf(priv), Sig: make([]byte, 64)}
 }
 
 // gasForeignAtt is a REAL signature by priv over a DIFFERENT block's hash (a replayed
 // attestation) — present, well-formed, and false under verifyAtt for g.
-func gasForeignAtt(priv ed25519.PrivateKey) Attestation {
+func gasForeignAtt(priv *hybridsig.PrivateKey) Attestation {
 	other := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(200)}}
 	return Attest(other, priv)
 }
@@ -80,7 +80,7 @@ func gasSeated(c *Chain) []string {
 	return out
 }
 
-func gasIDs(keys ...ed25519.PrivateKey) []string {
+func gasIDs(keys ...*hybridsig.PrivateKey) []string {
 	out := make([]string, 0, len(keys))
 	for _, k := range keys {
 		out = append(out, fmt.Sprintf("%x", idOf(k)))
@@ -92,7 +92,7 @@ func gasIDs(keys ...ed25519.PrivateKey) []string {
 // gasAnchorCfg is the objective-mode launch config: four anchors, MinBond set, Byzantine
 // quorum, no epochs, optional genesis-declared era-3 boundary. With four anchors and no
 // bonds a commit needs the proposer + 2 anchor attesters (n−f = 3 = strict anchor majority).
-func gasAnchorCfg(keys []ed25519.PrivateKey, era3At uint64, matureValidators int) Config {
+func gasAnchorCfg(keys []*hybridsig.PrivateKey, era3At uint64, matureValidators int) Config {
 	anchors := map[ports.NodeID]bool{}
 	for _, k := range keys {
 		anchors[idOf(k)] = true
@@ -102,8 +102,8 @@ func gasAnchorCfg(keys []ed25519.PrivateKey, era3At uint64, matureValidators int
 		Era3ActivationHeight: era3At}
 }
 
-func gasAnchorKeys() []ed25519.PrivateKey {
-	return []ed25519.PrivateKey{key(53101), key(53102), key(53103), key(53104)}
+func gasAnchorKeys() []*hybridsig.PrivateKey {
+	return []*hybridsig.PrivateKey{key(53101), key(53102), key(53103), key(53104)}
 }
 
 // gasAnchorChain builds an objective replica (bond verifier wired) with NOTHING appended.
@@ -115,7 +115,7 @@ func gasAnchorChain(cfg Config) *Chain {
 
 // gasAnchorGenesis is the PRODUCTION-SHAPED genesis (Entries only, no BondRegs, no Atts),
 // proposed by keys[0]. Anchors qualify at height 0 through launchAnchor alone (§2 A8).
-func gasAnchorGenesis(keys []ed25519.PrivateKey) *Block {
+func gasAnchorGenesis(keys []*hybridsig.PrivateKey) *Block {
 	g := &Block{Version: 1, Height: 0, Entries: []ports.Entry{entry(0)}}
 	Sign(g, keys[0])
 	return g
@@ -136,7 +136,7 @@ func gasRoots(t *testing.T, c *Chain) (ports.Hash, ports.Hash) {
 
 // gasAssertGenesisStripped: the committed genesis carries no stub and the stub's id was
 // never seated.
-func gasAssertStubGone(t *testing.T, c *Chain, stubKey ed25519.PrivateKey, path string) {
+func gasAssertStubGone(t *testing.T, c *Chain, stubKey *hybridsig.PrivateKey, path string) {
 	t.Helper()
 	if c.Len() == 0 {
 		t.Fatalf("%s: no genesis committed", path)
@@ -302,7 +302,7 @@ func TestReloadSurvivesAGenesisWithAStubAtt(t *testing.T) {
 	})
 }
 
-func gasReloadPair(t *testing.T, cleanChain, stubChain *Chain, clean, stubbed []Block, stubKey ed25519.PrivateKey) {
+func gasReloadPair(t *testing.T, cleanChain, stubChain *Chain, clean, stubbed []Block, stubKey *hybridsig.PrivateKey) {
 	t.Helper()
 	persisted, err := DecodeBlocks(EncodeBlocks(stubbed))
 	if err != nil {

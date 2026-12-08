@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -16,7 +16,7 @@ import (
 func TestTrainingWheelsGateYoungNetworkThenShed(t *testing.T) {
 	prop := key(1)
 	anchorA, anchorB := key(2), key(3)
-	v := []ed25519.PrivateKey{key(10), key(11), key(12), key(13)}
+	v := []*hybridsig.PrivateKey{key(10), key(11), key(12), key(13)}
 
 	reps := map[ports.NodeID]int64{idOf(prop): 1000, idOf(anchorA): 1000, idOf(anchorB): 1000}
 	for _, x := range v {
@@ -30,7 +30,7 @@ func TestTrainingWheelsGateYoungNetworkThenShed(t *testing.T) {
 	}
 	c := New(cfg, func(n ports.NodeID) int64 { return reps[n] })
 
-	commit := func(e ports.Entry, signers ...ed25519.PrivateKey) error {
+	commit := func(e ports.Entry, signers ...*hybridsig.PrivateKey) error {
 		prev, height := c.Head()
 		b := &Block{Version: 1, Height: height, Prev: prev, Entries: []ports.Entry{e}}
 		Sign(b, prop)

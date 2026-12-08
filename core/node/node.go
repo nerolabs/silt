@@ -12,13 +12,12 @@ package node
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rsa"
 	"errors"
 	"fmt"
-	"github.com/nerolabs/silt/core/advisory"
 	"slices"
 
+	"github.com/nerolabs/silt/core/advisory"
 	"github.com/nerolabs/silt/core/blindtoken"
 	"github.com/nerolabs/silt/core/bond"
 	"github.com/nerolabs/silt/core/chain"
@@ -26,6 +25,7 @@ import (
 	"github.com/nerolabs/silt/core/demand"
 	"github.com/nerolabs/silt/core/denylist"
 	"github.com/nerolabs/silt/core/dht"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/link"
 	"github.com/nerolabs/silt/ports"
 )
@@ -303,8 +303,8 @@ func DefaultConfig() Config {
 		// 2 MiB registration budget then gains ~8 s of transport headroom over the base
 		// RequestTimeout, and one carrying a single ~120 KB registration ~0.5 s.
 		RequestSizeFloorBytesPerSec: 262144,
-		MaxBondRegBytesPerBlock:     2 << 20,  // ~2 MiB/block stays gatherable; ~17 full ~120 KB proofs, or more small renewals
-		MaxEntryBytesPerBlock:       64 << 10, // entries are tens of bytes — 64 KiB admits hundreds/block; reg+entry sum stays WAN-gatherable
+		MaxBondRegBytesPerBlock:     2 << 20,                    // ~2 MiB/block stays gatherable; ~17 full ~120 KB proofs, or more small renewals
+		MaxEntryBytesPerBlock:       chain.DefaultEntryBytesCap, // a strict network's entry ceiling: 3 endorsed or ~40 token-only entries a block; reg+entry sum stays WAN-gatherable
 		Replication:                 3,
 		RepairInterval:              60 * ports.Second,
 		RepairSlack:                 2,
@@ -537,7 +537,10 @@ type Stats struct {
 	// RepairClaimsDeferred counts claims this judge refused for the claimant's window budget
 	// and asked to be re-sent; RepairClaimsResent counts deferred claims this paramedic re-sent.
 	RepairClaimsDeferred int
-	RepairClaimsResent   int
+	// RepairClaimsJudged counts claims that passed the per-claimant budget and went on to be judged
+	// (deferred ones count when their re-send is judged).
+	RepairClaimsJudged int
+	RepairClaimsResent int
 	// FloorRefused counts consensus messages refused from nodes advertising a release below an
 	// enforced version floor (versionfloor.go).
 	FloorRefused int
@@ -618,6 +621,29 @@ type pending struct {
 }
 
 type Node struct {
+	// onWeakSubjectivity is called once when a sync proves this node is more than the
+	// weak-subjectivity period behind the network with nothing recent it trusts
+	// (chain.ErrWeakSubjectivityGap). The daemon prints the remedy and exits; without it the node
+	// logs the error and stops syncing.
+	onWeakSubjectivity func(error)
+	wsFatal            bool
+
+	// floorBoxKeys is the frozen-key cache this node's floor boxes share across the blocks of an
+	// epoch (chain.FrozenKeyCache); created on first audit.
+	floorBoxKeys *chain.FrozenKeyCache
+	// floorBoxKeyFetching is the token signers whose issuer keys the floor box is fetching now. It
+	// is the box's own record, so the node's backoff (issuerKeyAsked) never delays the box.
+	floorBoxKeyFetching map[ports.NodeID]bool
+	// floorBoxKeyRechecked is when the floor box last re-asked each signer for its issuer key after
+	// a signature failed under the cached one; floorBoxKeyRecheckEvery bounds it.
+	floorBoxKeyRechecked map[ports.NodeID]ports.Time
+	// floorBoxPending is the block the box could not judge yet for a missing issuer key, and when
+	// that started; floorBoxIssuerKeyWait bounds it.
+	floorBoxPending struct {
+		hash  ports.Hash
+		since ports.Time
+	}
+
 	cfg   Config
 	id    ports.NodeID
 	clock ports.Clock
@@ -971,6 +997,17 @@ type Node struct {
 	// can be blinded against and verified across the network.
 	issuerKeyDER   []byte
 	peerIssuerKeys map[ports.NodeID]*rsa.PublicKey
+	// tokenIssuerKey is the private key behind tokenIssuer: on a network that commits publish keys
+	// on chain, this validator signs its own registration's proof of possession with it.
+	tokenIssuerKey *rsa.PrivateKey
+	// ownPublishKeyReg caches this validator's signed registration of its current issuer key.
+	ownPublishKeyReg *chain.PublishKeyReg
+	// pendingPeerPublishKeys are publish-key registrations peers submitted for this node to carry
+	// when it next proposes: one per registrant, latest wins, capped at maxMempool.
+	pendingPeerPublishKeys map[ports.NodeID]chain.PublishKeyReg
+	// learnedPublishKeys are the committed publish keys a chainless publisher learned with the
+	// canonical issuer list two validators agreed on; nil when it learned none.
+	learnedPublishKeys map[ports.NodeID][]byte
 	// issuerKeyAsked is when IssuerKeyOrFetch last asked each issuer for its key, so a
 	// validator meeting an unknown signer fetches its key once per backoff, not per check.
 	issuerKeyAsked map[ports.NodeID]ports.Time
@@ -1126,7 +1163,7 @@ type Node struct {
 	// validator role (M12): the local chain replica and the signing key
 	// (nil = not a validator).
 	chain  *chain.Chain
-	signer ed25519.PrivateKey
+	signer *hybridsig.PrivateKey
 	// witnessProviders caches the SERVING side of the witness seam: one prover over the
 	// committed leaf set, rebuilt only when the head moves. Serving a witness is otherwise
 	// dominated by building that prover, which would let a stranger make this node redo the
@@ -1708,48 +1745,49 @@ func (n *Node) hostShardLocally(id ports.ChunkID, data []byte, proof *ports.Stor
 
 func New(id ports.NodeID, cfg Config, clock ports.Clock, tr ports.Transport, store ports.ChunkStore) *Node {
 	n := &Node{
-		cfg:                 cfg,
-		id:                  id,
-		clock:               clock,
-		tr:                  tr,
-		store:               store,
-		table:               dht.NewTable(id, cfg.K),
-		provs:               dht.NewProviders(),
-		pending:             make(map[uint64]*pending),
-		reachable:           make(map[ports.NodeID]ports.Time),
-		dead:                make(map[ports.NodeID]corpse),
-		repairConfirm:       make(map[stripeKey]int),
-		bountyPaid:          make(map[bountyPosKey]bool),
-		lossSeen:            make(map[bountyPosKey]ports.Time),
-		heldBy:              make(map[bountyPosKey]map[ports.NodeID]holderSeen),
-		judgeBorrows:        make(map[ports.ChunkID]int),
-		staticPeers:         make(map[ports.NodeID]bool),
-		reachProbes:         make(map[uint64]*reachProbe),
-		proofMeta:           make(map[ports.ChunkID]proofMeta),
-		proofs:              newMemProofs(), // default in-mem backing; daemon injects the bounded disk-backed store
-		peerDomains:         make(map[ports.NodeID]uint64),
-		peerRelease:         make(map[ports.NodeID]uint32),
-		peerBonds:           make(map[ports.NodeID]bondInfo),
-		peerBondRTT:         make(map[ports.NodeID]*latWindow),
-		peerRate:            make(map[ports.NodeID]*peerPath),
-		bondChallengeRate:   make(map[ports.NodeID]*challengerRate),
-		bondSubmitRate:      make(map[ports.NodeID]*challengerRate),
-		bondInitSubmitRate:  make(map[ports.NodeID]*challengerRate),
-		roundCertRate:       make(map[ports.NodeID]*challengerRate),
-		porChallengeRate:    make(map[ports.NodeID]*challengerRate),
-		repairClaimRate:     make(map[ports.NodeID]*challengerRate),
-		entrySubmitRate:     make(map[ports.NodeID]*challengerRate),
-		issuerKeySubmitRate: make(map[ports.NodeID]*challengerRate),
-		slashedLocal:        make(map[ports.NodeID]bool),
-		slashQueued:         make(map[ports.NodeID]bool),
-		slashOverCapLogged:  make(map[ports.NodeID]bool),
-		peerIssuerKeys:      make(map[ports.NodeID]*rsa.PublicKey),
-		issuerKeyAsked:      make(map[ports.NodeID]ports.Time),
-		peerDemandKeys:      make(map[ports.NodeID]*demand.Keyset), // pinned per-epoch demand keysets
-		creditSpent:         make(map[string]bool),
-		tokenIssued:         make(map[string]tokenIssuedEntry),
-		serveLoad:           make(map[ports.ChunkID]int),
-		leases:              make(map[ports.ChunkID]ports.Time),
+		cfg:                    cfg,
+		id:                     id,
+		clock:                  clock,
+		tr:                     tr,
+		store:                  store,
+		table:                  dht.NewTable(id, cfg.K),
+		provs:                  dht.NewProviders(),
+		pending:                make(map[uint64]*pending),
+		reachable:              make(map[ports.NodeID]ports.Time),
+		dead:                   make(map[ports.NodeID]corpse),
+		repairConfirm:          make(map[stripeKey]int),
+		bountyPaid:             make(map[bountyPosKey]bool),
+		lossSeen:               make(map[bountyPosKey]ports.Time),
+		heldBy:                 make(map[bountyPosKey]map[ports.NodeID]holderSeen),
+		judgeBorrows:           make(map[ports.ChunkID]int),
+		staticPeers:            make(map[ports.NodeID]bool),
+		reachProbes:            make(map[uint64]*reachProbe),
+		proofMeta:              make(map[ports.ChunkID]proofMeta),
+		proofs:                 newMemProofs(), // default in-mem backing; daemon injects the bounded disk-backed store
+		peerDomains:            make(map[ports.NodeID]uint64),
+		peerRelease:            make(map[ports.NodeID]uint32),
+		peerBonds:              make(map[ports.NodeID]bondInfo),
+		peerBondRTT:            make(map[ports.NodeID]*latWindow),
+		peerRate:               make(map[ports.NodeID]*peerPath),
+		bondChallengeRate:      make(map[ports.NodeID]*challengerRate),
+		bondSubmitRate:         make(map[ports.NodeID]*challengerRate),
+		bondInitSubmitRate:     make(map[ports.NodeID]*challengerRate),
+		roundCertRate:          make(map[ports.NodeID]*challengerRate),
+		porChallengeRate:       make(map[ports.NodeID]*challengerRate),
+		repairClaimRate:        make(map[ports.NodeID]*challengerRate),
+		entrySubmitRate:        make(map[ports.NodeID]*challengerRate),
+		issuerKeySubmitRate:    make(map[ports.NodeID]*challengerRate),
+		slashedLocal:           make(map[ports.NodeID]bool),
+		slashQueued:            make(map[ports.NodeID]bool),
+		slashOverCapLogged:     make(map[ports.NodeID]bool),
+		peerIssuerKeys:         make(map[ports.NodeID]*rsa.PublicKey),
+		pendingPeerPublishKeys: make(map[ports.NodeID]chain.PublishKeyReg),
+		issuerKeyAsked:         make(map[ports.NodeID]ports.Time),
+		peerDemandKeys:         make(map[ports.NodeID]*demand.Keyset), // pinned per-epoch demand keysets
+		creditSpent:            make(map[string]bool),
+		tokenIssued:            make(map[string]tokenIssuedEntry),
+		serveLoad:              make(map[ports.ChunkID]int),
+		leases:                 make(map[ports.ChunkID]ports.Time),
 	}
 	if cfg.Domain != "" {
 		n.domainID = domainHash(cfg.Domain)
@@ -2440,6 +2478,8 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 		n.reply(from, msg, n.answerBondChallenge(from, msg))
 	case ports.MsgTokenRequest:
 		n.reply(from, msg, n.answerTokenRequest(from, msg))
+	case ports.MsgEndorseRequest:
+		n.reply(from, msg, n.answerEndorseRequest(from, msg))
 	case ports.MsgGetIssuerKey:
 		n.reply(from, msg, n.answerIssuerKey())
 	case ports.MsgGetDemandIssuerKeys:

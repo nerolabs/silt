@@ -2,10 +2,11 @@ package chain
 
 import (
 	"bytes"
-	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -70,7 +71,7 @@ func TestBlockPrunePreservesHashAndDropsAnswer(t *testing.T) {
 // pruned block, because Hash returns the same value. This is what lets a pruned
 // block remain valid slashing evidence and keep chaining.
 func TestPrunedBlockSignatureStillVerifies(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(nil)
+	pub, priv, err := hybridsig.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +81,7 @@ func TestPrunedBlockSignatureStillVerifies(t *testing.T) {
 	pruned := full.Prune()
 
 	h := pruned.Hash()
-	if !ed25519.Verify(pub, h[:], pruned.ProposerSig) {
+	if !hybridsig.Verify(pub, BlockSigDomain, h[:], pruned.ProposerSig) {
 		t.Fatal("proposer signature must still verify against the pruned block (Hash preserved)")
 	}
 	if !bytes.Equal(pruned.Proposer, pub) {
@@ -177,7 +178,7 @@ func TestPrunedBlockHashDoesNotCoverCarrierOrStateRoot(t *testing.T) {
 	// signature verifying. This is the property; it is not a defect to fix here.
 	forged := pruned
 	forged.LastCommit = []Attestation{
-		{PubKey: append([]byte(nil), pubOf(attester)...), Sig: make([]byte, ed25519.SignatureSize),
+		{PubKey: append([]byte(nil), pubOf(attester)...), Sig: make([]byte, hybridsig.SignatureSize),
 			Round: 0, Phase: PhasePrecommit},
 	}
 	other := ports.HashBytes([]byte("some-other-root"))
@@ -189,7 +190,7 @@ func TestPrunedBlockHashDoesNotCoverCarrierOrStateRoot(t *testing.T) {
 			"stronger assertion — do not just delete it", got[:8], fullHash[:8])
 	}
 	fh := forged.Hash()
-	if !ed25519.Verify(forged.Proposer, fh[:], forged.ProposerSig) {
+	if !hybridsig.Verify(forged.Proposer, BlockSigDomain, fh[:], forged.ProposerSig) {
 		t.Fatal("PROPERTY CHANGED: the proposer signature no longer verifies over a mutated pruned block")
 	}
 	for i, a := range forged.Atts {

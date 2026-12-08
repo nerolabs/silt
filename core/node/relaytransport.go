@@ -13,7 +13,6 @@ package node
 // live-path guard-reuse test asserts it).
 
 import (
-	"crypto/ed25519"
 	"crypto/rsa"
 	"io"
 
@@ -191,8 +190,8 @@ func (n *Node) OpenRelaySessionRemote(relay ports.NodeID, root []byte, S int, fu
 		done(0, errRelayNoSigner)
 		return
 	}
-	pub := n.signer.Public().(ed25519.PublicKey)
-	sig := ed25519.Sign(n.signer, relayOpenCommitment(relay, root, S, anchors))
+	pub := n.signer.Public()
+	sig := n.signer.Sign(relayOpenDomain, relayOpenCommitment(relay, root, S, anchors))
 	open := relaypay.RelayOpen{Root: root, S: S, Funding: int(funding), Anchors: anchors, Fetcher: []byte(pub), Sig: sig}
 	blob, err := open.Marshal()
 	if err != nil {
@@ -255,11 +254,13 @@ func (n *Node) AcquireRelayAnchors(rng io.Reader, relay ports.NodeID, k int, don
 			done(got, nil)
 			return
 		}
-		n.withdrawBlind(rng, relay, pub, cur, nil,
-			func(r io.Reader, p *rsa.PublicKey, e uint64, serial []byte) ([]byte, []byte, error) {
-				return blindtoken.BlindRelayAnchor(r, p, e, serial)
+		n.withdrawBlind(rng, relay, pub, n.RequesterChainID(), cur, nil,
+			func(r io.Reader, p *rsa.PublicKey, cid ports.Hash, e uint64, serial []byte) ([]byte, []byte, error) {
+				return blindtoken.BlindRelayAnchor(r, p, cid, e, serial)
 			},
-			blindtoken.UnblindRelayAnchor,
+			func(p *rsa.PublicKey, cid ports.Hash, e uint64, serial, blindSig, secret []byte) ([]byte, error) {
+				return blindtoken.UnblindRelayAnchor(p, cid, e, serial, blindSig, secret)
+			},
 			func(serial, sig []byte, err error) {
 				if err != nil {
 					done(got, err)

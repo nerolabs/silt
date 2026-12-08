@@ -306,3 +306,20 @@ func TestLightResolveRefusesIdentitiesOutsideTheGenesisIssuers(t *testing.T) {
 		t.Fatalf("a stranger's key must be refused against the genesis issuer list; called=%v err=%v", called, got)
 	}
 }
+
+// Light state that verified a set but holds no frozen keys fails closed until it re-proves its
+// record: an undecodable or foreign re-fetched record leaves it without keys. The proof itself is
+// driven in core/chain (TestLightStateWithoutKeysReprovesItsRecord).
+func TestLightStateWithoutKeysStaysClosedOnABadRefetch(t *testing.T) {
+	params := chain.ConsensusParams{Anchors: []ports.NodeID{{0xaa}}, EpochBlocks: 4, MinBond: 1}
+	n := lightTestNode(t, LightAnchor{Params: params, Seen: LightSeen{SetHeight: 8, Set: map[ports.NodeID]int64{{0x01}: 1}, SetBlock: ports.Hash{0x08}}})
+	if err := n.lightRestoreKeysFrom([]byte{0xff, 0x00}); !errors.Is(err, chain.ErrLightRecheck) {
+		t.Fatalf("an undecodable record must be refused: %v", err)
+	}
+	if err := n.lightRestoreKeysFrom(epochRecordAt(t, 8)); err == nil {
+		t.Fatal("a record for a block this client did not verify must be refused")
+	}
+	if n.light.seen.Keys != nil {
+		t.Fatal("a refused re-fetch must leave the state without keys, so it stays closed")
+	}
+}

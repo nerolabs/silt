@@ -204,6 +204,19 @@ type Entry struct {
 	// rejects a reused serial (double-spend). Verification/issuance live in
 	// core/publishtoken and core/blindtoken; this is just the wire shape.
 	Token *PublishToken `cbor:",omitempty"`
+	// Endorsements, on a closed-publishing network (one whose genesis pins its token issuers'
+	// keys), are exactly k of the named issuers' hybrid signatures over this entry, sorted by
+	// issuer ID: one stolen issuer key, or a forged token, mints nothing. Empty everywhere else,
+	// and then encoded exactly as before. The chain checks them (core/chain endorse.go).
+	Endorsements []Endorsement `cbor:",omitempty"`
+}
+
+// Endorsement is one token issuer's hybrid signature over a publish entry: IssuerID is the
+// SHA-256 of HybridPub, so the genesis's pinned issuer ID pins the key.
+type Endorsement struct {
+	IssuerID  NodeID
+	HybridPub []byte
+	Sig       []byte
 }
 
 // TokenSig is one validator's blind signature on a publish token's serial.

@@ -128,11 +128,18 @@ func (n *Node) foldPendingEntries(b *chain.Block) {
 	if len(n.pendingEntries) == 0 {
 		return
 	}
+	// A strict network's entry ceiling is a validity rule, so the budget never exceeds it, and an
+	// entry larger than the ceiling can never commit.
 	budget := n.cfg.MaxEntryBytesPerBlock
+	capBytes := int64(n.chain.EntryBytesCap())
+	if capBytes > 0 && (budget <= 0 || budget > capBytes) {
+		budget = capBytes
+	}
 	used := int64(0)
 	roots := make(map[ports.Hash]bool, len(b.Entries))
 	serials := map[string]bool{}
 	for _, e := range b.Entries {
+		used += int64(chain.EntryBytes(e))
 		roots[e.Root] = true
 		if e.Token != nil {
 			serials[string(e.Token.Serial)] = true
@@ -152,7 +159,11 @@ func (n *Node) foldPendingEntries(b *chain.Block) {
 			n.logf(ports.LogDebug, "entry mempool: dropped at fold", "root", pe.E.Root, "err", err)
 			continue
 		}
-		sz := int64(len(entryEncode(pe.E)))
+		sz := int64(chain.EntryBytes(pe.E))
+		if capBytes > 0 && sz > capBytes {
+			n.logf(ports.LogWarn, "entry mempool: dropped an entry larger than the network's entry ceiling", "root", pe.E.Root, "bytes", sz, "ceiling", capBytes)
+			continue
+		}
 		if budget > 0 && len(b.Entries) > 0 && used+sz > budget {
 			kept = append(kept, pe) // still valid, out of budget — next block's work
 			continue

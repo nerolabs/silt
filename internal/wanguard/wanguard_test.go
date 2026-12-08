@@ -82,6 +82,12 @@ var ledger = map[siteKey]string{
 	// retry-wrapped.
 	"adapters/httpregistry/httpregistry.go|NewClient|http.Client.Timeout":       "small-payload + retry-wrapped (GETs via doGetRetry, publish async); the 1.5MB bond rides the size-aware consensus RPC, not this client",
 	"adapters/httpregistry/httpregistry.go|NewPinnedClient|http.Client.Timeout": "small-payload + retry-wrapped (pinned variant of NewClient); same rationale",
+	// The pinned client's own TLS dial proves the registry's hybrid identity before HTTP rides the
+	// connection (dialProved). requestAttempt does not fit: it is core/node's peer RPC, and this dial
+	// runs inside net/http's transport for an adapter that cannot import core/node.
+	"adapters/httpregistry/httpregistry.go|dialProved|net.Dialer.Timeout": "first-contact-modest — the TLS dial to a pinned registry (10s, the client's own Timeout); a failed dial fails one request, which doGetRetry retries and an async publish re-polls",
+	"adapters/httpregistry/httpregistry.go|dialProved|conn.SetDeadline":   "first-contact-modest — bounds the session-proof GET right after the handshake by the request context's deadline: one ~3.9 KB reply, cleared before HTTP takes the connection; a failure drops this connection and the retry redials",
+	"adapters/httpregistry/httpregistry.go|dialProved|conn.SetDeadline#2": "first-contact-modest — the same bound when the request carries no deadline: 10s, the client's own Timeout",
 	// Server-side receive/write/idle bounds protect a cheap public registry from
 	// slow-loris / resource exhaustion (S6 keep-registries-cheap). Bodies are
 	// small (manifest + token); this is DoS defense, not a client-durability path.
@@ -110,8 +116,9 @@ var ledger = map[siteKey]string{
 	// nests below RequestTimeout; the upper layer (core/node requestAttempt)
 	// retries; and the consensus set is never-evicted (persistent-peers).
 	// confirmed the observed EOFs were µs teardowns, not this deadline firing.
-	"adapters/tcpnet/tcpnet.go|dialPeerLane|net.Dialer.Timeout": "first-contact-modest — direct-peer dial (2s, nested < RequestTimeout); upper-layer requestAttempt retries; consensus set never-evicted; §1-correct, not a flat steady-state constant",
-	"adapters/tcpnet/tcpnet.go|dialPeerLane|conn.SetDeadline":   "first-contact-modest — relayed-peer TLS handshake (5s); cleared after handshake; upper-layer retries",
+	"adapters/tcpnet/tcpnet.go|dialPeerLane|net.Dialer.Timeout":           "first-contact-modest — direct-peer dial (2s, nested < RequestTimeout); upper-layer requestAttempt retries; consensus set never-evicted; §1-correct, not a flat steady-state constant",
+	"adapters/tcpnet/tcpnet.go|dialPeerLane|conn.SetDeadline":             "first-contact-modest — relayed-peer TLS handshake (5s); cleared after handshake; upper-layer retries",
+	"adapters/identity/identity.go|ExchangeSessionProof|conn.SetDeadline": "first-contact-modest — the post-handshake identity proof (5s): one 3.8 KB exchange each way, right after the TLS handshake, cleared on return; a failure drops the conn and the upper layer retries",
 }
 
 func TestTransportDeadlinesAreLedgered(t *testing.T) {

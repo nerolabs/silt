@@ -1,7 +1,6 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"fmt"
 	"testing"
 	"time"
@@ -58,7 +57,7 @@ func stackedFixtureBody(t *testing.T) (*chain.Chain, chain.Config, *Node) {
 // where every Commit carries only a commitment to its layer root and every Prove reveals it.
 func TestAStackedValidatorInitializesOnAStrictNetwork(t *testing.T) {
 	ch, _, nd := stackedFixtureWith(t, int64(1)<<20, true)
-	pub := nd.signer.Public().(ed25519.PublicKey)
+	pub := nd.signer.Public()
 	commits := 0
 	for _, blk := range ch.Blocks(0) {
 		for _, e := range blk.BondInits {

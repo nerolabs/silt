@@ -1,9 +1,9 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -38,9 +38,9 @@ func TestBFTQuorumIntersectionAboveFaultBound(t *testing.T) {
 // objectiveSet builds an objective chain seeded with N genesis-bonded validators
 // (2 MiB each), a Quorum floor, and the Byzantine-quorum flag. No anchors and
 // MatureValidators 0 → always mature, so the pure quorum arithmetic is what's tested.
-func objectiveSet(t *testing.T, n, quorumFloor int, byz bool) (*Chain, []ed25519.PrivateKey, *Block) {
+func objectiveSet(t *testing.T, n, quorumFloor int, byz bool) (*Chain, []*hybridsig.PrivateKey, *Block) {
 	t.Helper()
-	vals := make([]ed25519.PrivateKey, n)
+	vals := make([]*hybridsig.PrivateKey, n)
 	regs := make([]BondReg, n)
 	for i := range vals {
 		vals[i] = key(int64(1000 + i))
@@ -111,7 +111,7 @@ func TestFixedQuorumUnsafeWithoutByzantineSizing(t *testing.T) {
 
 // appendMatured appends a height-h block proposed by prop and attested by the given
 // keys, satisfying the training wheels (an anchor among the attesters while immature).
-func appendCommit(t *testing.T, c *Chain, prop ed25519.PrivateKey, prev *Block, attesters ...ed25519.PrivateKey) *Block {
+func appendCommit(t *testing.T, c *Chain, prop *hybridsig.PrivateKey, prev *Block, attesters ...*hybridsig.PrivateKey) *Block {
 	t.Helper()
 	b := &Block{Version: 1, Height: prev.Height + 1, Prev: prev.Hash(), Entries: []ports.Entry{entry(byte(prev.Height + 1))}}
 	Sign(b, prop)
@@ -137,7 +137,7 @@ func TestMaturityNakamotoResistsOneOperator(t *testing.T) {
 	a1, a2 := key(1), key(2)
 
 	type bondedKey struct {
-		priv ed25519.PrivateKey
+		priv *hybridsig.PrivateKey
 		size int64
 	}
 	build := func(bonds []bondedKey) (*Chain, *Block) {
@@ -165,7 +165,7 @@ func TestMaturityNakamotoResistsOneOperator(t *testing.T) {
 	// attesting (with the anchor a2) so all four enter the participating set.
 	dom, s1, s2, s3 := key(10), key(11), key(12), key(13)
 	c, prev := build([]bondedKey{{dom, 10 << 20}, {s1, minBond}, {s2, minBond}, {s3, minBond}})
-	for _, v := range []ed25519.PrivateKey{dom, s1, s2, s3} {
+	for _, v := range []*hybridsig.PrivateKey{dom, s1, s2, s3} {
 		prev = appendCommit(t, c, a1, prev, a2, v) // anchor a2 + one operator key
 	}
 	if c.Mature() {
@@ -176,7 +176,7 @@ func TestMaturityNakamotoResistsOneOperator(t *testing.T) {
 	// all three have participated the coefficient reaches 2 and the wheels shed.
 	v1, v2, v3 := key(20), key(21), key(22)
 	c2, prev2 := build([]bondedKey{{v1, 6 << 20}, {v2, 6 << 20}, {v3, 6 << 20}})
-	for _, v := range []ed25519.PrivateKey{v1, v2, v3} {
+	for _, v := range []*hybridsig.PrivateKey{v1, v2, v3} {
 		prev2 = appendCommit(t, c2, a1, prev2, a2, v)
 	}
 	if !c2.Mature() {

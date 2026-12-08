@@ -83,8 +83,13 @@ func leafKeySet(c *Chain) map[string]string {
 // (its exclusion removed, a red-on-drop ablation added), until the set is empty. The
 // still-inert placeholder ablations (TestInertDigestRootsAwaitRecompute) are keyed on exactly
 // this set, so the "remove-on-recompute" obligation lives in CODE, not prose.
+//
+// validatorKeyRoot and epochKeyRoot joined with the attester-key keyspaces, in the same standing as
+// qualifiedRoot and slashedRoot: the state-root recompute anchors and re-derives them, and no
+// validity predicate reads them. Resolving an attestation's signer by id reads the per-member
+// epochKey leaf, not the root.
 var inertDigestRootTags = []string{
-	"qualifiedRoot", "slashedRoot",
+	"qualifiedRoot", "slashedRoot", "validatorKeyRoot", "epochKeyRoot",
 }
 
 // digestRootLeafKeys is the set of the still-INERT whole-set digest-root leaf keys (tag||"",
@@ -413,6 +418,10 @@ func perturbLeaf(clone *Chain, key, curVal []byte) bool {
 		delete(clone.qualified, id)
 	case tagDueBucket:
 		delete(clone.dueBucket, binary.BigEndian.Uint64(raw))
+	case tagValidatorKey:
+		delete(clone.validatorKey, id)
+	case tagEpochKey:
+		delete(clone.epochKey, id)
 	default:
 		return false
 	}
@@ -1137,7 +1146,8 @@ func buildV5ValidityReadCorpus(t *testing.T) ([]v5ReadSetCorpusBlock, *Chain) {
 	build := func() *Chain {
 		c := New(cfg, func(ports.NodeID) int64 { return 0 })
 		c.SetBondVerifier(objectiveVerify)
-		c.RequireTokens(2, oi.issuer)
+		c.cfg.TokenQuorum = 2
+		c.SetIssuerKeyFetch(oi.issuer)
 		return c
 	}
 	c := build()
@@ -1170,6 +1180,10 @@ func buildV5ValidityReadCorpus(t *testing.T) ([]v5ReadSetCorpusBlock, *Chain) {
 	// with the ALREADY-SPENT serial S1. ValidateEntry reads spent[S1] → reject; deleting spent[S1]
 	// → the token verifies → accept. The verdict flip is carried SOLELY by spent[S1], so Source 3
 	// lists spent as a read and dropping it from the producer reddens.
+	// The token is minted for THIS chain's network (its genesis hash), or no signature verifies and
+	// the flip would be vacuous. The genesis spend needs no valid signature: a genesis is not
+	// validated against the network it defines.
+	oi.net = g.Hash()
 	spentProbe := &Block{Version: 1, Height: 2, Prev: b1.Hash(),
 		Entries: []ports.Entry{tokenEntry(21, oi.mint(serialS1))}}
 	Sign(spentProbe, prop)
@@ -1221,8 +1235,8 @@ func allV5GuardCorpora(t *testing.T) []v5GuardCorpus {
 // guard exists to kill.
 func TestWitnessReadSetV5AllKeyspacesRedOnDrop(t *testing.T) {
 	tags := v5CommittedKeyspaceTags()
-	if len(tags) != 30 {
-		t.Fatalf("expected 30 committed keyspaces, got %d — the completeness proof must cover the full set", len(tags))
+	if len(tags) != 35 {
+		t.Fatalf("expected 35 committed keyspaces, got %d — the completeness proof must cover the full set", len(tags))
 	}
 	for _, tag := range tags {
 		tag := tag
@@ -1324,9 +1338,11 @@ func TestInertDigestRootsAwaitRecompute(t *testing.T) {
 			t.Fatal("bondedRoot is still in inertDigestRootTags — recomputeDeMatureSuperQuorum recomputes it, so it must be removed (its read is guarded by TestBondedRootReadReddensOnDrop)")
 		}
 	}
-	// The two named roots must still BE inert (no recompute reads them yet).
+	// The named roots must still BE inert (no recompute reads them yet). The two key roots joined
+	// them with the attester-key keyspaces; resolving a signer by id will read per-member epochKey
+	// leaves, not the root.
 	wantInert := map[string]struct{}{
-		"qualifiedRoot": {}, "slashedRoot": {},
+		"qualifiedRoot": {}, "slashedRoot": {}, "validatorKeyRoot": {}, "epochKeyRoot": {},
 	}
 	gotInert := make(map[string]struct{}, len(inertDigestRootTags))
 	for _, name := range inertDigestRootTags {
@@ -1394,12 +1410,14 @@ func keyspaceReddensOnDrop(t *testing.T, tag string) bool {
 	return false
 }
 
-// v5CommittedKeyspaceTags is the closed set of the 29 committed v5 keyspaces the drift guard
+// v5CommittedKeyspaceTags is the closed set of the 35 committed v5 keyspaces the drift guard
 // iterates: the tag constants of statehash.go MINUS the five whole-set digest roots (which
 // allDigestRootLeafKeys covers). tagRevLogSize joined with freeze-manifest item 1; tagIssuerKey
 // and tagIssuerKeyEpochs when the box began reproducing issuer-key registrations (class I);
 // tagVersionFloor with the version-floor advisory; tagMatureSince with the maturity window;
-// tagBondInit with stacked-plot initialization (class BI).
+// tagBondInit with stacked-plot initialization (class BI); tagValidatorKey and tagEpochKey with
+// attester keys by id; tagPublishKey, tagPublishKeyPrev and tagPublishKeyOwner with publish-token
+// issuer keys on chain (class PK).
 func v5CommittedKeyspaceTags() []string {
 	return []string{
 		tagByRoot, tagSpent, tagRevoked, tagSlashed, tagValidatorsSeen, tagBonded, tagEpochSet,
@@ -1407,6 +1425,7 @@ func v5CommittedKeyspaceTags() []string {
 		tagQualified, tagDueBucket, tagEverMature, tagMatureEpoch, tagGateLockedIn, tagGateHeight,
 		tagEra3LockedIn, tagEra3Height, tagEpochStart, tagEra4LockedIn, tagEra4Height, tagRevLogSize,
 		tagIssuerKey, tagIssuerKeyEpochs, tagVersionFloor, tagMatureSince, tagBondInit, tagInitDue,
+		tagValidatorKey, tagEpochKey, tagPublishKey, tagPublishKeyPrev, tagPublishKeyOwner,
 	}
 }
 
@@ -1433,8 +1452,23 @@ func buildStrictInitCorpus(t *testing.T) ([]v5ReadSetCorpusBlock, *Chain) {
 	b1 := &Block{Version: 1, Height: 1, Prev: g.Hash(), Entries: []ports.Entry{entry(1)},
 		BondInits: []BondInit{NewBondInitCommit(a, snap.ChainID(), 4<<20, 0, ports.Hash{0x42})}}
 	Sign(b1, a)
+	// A strict network that pins no issuer keys takes publish-key registrations: a first key, then
+	// a rotation, so the current, previous and owner keyspaces all enter the ground truth.
+	pk := func(h uint64, prev Block, seed int64) *Block {
+		r, err := SignPublishKeyReg(a, testRSAKey(t, seed), snap.ChainID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := &Block{Version: 1, Height: h, Prev: prev.Hash(), Entries: []ports.Entry{entry(byte(h))}, PublishKeys: []PublishKeyReg{r}}
+		Sign(b, a)
+		return b
+	}
+	b2 := pk(2, *b1, 1)
+	b3 := pk(3, *b2, 2)
 	return []v5ReadSetCorpusBlock{
 		{block: *g, label: "strict genesis", class: "boundary"},
 		{block: *b1, label: "strict bond-init (reap index)", class: "bond-init"},
+		{block: *b2, label: "strict publish-key registration", class: "publish-key"},
+		{block: *b3, label: "strict publish-key rotation", class: "publish-key"},
 	}, snap
 }

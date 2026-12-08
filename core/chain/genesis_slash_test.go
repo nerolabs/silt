@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -59,7 +59,7 @@ func TestGenesisBogusSlashDenied(t *testing.T) {
 		t.Fatalf("setup: clean genesis rejected: %v", err)
 	}
 	ra, rb := real.conflicting(gc, real.prop, real.vals[3],
-		[]ed25519.PrivateKey{real.vals[0]}, []ed25519.PrivateKey{real.vals[0]})
+		[]*hybridsig.PrivateKey{real.vals[0]}, []*hybridsig.PrivateKey{real.vals[0]})
 	proven := Equivocation{Culprit: pubOf(real.vals[0]), A: *ra, B: *rb}
 	if !VerifyEquivocation(&proven, ports.Hash{}, eraFloorOf(0)) {
 		t.Fatal("setup: the real double-sign proof must verify")

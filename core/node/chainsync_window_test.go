@@ -222,7 +222,11 @@ func TestNewRequesterAcceptsWholeSuffixFromLegacyServer(t *testing.T) {
 // FinalizedHeight (adopted blocks carry the quorum attestations), so windows
 // are additive sweep over sweep.
 func TestLegacyRequesterConvergesAgainstWindowedServer(t *testing.T) {
-	const floor = 64
+	// The window is floor × 15 bytes. A rig block is a proposer and two attestations, about 12 KB
+	// at the hybrid signature widths (it was a few hundred bytes at Ed25519's), so the floor is
+	// sized for a few blocks per window: a one-block window would be only the requester's own
+	// finalized head, which this legacy loop body re-requests every sweep.
+	const floor = 3072
 	n1, n2, a1, a2, sched := windowedPair(t, floor, floor)
 	const grown = 24
 	growChain(t, n1, a1, a2, grown)

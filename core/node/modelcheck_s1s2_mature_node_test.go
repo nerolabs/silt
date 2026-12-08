@@ -1,11 +1,9 @@
 package node
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/fxamacker/cbor/v2"
-
 	"github.com/nerolabs/silt/adapters/identity"
 	"github.com/nerolabs/silt/adapters/markstore"
 	"github.com/nerolabs/silt/adapters/memstore"
@@ -99,7 +97,7 @@ func matureWorld(t *testing.T) (nodes []*Node, ids []*identity.Identity, net *si
 	regs := make([]chain.BondReg, nMaturers)
 	for i := 0; i < nMaturers; i++ {
 		sgn := ids[nAnchors+i].Signer()
-		pub := append([]byte(nil), sgn.Public().(ed25519.PublicKey)...)
+		pub := append([]byte(nil), sgn.Public()...)
 		regs[i] = chain.NewBondReg(sgn, ports.HashBytes(pub), 64<<20, []byte("stub"), g.Hash(), uint64(i+1))
 	}
 
@@ -144,7 +142,7 @@ func matureWorld(t *testing.T) (nodes []*Node, ids []*identity.Identity, net *si
 	// sweep-based round advance in the schedules — refilled per sweep to model
 	// the registrant's continuous resubmission (the s1s2World pattern).
 	reg9 := identity.FromSeed(8990)
-	reg9Pub := append([]byte(nil), reg9.Signer().Public().(ed25519.PublicKey)...)
+	reg9Pub := append([]byte(nil), reg9.Signer().Public()...)
 	head9, _ := nodes[0].chain.Head()
 	pend := chain.NewBondReg(reg9.Signer(), ports.HashBytes(reg9Pub), 2<<20, []byte("stub"), head9, 0)
 	refill = func() {
@@ -368,12 +366,12 @@ func TestModelCheck_S2_Mature_ForgedLockMisreportCannotForkTheHeight(t *testing.
 	forged := roundChangeEnv{
 		Height:    ch,
 		NewRound:  1,
-		Sender:    append([]byte(nil), ids[byz].Signer().Public().(ed25519.PublicKey)...),
+		Sender:    append([]byte(nil), ids[byz].Signer().Public()...),
 		LockRound: 0,
 		LockQC:    []chain.Attestation{chain.AttestAt(blkY, ids[byz].Signer(), 0, chain.PhasePrepare, ports.Hash{})},
 		LockBlock: chain.Encode(blkY),
 	}
-	forged.Sig = ed25519.Sign(ids[byz].Signer(), forged.sigBytes())
+	forged.Sig = ids[byz].Signer().Sign(roundChangeSigDomain, forged.sigBytes())
 	forgedRaw, err := cbor.Marshal(forged)
 	if err != nil {
 		t.Fatal(err)

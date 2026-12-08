@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -14,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/nerolabs/silt/core/advisory"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/release"
 	"github.com/nerolabs/silt/ports"
 )
@@ -34,8 +34,8 @@ func parseMaintainers(list string, threshold int) ([][]byte, error) {
 	var keys [][]byte
 	for _, h := range strings.Split(list, ",") {
 		k, err := hex.DecodeString(strings.TrimSpace(h))
-		if err != nil || len(k) != ed25519.PublicKeySize {
-			return nil, fmt.Errorf("-maintainers: %q is not a hex ed25519 public key", h)
+		if err != nil || !hybridsig.ValidPublicKey(k) {
+			return nil, fmt.Errorf("-maintainers: %q is not a hex hybrid public key", h)
 		}
 		if seen[string(k)] {
 			return nil, fmt.Errorf("-maintainers: key %s is listed twice", h)
@@ -90,15 +90,17 @@ func advisoryKeygen(args []string) error {
 	if *out == "" {
 		return errors.New("advisory keygen: -out is required")
 	}
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
+	var seed [hybridsig.SeedSize]byte
+	if _, err := rand.Read(seed[:]); err != nil {
 		return err
 	}
+	priv := hybridsig.MustPrivateKey(seed)
+	pub := priv.Public()
 	f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintln(f, hex.EncodeToString(priv.Seed())); err != nil {
+	if _, err := fmt.Fprintln(f, hex.EncodeToString(seed[:])); err != nil {
 		f.Close()
 		return err
 	}
@@ -109,16 +111,16 @@ func advisoryKeygen(args []string) error {
 	return nil
 }
 
-func readMaintainerKey(path string) (ed25519.PrivateKey, error) {
+func readMaintainerKey(path string) (*hybridsig.PrivateKey, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	seed, err := hex.DecodeString(strings.TrimSpace(string(raw)))
-	if err != nil || len(seed) != ed25519.SeedSize {
-		return nil, fmt.Errorf("%s is not a maintainer key (want a hex ed25519 seed)", path)
+	if err != nil || len(seed) != hybridsig.SeedSize {
+		return nil, fmt.Errorf("%s is not a maintainer key (want a hex 32-byte hybrid seed)", path)
 	}
-	return ed25519.NewKeyFromSeed(seed), nil
+	return hybridsig.NewPrivateKey(seed)
 }
 
 func parseTier(s string) (advisory.Tier, error) {
@@ -189,7 +191,7 @@ func advisorySign(args []string) error {
 	if err := s.Advisory.Validate(); err != nil {
 		return err
 	}
-	pub := priv.Public().(ed25519.PublicKey)
+	pub := priv.Public()
 	for _, sig := range s.Signatures {
 		if string(sig.Pub) == string(pub) {
 			return fmt.Errorf("this key (%x) has already signed %s", pub, *file)

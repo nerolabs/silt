@@ -6,7 +6,7 @@ package node
 
 import (
 	"bytes"
-	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -14,13 +14,14 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 	"github.com/nerolabs/silt/core/chain"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
 // EnableChain turns on the validator role: ch is this node's replica,
 // priv its signing key (the SAME key whose hash is its NodeID — M10's
 // identity doing double duty).
-func (n *Node) EnableChain(ch *chain.Chain, priv ed25519.PrivateKey) {
+func (n *Node) EnableChain(ch *chain.Chain, priv *hybridsig.PrivateKey) {
 	n.chain = ch
 	n.signer = priv
 	n.retainWitnessHead() // the head it starts on is servable after it commits past it
@@ -182,13 +183,32 @@ func (n *Node) answerCanonicalIssuers() ports.Message {
 		return ports.Message{Kind: ports.MsgCanonicalIssuersReply, OK: false}
 	}
 	ids := n.chain.CanonicalIssuers(canonicalIssuerCap)
+	if len(ids) == 0 && n.chain.PublishKeysOnChain() {
+		// Nobody is bonded yet (a young network): the validators that committed a publish key, in
+		// ID order, are the signers a token can count under, and the same list for every publisher.
+		ids = n.chain.PublishKeyHolders(canonicalIssuerCap)
+	}
 	data := make([]byte, 0, len(ids)*len(ports.Hash{}))
 	for _, id := range ids {
 		data = append(data, id[:]...)
 	}
 	// Height carries the publish-token quorum this validator requires, so a publisher learns
 	// from the same answer which signers to ask and how many tokens' signatures it needs.
-	return ports.Message{Kind: ports.MsgCanonicalIssuersReply, OK: true, Data: data, Height: uint64(n.chain.TokenQuorum())}
+	reply := ports.Message{Kind: ports.MsgCanonicalIssuersReply, OK: true, Data: data, Height: uint64(n.chain.TokenQuorum())}
+	// On a network that commits publish keys, each issuer's committed key rides beside its ID
+	// (empty where none is committed), so a chainless publisher blinds only against those.
+	if n.chain.PublishKeysOnChain() {
+		reply.IssuerKeys = make([][]byte, len(ids))
+		for i, id := range ids {
+			if k, ok := n.chain.CommittedPublishKey(id); ok {
+				reply.IssuerKeys[i] = k
+			}
+		}
+		if len(reply.IssuerKeys) == 0 {
+			reply.IssuerKeys = [][]byte{} // still says "this network commits keys"
+		}
+	}
+	return reply
 }
 
 // FetchCanonicalIssuers asks a chain-holding validator v for the deterministic
@@ -197,23 +217,29 @@ func (n *Node) answerCanonicalIssuers() ports.Message {
 // arbitrary subset of its own peer list, closing the signer-subset deanonymization
 // channel. done fires with the ids (heaviest bond first) or an error.
 func (n *Node) FetchCanonicalIssuers(v ports.NodeID, done func([]ports.NodeID, error)) {
-	n.fetchIssuersAndQuorum(v, func(ids []ports.NodeID, _ int, err error) { done(ids, err) })
+	n.fetchIssuersAndQuorum(v, func(ids []ports.NodeID, _ int, _ [][]byte, err error) { done(ids, err) })
 }
 
 // fetchIssuersAndQuorum is FetchCanonicalIssuers that also returns the publish-token quorum the
-// answering validator requires (0 = tokens not required there).
-func (n *Node) fetchIssuersAndQuorum(v ports.NodeID, done func([]ports.NodeID, int, error)) {
+// answering validator requires (0 = tokens not required there) and, on a network that commits
+// publish keys, each issuer's committed key (nil keys: the network commits none).
+func (n *Node) fetchIssuersAndQuorum(v ports.NodeID, done func([]ports.NodeID, int, [][]byte, error)) {
 	n.request(v, ports.Message{Kind: ports.MsgGetCanonicalIssuers}, func(resp ports.Message, err error) {
 		const idLen = len(ports.Hash{})
 		switch {
 		case err != nil:
-			done(nil, 0, err)
+			done(nil, 0, nil, err)
 		case resp.OK && len(resp.Data) == 0:
 			// A chain-holder answered: its chain ranks no issuers. The quorum it states is still its
-			// answer — on a network that requires no token, it is the whole answer.
-			done(nil, int(resp.Height), errEmptyIssuerSet)
-		case !resp.OK || len(resp.Data)%idLen != 0:
-			done(nil, 0, errNoCanonicalIssuers)
+			// answer — on a network that requires no token, it is the whole answer. On a network that
+			// commits publish keys it also says so, so the publisher blinds against no served key.
+			var keys [][]byte
+			if resp.IssuerKeys != nil {
+				keys = [][]byte{}
+			}
+			done(nil, int(resp.Height), keys, errEmptyIssuerSet)
+		case !resp.OK || len(resp.Data)%idLen != 0 || (resp.IssuerKeys != nil && len(resp.IssuerKeys) != len(resp.Data)/idLen):
+			done(nil, 0, nil, errNoCanonicalIssuers)
 		default:
 			ids := make([]ports.NodeID, 0, len(resp.Data)/idLen)
 			for i := 0; i+idLen <= len(resp.Data); i += idLen {
@@ -221,7 +247,12 @@ func (n *Node) fetchIssuersAndQuorum(v ports.NodeID, done func([]ports.NodeID, i
 				copy(id[:], resp.Data[i:i+idLen])
 				ids = append(ids, id)
 			}
-			done(ids, int(resp.Height), nil)
+			var keys [][]byte
+			if resp.IssuerKeys != nil {
+				keys = make([][]byte, len(resp.IssuerKeys))
+				copy(keys, resp.IssuerKeys)
+			}
+			done(ids, int(resp.Height), keys, nil)
 		}
 	})
 }
@@ -284,13 +315,26 @@ func (n *Node) agreedIssuers(vs []ports.NodeID, done func([]ports.NodeID, int, e
 	type answer struct {
 		ids   []ports.NodeID
 		q     int
+		keys  [][]byte
 		count int
+	}
+	// settle takes an answer, and with it the committed publish keys it carried: two validators
+	// agreeing on the list agree on the keys too, since the keys are part of what they agree on.
+	settle := func(a *answer) {
+		n.learnedPublishKeys = nil
+		if a.keys != nil {
+			n.learnedPublishKeys = make(map[ports.NodeID][]byte, len(a.ids))
+			for i, id := range a.ids {
+				n.learnedPublishKeys[id] = a.keys[i]
+			}
+		}
+		done(a.ids, a.q, nil)
 	}
 	answers := map[string]*answer{}
 	pending, finished := len(uniq), false
 	lastErr := errNoCanonicalIssuers
 	for _, v := range uniq {
-		n.fetchIssuersAndQuorum(v, func(ids []ports.NodeID, q int, err error) {
+		n.fetchIssuersAndQuorum(v, func(ids []ports.NodeID, q int, keys [][]byte, err error) {
 			pending--
 			if finished {
 				return
@@ -301,15 +345,22 @@ func (n *Node) agreedIssuers(vs []ports.NodeID, done func([]ports.NodeID, int, e
 				for _, id := range ids {
 					key = append(key, id[:]...)
 				}
+				if keys != nil {
+					key = append(key, 1) // "commits keys", then each key's hash
+					for _, k := range keys {
+						h := sha256.Sum256(k)
+						key = append(key, h[:]...)
+					}
+				}
 				a := answers[string(key)]
 				if a == nil {
-					a = &answer{ids: ids, q: q}
+					a = &answer{ids: ids, q: q, keys: keys}
 					answers[string(key)] = a
 				}
 				a.count++
 				if a.count >= need {
 					finished = true
-					done(a.ids, a.q, nil)
+					settle(a)
 					return
 				}
 			} else if err != nil {
@@ -324,7 +375,7 @@ func (n *Node) agreedIssuers(vs []ports.NodeID, done func([]ports.NodeID, int, e
 				done(nil, 0, lastErr)
 			case 1:
 				for _, a := range answers {
-					done(a.ids, a.q, nil) // the only chain-holder that answered; nothing contradicts it
+					settle(a) // the only chain-holder that answered; nothing contradicts it
 				}
 			default:
 				done(nil, 0, errIssuersDisagree)
@@ -469,10 +520,10 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		// precommit it. The lock is what a round-change carries forward.
 		//
 		// THE SENDER SCREEN RUNS FIRST.
-		// VerifyPrepareQC below pays one ed25519.Verify per entry of the
+		// VerifyPrepareQC below pays one hybrid verify per entry of the
 		// sender's list, and collectQuorumSigs records seen[id] only for
 		// QUALIFIED ids — so byte-identical entries are never deduplicated.
-		// One offline ed25519.Sign over a block the attacker chooses itself,
+		// One offline hybrid sign over a block the attacker chooses itself,
 		// replayed to the CBOR decoder's 131,072-element ceiling, buys 131,072
 		// verifies (4.19-6.89 s of one core) for 13.1 MiB of wire, from ANY
 		// peer, at line rate: ~3.8-6.3 cores at 100 Mbit/s, with no bond, no
@@ -806,6 +857,20 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		}
 		n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitBondRegAck, OK: held})
 	case ports.MsgSubmitIssuerKeyReg:
+		// A publish-key registration rides the same one-registration wrapper (publishkeys.go).
+		if reg, ok := publishKeyRegDecode(msg.Data); ok {
+			switch {
+			case n.chain == nil:
+			case !n.allowIssuerKeySubmit(from):
+				n.logf(ports.LogInfo, "publish-key submit REFUSED (rate)", "from", from, "budget", issuerKeySubmitBurst)
+			case n.chain.IsSlashed(from):
+				n.logf(ports.LogInfo, "publish-key submit REFUSED (evicted)", "from", from)
+			default:
+				n.queuePeerPublishKey(from, reg)
+			}
+			n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitIssuerKeyRegAck, OK: true})
+			return true
+		}
 		// A peer submitted its per-epoch demand-issuer key registration for
 		// us to fold when we next propose — the non-proposer path for the
 		// keyspace committed (an attest-only validator's key was
@@ -869,14 +934,20 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		} else if e, err := entryDecode(msg.Data); err != nil {
 			n.logf(ports.LogInfo, "entry submit REFUSED (decode)", "from", from, "bytes", len(msg.Data), "err", err)
 			n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: false, Data: []byte(err.Error())})
-		} else if verr := n.chain.ValidateEntry(e); verr != nil {
-			_, next := n.chain.Head()
-			n.logf(ports.LogInfo, "entry submit REFUSED", "from", from, "root", e.Root, "next_height", next, "err", verr)
-			n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: false, Data: []byte(verr.Error())})
 		} else {
-			n.queuePendingEntry(e)
-			n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: true})
-			n.maybeProposeAtRound() // a designee that already holds its round certificate proposes now
+			// Learn the token's signers' keys before checking it, as the registry does
+			// (PrefetchTokenIssuerKeys): a signature under a key still being fetched would not count.
+			n.PrefetchTokenIssuerKeys(e, func() {
+				if verr := n.chain.ValidateEntry(e); verr != nil {
+					_, next := n.chain.Head()
+					n.logf(ports.LogInfo, "entry submit REFUSED", "from", from, "root", e.Root, "next_height", next, "err", verr)
+					n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: false, Data: []byte(verr.Error())})
+					return
+				}
+				n.queuePendingEntry(e)
+				n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: true})
+				n.maybeProposeAtRound() // a designee that already holds its round certificate proposes now
+			})
 		}
 	default:
 		return false
@@ -1010,7 +1081,8 @@ func (n *Node) holdsAll(served []chain.Block) bool {
 // quorum/commit re-proof, bond re-verification), so a lying peer wastes only
 // the suffix's validation time and cannot feed us an invalid block.
 //
-// Returns ext=false when the window is not a provable extension (no block at
+// A window made only of blocks this node already holds (holdsAll) is an extension of zero: the
+// caller fetches the next window. Returns ext=false when the window is not a provable extension (no block at
 // our next height, or its Prev differs — a divergent or equal-height fork, a
 // peer behind us, or a gap): the caller falls back to the slow reconcile
 // path, which keeps the reorg/equivocation/finality-gate guarantees for
@@ -1029,6 +1101,15 @@ func (n *Node) appendExtension(window []chain.Block) (appended int, ext bool, er
 	i := 0
 	for i < len(window) && window[i].Height < next {
 		i++
+	}
+	if i == len(window) && n.holdsAll(window) {
+		// Every served block is one this node already holds, byte for byte: the window is the
+		// overlap at our own finalized head and nothing past it. That happens whenever the
+		// head block alone fills the reply window (a block larger than the window is still
+		// served, alone) — with hybrid signatures and a full registration budget, an ordinary
+		// event. It is an extension of zero blocks, not a fork, so the caller asks for the
+		// next window rather than falling back to a full reconcile from genesis.
+		return 0, true, nil
 	}
 	if i == len(window) || window[i].Height != next || window[i].Prev != head {
 		return 0, false, nil
@@ -1118,7 +1199,7 @@ func (n *Node) ValidateEntryProposal(e ports.Entry) error {
 	if n.chain == nil {
 		return ErrNoChain
 	}
-	return n.chain.ValidateSubmission(n.signer.Public().(ed25519.PublicKey), e)
+	return n.chain.ValidateSubmission(n.signer.Public(), e)
 }
 
 // ValidateEntrySubmission checks an entry this node will hand to the mempool for whichever validator
@@ -1404,6 +1485,8 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 		}
 		n.pendingPeerIssuerKeys = kept
 	}
+	// Publish-key registrations: our own and peers', each admissible at this height (publishkeys.go).
+	b.PublishKeys = n.publishKeysForBlock(b.Height)
 	// Mint-flip (era-3 build step 2c, extended for era-4 step 4d): at/above the era-4
 	// activation boundary the chain mints v5 with populated committed roots (the era-3
 	// leaves PLUS the maintenance-spine keyspaces); at/above the era-3 boundary, v4; below
@@ -1419,7 +1502,7 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 	// SMT path) and the signature — makes a workless attempt cost nothing; the as-built
 	// first cut paid PopulateEra4Roots + Sign ~40 times in one round on a designee whose
 	// forward had not landed. Same predicate as chain.go "chain: empty block".
-	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
+	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && len(b.PublishKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
 		done(fmt.Errorf("propose: nothing to carry (empty block — waiting for forwarded or submitted work)"))
 		return
 	}
@@ -1711,6 +1794,9 @@ func (n *Node) gatherTwoPhase(b *chain.Block, attesters, broadcast []ports.NodeI
 				// mutate a committed certificate's backing array. One entry per signer, so a
 				// retried reply never puts a signer in twice (a strict network refuses that).
 				b.Atts = chain.DedupAttestations(pcs)
+				// The wire votes are inline; the block carries each in the form its validation
+				// demands: by id for a signer in the frozen key set, inline otherwise.
+				n.chain.CanonicalCertificate(b)
 				if err := n.chain.Append(*b); err != nil {
 					done(fmt.Errorf("propose: commit rejected by own replica: %w", err))
 					return
@@ -2142,7 +2228,7 @@ func (n *Node) slashEquivocators(a, b []chain.Block) {
 	if n.ledger == nil {
 		return
 	}
-	for _, e := range chain.FindEquivocations(a, b, n.chainID(), n.eraFloor()) {
+	for _, e := range chain.FindEquivocationsWithKeys(a, b, n.chainID(), n.eraFloor(), n.chain.KnownKey) {
 		cid := e.CulpritID()
 		// Idempotent-once: a live fork is re-observed by EVERY reconcile sweep
 		// until it heals, so the same double-sign is re-detected over and over —
@@ -2290,6 +2376,10 @@ func (n *Node) SyncChain(peers []ports.NodeID, done func(added int, err error)) 
 				n.logf(ports.LogInfo, "chain reconciled from peer", "peer", p, "len", n.chain.Len())
 				n.honourTakedowns()
 				n.retainWitnessHead()
+			} else if errors.Is(rerr, chain.ErrWeakSubjectivityGap) {
+				// Proven, not claimed: the fork replayed and still lies past the period, or an
+				// archive's genuinely committed block was shed above our anchor. Not a retry: stop.
+				n.weakSubjectivityFatal(rerr)
 			} else if errors.Is(rerr, chain.ErrPrunedAboveHorizon) {
 				// Deep-cold (behind > safetyDepth): the peer pruned the gap and we
 				// cannot re-verify it — refuse to trust it from a peer (C1 guard).
@@ -2363,7 +2453,23 @@ func (n *Node) SyncChain(peers []ports.NodeID, done func(added int, err error)) 
 					// the window byte budget, and control returns to the loop
 					// between windows.
 					if finActive && len(served) == 0 {
-						if k, ext, aerr := n.appendExtension(window); ext {
+						var k int
+						var ext bool
+						var aerr error
+						// A peer whose head is more than the weak-subjectivity period past our anchor
+						// is not appended block by block: its whole fork goes through Reconcile, which
+						// checks the gap after a full replay, so a peer that lies about its head can
+						// only fail to be followed, never stop this node.
+						if !(peerHeadKnown && n.chain.PastWeakSubjectivity(peerHead)) {
+							k, ext, aerr = n.appendExtension(window)
+						}
+						if errors.Is(aerr, chain.ErrPrepareQCShedNeedsReplay) {
+							// The peer is an archive serving shed history at or below this node's
+							// checkpoint: fall through to the slow path, whose Reconcile takes the whole
+							// fork on the archive-replay path after linking it to the checkpoint.
+							ext = false
+						}
+						if ext {
 							added += k
 							diag.suffixAppends += k
 							if k > 0 {
@@ -2378,7 +2484,9 @@ func (n *Node) SyncChain(peers []ports.NodeID, done func(added int, err error)) 
 								// synced one sweep earlier) — keep them; drop the peer
 								// for this sweep. A pruned gap keeps the slice-5 deep-cold
 								// signal: refuse-to-trust + name the remedy (I4/S5).
-								if errors.Is(aerr, chain.ErrPrunedAboveHorizon) {
+								if errors.Is(aerr, chain.ErrWeakSubjectivityGap) {
+									n.weakSubjectivityFatal(aerr)
+								} else if errors.Is(aerr, chain.ErrPrunedAboveHorizon) {
 									n.Stats.ChainSyncNeedCheckpoint++
 									n.logf(ports.LogWarn, "cannot catch up from peer: behind the weak-subjectivity window and the peer pruned the gap — obtain a recent -ws-checkpoint out-of-band or sync from an archive node", "peer", p, "err", ErrNeedCheckpoint)
 								} else {
@@ -2546,6 +2654,7 @@ func (n *Node) chainSyncTick() {
 		// key is committed by whoever proposes next. Retried every sweep until
 		// committed.
 		n.SubmitIssuerKeyRegs(peers)
+		n.submitOwnPublishKey(peers) // this validator's publish key, until committed
 	}
 	// count non-progress sweeps and fire a round-change when the working
 	// height is stuck with pending work (the deterministic,
@@ -2607,7 +2716,7 @@ func (n *Node) proposeDrain(early bool) {
 	// over). Keyed on FOLDABLE, never on queue length: a queue whose contents all drop
 	// at fold would arm a proposal with no content, which fails the proposer's own
 	// empty-block check and spins on the sign slot.
-	issuerKeysDue := n.issuerKeysFoldable()
+	issuerKeysDue := n.issuerKeysFoldable() || n.publishKeysFoldable()
 	// A QUEUED EQUIVOCATION PROOF IS DESIGNEE WORK, and leaving it out of this rule
 	// made the replicated eviction wait on traffic that has nothing to do with it.
 	// slashEquivocators queues the proof so "the OBJECTIVE set evicts the culprit in
@@ -2911,7 +3020,7 @@ func bondRegDecode(raw []byte) (chain.BondReg, error) {
 
 // issuerKeyRegEncode / issuerKeyRegDecode ride the same block-CBOR wrapper. The
 // decoder pins the payload to exactly ONE registration BEFORE any verify: the per-sender
-// budget bounds messages, so an unbounded list would let one budget unit buy N ed25519
+// budget bounds messages, so an unbounded list would let one budget unit buy N hybrid
 // verifies on the consensus loop (8,192 regs pack into ~1.1 MB).
 func issuerKeyRegEncode(r chain.IssuerKeyReg) []byte {
 	b := chain.Block{Version: chain.BlockVersion, IssuerKeys: []chain.IssuerKeyReg{r}}
@@ -3049,4 +3158,23 @@ func encSlash(e chain.Equivocation) ([]byte, error) {
 		return nil, err
 	}
 	return enc.Marshal(e)
+}
+
+// SetOnWeakSubjectivity installs the handler for a proven weak-subjectivity gap: the daemon prints
+// the remedy and exits non-zero, because no amount of retrying can make an unanchored sync safe.
+func (n *Node) SetOnWeakSubjectivity(fn func(error)) { n.onWeakSubjectivity = fn }
+
+// weakSubjectivityFatal reports a proven weak-subjectivity gap once, loudly, and hands it to the
+// installed handler. It is not a retry: the node has no recent block it trusts, and following the
+// network from here would be trusting chain data a long-range attacker can forge.
+func (n *Node) weakSubjectivityFatal(err error) {
+	if n.wsFatal {
+		return
+	}
+	n.wsFatal = true
+	n.Stats.ChainSyncNeedCheckpoint++
+	n.logf(ports.LogError, "cannot sync: weak-subjectivity period exceeded", "err", err)
+	if n.onWeakSubjectivity != nil {
+		n.onWeakSubjectivity(err)
+	}
 }

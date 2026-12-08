@@ -13,6 +13,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -23,7 +24,7 @@ import (
 // signing sequential heights is never implicated (the heights differ); a
 // forged accusation fails (the signatures won't verify under the culprit key).
 type Equivocation struct {
-	Culprit []byte `cbor:"1,keyasint"` // the equivocator's ed25519 public key
+	Culprit []byte `cbor:"1,keyasint"` // the equivocator's hybrid public key
 	A       Block  `cbor:"2,keyasint"`
 	B       Block  `cbor:"3,keyasint"`
 	// FalseRepair, when set, makes this record the OTHER self-attributing offence the
@@ -146,7 +147,7 @@ func CheckEquivocation(e *Equivocation, chainID ports.Hash, floor EraFloor) erro
 		// check precedes the floor READ, so a chainless node never evaluates one.
 		return ErrNotEquivocation
 	}
-	if len(e.Culprit) != ed25519.PublicKeySize {
+	if len(e.Culprit) != hybridsig.PublicKeySize {
 		return ErrNotEquivocation
 	}
 	if e.Votes != nil {
@@ -282,6 +283,7 @@ func consensusSigScopes(pub []byte, b *Block, chainID ports.Hash, h ports.Hash) 
 			if a.Phase == PhaseLegacy {
 				continue // a legacy-shaped sig inside an era-2 block is not a vote slot
 			}
+			a = withCulpritKey(a, pub)
 			if bytes.Equal(a.PubKey, pub) && verifyAtt(a, s, h) {
 				out = append(out, sigScope{Round: a.Round, Step: canonicalStep(a.Phase)})
 			}
@@ -293,11 +295,25 @@ func consensusSigScopes(pub []byte, b *Block, chainID ports.Hash, h ports.Hash) 
 // signedBlock reports whether pub's ERA-1 signature over h appears in b — as
 // its proposer or as one of its attesters — and verifies.
 func signedBlock(pub []byte, b *Block, h ports.Hash) bool {
-	if bytes.Equal(b.Proposer, pub) && ed25519.Verify(ed25519.PublicKey(pub), h[:], b.ProposerSig) {
-		return true
+	if bytes.Equal(b.Proposer, pub) {
+		if legacyEd(b.Version, pub, b.ProposerSig) {
+			if ed25519.Verify(pub, h[:], b.ProposerSig) {
+				return true
+			}
+		} else if hybridsig.Verify(pub, BlockSigDomain, h[:], b.ProposerSig) {
+			return true
+		}
 	}
 	for _, a := range b.Atts {
-		if bytes.Equal(a.PubKey, pub) && ed25519.Verify(ed25519.PublicKey(a.PubKey), h[:], a.Sig) {
+		a = withCulpritKey(a, pub)
+		if !bytes.Equal(a.PubKey, pub) {
+			continue
+		}
+		if legacyEd(b.Version, a.PubKey, a.Sig) {
+			if ed25519.Verify(a.PubKey, h[:], a.Sig) {
+				return true
+			}
+		} else if hybridsig.Verify(a.PubKey, VoteSigDomain, h[:], a.Sig) {
 			return true
 		}
 	}
@@ -314,6 +330,14 @@ func signedBlock(pub []byte, b *Block, h ports.Hash) bool {
 // the write path refuses, or this node queues evidence its own v5ValidateSlashes rejects and
 // every later proposal it makes is invalid — the permanent proposer self-wedge.
 func FindEquivocations(a, b []Block, chainID ports.Hash, floor EraFloor) []Equivocation {
+	return FindEquivocationsWithKeys(a, b, chainID, floor, nil)
+}
+
+// FindEquivocationsWithKeys is FindEquivocations for blocks whose certificates may name signers by
+// id: keys supplies a signer's key (Chain.KnownKey), so a culprit named by id in a block is still a
+// candidate. The evidence it returns carries the culprit's whole key, which is all
+// VerifyEquivocation needs: it reads a by-id entry as the culprit's when the id is the key's hash.
+func FindEquivocationsWithKeys(a, b []Block, chainID ports.Hash, floor EraFloor, keys func(ports.NodeID) ([]byte, bool)) []Equivocation {
 	byHeight := make(map[uint64]*Block, len(a))
 	for i := range a {
 		byHeight[a[i].Height] = &a[i]
@@ -333,7 +357,7 @@ func FindEquivocations(a, b []Block, chainID ports.Hash, floor EraFloor) []Equiv
 		if !ok || ab.bodyHash() == bb.bodyHash() {
 			continue // no block at this height on the other side, or the same block
 		}
-		for _, pub := range signers(ab) {
+		for _, pub := range signers(ab, keys) {
 			id := ports.NodeID(sha256.Sum256(pub))
 			if caught[id] {
 				continue
@@ -361,17 +385,33 @@ func FindEquivocations(a, b []Block, chainID ports.Hash, floor EraFloor) []Equiv
 // honest exemptions (sequential heights, cross-round lock-change under a POL,
 // bare-hash authorship) intact.
 // 496-height1-equivocation-undetected-
-func signers(b *Block) [][]byte {
+func signers(b *Block, keys func(ports.NodeID) ([]byte, bool)) [][]byte {
 	out := make([][]byte, 0, 1+len(b.PrepareQC)+len(b.Atts))
-	if len(b.Proposer) == ed25519.PublicKeySize {
+	if len(b.Proposer) == hybridsig.PublicKeySize {
 		out = append(out, b.Proposer)
 	}
 	for _, set := range [][]Attestation{b.PrepareQC, b.Atts} {
 		for _, a := range set {
-			if len(a.PubKey) == ed25519.PublicKeySize {
+			switch {
+			case len(a.PubKey) == hybridsig.PublicKeySize:
 				out = append(out, a.PubKey)
+			case a.Signer != nil && keys != nil:
+				if k, ok := keys(*a.Signer); ok && keyHashesTo(k, *a.Signer) {
+					out = append(out, k)
+				}
 			}
 		}
 	}
 	return out
+}
+
+// withCulpritKey reads an attestation that names its signer by id as the culprit's own when the id
+// is the hash of the culprit's key, which evidence always carries whole. Slash evidence is
+// therefore self-verifying with no frozen set: a culprit whose bond and key have both left state
+// can still be convicted within the evidence window.
+func withCulpritKey(a Attestation, pub []byte) Attestation {
+	if a.Signer != nil && len(a.PubKey) == 0 && keyHashesTo(pub, *a.Signer) {
+		a.PubKey, a.Signer = pub, nil
+	}
+	return a
 }

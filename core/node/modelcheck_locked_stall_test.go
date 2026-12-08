@@ -2,7 +2,6 @@ package node
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"fmt"
 	"math/rand"
 	"sort"
@@ -120,7 +119,7 @@ func matureWorld12Planned(t *testing.T, plan []int) (nodes []*Node, ids []*ident
 	// domain; maturers 64M distinct domains; sybils 1M no domain.
 	mk := func(i int, size int64, domain uint64) chain.BondReg {
 		sgn := ids[i].Signer()
-		pub := append([]byte(nil), sgn.Public().(ed25519.PublicKey)...)
+		pub := append([]byte(nil), sgn.Public()...)
 		return chain.NewBondReg(sgn, ports.HashBytes(pub), size, []byte("stub"), g.Hash(), domain)
 	}
 	regs := make([]chain.BondReg, 0, total)
@@ -170,7 +169,7 @@ func matureWorld12Planned(t *testing.T, plan []int) (nodes []*Node, ids []*ident
 	}
 
 	reg13 := identity.FromSeed(8990)
-	reg13Pub := append([]byte(nil), reg13.Signer().Public().(ed25519.PublicKey)...)
+	reg13Pub := append([]byte(nil), reg13.Signer().Public()...)
 	head, _ := nodes[0].chain.Head()
 	pend := chain.NewBondReg(reg13.Signer(), ports.HashBytes(reg13Pub), 2<<20, []byte("stub"), head, 0)
 	refill = func() {

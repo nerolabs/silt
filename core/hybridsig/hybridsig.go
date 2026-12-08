@@ -33,6 +33,7 @@ import (
 	"crypto/sha512"
 	"errors"
 	"fmt"
+	"io"
 )
 
 // Sizes of the fixed encodings. Every length check in silt that used to read ed25519.PublicKeySize
@@ -99,6 +100,35 @@ func MustPrivateKey(seed [SeedSize]byte) *PrivateKey {
 		panic(err) // a 32-byte seed cannot fail
 	}
 	return k
+}
+
+// NewKeyFromSeed is NewPrivateKey for a seed the caller guarantees is 32 bytes, shaped like
+// ed25519.NewKeyFromSeed. It panics on any other length.
+func NewKeyFromSeed(seed []byte) *PrivateKey {
+	k, err := NewPrivateKey(seed)
+	if err != nil {
+		panic(err)
+	}
+	return k
+}
+
+// ErrNoRandomness is GenerateKey called with no reader. Core imports no effects, so the caller (an
+// adapter or cmd) supplies crypto/rand.Reader; there is no default to fall back on.
+var ErrNoRandomness = errors.New("hybridsig: GenerateKey needs a randomness source; pass crypto/rand.Reader")
+
+// GenerateKey draws a fresh identity from r, shaped like ed25519.GenerateKey: it returns the encoded
+// public key and the private key. r is the caller's randomness (crypto/rand.Reader in production,
+// injected so this package stays effect-free and sims stay deterministic); a nil r is refused.
+func GenerateKey(r io.Reader) ([]byte, *PrivateKey, error) {
+	if r == nil {
+		return nil, nil, ErrNoRandomness
+	}
+	var seed [SeedSize]byte
+	if _, err := io.ReadFull(r, seed[:]); err != nil {
+		return nil, nil, fmt.Errorf("hybridsig: %w", err)
+	}
+	k := MustPrivateKey(seed)
+	return k.Public(), k, nil
 }
 
 // Seed returns the master seed: the whole secret.

@@ -46,9 +46,12 @@ func TestAFollowerNodesUIPublishCarriesAToken(t *testing.T) {
 		d := startDaemon(t, fmt.Sprintf("fol-%c", 'A'+i), val(i, "-bootstrap", bootA)...)
 		d.waitFor(t, rePeer, 30*time.Second)
 	}
+	// The follower JOINS the validators' network (adopting its genesis). Started from its own flags
+	// it minted a different genesis, and a publish token is bound to its network, so its UI bound
+	// tokens to a network the validators are not on.
 	f := startDaemon(t, "follower",
 		"-id-seed", "9889", "-listen", "127.0.0.1:0", "-store", t.TempDir(), "-mdns=false",
-		"-anchors", anchors, "-economy", "-bootstrap", bootA, "-registry", reg,
+		"-join", "-anchors", anchors, "-economy", "-bootstrap", bootA, "-registry", reg,
 		"-capacity", "1G", "-ui", "127.0.0.1:0")
 	f.waitFor(t, regexpFollowing, 60*time.Second)
 	ui := f.waitFor(t, reUI, 20*time.Second)

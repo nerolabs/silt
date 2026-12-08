@@ -1,9 +1,9 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -72,7 +72,7 @@ func disjoint(a, b []int) bool {
 // finalize). Sybils are included in every candidate precisely to prove they cannot
 // substitute for anchor support: if a sybil-padded coalition finalizes, its anchor
 // signer set is what we record, and the I1 check below is over anchors only.
-func finalAnchorCoalitions(t *testing.T, c *Chain, ak, sk []ed25519.PrivateKey, prev ports.Hash, contentSeed byte) [][]int {
+func finalAnchorCoalitions(t *testing.T, c *Chain, ak, sk []*hybridsig.PrivateKey, prev ports.Hash, contentSeed byte) [][]int {
 	t.Helper()
 	var final [][]int
 	for p := range ak { // proposer — anchor-only launch proposing (encoding B)

@@ -115,9 +115,9 @@ func stalledPeer(t *testing.T, seed int64) (ports.NodeID, string) {
 				return
 			}
 			go func() {
-				// Handshake so the dialer's pinned dial succeeds, then hold the
-				// conn open and read nothing at all.
-				_ = c.(*tls.Conn).Handshake()
+				// Handshake and prove the identity so the dialer's pinned dial succeeds,
+				// then hold the conn open and read nothing at all.
+				_ = fixtureProve(c, ident)
 				select {}
 			}()
 			select {

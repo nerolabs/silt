@@ -219,6 +219,9 @@ type Params struct {
 // equality with filter(bonded, slashed, MinBond) is the era-4 maintenance claim. The
 // composition reads Qualified; it does not re-filter Bonded in a second place.
 type StateView interface {
+	// PublishKeyLeaf reads one committed publish-key leaf (tagPublishKey, tagPublishKeyPrev or
+	// tagPublishKeyOwner) by its raw key: the leaf bytes, or absent.
+	PublishKeyLeaf(tag string, rawKey []byte) ([]byte, Availability)
 	// ---- class 3: own config and own capability. Never witnessed, never a parameter. ----
 	Params() Params
 	Objective() bool
@@ -282,6 +285,10 @@ type StateView interface {
 	BondRootOwner(r ports.Hash) (ports.NodeID, Availability)
 	BondRegHeight(id ports.NodeID) (uint64, Availability)
 	BondDomain(id ports.NodeID) (uint64, Availability)
+	// FrozenKey is the epochKey[id] leaf: the key a Signer-form attestation resolves to, Present,
+	// or ProvenAbsent when the epoch's frozen set does not hold id (an inline attestation's
+	// canonical-form check reads exactly that absence).
+	FrozenKey(id ports.NodeID) ([]byte, Availability)
 
 	// ---- class 2: committed SCALARS, in their committed leaf encoding ----
 	// tags: tagEverMature, tagMatureEpoch, tagGateLockedIn, tagGateHeight, tagEra3LockedIn,

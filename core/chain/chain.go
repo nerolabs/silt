@@ -4,7 +4,7 @@
 // proof-of-work: blocks commit by reputation-weighted quorum.
 //
 // - A block is proposed by a node whose reputation clears
-// MinProposerRep, and commits only with attestations (Ed25519
+// MinProposerRep, and commits only with attestations (hybrid
 // signatures over the block hash) from at least Quorum DISTINCT
 // validators, each clearing MinAttesterRep, none of them the
 // proposer. No single node's say-so writes a block.
@@ -33,13 +33,13 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"github.com/nerolabs/silt/core/advisory"
 	"sort"
 	"sync"
 	"sync/atomic"
 
 	"github.com/fxamacker/cbor/v2"
-
+	"github.com/nerolabs/silt/core/advisory"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/core/translog"
 	"github.com/nerolabs/silt/ports"
@@ -254,6 +254,10 @@ type Config struct {
 	// analogue). Zero Height = no checkpoint (genesis-trusting; safe only at launch,
 	// on a trusted swarm, or before the network has matured).
 	WSCheckpoint WSCheckpoint
+	// WSPeriodBlocks overrides WeakSubjectivityBlocks, how far past its trusted anchor a node may
+	// sync (0 = the default, 30 days of blocks). A node's own safety policy, not consensus: tests
+	// shrink it so a period fits in a fixture.
+	WSPeriodBlocks uint64
 	// LivenessRecoveryHeight is the fix (3) OPERATOR-DIRECTED liveness-floor
 	// escape: an epoch-boundary height at which mature-epoch validation re-bases
 	// proposer/attester qualification and the >⅔ weight quorum against the LIVE
@@ -339,6 +343,25 @@ type Config struct {
 	// validator set a stranger can grow, and with it every all-to-all cost. 0 = no cap.
 	// Genesis-committed (ConsensusParams key 26, omitempty).
 	MaxBonded int
+	// TokenQuorum is how many token signatures every publish entry carries (0: no token required)
+	// and, on a closed-publishing network, how many issuer endorsements. It is committed in the
+	// genesis so every node's validity reads the same number; a node's own -require-tokens is no
+	// validity input. Genesis-committed (ConsensusParams key 31, omitempty).
+	TokenQuorum int
+	// PublishKeyRotationBlocks is how many blocks must pass between two publish-key registrations
+	// by one validator on a strict open network (PublishKeyReg); PublishKeyOverlapBlocks is how
+	// long a replaced key still counts for token signatures. 0 = the defaults (1,882 blocks, about
+	// a day; one epoch, or 64 blocks with epochs off). Genesis-committed (ConsensusParams keys 32
+	// and 33, omitempty): a release-changeable consensus number would be a silent fork.
+	PublishKeyRotationBlocks uint64
+	PublishKeyOverlapBlocks  uint64
+	// EntryBytesCap is a strict network's ceiling on one block's publish entries: the sum of their
+	// canonical encodings (EntryBytes). It is what bounds the archive's entry history, since nothing
+	// else does short of the block cap; the proposer's own budget is a local choice a Byzantine
+	// proposer ignores. 0 = DefaultEntryBytesCap. The daemon commits the value on every strict
+	// genesis, so a network never depends on this build's default. Genesis-committed
+	// (ConsensusParams key 30, omitempty).
+	EntryBytesCap int
 	// StrictPayloads, when set, makes every field a stranger can fill verified structure with a cap
 	// (strictpayloads.go): slash evidence in the compact vote form against a qualified culprit,
 	// canonical attestation lists, empty unverified fields, strict proof encodings, and a block-size
@@ -372,7 +395,7 @@ type Config struct {
 	NetworkName string
 
 	// Maintainers and MaintainerThreshold are who may declare a version-floor advisory
-	// (core/advisory): ed25519 public keys, and how many of them must sign. Genesis commits both,
+	// (core/advisory): hybrid public keys, and how many of them must sign. Genesis commits both,
 	// so every node honours the same signers. A threshold below 2 — or no keys — accepts no
 	// advisory at all: no single key may declare a floor (TENETS R4).
 	Maintainers         [][]byte
@@ -685,7 +708,7 @@ type Block struct {
 	Height      uint64        `cbor:"1,keyasint"`
 	Prev        ports.Hash    `cbor:"2,keyasint"`
 	Entries     []ports.Entry `cbor:"3,keyasint"`
-	Proposer    []byte        `cbor:"4,keyasint"` // Ed25519 public key
+	Proposer    []byte        `cbor:"4,keyasint"` // hybrid public key
 	ProposerSig []byte        `cbor:"5,keyasint,omitempty"`
 	Atts        []Attestation `cbor:"6,keyasint,omitempty"`
 	// Revocations are append-only takedown records: opaque roots that a
@@ -780,6 +803,9 @@ type Block struct {
 	// Slashes ship). VALID ONLY IN A v5 BLOCK — the era-3 leaf set does not commit
 	// this keyspace, so a v4 block carrying one is rejected (validateIssuerKeys).
 	IssuerKeys []IssuerKeyReg `cbor:"17,keyasint,omitempty"`
+	// PublishKeys are publish-token issuer keys registered on chain, on a strict network that pins
+	// none in its genesis (publishkey.go). v5 only. cbor key 28 (27 is Track B's).
+	PublishKeys []PublishKeyReg `cbor:"28,keyasint,omitempty"`
 
 	// LastCommit republishes the PARENT block's precommit attestations. It is the era-4
 	// (v5) ATTESTATION CARRIER and it
@@ -846,6 +872,14 @@ type Block struct {
 	// BondInits carries stacked-plot initialization steps (bondinit.go). Nil on every block
 	// without one, so omitempty keeps their encoding and hash unchanged.
 	BondInits []BondInit `cbor:"23,keyasint,omitempty"`
+	// LastCommitSigsDigest is the carrier's signatures committed by digest, and it is SET ONLY ON
+	// THE SHED FORM: a v5 block whose LastCommit entries have had their signatures removed for
+	// storage keeps their signer IDs, rounds and phases and this digest, and so still hashes
+	// exactly as it did whole (carrierPreimage). On a whole block it is nil, and the preimage
+	// derives the same digest from the signatures themselves, so a producer never sets it and a
+	// live block that carries it is refused (validateCarrier). Key 26: 24 and 25 are allocated
+	// to the stacked-bond reveal fields.
+	LastCommitSigsDigest *ports.Hash `cbor:"26,keyasint,omitempty"`
 
 	// hashMemo caches Hash. A block's hashed content is immutable once minted
 	// (Sign computes the hash it signs) or decoded, but Hash re-marshaled the
@@ -863,8 +897,17 @@ type Block struct {
 	hashMemoSet bool
 }
 
-// Attestation is a validator's consensus signature over a block. The public
-// key rides along because a NodeID (its hash) can't be inverted.
+// Attestation is a validator's consensus signature over a block, naming its signer one of two
+// ways (attester keys by id):
+//
+//   - INLINE: PubKey is the signer's whole key, self-certifying (its hash is the NodeID).
+//   - SIGNER: PubKey is empty and Signer is the NodeID, resolved against the frozen key set of the
+//     epoch the block is validated in (Chain.epochKey at the parent). v5 phases only.
+//
+// The form is not the signer's choice. A v5 attestation in a block names its signer by id IF AND
+// ONLY IF that id is in the frozen key set the block is validated against (attKeyCanonical), so
+// no attestation has two valid encodings: a Signer the set does not hold and an inline key the set
+// does hold are both refused. A vote on the wire, outside any block, is always inline.
 //
 // Era 1 (Round=0, Phase=PhaseLegacy): Sig is over the bare block hash.
 // Era 2: Sig is over the domain-separated payload
@@ -873,14 +916,15 @@ type Block struct {
 // another (the delayed-quorum schedule S1). Round/Phase are cbor-additive:
 // a legacy attestation decodes as (0, PhaseLegacy) and hashes identically.
 type Attestation struct {
-	PubKey []byte `cbor:"1,keyasint"`
-	Sig    []byte `cbor:"2,keyasint"`
-	Round  uint64 `cbor:"3,keyasint,omitempty"`
-	Phase  uint8  `cbor:"4,keyasint,omitempty"`
+	PubKey []byte        `cbor:"1,keyasint"`
+	Sig    []byte        `cbor:"2,keyasint"`
+	Round  uint64        `cbor:"3,keyasint,omitempty"`
+	Phase  uint8         `cbor:"4,keyasint,omitempty"`
+	Signer *ports.NodeID `cbor:"5,keyasint,omitempty"`
 }
 
 // BondReg registers (or renews) a validator's on-chain PoST bond for objective
-// fork-choice (F6). Validator is the ed25519 public key; Root/Size are the bond
+// fork-choice (F6). Validator is the hybrid public key; Root/Size are the bond
 // commitment; Answer is a CBOR-encoded bond space-time answer for the fresh
 // nonce derived from the block's parent (BondRegNonce), so it cannot be replayed
 // to another height or fork; Sig is the validator's signature binding the claim
@@ -1077,8 +1121,8 @@ func (b *Block) Hash() ports.Hash {
 	// forged seat live in the replayed state (validatorsSeen, the maturity input).
 	// TestPrunedCarrierRewriteIsCaughtOnlyByTheDescendant (pruned_block_test.go)
 	// drives both sides; the underlying property is OPEN — bounded, not eliminated.
-	if b.IsPruned() {
-		return b.Pruned
+	if b.IsPruned() && b.Version < BlockVersionWitnessable {
+		return b.Pruned // pre-v5 only: a v5 body always proves its own hash, token or not
 	}
 	if b.hashMemoSet {
 		return b.hashMemo
@@ -1129,6 +1173,7 @@ func (b *Block) bodyHash() ports.Hash {
 	// in both. Every non-excluded Block field must appear in BOTH literals.
 	var unsigned Block
 	if b.Version >= BlockVersionWitnessable {
+		lc, lcDigest := carrierPreimage(b.LastCommit, b.LastCommitSigsDigest)
 		// v5: the heavy payloads are committed by DIGEST, not by value. That is what lets a
 		// PRUNED v5 block recompute its own hash from what it retains — the whole purchase.
 		// Answer is replaced by AnswerDigest per registration; Slashes by the single
@@ -1136,13 +1181,13 @@ func (b *Block) bodyHash() ports.Hash {
 		// sha256 of its content — so coverage of Answer/Slashes on v5 is TRANSITIVE through that
 		// rule, not direct. Mutating either makes the block INVALID rather than differently
 		// hashed, which is the property the era-aware runtime pin encodes.
-		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: v5PreimageBondRegs(b.BondRegs), Slashes: nil, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: v5PreimageBondInits(b.BondInits)}
+		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: v5PreimageBondRegs(b.BondRegs), Slashes: nil, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, PublishKeys: b.PublishKeys, LastCommit: lc, LastCommitSigsDigest: lcDigest, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: v5PreimageBondInits(b.BondInits)}
 	} else {
 		// pre-v5: BYTE-IDENTICAL to before the digests landed. AnswerDigest and SlashesDigest are POINTERS and
 		// are nil on every pre-v5 block (validity refuses a pre-v5 block that carries either), so
 		// omitempty omits them and no committed v2/v4 hash moves. That is the frozen-format
 		// immutable, and TestCarrierHashDriftGuard's WITH-a-bond-reg cases are what hold it.
-		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: b.BondRegs, Slashes: b.Slashes, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, LastCommit: b.LastCommit, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: b.BondInits}
+		unsigned = Block{Version: b.Version, Height: b.Height, Prev: b.Prev, Entries: b.Entries, Proposer: b.Proposer, Revocations: b.Revocations, Unrevocations: b.Unrevocations, BondRegs: b.BondRegs, Slashes: b.Slashes, SlashesDigest: b.SlashesDigest, Params: b.Params, StateRoot: b.StateRoot, LogRoot: b.LogRoot, IssuerKeys: b.IssuerKeys, PublishKeys: b.PublishKeys, LastCommit: b.LastCommit, LastCommitSigsDigest: b.LastCommitSigsDigest, Advisory: b.Advisory, TakedownAuths: b.TakedownAuths, BondInits: b.BondInits}
 	}
 	buf := hashBufPool.Get().(*bytes.Buffer)
 	buf.Reset()
@@ -1285,25 +1330,31 @@ func (b *Block) hasHeavyBondProof() bool {
 // ProposerID is the proposer's NodeID: the hash of its key (M10).
 func (b *Block) ProposerID() ports.NodeID { return sha256.Sum256(b.Proposer) }
 
-func (a Attestation) AttesterID() ports.NodeID { return sha256.Sum256(a.PubKey) }
+// AttesterID is the signer's NodeID: the Signer it names, or the hash of its inline key.
+func (a Attestation) AttesterID() ports.NodeID {
+	if a.Signer != nil && len(a.PubKey) == 0 {
+		return *a.Signer
+	}
+	return sha256.Sum256(a.PubKey)
+}
 
 // Sign fills in the proposer key and signature. Setting Proposer mutates
 // hashed content, so the memo is invalidated first — Sign must never sign a
 // stale hash.
-func Sign(b *Block, priv ed25519.PrivateKey) {
-	b.Proposer = append([]byte(nil), priv.Public().(ed25519.PublicKey)...)
+func Sign(b *Block, priv *hybridsig.PrivateKey) {
+	b.Proposer = append([]byte(nil), priv.Public()...)
 	b.hashMemoSet = false
 	h := b.Hash()
-	b.ProposerSig = ed25519.Sign(priv, h[:])
+	b.ProposerSig = priv.Sign(BlockSigDomain, h[:])
 }
 
 // Attest produces a validator's era-1 (legacy, bare-hash) attestation for b.
 // Era-2 consensus uses AttestAt with an explicit round and phase.
-func Attest(b *Block, priv ed25519.PrivateKey) Attestation {
+func Attest(b *Block, priv *hybridsig.PrivateKey) Attestation {
 	h := b.Hash()
 	return Attestation{
-		PubKey: append([]byte(nil), priv.Public().(ed25519.PublicKey)...),
-		Sig:    ed25519.Sign(priv, h[:]),
+		PubKey: append([]byte(nil), priv.Public()...),
+		Sig:    priv.Sign(VoteSigDomain, h[:]),
 	}
 }
 
@@ -1431,7 +1482,7 @@ type attScope struct {
 //
 // chainID is ignored for a sub-v5 block. For a v5 block it must be the signer's own chain id;
 // signing under the zero hash mints a signature no verifier will accept.
-func AttestAt(b *Block, priv ed25519.PrivateKey, round uint64, step uint8, chainID ports.Hash) Attestation {
+func AttestAt(b *Block, priv *hybridsig.PrivateKey, round uint64, step uint8, chainID ports.Hash) Attestation {
 	phase := AttPhase(b.Version, step)
 	h := b.Hash()
 	msg := consensusSigBytes(phase, round, h)
@@ -1439,8 +1490,8 @@ func AttestAt(b *Block, priv ed25519.PrivateKey, round uint64, step uint8, chain
 		msg = consensusSigBytesV5(chainID, phase, b.Height, round, h)
 	}
 	return Attestation{
-		PubKey: append([]byte(nil), priv.Public().(ed25519.PublicKey)...),
-		Sig:    ed25519.Sign(priv, msg),
+		PubKey: append([]byte(nil), priv.Public()...),
+		Sig:    priv.Sign(VoteSigDomain, msg),
 		Round:  round,
 		Phase:  phase,
 	}
@@ -1461,19 +1512,27 @@ func AttestAt(b *Block, priv ed25519.PrivateKey, round uint64, step uint8, chain
 // form outright: an un-populated scope must be a refusal, not a verification against network
 // zero.
 func verifyAtt(a Attestation, s attScope, h ports.Hash) bool {
-	if len(a.PubKey) != ed25519.PublicKeySize {
+	// A pre-v5 phase may carry its era's bare Ed25519 form (legacyEd); a v5 phase is hybrid only.
+	ed := legacyPhase(a.Phase) && legacyEd(0, a.PubKey, a.Sig)
+	if !ed && len(a.PubKey) != hybridsig.PublicKeySize {
 		return false
 	}
 	switch a.Phase {
 	case PhaseLegacy:
-		return a.Round == 0 && ed25519.Verify(ed25519.PublicKey(a.PubKey), h[:], a.Sig)
+		if ed {
+			return a.Round == 0 && ed25519.Verify(a.PubKey, h[:], a.Sig)
+		}
+		return a.Round == 0 && hybridsig.Verify(a.PubKey, VoteSigDomain, h[:], a.Sig)
 	case PhasePrepare, PhasePrecommit:
-		return ed25519.Verify(ed25519.PublicKey(a.PubKey), consensusSigBytes(a.Phase, a.Round, h), a.Sig)
+		if ed {
+			return ed25519.Verify(a.PubKey, consensusSigBytes(a.Phase, a.Round, h), a.Sig)
+		}
+		return hybridsig.Verify(a.PubKey, VoteSigDomain, consensusSigBytes(a.Phase, a.Round, h), a.Sig)
 	case PhasePrepareV5, PhasePrecommitV5:
 		if s.ChainID == (ports.Hash{}) {
 			return false // a zero chain id is not a chain
 		}
-		return ed25519.Verify(ed25519.PublicKey(a.PubKey), consensusSigBytesV5(s.ChainID, a.Phase, s.Height, a.Round, h), a.Sig)
+		return hybridsig.Verify(a.PubKey, VoteSigDomain, consensusSigBytesV5(s.ChainID, a.Phase, s.Height, a.Round, h), a.Sig)
 	default:
 		return false
 	}
@@ -1723,13 +1782,12 @@ type Chain struct {
 	// AFTER the latch is carried by the real-bond super-quorum fallback
 	// (RequiredQuorum), never by re-arming anchors. See.
 	everMature bool
-	// Publisher-privacy publish tokens (F1): when tokenQuorum > 0 every entry
+	// Publisher-privacy publish tokens (F1): when cfg.TokenQuorum > 0 every entry
 	// must carry a PublishToken blind-signed by that many distinct qualified
 	// validators (issuer keys from issuerKey), and spent records each serial so
 	// it can be spent only once (double-spend rejected chain-wide).
-	tokenQuorum int
-	issuerKey   func(ports.NodeID) *rsa.PublicKey
-	spent       pmap[string, struct{}]
+	issuerKey func(ports.NodeID) *rsa.PublicKey
+	spent     pmap[string, struct{}]
 	// bonded is the OBJECTIVE validator set for fork-choice (F6): NodeID → the
 	// bonded size from its latest on-chain BondReg. A pure function of the blocks,
 	// so every replica computes it identically — which is the whole point.
@@ -1860,6 +1918,25 @@ type Chain struct {
 	// filter(bonded, slashed, MinBond) by construction — the drift guard
 	// (TestQualifiedMaintenanceDriftGuard) is a HARD gate, not a comment.
 	qualified map[ports.NodeID]int64
+	// validatorKey is the LIVE key registry: each identity holding a bond, mapped to the hybrid
+	// public key its registration carried. A BondReg that seats or renews writes it; the TTL lapse
+	// and the cap eviction (evictBonded) delete it. Its lifetime is exactly bondRegHeight's, for a
+	// hybrid-width key: a slash or a displacement strips bonded but leaves the reg height, so the
+	// key stays until the bond lapses. NodeID = SHA-256(key), so a renewal rewrites the same value
+	// and a new key is a new identity. Committed as v5-only leaves (tagValidatorKey) with a
+	// membership root (tagValidatorKeyRoot). Nothing reads it but the boundary freeze below.
+	validatorKey map[ports.NodeID][]byte
+	// epochKey is the FROZEN key set: a copy of validatorKey taken at EVERY epoch boundary, before
+	// and after maturity (rotateEpoch runs it ahead of its pre-maturity early return). An
+	// attestation in the epoch can name its signer by NodeID and resolve the key here, so a member
+	// whose bond lapses mid-epoch keeps its frozen key until the next boundary. Committed as
+	// v5-only leaves (tagEpochKey) with a membership root (tagEpochKeyRoot).
+	epochKey map[ports.NodeID][]byte
+	// retiredEpochKey is the frozen key set the last boundary replaced. It is not committed and no
+	// validity predicate reads it: it only supplies key bytes, so a proposer whose head is a
+	// boundary block can carry a precommit by a signer the boundary dropped. That signer is named
+	// by id in the head's own certificate, and must ride inline in the next block's carrier.
+	retiredEpochKey map[ports.NodeID][]byte
 	// bondInit is each identity's stacked-plot initialization record (bondinit.go): the layer
 	// it has reached, its roots, and, once complete, the final root a v6 BondReg may register.
 	// Committed under the state root (tagBondInit). Empty until stacked initialization is
@@ -1928,6 +2005,13 @@ type Chain struct {
 	// consensus — no validity predicate, quorum, fork-choice rule, or floor-box
 	// recompute reads it. See issuerkey.go.
 	issuerKeyCommit map[uint64]map[ports.NodeID]ports.Hash
+	// publishKey / publishKeyPrev / publishKeyOwner are the committed publish-token issuer keys of
+	// an open-publishing strict network (publishkey.go): each identity's current key (counting from
+	// its height), the key it replaced (counting through its overlap), and the owner of each
+	// committed key's hash. v5 leaves.
+	publishKey      map[ports.NodeID]publishKeyEntry
+	publishKeyPrev  map[ports.NodeID]publishKeyEntry
+	publishKeyOwner map[ports.Hash]ports.NodeID
 	// versionFloor is the version-floor advisory in force and the height that committed it, nil
 	// until one is (versionfloor.go). Committed as the v5-only leaf tagVersionFloor, emitted only
 	// when set, so no root of a chain without an advisory moves.
@@ -1941,6 +2025,11 @@ type Chain struct {
 	// load-bearing edge: without it a peer could inflate the acceptance floor by
 	// presenting a fork with a high finalized head.
 	trustFloorOverride *uint64
+	// archiveAnchor, when non-nil, is the RECEIVER's trusted anchor during a Reconcile replay:
+	// the higher of its own finalized head and its weak-subjectivity checkpoint. A block in the
+	// archive's shed form (its PrepareQC cut to the author's prepare) is accepted at or below it,
+	// on the archive-replay path, and refused above it. Set only on the Reconcile scratch chain.
+	archiveAnchor *uint64
 	// rootCache keeps the v5 state tree between blocks so a block's root costs
 	// its own changes, not a rebuild from every leaf (statetree.go). A cache:
 	// nil only makes the next root a full rebuild.
@@ -1985,20 +2074,25 @@ func New(cfg Config, rep func(ports.NodeID) int64) *Chain {
 		// v5-only leaves. Always initialised (never nil) so the maintenance
 		// hooks and the dry-run clone operate on a real map even on a v4-only
 		// chain.
-		qualified: make(map[ports.NodeID]int64),
-		bondInit:  make(map[ports.NodeID]BondInitRec),
-		initDue:   make(map[uint64]map[ports.NodeID]struct{}),
-		dueBucket: make(map[uint64]map[ports.NodeID]struct{}),
+		qualified:    make(map[ports.NodeID]int64),
+		validatorKey: make(map[ports.NodeID][]byte),
+		epochKey:     make(map[ports.NodeID][]byte),
+		bondInit:     make(map[ports.NodeID]BondInitRec),
+		initDue:      make(map[uint64]map[ports.NodeID]struct{}),
+		dueBucket:    make(map[uint64]map[ports.NodeID]struct{}),
 		// Per-epoch demand-issuer key binding. Always initialised so apply
 		// and the dry-run clone operate on a real map even on a chain that never
 		// sees one.
-		issuerKeyCommit: make(map[uint64]map[ports.NodeID]ports.Hash)}
+		issuerKeyCommit: make(map[uint64]map[ports.NodeID]ports.Hash),
+		publishKey:      map[ports.NodeID]publishKeyEntry{},
+		publishKeyPrev:  map[ports.NodeID]publishKeyEntry{},
+		publishKeyOwner: map[ports.Hash]ports.NodeID{}}
 }
 
 // SetBondVerifier wires the objective-fork-choice bond check (F6): given a
 // registration's (pk, root, size, nonce, answer), it re-verifies the space-time
 // proof (typically bond.VerifySpaceTime with the node's VDF params). pk is the
-// registrant's ed25519 public key (BondReg.Validator) — the labeling check (G2)
+// registrant's hybrid public key (BondReg.Validator) — the labeling check (G2)
 // recomputes labels from H(pk, n), so the plot is bound to this identity and
 // size, not to an attacker-chosen root. Required for Config.MinBond > 0 to take
 // effect; injected so core/chain does not depend on core/bond or core/vdf.
@@ -2294,6 +2388,11 @@ func (c *Chain) BoundaryLivenessFloorLost(h uint64) bool {
 func (c *Chain) effectiveEpochSet(h uint64) map[ports.NodeID]int64 {
 	if c.cfg.LivenessRecoveryHeight != 0 && h == c.cfg.LivenessRecoveryHeight &&
 		c.epochsEnabled() && h%c.cfg.EpochBlocks == 0 {
+		// The recovery re-base validates against the live set, counted like a frozen one
+		// (countedWeights), so the anchors are capped exactly when an operator re-bases.
+		if c.era4Active(h) {
+			return c.countedWeights(c.liveQualifiedSet())
+		}
 		return c.liveQualifiedSet()
 	}
 	return c.epochSet
@@ -2564,9 +2663,9 @@ func BondRegNonce(prev ports.Hash) uint64 {
 // for BondRegNonce(prev); the chain re-verifies it via the injected bond verifier
 // (SetBondVerifier). The signature binds the (root, size, nonce) claim to the
 // validator's key so a non-holder cannot register a bond it does not own.
-func NewBondReg(signer ed25519.PrivateKey, root ports.Hash, size int64, answer []byte, prev ports.Hash, domain uint64) BondReg {
+func NewBondReg(signer *hybridsig.PrivateKey, root ports.Hash, size int64, answer []byte, prev ports.Hash, domain uint64) BondReg {
 	r := BondReg{
-		Validator: append([]byte(nil), signer.Public().(ed25519.PublicKey)...),
+		Validator: append([]byte(nil), signer.Public()...),
 		Root:      root,
 		Size:      size,
 		Answer:    answer,
@@ -2576,7 +2675,7 @@ func NewBondReg(signer ed25519.PrivateKey, root ports.Hash, size int64, answer [
 		// era's rules, so every reg it produces says so (signed via signingBytes).
 		Version: BlockVersionRegGate,
 	}
-	r.Sig = ed25519.Sign(signer, r.signingBytes(BondRegNonce(prev)))
+	r.Sig = signer.Sign(BondRegSigDomain, r.signingBytes(BondRegNonce(prev)))
 	return r
 }
 
@@ -2801,10 +2900,17 @@ func (c *Chain) validateBondRegs(b *Block) error {
 // release floor, and a space-time proof the injected verifier accepts. Shared by
 // validateBondRegs (whole block) and ValidateBondReg (one peer-submitted renewal).
 func (c *Chain) validateBondReg(r BondReg, nonce, height uint64) error {
-	if len(r.Validator) != ed25519.PublicKeySize {
+	// A registration in a block below the witnessable era may carry that era's bare Ed25519
+	// form (legacyEd); from v5 on it is hybrid only.
+	v := c.MintVersion(height)
+	if !keyWidthOK(v, r.Validator) {
 		return fmt.Errorf("%w: bond registration has no valid validator key", ErrBadBondReg)
 	}
-	if !ed25519.Verify(ed25519.PublicKey(r.Validator), r.signingBytes(nonce), r.Sig) {
+	if legacyEd(v, r.Validator, r.Sig) {
+		if !ed25519.Verify(r.Validator, r.signingBytes(nonce), r.Sig) {
+			return fmt.Errorf("%w: validator %s signature", ErrBadBondReg, r.ValidatorID())
+		}
+	} else if !hybridsig.Verify(r.Validator, BondRegSigDomain, r.signingBytes(nonce), r.Sig) {
 		return fmt.Errorf("%w: validator %s signature", ErrBadBondReg, r.ValidatorID())
 	}
 	if r.Size < c.cfg.MinBond {
@@ -3157,6 +3263,14 @@ func (cfg Config) tokenSigners(qualified func(ports.NodeID) bool) func(ports.Nod
 	return cfg.IsTokenIssuer
 }
 
+// TokenSignerMayCount reports whether a signature by id could count toward a token's quorum at the
+// head: a genesis issuer on a closed-publishing network, otherwise a qualified attester (the
+// tokenSigners rule the check applies). The node fetches an unknown signer's issuer key only for
+// such an id, so a token naming arbitrary IDs cannot make it fetch keys for them.
+func (c *Chain) TokenSignerMayCount(id ports.NodeID) bool {
+	return c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualified(v) })(id)
+}
+
 // IsTokenIssuer reports whether id is one of the genesis TokenIssuers.
 func (cfg Config) IsTokenIssuer(id ports.NodeID) bool {
 	for _, x := range cfg.TokenIssuers {
@@ -3170,19 +3284,18 @@ func (cfg Config) IsTokenIssuer(id ports.NodeID) bool {
 // PublishingClosed reports whether this network's genesis names its only token issuers.
 func (c *Chain) PublishingClosed() bool { return len(c.cfg.TokenIssuers) > 0 }
 
-// RequireTokens turns on publisher-privacy publish tokens (F1): every entry
-// must carry a PublishToken blind-signed by `quorum` distinct qualified
-// validators (their issuer keys via issuerKey), and each serial spends exactly
-// once (double-spend rejected across the whole chain). Off by default quorum
-// 0) — existing behavior is unchanged, so a Publisher-NodeID entry still works.
-func (c *Chain) RequireTokens(quorum int, issuerKey func(ports.NodeID) *rsa.PublicKey) {
-	c.tokenQuorum = quorum
+// SetIssuerKeyFetch gives the chain the issuer public keys a token is checked against on a network
+// that pins none in its genesis (a strict closed-publishing network checks only its pinned keys).
+// How many signatures a token needs is not set here: it is the genesis-committed
+// Config.TokenQuorum, so no node's local setting can change what its validity accepts.
+func (c *Chain) SetIssuerKeyFetch(issuerKey func(ports.NodeID) *rsa.PublicKey) {
 	c.issuerKey = issuerKey
 }
 
 // TokenQuorum is how many validator signatures a publish token must carry for an entry to be
-// accepted on this chain; 0 when tokens are not required.
-func (c *Chain) TokenQuorum() int { return c.tokenQuorum }
+// accepted on this chain, as its genesis commits (Config.TokenQuorum); 0 when tokens are not
+// required. On a closed-publishing network it is also how many issuer endorsements an entry carries.
+func (c *Chain) TokenQuorum() int { return c.cfg.TokenQuorum }
 
 // Mature reports whether the network has decentralized enough for the launch-
 // window anchors to no longer be required: its NAKAMOTO COEFFICIENT over the
@@ -3207,11 +3320,17 @@ func (c *Chain) Mature() bool {
 // applyMaturityLatch advances the maturity window for block h and trips the one-way latch once
 // the network has been mature at every block of a run at least MatureWindowBlocks long.
 // matureSince records the run's first height plus one; a block that is not mature ends the run.
-func (c *Chain) applyMaturityLatch(h uint64) {
+func (c *Chain) applyMaturityLatch(h uint64) { c.applyMaturityLatchAt(h, BlockVersionWitnessable) }
+
+// applyMaturityLatchAt is applyMaturityLatch for a block of version v. From v5 on, the latch also
+// requires a strict majority of the genesis anchors bonded (anchorMajorityIn): the hand-off must not
+// fire into a set the founders' anchors are missing from. A block of an earlier era keeps its
+// frozen rule.
+func (c *Chain) applyMaturityLatchAt(h, v uint64) {
 	if c.everMature {
 		return
 	}
-	if !c.Mature() {
+	if !c.Mature() || (v >= BlockVersionWitnessable && !c.anchorMajorityIn(c.qualified)) {
 		c.matureSince = 0
 		return
 	}
@@ -3221,6 +3340,48 @@ func (c *Chain) applyMaturityLatch(h uint64) {
 	if maturityRunComplete(c.matureSince, h, c.cfg.MatureWindowBlocks) {
 		c.everMature = true
 	}
+}
+
+// THE HAND-OFF NEEDS THE FOUNDERS' ANCHORS (6 Dec 2026, rule (i), Andrew's approval). A network
+// hands off only once a strict majority of its genesis anchors, ⌊A/2⌋+1, hold a qualified bond (at or
+// above MinBond, not slashed). With stacked bonds an anchor can take a day or more to bond; without
+// this a network could freeze a set of strangers alone, and they could then leave a late anchor's
+// steps out of every block. The latch requires it, and so does the freeze that hands off
+// (rotateEpoch), since a bond can lapse between the two. Until the hand-off the founders' anchors
+// decide what enters the chain; a network hands off when its founders let it, and silt makes that
+// visible on chain. A network with no anchors has no such clause.
+func (c *Chain) anchorMajorityIn(set map[ports.NodeID]int64) bool {
+	ids := make(map[ports.NodeID]struct{}, len(set))
+	for id := range set {
+		ids[id] = struct{}{}
+	}
+	return anchorMajorityOf(c.cfg.Anchors, ids)
+}
+
+// anchorMajorityOf is the shared predicate: whether at least ⌊A/2⌋+1 of anchors are in set. The node
+// passes its qualified map, the floor box its reconstructed post-qualified id-set.
+func anchorMajorityOf(anchors map[ports.NodeID]bool, set map[ports.NodeID]struct{}) bool {
+	if len(anchors) == 0 {
+		return true
+	}
+	n := 0
+	for id, isAnchor := range anchors {
+		if _, ok := set[id]; isAnchor && ok {
+			n++
+		}
+	}
+	return n >= len(anchors)/2+1
+}
+
+// AnchorsBonded reports how many of the genesis anchors hold a qualified bond, and how many there
+// are: the "hand-off held: n of A anchors bonded" line.
+func (c *Chain) AnchorsBonded() (bonded, anchors int) {
+	for id, isAnchor := range c.cfg.Anchors {
+		if _, ok := c.qualified[id]; isAnchor && ok {
+			bonded++
+		}
+	}
+	return bonded, len(c.cfg.Anchors)
 }
 
 // maturityRunComplete reports whether a run of maturity that began at height since-1 has, at
@@ -3639,11 +3800,15 @@ func (c *Chain) ValidateProposal(b *Block) error {
 		return fmt.Errorf("%w: got height %d prev %s, want height %d prev %s",
 			ErrWrongParent, b.Height, b.Prev, height, prev)
 	}
-	if len(b.Proposer) != ed25519.PublicKeySize {
+	if !keyWidthOK(b.Version, b.Proposer) {
 		return ErrBadSignature
 	}
 	h := b.Hash()
-	if !ed25519.Verify(ed25519.PublicKey(b.Proposer), h[:], b.ProposerSig) {
+	if legacyEd(b.Version, b.Proposer, b.ProposerSig) {
+		if !ed25519.Verify(b.Proposer, h[:], b.ProposerSig) {
+			return fmt.Errorf("%w: proposer", ErrBadSignature)
+		}
+	} else if !hybridsig.Verify(b.Proposer, BlockSigDomain, h[:], b.ProposerSig) {
 		return fmt.Errorf("%w: proposer", ErrBadSignature)
 	}
 	if !c.proposerQualifiedAt(b.ProposerID(), b.Height) {
@@ -3672,7 +3837,7 @@ func (c *Chain) ValidateProposal(b *Block) error {
 		return fmt.Errorf("%w: proposer %s has %d, needs %d",
 			ErrLowReputation, b.ProposerID(), c.rep(b.ProposerID()), c.cfg.MinProposerRep)
 	}
-	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
+	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && len(b.PublishKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
 		return errors.New("chain: empty block")
 	}
 	if err := strictPayload(c.cfg, c.ChainID(), b); err != nil {
@@ -3691,6 +3856,9 @@ func (c *Chain) ValidateProposal(b *Block) error {
 		return err
 	}
 	if err := c.validateIssuerKeys(b); err != nil {
+		return err
+	}
+	if err := c.validatePublishKeys(b); err != nil {
 		return err
 	}
 	if err := c.validateVersionFloor(b); err != nil {
@@ -3782,7 +3950,7 @@ func (c *Chain) ValidateEntry(e ports.Entry) error {
 	if !c.cfg.AllowPublisher && e.Publisher != (ports.NodeID{}) {
 		return fmt.Errorf("%w: entry %s", ErrPublisherEntry, e.Root)
 	}
-	if c.tokenQuorum > 0 {
+	if c.cfg.TokenQuorum > 0 {
 		if e.Token == nil {
 			return fmt.Errorf("%w: entry %s", ErrTokenRequired, e.Root)
 		}
@@ -3799,9 +3967,24 @@ func (c *Chain) ValidateEntry(e ports.Entry) error {
 			return fmt.Errorf("%w: %x", ErrTokenSpent, e.Token.Serial)
 		}
 		qualified := c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualified(v) })
-		if err := c.cfg.verifyToken(*e.Token, c.tokenQuorum, c.issuerKey, qualified); err != nil {
+		_, next := c.Head()
+		if err := c.cfg.verifyToken(c.ChainID(), *e.Token, c.cfg.TokenQuorum, c.issuerKey, qualified, next, chainPublishKeys{c}); err != nil {
 			return fmt.Errorf("chain: entry %s: %w", e.Root, err)
 		}
+	}
+	// The endorsements, LAST: every other rule has passed when this one runs, which is what
+	// ValidateEntryToEndorse relies on.
+	return c.cfg.checkEndorsements(c.ChainID(), e, c.cfg.TokenQuorum)
+}
+
+// ValidateEntryToEndorse is what a token issuer checks before it endorses an entry: every entry rule
+// but the endorsements, on the entry with its endorsements removed. An issuer endorses only an entry
+// that would be valid but for the endorsements it is gathering. The endorsement rule runs last in
+// ValidateEntry, so an endorsement refusal means every other rule passed.
+func (c *Chain) ValidateEntryToEndorse(e ports.Entry) error {
+	e.Endorsements = nil
+	if err := c.ValidateEntry(e); err != nil && !errors.Is(err, ErrEndorsement) {
+		return err
 	}
 	return nil
 }
@@ -3849,7 +4032,7 @@ func (c *Chain) validateTakedowns(b *Block) error {
 		}
 		// The fee: a curated takedown on a network that requires publish tokens pays with one,
 		// checked exactly as a publish's is — the cheap spent check first, then the signatures.
-		if t.Auth == nil || c.tokenQuorum == 0 {
+		if t.Auth == nil || c.cfg.TokenQuorum == 0 {
 			continue
 		}
 		tok := t.Auth.Token
@@ -3861,7 +4044,7 @@ func (c *Chain) validateTakedowns(b *Block) error {
 		}
 		serials[string(tok.Serial)] = true
 		qualified := c.cfg.tokenSigners(func(v ports.NodeID) bool { return c.attesterQualified(v) })
-		if err := c.cfg.verifyToken(*tok, c.tokenQuorum, c.issuerKey, qualified); err != nil {
+		if err := c.cfg.verifyToken(c.ChainID(), *tok, c.cfg.TokenQuorum, c.issuerKey, qualified, b.Height, chainPublishKeys{c}); err != nil {
 			return fmt.Errorf("chain: takedown of %s: %w", t.Root, err)
 		}
 	}
@@ -3988,7 +4171,7 @@ func (c *Chain) collectQuorumSigs(b *Block, sigs []Attestation, step uint8, roun
 	phase := AttPhase(b.Version, step)
 	seen := make(map[ports.NodeID]bool)
 	for _, a := range sigs {
-		if len(a.PubKey) != ed25519.PublicKeySize {
+		if !keyWidthOK(b.Version, a.PubKey) {
 			continue
 		}
 		id := a.AttesterID()
@@ -4183,16 +4366,22 @@ func (c *Chain) SupportMeetsQuorum(proposer ports.NodeID, attesters []ports.Node
 // window launchAnchor is false, so `seen` is bonded validators only). A pure function
 // of the committed bonded set, so every replica agrees.
 func (c *Chain) requireDeMatureSuperQuorum(b *Block, seen map[ports.NodeID]bool) error {
+	// From v5 the live bonded weight is counted like a frozen set's (countedWeights): the network is
+	// weakest here, so the anchors' cap holds here too.
+	weights := c.bonded
+	if b.Version >= BlockVersionWitnessable {
+		weights = c.countedWeights(c.bonded)
+	}
 	var total int64
-	for _, w := range c.bonded {
+	for _, w := range weights {
 		total += w
 	}
 	if total <= 0 {
 		return nil // no bonded weight to measure against (nothing to protect)
 	}
-	committed := c.bonded[b.ProposerID()]
+	committed := weights[b.ProposerID()]
 	for id := range seen {
-		committed += c.bonded[id]
+		committed += weights[id]
 	}
 	need := (2*total + 2) / 3 // ⌈2·total/3⌉
 	if committed < need {
@@ -4204,6 +4393,15 @@ func (c *Chain) requireDeMatureSuperQuorum(b *Block, seen map[ports.NodeID]bool)
 
 // Append validates and applies a committed block.
 func (c *Chain) Append(b Block) error {
+	// A block that may be in an archive's shed form (its PrepareQC is only the author's prepare)
+	// goes to the archive-replay path or is refused; ValidateCommit itself is never loosened.
+	if b.PrepareQCShed() {
+		if err := c.admitArchived(&b); err != nil {
+			return err
+		}
+		c.apply(b)
+		return nil
+	}
 	if err := c.ValidateCommit(&b); err != nil {
 		return err
 	}
@@ -4258,7 +4456,19 @@ func (c *Chain) Reload(blocks []Block) (int, error) {
 // decision — proposer/attester qualification, publish-token and Publisher
 // policy — that the quorum already made when this node committed the block.
 func (c *Chain) appendStructural(b Block) error {
-	if err := c.validateStructural(&b); err != nil {
+	// Attester keys by id: a v5 block's attestations are checked against the canonical-form rule
+	// over this replica's frozen key set (the block's parent) and resolved to inline form for the
+	// signature checks below, exactly as the commit path's composition does. The block applied is
+	// the one stored.
+	sig := b
+	if b.Version >= BlockVersionWitnessable {
+		rb, out, err := resolveBlockAtts(&b, c.frozenLookup())
+		if out != Accept {
+			return err
+		}
+		sig = rb
+	}
+	if err := c.validateStructural(&sig); err != nil {
 		return err
 	}
 	// era-3 (v4) version-boundary rule on the OWN-DISK reload path (build step 2c
@@ -4295,7 +4505,7 @@ func (c *Chain) appendStructural(b Block) error {
 	// be refused here exactly as on the commit path; the root check below would catch a
 	// seating divergence, but it would name the root, not the cause. Pure block-local, so
 	// it runs BEFORE apply and a rejected block is never left applied.
-	if err := validateCarrier(&b, c.ChainID(), carrierCap(c.cfg)); err != nil {
+	if err := validateCarrier(&sig, c.ChainID(), carrierCap(c.cfg)); err != nil {
 		return err
 	}
 	// era-3 (v4) committed-root re-validation on the OWN-DISK reload path (A-bare).
@@ -4331,14 +4541,18 @@ func (c *Chain) validateStructural(b *Block) error {
 		return fmt.Errorf("%w: got height %d prev %s, want height %d prev %s",
 			ErrWrongParent, b.Height, b.Prev, height, prev)
 	}
-	if len(b.Proposer) != ed25519.PublicKeySize {
+	if !keyWidthOK(b.Version, b.Proposer) {
 		return ErrBadSignature
 	}
 	h := b.Hash()
-	if !ed25519.Verify(ed25519.PublicKey(b.Proposer), h[:], b.ProposerSig) {
+	if legacyEd(b.Version, b.Proposer, b.ProposerSig) {
+		if !ed25519.Verify(b.Proposer, h[:], b.ProposerSig) {
+			return fmt.Errorf("%w: proposer", ErrBadSignature)
+		}
+	} else if !hybridsig.Verify(b.Proposer, BlockSigDomain, h[:], b.ProposerSig) {
 		return fmt.Errorf("%w: proposer", ErrBadSignature)
 	}
-	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
+	if len(b.Entries) == 0 && len(b.Revocations) == 0 && len(b.Unrevocations) == 0 && len(b.BondRegs) == 0 && len(b.Slashes) == 0 && len(b.IssuerKeys) == 0 && len(b.PublishKeys) == 0 && b.Advisory == nil && len(b.BondInits) == 0 {
 		return errors.New("chain: empty block")
 	}
 	if err := strictPayload(c.cfg, c.ChainID(), b); err != nil {
@@ -4353,13 +4567,16 @@ func (c *Chain) validateStructural(b *Block) error {
 	if err := c.validateIssuerKeys(b); err != nil {
 		return err
 	}
+	if err := c.validatePublishKeys(b); err != nil {
+		return err
+	}
 	if err := c.validateVersionFloor(b); err != nil {
 		return err
 	}
 	seen := make(map[ports.NodeID]bool)
 	valid := 0
 	for _, a := range b.Atts {
-		if len(a.PubKey) != ed25519.PublicKeySize {
+		if !keyWidthOK(b.Version, a.PubKey) {
 			continue
 		}
 		id := a.AttesterID()
@@ -4408,11 +4625,15 @@ func (c *Chain) AppendGenesis(b Block) error {
 	if b.Height != 0 || b.Prev != (ports.Hash{}) {
 		return fmt.Errorf("chain: malformed genesis (height %d, non-zero prev?)", b.Height)
 	}
-	if len(b.Proposer) != ed25519.PublicKeySize {
+	if !keyWidthOK(b.Version, b.Proposer) {
 		return ErrBadSignature
 	}
 	h := b.Hash()
-	if !ed25519.Verify(ed25519.PublicKey(b.Proposer), h[:], b.ProposerSig) {
+	if legacyEd(b.Version, b.Proposer, b.ProposerSig) {
+		if !ed25519.Verify(b.Proposer, h[:], b.ProposerSig) {
+			return fmt.Errorf("%w: genesis proposer", ErrBadSignature)
+		}
+	} else if !hybridsig.Verify(b.Proposer, BlockSigDomain, h[:], b.ProposerSig) {
 		return fmt.Errorf("%w: genesis proposer", ErrBadSignature)
 	}
 	if len(b.Entries) == 0 {
@@ -4436,6 +4657,16 @@ func (c *Chain) AppendGenesis(b Block) error {
 	}
 	if b.Advisory != nil {
 		return ErrAdvisoryAtGenesis
+	}
+	// A genesis that commits an objective network with launch anchors and epochs off is refused:
+	// it could hand off into a head-count quorum the anchors' cap cannot bound (HandOffNeedsEpochs).
+	if b.Params != nil {
+		if err := b.Params.HandOffNeedsEpochs(); err != nil {
+			return err
+		}
+	}
+	if len(b.PublishKeys) > 0 {
+		return ErrGenesisPublishKeys
 	}
 	// The same door, for the STRONGER lever. AppendGenesis skips
 	// validateSlashes, and apply unconditionally evicts every Slashes culprit
@@ -4605,6 +4836,7 @@ func (c *Chain) apply(b Block) {
 		c.regVersion[id] = r.Version   // readiness signal; latest committed reg governs
 		c.bondDomain[id] = r.Domain    // committed A-axis label (0 = unset); latest wins
 		c.qualifiedMaintain(id)        // era-4 site 2: fresh/renew/resize may join or leave qualified
+		c.recordValidatorKey(id, r.Validator)
 	}
 	// THE BONDED-SET CAP (MaxBonded). With a cap, a NEW non-anchor identity does not seat
 	// in the loop: it is deferred, its root reserved so a later registration in this block
@@ -4614,7 +4846,7 @@ func (c *Chain) apply(b Block) {
 	var deferred []BondReg
 	reserved := map[ports.Hash]ports.NodeID{}
 	for _, r := range canonicalBondRegs(b.BondRegs) {
-		if len(r.Validator) != ed25519.PublicKeySize {
+		if !keyWidthOK(b.Version, r.Validator) {
 			continue
 		}
 		if r.Size < c.cfg.MinBondBytes {
@@ -4647,6 +4879,9 @@ func (c *Chain) apply(b Block) {
 		seat(r, id)
 	}
 	c.seatCapped(deferred, seat, b.Height)
+	// Publish-key registrations, after the bonds they ride on and BEFORE the TTL sweep, so a
+	// registrant whose bond lapses in this block leaves no key behind (publishkey.go).
+	c.applyPublishKeys(b)
 	// OBJECTIVE RE-CHALLENGE: standing lapses if not renewed with a
 	// fresh proof within BondTTLBlocks. A validator that registers once and then
 	// releases its plot cannot answer the fresh challenge to renew, so its vote
@@ -4660,6 +4895,10 @@ func (c *Chain) apply(b Block) {
 				delete(c.bondRegHeight, id)
 				delete(c.regVersion, id) // a lapsed bond's readiness signal lapses with it
 				c.qualifiedMaintain(id)  // era-4 site 3: an expired bond leaves qualified
+				// The live key lapses with the bond; a frozen copy holds to the next boundary.
+				delete(c.validatorKey, id)
+				c.dropPublishKeys(id) // its publish keys lapse with it
+
 			}
 		}
 	}
@@ -4670,6 +4909,7 @@ func (c *Chain) apply(b Block) {
 		culprit := b.Slashes[i].CulpritID()
 		c.slashed[culprit] = true    // era-4 site 4: slashed ⟹ never qualified
 		delete(c.bonded, culprit)    // era-4 site 5: evict from bonded
+		c.dropPublishKeys(culprit)   // a culprit's publish keys go with its standing
 		c.qualifiedMaintain(culprit) // covers both 4 and 5: filter now excludes culprit
 	}
 	// commit this block's per-epoch demand-issuer key registrations
@@ -4705,7 +4945,7 @@ func (c *Chain) apply(b Block) {
 	// permanently, so the launch anchors never re-arm. Checked AFTER this
 	// block's bonds/slashes/TTL are applied, so it reflects the post-block
 	// bonded set. Monotonic — only ever set, never cleared.
-	c.applyMaturityLatch(b.Height)
+	c.applyMaturityLatchAt(b.Height, b.Version)
 	// Epoch rotation, LAST — after this block's bonds, TTL
 	// expiries, slashes, and the maturity latch — so a boundary block that also
 	// trips maturity hands off in the same commit. The boundary block itself was
@@ -4716,7 +4956,7 @@ func (c *Chain) apply(b Block) {
 	// checkpoint. Deterministic (a function of height and committed state), so
 	// every replica rotates in lockstep.
 	if c.epochsEnabled() && b.Height%c.cfg.EpochBlocks == 0 {
-		c.rotateEpoch(b.Height)
+		c.rotateEpoch(b.Height, b.Version)
 	}
 }
 
@@ -4752,8 +4992,8 @@ func canonicalBondRegs(regs []BondReg) []BondReg {
 	winners := make(map[ports.NodeID]int, len(regs)) // id → index into out
 	out := make([]BondReg, 0, len(regs))
 	for _, r := range regs {
-		if len(r.Validator) != ed25519.PublicKeySize {
-			continue // malformed regs are dropped by apply's own guard; skip here too
+		if !keyWidthOK(0, r.Validator) {
+			continue // malformed regs are dropped by apply's own guard; skip here too (either width: apply decides by era)
 		}
 		id := r.ValidatorID()
 		if idx, seen := winners[id]; seen {
@@ -4871,8 +5111,40 @@ func (c *Chain) evictBonded(id ports.NodeID) {
 	}
 	delete(c.bonded, id)
 	delete(c.bondRegHeight, id)
+	delete(c.validatorKey, id)
+	c.dropPublishKeys(id)
 	delete(c.regVersion, id)
 	c.qualifiedMaintain(id)
+}
+
+// recordValidatorKey writes a seated registration's key into the live key registry. Only a
+// hybrid-width key is recorded: a v5 attestation is hybrid, so a frozen Ed25519 key (a pre-v5
+// genesis declaration) could never verify one, and the registry stays one fixed value width.
+// The bytes are copied so the registry never aliases a block's payload.
+func (c *Chain) recordValidatorKey(id ports.NodeID, pub []byte) {
+	if len(pub) != hybridsig.PublicKeySize {
+		return
+	}
+	c.validatorKey[id] = bytes.Clone(pub)
+}
+
+// freezeEpochKeys copies the live key registry into the frozen epoch key set. rotateEpoch runs it
+// at every boundary, ahead of the pre-maturity early return, so the key set freezes whether or not
+// a bonded epoch set governs yet: before the hand-off the anchors attest, and an anchor's bonded
+// key freezes here like any other.
+func (c *Chain) freezeEpochKeys() {
+	c.retiredEpochKey = c.epochKey
+	c.epochKey = cloneKeyMapID(c.validatorKey)
+}
+
+// cloneKeyMapID deep-copies an id-keyed key map, so a frozen or cloned copy never shares a value
+// slice with the map it came from.
+func cloneKeyMapID(m map[ports.NodeID][]byte) map[ports.NodeID][]byte {
+	out := make(map[ports.NodeID][]byte, len(m))
+	for id, k := range m {
+		out[id] = bytes.Clone(k)
+	}
+	return out
 }
 
 // bondRegLess reports whether a ranks BELOW b under the canonical same-id winner
@@ -4900,12 +5172,16 @@ func bondRegLess(a, b BondReg) bool {
 // everMature latch is the HANDOFF: matureEpoch sets one-way,
 // and from then on every rotation freezes the qualified committed bonded set —
 // membership and size — as the epoch's consensus set.
-func (c *Chain) rotateEpoch(h uint64) {
+func (c *Chain) rotateEpoch(h, v uint64) {
 	c.epochStart = h
+	// The key freeze runs at EVERY boundary, before the pre-maturity return: the frozen key set
+	// must exist while the anchors govern, not only after the hand-off. It runs rotate-LAST like
+	// the set freeze, so it captures this block's post-apply registry.
+	c.freezeEpochKeys()
 	if !c.everMature {
 		return
 	}
-	c.matureEpoch = true
+	// The freeze source, read first so the hand-off can check it.
 	// era-4 E-2: the boundary FREEZES the qualified committed bonded set into epochSet. The
 	// freeze runs LAST (rotate-LAST, gated in apply), AFTER this block's bonds/TTL/slashes,
 	// so it captures this block's POST-APPLY set — reading it before this block's
@@ -4935,6 +5211,19 @@ func (c *Chain) rotateEpoch(h uint64) {
 	} else {
 		set = cloneInt64MapID(c.qualified) // normal: freeze the materialized accelerator
 	}
+	// THE HAND-OFF FREEZE checks the anchors again (the council's Must): the latch is one-way, and a
+	// bond can lapse between the latch and this boundary. If a strict majority of the genesis anchors
+	// is not in the set this boundary would freeze, the hand-off waits for the next boundary and the
+	// anchors keep governing. Only the first freeze; afterwards anchors are ordinary validators.
+	if !c.matureEpoch && v >= BlockVersionWitnessable && !c.anchorMajorityIn(set) {
+		return
+	}
+	// From v5 the frozen set holds COUNTED weight (countedWeights): the anchors under a third.
+	// Every reader of the frozen weight, the tallies below included, then counts the same way.
+	if v >= BlockVersionWitnessable {
+		set = c.countedWeights(set)
+	}
+	c.matureEpoch = true
 	c.epochSet = set
 
 	// lock-in detection (post-latch path; the pre-latch genesis override
@@ -5275,7 +5564,7 @@ func (c *Chain) Reconcile(fork []Block) (bool, error) {
 	}
 	// Re-validate the candidate history end to end in a fresh replica.
 	tmp := New(c.cfg, c.rep)
-	tmp.tokenQuorum, tmp.issuerKey = c.tokenQuorum, c.issuerKey
+	tmp.issuerKey = c.issuerKey
 	tmp.verifyBond = c.verifyBond // so the fork's bond registrations re-verify (F6)
 	tmp.verifyLayer, tmp.verifyPossession = c.verifyLayer, c.verifyPossession
 	tmp.openNodes = c.openNodes
@@ -5291,6 +5580,8 @@ func (c *Chain) Reconcile(fork []Block) (bool, error) {
 	// could inflate. Snapshot so the floor cannot move mid-replay.
 	floor := c.trustFloor()
 	tmp.trustFloorOverride = &floor
+	anchor := c.trustedAnchor()
+	tmp.archiveAnchor = &anchor
 	// OUR genesis, never the fork's. The check above compares hashes, and a served genesis marked
 	// pruned DECLARES its hash: it could carry the network's identity over rules (anchors, params)
 	// of the sender's choosing. Replaying from our own block makes the fork's genesis irrelevant
@@ -5302,6 +5593,14 @@ func (c *Chain) Reconcile(fork []Block) (bool, error) {
 		if err := tmp.Append(fork[i]); err != nil {
 			return false, fmt.Errorf("reconcile: fork block %d (height %d): %w", i, fork[i].Height, err)
 		}
+	}
+	// THE WEAK-SUBJECTIVITY PERIOD. A fork whose head lies more than the period past this node's
+	// trusted anchor is refused before adoption, even though every block replayed: past the period,
+	// keys that have left the bonded set can sign a long-range history as validly as the real one,
+	// so a node must not follow it on chain data alone. It asks for a recent checkpoint instead. The
+	// check runs after the replay, so a peer cannot trigger it with a fork it could not sign.
+	if head := uint64(len(fork) - 1); head > anchor+c.wsPeriodBlocks() {
+		return false, c.wsGap(head, anchor)
 	}
 	if !heavier(tmp, c) {
 		return false, nil
@@ -5394,11 +5693,17 @@ func (c *Chain) adopt(t *Chain) {
 	// TestAdoptCopiesEveryCommittedField.
 	c.qualified = t.qualified
 	c.dueBucket = t.dueBucket
+	// The live and frozen key sets are derived the same way: the replayed fork re-ran every
+	// registration, lapse and boundary.
+	c.validatorKey = t.validatorKey
+	c.epochKey = t.epochKey
+	c.retiredEpochKey = t.retiredEpochKey
 	// The per-epoch issuer-key binding is derived state like everything above —
 	// the replayed fork re-ran every applyIssuerKeys, so t's binding IS the
 	// adopted truth. A forgotten swap here reddens
 	// TestAdoptCopiesEveryCommittedField.
 	c.issuerKeyCommit = t.issuerKeyCommit
+	c.publishKey, c.publishKeyPrev, c.publishKeyOwner = t.publishKey, t.publishKeyPrev, t.publishKeyOwner
 	// The advisory in force is derived state like everything above.
 	c.versionFloor = t.versionFloor
 }
@@ -5412,9 +5717,10 @@ func (c *Chain) LookupRoot(root ports.Hash) (ports.Entry, bool) {
 	return c.byRoot.Get(root)
 }
 
-// indexedEntry is e as the root index keeps it: without its token.
+// indexedEntry is e as the root index keeps it: without its token or its endorsements.
 func indexedEntry(e ports.Entry) ports.Entry {
 	e.Token = nil
+	e.Endorsements = nil
 	return e
 }
 

@@ -1,7 +1,6 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
@@ -9,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nerolabs/silt/core/blindtoken"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -44,7 +44,7 @@ func TestATakedownNeedsItsCuratorsSignature(t *testing.T) {
 	root := entry(1).Root
 	other := ports.HashBytes([]byte("another network"))
 	forged := SignTakedown(secondCurator, f.c.ChainID(), RevOp, root, nextNonce())
-	forged.Curator = append([]byte(nil), testCurator.Public().(ed25519.PublicKey)...) // claims testCurator, signed by another
+	forged.Curator = append([]byte(nil), testCurator.Public()...) // claims testCurator, signed by another
 
 	for _, tc := range []struct {
 		name string
@@ -81,8 +81,8 @@ func TestATakedownNeedsItsCuratorsSignature(t *testing.T) {
 func TestListingsArePerCurator(t *testing.T) {
 	f := buildStructFixture(t)
 	root := entry(1).Root
-	secondID := ports.HashBytes(secondCurator.Public().(ed25519.PublicKey))
-	sign := func(k ed25519.PrivateKey, op byte) []TakedownAuth {
+	secondID := ports.HashBytes(secondCurator.Public())
+	sign := func(k *hybridsig.PrivateKey, op byte) []TakedownAuth {
 		return []TakedownAuth{SignTakedown(k, f.c.ChainID(), op, root, nextNonce())}
 	}
 
@@ -130,7 +130,7 @@ func TestATakedownReceiptNamesItsCurator(t *testing.T) {
 		t.Fatalf("the honest receipt must verify: %v", err)
 	}
 	renamed := r
-	renamed.Curator = ports.HashBytes(secondCurator.Public().(ed25519.PublicKey))
+	renamed.Curator = ports.HashBytes(secondCurator.Public())
 	if VerifyRevocationReceipt(renamed, anchor) == nil {
 		t.Fatal("a receipt with its curator renamed still verified: the log does not bind who asked")
 	}
@@ -156,7 +156,8 @@ func TestATakedownPaysAFee(t *testing.T) {
 		}
 		issuers[idOf(k)] = rk
 	}
-	f.c.RequireTokens(2, func(n ports.NodeID) *rsa.PublicKey {
+	f.c.cfg.TokenQuorum = 2
+	f.c.SetIssuerKeyFetch(func(n ports.NodeID) *rsa.PublicKey {
 		if k, ok := issuers[n]; ok {
 			return &k.PublicKey
 		}
@@ -168,12 +169,12 @@ func TestATakedownPaysAFee(t *testing.T) {
 		tok := &ports.PublishToken{Serial: serial}
 		for _, k := range f.keys[:2] {
 			iss := blindtoken.NewIssuer(rand.Reader, issuers[idOf(k)])
-			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), serial)
+			blinded, secret, err := blindtoken.Blind(rng, iss.Public(), f.c.ChainID(), serial)
 			if err != nil {
 				t.Fatal(err)
 			}
-			blindSig, _ := iss.Issue(func() error { return nil }, blinded)
-			sig, err := blindtoken.Unblind(iss.Public(), serial, blindSig, secret)
+			blindSig, _ := iss.Issue(f.c.ChainID(), func() error { return nil }, blinded)
+			sig, err := blindtoken.Unblind(iss.Public(), f.c.ChainID(), serial, blindSig, secret)
 			if err != nil {
 				t.Fatal(err)
 			}

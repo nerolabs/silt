@@ -55,8 +55,14 @@ import (
 //
 // Timing-correlation (epoch-batching) is the remaining D3 hardening, deferred to the H8
 // mixnet.
+//
+// chainID is the parent's network too, which the token is bound to; the ephemeral node holds no
+// chain, so it has no other way to know it. A zero chainID withdraws nothing.
 func WithdrawDemandTokenPrivately(rng io.Reader, issuerID ports.NodeID, issuerAddr string, issuerPub *rsa.PublicKey,
-	epoch uint64, credit ports.PublishCredit, timeout time.Duration) (demand.Token, ports.NodeID, error) {
+	chainID ports.Hash, epoch uint64, credit ports.PublishCredit, timeout time.Duration) (demand.Token, ports.NodeID, error) {
+	if chainID == (ports.Hash{}) {
+		return demand.Token{}, ports.NodeID{}, fmt.Errorf("private demand withdrawal: no network identity to bind the token to")
+	}
 	eph, err := identity.Generate(rng)
 	if err != nil {
 		return demand.Token{}, ports.NodeID{}, fmt.Errorf("ephemeral identity: %w", err)
@@ -84,7 +90,7 @@ func WithdrawDemandTokenPrivately(rng io.Reader, issuerID ports.NodeID, issuerAd
 	ch := make(chan result, 1)
 	// Node methods run on the single-threaded event loop; post the withdrawal there.
 	loop.Post("api", func() {
-		nd.AcquireDemandTokenWithCredit(rng, issuerID, issuerPub, epoch, credit, func(tok demand.Token, err error) {
+		nd.AcquireDemandTokenWithCredit(rng, issuerID, issuerPub, chainID, epoch, credit, func(tok demand.Token, err error) {
 			ch <- result{tok, err}
 		})
 	})

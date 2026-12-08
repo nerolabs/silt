@@ -1,12 +1,12 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -77,7 +77,7 @@ type parityWorld struct {
 	t       *testing.T
 	regime  string
 	c       *Chain
-	anchors []ed25519.PrivateKey
+	anchors []*hybridsig.PrivateKey
 	drove   map[string][]string
 }
 
@@ -90,7 +90,7 @@ func (w *parityWorld) driven(mirror, evidence string) {
 // every attester. mutate shapes the payload before the roots are computed. carry harvests the
 // head block's precommits as the LastCommit carrier (v5 only; used for committed history, never
 // for a pair).
-func (w *parityWorld) mint(version uint64, proposer ed25519.PrivateKey, attesters []ed25519.PrivateKey, carry bool, mutate func(*Block)) Block {
+func (w *parityWorld) mint(version uint64, proposer *hybridsig.PrivateKey, attesters []*hybridsig.PrivateKey, carry bool, mutate func(*Block)) Block {
 	w.t.Helper()
 	prev, h := w.c.Head()
 	b := &Block{Version: version, Height: h, Prev: prev, Entries: []ports.Entry{entry(byte(h + 40))}}
@@ -130,18 +130,19 @@ func (w *parityWorld) mint(version uint64, proposer ed25519.PrivateKey, attester
 	b.StateRoot, b.LogRoot = &state, &log
 	Sign(b, proposer)
 	attach()
+	w.c.CanonicalCertificate(b) // frozen signers by id, as a proposer commits them
 	return *b
 }
 
 // pair mints the SAME content at v4 and at v5.
-func (w *parityWorld) pair(proposer ed25519.PrivateKey, attesters []ed25519.PrivateKey, mutate func(*Block)) (v4, v5 Block) {
+func (w *parityWorld) pair(proposer *hybridsig.PrivateKey, attesters []*hybridsig.PrivateKey, mutate func(*Block)) (v4, v5 Block) {
 	w.t.Helper()
 	return w.mint(BlockVersionStateRoot, proposer, attesters, false, mutate),
 		w.mint(BlockVersionWitnessable, proposer, attesters, false, mutate)
 }
 
 // commit appends a v5 block (with the carrier) through the node's own door.
-func (w *parityWorld) commit(proposer ed25519.PrivateKey, attesters []ed25519.PrivateKey, mutate func(*Block)) {
+func (w *parityWorld) commit(proposer *hybridsig.PrivateKey, attesters []*hybridsig.PrivateKey, mutate func(*Block)) {
 	w.t.Helper()
 	b := w.mint(BlockVersionWitnessable, proposer, attesters, true, mutate)
 	if err := w.c.Append(b); err != nil {
@@ -186,15 +187,15 @@ func (w *parityWorld) assertParity(pc parityCase) {
 }
 
 // keysFrom mints n deterministic keys from a seed base.
-func keysFrom(base int64, n int) []ed25519.PrivateKey {
-	ks := make([]ed25519.PrivateKey, n)
+func keysFrom(base int64, n int) []*hybridsig.PrivateKey {
+	ks := make([]*hybridsig.PrivateKey, n)
 	for i := range ks {
 		ks[i] = key(base + int64(i))
 	}
 	return ks
 }
 
-func anchorsOf(ks []ed25519.PrivateKey) map[ports.NodeID]bool {
+func anchorsOf(ks []*hybridsig.PrivateKey) map[ports.NodeID]bool {
 	m := map[ports.NodeID]bool{}
 	for _, k := range ks {
 		m[idOf(k)] = true
@@ -331,7 +332,7 @@ func TestV4V5ParityOracle(t *testing.T) {
 		w.assertParity(parityCase{name: "bonded non-anchor proposes (P4 anchor-only arm)", v4: v4, v5: v5, want: ErrLowReputation})
 		// Q1 (bftThreshold(4) = 2) is met by 3 qualified attesters; Q2 wants 3 anchor support and
 		// gets proposer + 1.
-		v4, v5 = w.pair(a[0], []ed25519.PrivateKey{a[1], vals[0], vals[1]}, nil)
+		v4, v5 = w.pair(a[0], []*hybridsig.PrivateKey{a[1], vals[0], vals[1]}, nil)
 		w.assertParity(parityCase{name: "anchor support short (Q2)", v4: v4, v5: v5, want: ErrAnchorRequired})
 	})
 
@@ -362,7 +363,7 @@ func TestV4V5ParityOracle(t *testing.T) {
 		// The attester frozen arm drops the newcomer, leaving the proposer alone. Q1's floor is 0
 		// in a mature epoch, so the refusal is Q3's, by name — a mirror that
 		// still floored at Params.Quorum would say ErrNoQuorum here and break parity.
-		v4, v5 = w.pair(a[0], []ed25519.PrivateKey{newcomer}, nil)
+		v4, v5 = w.pair(a[0], []*hybridsig.PrivateKey{newcomer}, nil)
 		w.assertParity(parityCase{name: "only the newcomer attests (attester frozen arm drops it → Q1 floor 0 → Q3)", v4: v4, v5: v5, want: ErrNoQuorumWeight})
 		w.driven("v5RequiredQuorum", "regime (b): the proposer alone passes Q1 (floor 0) and is refused by Q3, ErrNoQuorumWeight, node rendering")
 	})
@@ -436,7 +437,7 @@ func TestV4V5ParityOracle(t *testing.T) {
 	// against a twin world with the directive OFF, so the arm is the measured discriminator.
 	// ---------------------------------------------------------------------------------------
 	t.Run("recovery-boundary", func(t *testing.T) {
-		build := func(recovery uint64, tag string) (*parityWorld, ed25519.PrivateKey) {
+		build := func(recovery uint64, tag string) (*parityWorld, *hybridsig.PrivateKey) {
 			w := newParityWorld(t, "recovery-boundary/"+tag, 95000, Config{Quorum: 1, MinBond: 1 << 20, ByzantineQuorum: true, MatureValidators: 0,
 				EpochBlocks: 2, LivenessRecoveryHeight: recovery}, nil, drove)
 			fresh := key(95100)
@@ -451,20 +452,20 @@ func TestV4V5ParityOracle(t *testing.T) {
 		a := on.anchors
 		// At the recovery boundary the live set is 24 MiB and the anchors hold 8, so the honest
 		// coalition NEEDS the joiner: the re-base is load-bearing for the accept itself.
-		honest4, honest5 := on.pair(a[0], append(append([]ed25519.PrivateKey(nil), a[1:]...), fresh), nil)
+		honest4, honest5 := on.pair(a[0], append(append([]*hybridsig.PrivateKey(nil), a[1:]...), fresh), nil)
 		assertHonestTwinAccepts(t, on.c, honest5)
 		on.assertParity(parityCase{name: "honest at the recovery boundary (anchors + the joiner)", v4: honest4, v5: honest5})
 		v4, v5 := off.pair(off.anchors[0], off.anchors[1:], nil)
 		off.assertParity(parityCase{name: "honest with the directive OFF (the frozen anchors alone)", v4: v4, v5: v5})
 		// The fresh joiner is LOAD-BEARING: under the live set it qualifies and carries 16 of 24
 		// MiB; under the frozen set it is dropped and nobody is left.
-		v4, v5 = on.pair(a[0], []ed25519.PrivateKey{fresh}, nil)
+		v4, v5 = on.pair(a[0], []*hybridsig.PrivateKey{fresh}, nil)
 		on.assertParity(parityCase{name: "the non-frozen joiner's attestation carries the weight quorum (recovery arm)", v4: v4, v5: v5})
 		on.driven("v5EffectiveEpochSet", "recovery arm: a non-frozen live-qualified attester counts at LivenessRecoveryHeight")
 		on.driven("v5RequireEpochWeightQuorum", "weight summed over the LIVE set at the recovery boundary (accept)")
 		// With the directive OFF the joiner is dropped and the proposer stands alone; Q1's floor is
 		// 0 in a mature epoch, so the refusal is Q3's (2 of 8 MiB), by name.
-		v4, v5 = off.pair(off.anchors[0], []ed25519.PrivateKey{fresh}, nil)
+		v4, v5 = off.pair(off.anchors[0], []*hybridsig.PrivateKey{fresh}, nil)
 		off.assertParity(parityCase{name: "the same block with the directive OFF: the joiner is dropped (Q1 floor 0 → Q3)", v4: v4, v5: v5, want: ErrNoQuorumWeight})
 		v4, v5 = on.pair(fresh, a[1:], nil)
 		on.assertParity(parityCase{name: "the non-frozen joiner PROPOSES at the recovery boundary (P4 recovery re-base)", v4: v4, v5: v5})

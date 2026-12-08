@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -37,7 +37,7 @@ import (
 // proposes, a2 attests, era-1 blocks), configuring NO RegGateActivationHeight so
 // regGateActive is false on the validated path — proving the seenRoot guard runs
 // unconditionally. Returns the chain and the genesis block.
-func sameRootWorld(t *testing.T) (*Chain, *Block, ed25519.PrivateKey, ed25519.PrivateKey) {
+func sameRootWorld(t *testing.T) (*Chain, *Block, *hybridsig.PrivateKey, *hybridsig.PrivateKey) {
 	t.Helper()
 	const minBond = int64(2) << 20
 	a1, a2 := key(9001), key(9002)

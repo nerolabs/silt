@@ -1,12 +1,12 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"reflect"
 	"testing"
 	"unsafe"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -27,7 +27,7 @@ import (
 // and reaches the era-3 predicate. It commits one real block first so the committed
 // state is non-trivial (byRoot/spent/bonded/revLog all populated), then returns the
 // chain positioned at its head, plus the proposer key.
-func era3ValidityChain(t *testing.T) (*Chain, ed25519.PrivateKey) {
+func era3ValidityChain(t *testing.T) (*Chain, *hybridsig.PrivateKey) {
 	t.Helper()
 	prop := key(30201)
 	att1, att2, att3 := key(30202), key(30203), key(30204)
@@ -74,7 +74,7 @@ func era3ValidityChain(t *testing.T) (*Chain, ed25519.PrivateKey) {
 // buildHonestV4 builds a v4 block at the chain head carrying an entry, signed by prop,
 // with roots set to the HONEST post-apply recompute (what a correct proposer computes).
 // Roots are set BEFORE signing so the signature covers them.
-func buildHonestV4(t *testing.T, c *Chain, prop ed25519.PrivateKey) *Block {
+func buildHonestV4(t *testing.T, c *Chain, prop *hybridsig.PrivateKey) *Block {
 	t.Helper()
 	prev, next := c.Head()
 	b := &Block{

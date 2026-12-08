@@ -20,13 +20,13 @@ package genesis
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	_ "embed"
 
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/crypto"
 	"github.com/nerolabs/silt/core/erasure"
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/link"
 	"github.com/nerolabs/silt/core/pipeline"
 	"github.com/nerolabs/silt/core/registry"
@@ -43,11 +43,11 @@ var Manifesto []byte
 var genesisKeySeed = sha256.Sum256([]byte("silt/genesis/v1/founding-key"))
 
 // Key returns the fixed genesis signing key.
-func Key() ed25519.PrivateKey { return ed25519.NewKeyFromSeed(genesisKeySeed[:]) }
+func Key() *hybridsig.PrivateKey { return hybridsig.MustPrivateKey(genesisKeySeed) }
 
 // ID is the genesis proposer's NodeID.
 func ID() ports.NodeID {
-	return sha256.Sum256(Key().Public().(ed25519.PublicKey))
+	return Key().NodeID()
 }
 
 // Options pins the parameters that affect the bytes — chunk size, mode,

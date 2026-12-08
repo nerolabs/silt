@@ -1,10 +1,11 @@
 package bond
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"testing"
 	"time"
+
+	"github.com/nerolabs/silt/core/hybridsig"
 )
 
 // TestMeasure_VerifyCPUBreakdown: where does the per-answer verify CPU go?
@@ -16,7 +17,7 @@ func TestMeasure_VerifyCPUBreakdown(t *testing.T) {
 	if testing.Short() {
 		t.Skip("measurement only")
 	}
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	pub, _, err := hybridsig.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

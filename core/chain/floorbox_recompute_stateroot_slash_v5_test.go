@@ -1,10 +1,10 @@
 package chain
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/nerolabs/silt/core/hybridsig"
 	"github.com/nerolabs/silt/core/statehash"
 	"github.com/nerolabs/silt/ports"
 )
@@ -27,8 +27,8 @@ type slashFixture struct {
 	c        *Chain
 	prevRoot ports.Hash
 	prover   *statehash.Prover
-	proposer ed25519.PrivateKey
-	culprit  ed25519.PrivateKey
+	proposer *hybridsig.PrivateKey
+	culprit  *hybridsig.PrivateKey
 }
 
 // buildSlashFixture seats a proposer (objective) and a culprit, both bonded above MinBond so both
@@ -167,7 +167,7 @@ func (f slashFixture) witnessForSlash(t *testing.T, b Block) StateRootWitness {
 	}
 	// Class M: mature-from-genesis fixture ⇒ everMature already latched (pre=true), no crossing.
 	w.Maturity = latchedMaturityWitness(t, f.prover, f.preValue)
-	return w
+	return withKeyLeaves(t, f.c, f.prover, b, w)
 }
 
 // leafWitness proves one changed per-member/E-R leaf against prevStateRoot, reading the true
