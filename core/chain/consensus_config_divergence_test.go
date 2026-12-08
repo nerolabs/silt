@@ -286,6 +286,12 @@ var configDecls = map[string]configDecl{
 		binding: genesisBind,
 		readIn:  nil,
 	},
+	"SoleProposer": {
+		class:   classConsensusCritical,
+		why:     "A trusted network's one validator: off objective, a block anyone else proposed is invalid. Replicas that disagree accept different blocks, and a replica that names no one accepts a block or a taller fork from any key that reaches it.",
+		binding: genesisBind,
+		readIn:  []string{regimeLegacy},
+	},
 	"EntryBytesCap": {
 		class:   classConsensusCritical,
 		why:     "A strict network's ceiling on one block's encoded entry bytes. Replicas that disagree accept different blocks: one refuses a block the other commits. It is read only on a strict network, which none of these regimes is, so no regime here drives it; TestStrictEntryCeilingOnBothPaths drives it on both validation paths.",
@@ -517,6 +523,7 @@ var configMemberships = map[string]configMembership{
 	"EntryBytesCap":            {carriedAs: "EntryBytesCap"},
 	"PublishKeyRotationBlocks": {carriedAs: "PublishKeyRotationBlocks"},
 	"PublishKeyOverlapBlocks":  {carriedAs: "PublishKeyOverlapBlocks"},
+	"SoleProposer":             {carriedAs: "SoleProposer"},
 	"TokenQuorum":              {carriedAs: "TokenQuorum"},
 	"StrictPayloads":           {carriedAs: "StrictPayloads"},
 	"DrawWindowSeconds":        {carriedAs: "DrawWindowSeconds"},
@@ -634,6 +641,8 @@ func perturbConfig(cfg Config, field string) (Config, bool) {
 		cfg.PublishKeyRotationBlocks = 1 << 40 // read only on a strict network, which no regime is
 	case "PublishKeyOverlapBlocks":
 		cfg.PublishKeyOverlapBlocks = 1 << 40
+	case "SoleProposer":
+		cfg.SoleProposer = ports.HashBytes([]byte("not-the-fixture-proposer")) // the legacy fixture's proposer is someone else
 	case "TokenIssuers":
 		cfg.TokenIssuers = []ports.NodeID{ports.HashBytes([]byte("not-an-issuer"))} // no fixture signer is named
 	case "StackedActivationHeight":
@@ -1106,6 +1115,9 @@ func TestConsensusVerdictIsNotAFunctionOfLocalConfig(t *testing.T) {
 		// Genesis-committed since 6 Dec 2026 (ConsensusParams key 31). Before, it was a node-local
 		// RequireTokens setting this table could not see: the hole the commit closes.
 		"TokenQuorum": {regimeEpochs, regimeLegacy, regimeObjective, regimeTrustedOptOut, regimeYoungAnchors},
+		// Genesis-committed since 8 Dec 2026 (ConsensusParams key 34): a trusted network's one
+		// validator. Read only off objective, so it moves the legacy regime alone.
+		"SoleProposer": {regimeLegacy},
 	}
 	if !reflect.DeepEqual(got, wantDivergence) {
 		t.Fatalf("the CONFIG DIVERGENCE MAP changed.\n  got:  %v\n  want: %v\n"+

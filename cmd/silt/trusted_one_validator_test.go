@@ -37,9 +37,11 @@ func TestTrustedValidatorTakesNoQuorumOrAttesters(t *testing.T) {
 
 // TestTrustedOneValidatorGatesAreInPlace is a source gate on daemon.go's text and order: the
 // one-validator refusal runs before -join's genesis read (on -attesters) and again in the chain-role
-// gate after it and before chain.New (on the final -quorum), and a trusted validator's replica is
-// set to refuse other proposers right after chain.New. It sees only text and order.
-// RUNTIME GATE: TestTrustedValidatorRefusesAQuorumOrAttesters and TestTwoTrustedValidatorsKeepTheirOwnChains (e2e).
+// gate after it and before chain.New (on the final -quorum); the network's sole proposer is resolved
+// before chain.New and passed into its config, for every role; and a restart checks that a trusted
+// genesis names its validator before it compares the committed params. It sees only text and order.
+// RUNTIME GATES: TestTrustedValidatorTakesNoQuorumOrAttesters, TestTrustedSoleProposerResolution,
+// TestARestartRefusesAnOldTrustedGenesis and TestTwoTrustedValidatorsKeepTheirOwnChains (e2e).
 func TestTrustedOneValidatorGatesAreInPlace(t *testing.T) {
 	src, err := os.ReadFile("daemon.go")
 	if err != nil {
@@ -49,9 +51,18 @@ func TestTrustedOneValidatorGatesAreInPlace(t *testing.T) {
 	early := strings.Index(s, "if err := trustedRunsOneValidator(*objective, *minRep, q, *attesters); err != nil {")
 	join := strings.Index(s, "joinNetwork(fs, *storeDir, *bootstrap, *expectNetwork)")
 	gate := strings.Index(s, "if err := trustedRunsOneValidator(*objective, *minRep, *quorum, *attesters); err != nil {")
+	resolve := strings.Index(s, "soleID, spErr := trustedSoleProposer(!useObjective, *validator, id, *soleProposer)")
 	build := strings.Index(s, "ch = chain.New(chain.Config{")
-	sole := strings.Index(s, "if *validator && !useObjective {\n\t\t\tch.SetSoleProposer(id)")
-	if early < 0 || join < 0 || gate < 0 || build < 0 || sole < 0 || !(early < join && join < gate && gate < build && build < sole) {
-		t.Fatalf("SOURCE GATE: daemon.go must run the one-validator refusal before -join, again before chain.New, and set the sole proposer after it (offsets: early %d, join %d, gate %d, build %d, sole %d); RUNTIME GATE: TestTrustedValidatorRefusesAQuorumOrAttesters", early, join, gate, build, sole)
+	field := strings.Index(s, "SoleProposer: soleID,")
+	restart := strings.Index(s, "if err := trustedGenesisCheck(ch, useObjective); err != nil {")
+	params := strings.Index(s, "if err := ch.CheckConsensusParams(cfg.BondLabelSamples); err != nil {")
+	if early < 0 || join < 0 || gate < 0 || resolve < 0 || build < 0 || field < 0 || restart < 0 || params < 0 ||
+		!(early < join && join < gate && gate < resolve && resolve < build && build < field && field < restart && restart < params) {
+		t.Fatalf("SOURCE GATE: daemon.go must run the one-validator refusal before -join and again before chain.New, resolve the sole proposer before chain.New and commit it in its config, "+
+			"and check a trusted genesis names its validator before comparing params (offsets: early %d, join %d, gate %d, resolve %d, build %d, field %d, restart %d, params %d)",
+			early, join, gate, resolve, build, field, restart, params)
+	}
+	if strings.Contains(s, "SetSoleProposer") {
+		t.Fatal("SOURCE GATE: the sole proposer comes from the genesis; no role sets it on its own replica")
 	}
 }

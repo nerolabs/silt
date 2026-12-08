@@ -1774,14 +1774,11 @@ var (
 
 // Chain is a validator's replica plus the rules for growing it.
 type Chain struct {
-	// soleProposer, when set, is the only proposer this replica takes a block from (soleproposer.go).
-	soleProposer    ports.NodeID
-	soleProposerSet bool
-	cfg             Config
-	rep             func(ports.NodeID) int64
-	blocks          blockVec
-	byRoot          pmap[ports.Hash, ports.Entry]
-	revoked         map[ports.Hash]bool
+	cfg     Config
+	rep     func(ports.NodeID) int64
+	blocks  blockVec
+	byRoot  pmap[ports.Hash, ports.Entry]
+	revoked map[ports.Hash]bool
 	// revLog is the CT-style transparency log (core/translog): every honored
 	// revocation and un-revocation is appended as an event, in commit order, so a
 	// takedown can be PROVEN recorded (inclusion) and history can't be silently
@@ -2292,6 +2289,9 @@ func (c *Chain) proposerQualifiedAt(id ports.NodeID, h uint64) bool {
 			return c.launchAnchor(id)
 		}
 		return c.bonded[id] >= c.cfg.MinBond || c.launchAnchor(id)
+	}
+	if c.foreignProposerID(id) {
+		return false // a trusted network's genesis names its one validator (soleproposer.go)
 	}
 	return c.rep(id) >= c.cfg.MinProposerRep
 }
@@ -3933,6 +3933,9 @@ func (c *Chain) ValidateProposal(b *Block) error {
 			return fmt.Errorf("%w: proposer %s bonded %d, needs %d",
 				ErrLowReputation, id, c.bonded[id], c.cfg.MinBond)
 		}
+		if c.foreignProposerID(b.ProposerID()) {
+			return &ForeignProposerError{Proposer: b.ProposerID(), Height: b.Height}
+		}
 		return fmt.Errorf("%w: proposer %s has %d, needs %d",
 			ErrLowReputation, b.ProposerID(), c.rep(b.ProposerID()), c.cfg.MinProposerRep)
 	}
@@ -4501,16 +4504,10 @@ func (c *Chain) Append(b Block) error {
 		if err := c.admitArchived(&b); err != nil {
 			return err
 		}
-		if err := c.foreignProposer(&b); err != nil {
-			return err
-		}
 		c.apply(b)
 		return nil
 	}
 	if err := c.ValidateCommit(&b); err != nil {
-		return err
-	}
-	if err := c.foreignProposer(&b); err != nil {
 		return err
 	}
 	c.apply(b)
@@ -5716,13 +5713,6 @@ func (c *Chain) Reconcile(fork []Block) (bool, error) {
 	for i := 1; i < len(fork); i++ {
 		if err := tmp.Append(fork[i]); err != nil {
 			return false, fmt.Errorf("reconcile: fork block %d (height %d): %w", i, fork[i].Height, err)
-		}
-	}
-	// A sole-proposer (trusted) replica never adopts another validator's block, however heavy the
-	// fork: every block above replayed from our genesis, so the proposer it names signed it.
-	for i := 1; i < len(fork); i++ {
-		if err := c.foreignProposer(&fork[i]); err != nil {
-			return false, err
 		}
 	}
 	// THE WEAK-SUBJECTIVITY PERIOD. A fork whose head lies more than the period past this node's

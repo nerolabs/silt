@@ -7,24 +7,25 @@ import (
 	"github.com/nerolabs/silt/ports"
 )
 
-// A trusted network (-min-rep 0) runs exactly one validator. Its replica is set to that
-// validator's own ID, and from then on it takes no block proposed by anyone else: not as a
-// proposal it would sign (the node asks ForeignProposer), not as a committed block (Append), and
-// not inside a fork offered to Reconcile.
-// Two trusted validators each commit their own blocks, and without this the one with the higher
-// head hash would be reorged onto the other's history. Refusing keeps every trusted validator's
-// chain its own; the node reports the other validator so the operator can remove it.
+// A trusted network (-min-rep 0) runs exactly one validator, and its genesis names it
+// (Config.SoleProposer, ConsensusParams key 34). Off objective, a block proposed by anyone else is
+// invalid on every replica: proposerQualifiedAt refuses it, so ValidateProposal, ValidateCommit,
+// Append, Reconcile and the v5 composition (v5RequireProposerQualified) all do.
 //
-// It is replica-local policy, not consensus: no genesis field carries it, a follower never sets it,
-// and the validator's own persisted history replays without it (Reload).
+// Why it is a validity rule and not a node's own policy: a trusted network needs no attestation
+// (-quorum 0) and has no finality gate, and -min-rep 0 qualifies every key. Without the name, any
+// key that reaches a follower could push it a block, or offer it a taller fork that fork choice
+// adopts. With it, every role (validator, follower, floor box) refuses the same blocks.
+//
+// The refusal is a *ForeignProposerError naming the proposer, so the node can report another
+// validator (node/othervalidator.go). Every path checks the proposer's signature before it asks
+// whether the proposer qualifies, so a forged block names no one.
 
-// ErrForeignProposer is the refusal of a block proposed by another validator on a sole-proposer
-// replica. The error is a *ForeignProposerError, which names the proposer.
-var ErrForeignProposer = errors.New("chain: block proposed by another validator; a trusted network runs one validator")
+// ErrForeignProposer is the refusal of a block proposed by someone other than the validator a
+// trusted network's genesis names. The error is a *ForeignProposerError, which names the proposer.
+var ErrForeignProposer = errors.New("chain: block proposed by another validator; this trusted network's genesis names a different one")
 
-// ForeignProposerError names the other validator. It is returned only for a block whose own
-// checks passed (ancestry to this replica and the proposer signature), so a forged block can
-// never name someone.
+// ForeignProposerError names the other proposer.
 type ForeignProposerError struct {
 	Proposer ports.NodeID
 	Height   uint64
@@ -36,37 +37,40 @@ func (e *ForeignProposerError) Error() string {
 
 func (e *ForeignProposerError) Is(target error) bool { return target == ErrForeignProposer }
 
-// SetSoleProposer makes this replica refuse any block not proposed by id.
-func (c *Chain) SetSoleProposer(id ports.NodeID) {
-	c.soleProposer = id
-	c.soleProposerSet = true
+// SoleProposer reports the validator this network's config names, and whether it names one.
+func (c *Chain) SoleProposer() (ports.NodeID, bool) {
+	return c.cfg.SoleProposer, c.cfg.SoleProposer != (ports.NodeID{})
 }
 
-// SoleProposer reports the ID set by SetSoleProposer.
-func (c *Chain) SoleProposer() (ports.NodeID, bool) { return c.soleProposer, c.soleProposerSet }
+// foreignProposerID reports whether id is not the validator a trusted network names. It is false
+// on a network that names no one, and on an objective network, where the field is never set.
+func (c *Chain) foreignProposerID(id ports.NodeID) bool {
+	sole, named := c.SoleProposer()
+	return named && id != sole
+}
 
-// ForeignProposer is the refusal for b on a sole-proposer replica, or nil. Append and Reconcile
-// apply it themselves; a node judging a proposal calls it after ValidateProposal passes, so the
-// block's own checks (its parent, its proposer signature) run first and a forged block names no one.
-// ValidateProposal itself stays the network's rule, identical on every replica.
-func (c *Chain) ForeignProposer(b *Block) error { return c.foreignProposer(b) }
+// ErrTrustedGenesisUnnamed is a trusted network's genesis that names no validator: one minted
+// before the field existed. Such a network accepts a block or a fork from any key that reaches it,
+// so a node refuses to found it, join it or restart on it.
+var ErrTrustedGenesisUnnamed = errors.New("chain: this trusted network's genesis names no validator (it predates -sole-proposer), " +
+	"so any key that reaches a node could propose its blocks. Start a new trusted network with this release; its genesis names the validator")
 
-// foreignProposer is the refusal for b on a sole-proposer replica, or nil.
-func (c *Chain) foreignProposer(b *Block) error {
-	if !c.soleProposerSet || b.Height == 0 {
-		return nil
-	}
-	if p := b.ProposerID(); p != c.soleProposer {
-		return &ForeignProposerError{Proposer: p, Height: b.Height}
+// ErrSoleProposerOnObjective is an objective network's genesis that names a sole proposer. An
+// objective network's proposers are its bonded validators, and the field is read only off
+// objective, so naming one would commit a rule nobody applies.
+var ErrSoleProposerOnObjective = errors.New("chain: an objective network's genesis names no sole proposer; only a trusted network (-min-rep 0) does")
+
+// TrustedGenesisNamesValidator checks a genesis's committed params against the sole-proposer rule:
+// a trusted network (no bond floor, or no params at all) must name its validator, and an objective
+// network must not name one.
+func TrustedGenesisNamesValidator(p *ConsensusParams) error {
+	switch {
+	case p == nil:
+		return ErrTrustedGenesisUnnamed
+	case p.MinBond > 0 && p.SoleProposer != nil:
+		return ErrSoleProposerOnObjective
+	case p.MinBond == 0 && p.SoleProposer == nil:
+		return ErrTrustedGenesisUnnamed
 	}
 	return nil
 }
-
-// ErrTrustedGenesisUnnamed is a trusted network's genesis that names no validator.
-var ErrTrustedGenesisUnnamed = errors.New("chain: this trusted network's genesis names no validator")
-
-// ErrSoleProposerOnObjective is an objective network's genesis that names a sole proposer.
-var ErrSoleProposerOnObjective = errors.New("chain: an objective network names no sole proposer")
-
-// TrustedGenesisNamesValidator checks a genesis's params against the sole-proposer rule.
-func TrustedGenesisNamesValidator(p *ConsensusParams) error { return nil }
