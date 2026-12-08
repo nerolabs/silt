@@ -841,7 +841,7 @@ func (t *Transport) finishDial(id ports.NodeID, call *dialCall) {
 // fails now rather than waiting out its ladder. A relay that cannot reach its target yet (a NATed
 // peer that has not re-registered after a restart), a dial that timed out, an address not yet
 // known: each may clear within the request's ladder, so those frames drop as before and the
-// request's retries stay worth having (the cross-NAT restart drill, #69, depends on them).
+// request's retries stay worth having (the cross-NAT restart drill, integration/nat with RESTART=1, depends on them).
 func (t *Transport) lastResort(to ports.NodeID, frame []byte, tag frameTag, refused bool) {
 	if t.writeViaCtrlLane(to, frame) {
 		return

@@ -141,7 +141,7 @@ func TestALiveButSilentPeerStillGetsItsRetries(t *testing.T) {
 //
 // A relay that cannot splice to its target says nothing final about the peer: a NATed peer that
 // has not re-registered after a restart is back within seconds, and the request's retries are what
-// reach it (the cross-NAT restart drill, #69). So that frame drops as before and its request waits
+// reach it (the cross-NAT restart drill, integration/nat with RESTART=1). So that frame drops as before and its request waits
 // out its ladder; only the peer's own port refusing is undeliverable.
 func TestARelayPathThatFailsStillGetsTheRequestsRetries(t *testing.T) {
 	cfg := node.DefaultConfig()
