@@ -38,6 +38,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -91,6 +92,8 @@ type Transport struct {
 	listenAddr    string
 	ln            net.Listener
 	handler       func(from ports.NodeID, msg ports.Message)
+	// onUndeliverable hears of a frame dropped for want of any path (SetOnUndeliverable).
+	onUndeliverable func(ports.Undeliverable)
 	// inbound bounds the in-flight decoded-message working set so a fast or
 	// adversarial sender can't outrun the single loop and OOM the node (see
 	// inbound.go). nil-safe via a cap of 0 = unbounded; the daemon sets a real
@@ -483,6 +486,29 @@ func (t *Transport) SetHandler(h func(from ports.NodeID, msg ports.Message)) {
 	t.handler = h
 }
 
+// SetOnUndeliverable registers f to hear of every frame this transport drops because no path to
+// its peer worked: every address refused or failed to dial, and no other lane took it. f runs on
+// the loop, as the handler does. Without it such a frame was dropped with only a debug line, and
+// the request it carried waited out its whole timeout and retry ladder for a peer whose port had
+// already refused the connection.
+func (t *Transport) SetOnUndeliverable(f func(ports.Undeliverable)) { t.onUndeliverable = f }
+
+// frameTag names the message a frame carries, so a drop can be reported against it.
+type frameTag struct {
+	rid  uint64
+	kind ports.MsgKind
+}
+
+// undeliverable reports a dropped frame on the loop.
+func (t *Transport) undeliverable(to ports.NodeID, tag frameTag, err error) {
+	f := t.onUndeliverable
+	if f == nil {
+		return
+	}
+	u := ports.Undeliverable{To: to, RID: tag.rid, Kind: tag.kind, Err: err}
+	t.loop.Post("undeliverable", func() { f(u) })
+}
+
 // SetInboundCap bounds the in-flight inbound working set to capBytes so a fast or
 // adversarial sender can't outrun the single loop and OOM the node (inbound.go).
 // capBytes <= 0 = unbounded (the sim/test default). The daemon wires it from
@@ -604,6 +630,7 @@ func (t *Transport) Send(to ports.NodeID, msg ports.Message) error {
 			to, inFlight, share, len(frame))
 	}
 	t.traffic.sent(msg.Kind, len(frame))
+	tag := frameTag{rid: msg.RID, kind: msg.Kind}
 	// THE CONTROL LANE. A frame small enough to be starved goes on the connection
 	// bulk never touches, so it is not queued behind a multi-megabyte payload in one
 	// ordered stream — the wedge's last cause, measured at 2488x on the fixture in
@@ -612,11 +639,11 @@ func (t *Transport) Send(to ports.NodeID, msg ports.Message) error {
 	// would misreport.
 	if ctrlLaneEligible(len(frame)) && !freshDial {
 		if pc := t.ctrlLaneFor(to, pair); pc != nil {
-			go t.deliverOnCtrl(to, pc, pair, frame)
+			go t.deliverOnCtrl(to, pc, pair, frame, tag)
 			return nil
 		}
 	}
-	go t.deliver(to, pair, frame, freshDial)
+	go t.deliver(to, pair, frame, freshDial, tag)
 	return nil
 }
 
@@ -699,11 +726,11 @@ func (t *Transport) ctrlLaneFor(to ports.NodeID, pair addrPair) *peerConn {
 // take the frame with it. The lane is an optimisation over the shared conn, so its
 // failure mode has to be the shared conn — anything else makes adding a second
 // connection a way to LOSE messages that one connection delivered.
-func (t *Transport) deliverOnCtrl(to ports.NodeID, pc *peerConn, pair addrPair, frame []byte) {
+func (t *Transport) deliverOnCtrl(to ports.NodeID, pc *peerConn, pair addrPair, frame []byte, tag frameTag) {
 	if err := pc.write(frame); err != nil {
 		t.logf(ports.LogDebug, "control lane write failed — falling back to the shared conn", "to", to, "err", err)
 		t.dropCtrlConn(to, pc)
-		t.deliver(to, pair, frame, false) // owns the budget release from here
+		t.deliver(to, pair, frame, false, tag) // owns the budget release from here
 		return
 	}
 	t.outbound.release(to, int64(len(frame)))
@@ -718,7 +745,7 @@ func (t *Transport) deliverOnCtrl(to ports.NodeID, pc *peerConn, pair addrPair, 
 // LAN — and a direct failure falls back to the relay in the same
 // delivery; if the relay then reaches the peer, the direct address was
 // stale (the peer moved behind a NAT) and is dropped from the book.
-func (t *Transport) deliver(to ports.NodeID, pair addrPair, frame []byte, freshDial bool) {
+func (t *Transport) deliver(to ports.NodeID, pair addrPair, frame []byte, freshDial bool, tag frameTag) {
 	// The frame is retained for the whole of this call — through the dial, the
 	// wait on the peer's write mutex, and the write into a possibly-full socket
 	// buffer — so the budget is held for exactly that long.
@@ -743,11 +770,12 @@ func (t *Transport) deliver(to ports.NodeID, pair addrPair, frame []byte, freshD
 			return
 		}
 		t.logf(ports.LogDebug, "no path to peer", "to", to)
+		t.undeliverable(to, tag, errNoPath)
 		return
 	}
 	if freshDial {
 		if t.dialAndWrite(to, pair, frame) == nil {
-			t.lastResort(to, frame)
+			t.lastResort(to, frame, tag)
 		}
 		return
 	}
@@ -763,12 +791,12 @@ func (t *Transport) deliver(to ports.NodeID, pair addrPair, frame []byte, freshD
 		if call.pc != nil && call.pc.write(frame) == nil {
 			return
 		}
-		t.lastResort(to, frame)
+		t.lastResort(to, frame, tag)
 		return
 	}
 	defer t.finishDial(to, call)
 	if call.pc = t.dialAndWrite(to, pair, frame); call.pc == nil {
-		t.lastResort(to, frame)
+		t.lastResort(to, frame, tag)
 	}
 }
 
@@ -806,12 +834,17 @@ func (t *Transport) finishDial(id ports.NodeID, call *dialCall) {
 // lastResort tries the control lane for a frame that has no other path, and says
 // so when that fails too. A frame dropped here is the transport's documented loss
 // semantics — the core's timeouts own the retry — but it is never dropped silently.
-func (t *Transport) lastResort(to ports.NodeID, frame []byte) {
+func (t *Transport) lastResort(to ports.NodeID, frame []byte, tag frameTag) {
 	if t.writeViaCtrlLane(to, frame) {
 		return
 	}
 	t.logf(ports.LogDebug, "every dial to peer failed — frame dropped", "to", to, "bytes", len(frame))
+	t.undeliverable(to, tag, errNoPath)
 }
+
+// errNoPath is the reason a frame is undeliverable: no address of its peer could be dialled, and
+// no lane to it is open.
+var errNoPath = errors.New("tcpnet: every path to the peer failed")
 
 // dialAndWrite dials to, direct address first and then the relay form, adopts the
 // conn, writes frame on it and starts its read loop. It returns the conn, or nil if
