@@ -40,6 +40,7 @@ import (
 	"github.com/nerolabs/silt/adapters/lan"
 	"github.com/nerolabs/silt/adapters/logfile"
 	"github.com/nerolabs/silt/adapters/markstore"
+	"github.com/nerolabs/silt/adapters/memstore"
 	"github.com/nerolabs/silt/adapters/nodestore"
 	"github.com/nerolabs/silt/adapters/proofcache"
 	"github.com/nerolabs/silt/adapters/relay"
@@ -1343,7 +1344,10 @@ func cmdDaemon(args []string) error {
 		pkRotation, pkOverlap := committedPublishKeyWindows(*strictPayloads, len(tokenIssuerIDs)+len(pinnedKeys), *publishKeyRotation, *publishKeyOverlap, effEpoch)
 		// A trusted network's genesis names its one validator, and every replica refuses a block
 		// anyone else proposes (soleproposer.go).
-		soleID, spErr := trustedSoleProposer(!useObjective, *validator, id, *soleProposer)
+		// The -forge-block adversary proposes on another validator's trusted network, so it names
+		// that validator as a follower does (-sole-proposer) and mints the network's genesis.
+		namesItself := *validator && *forgeBlock == ""
+		soleID, spErr := trustedSoleProposer(!useObjective, namesItself, id, *soleProposer)
 		if spErr != nil {
 			return spErr
 		}
@@ -1541,7 +1545,17 @@ func cmdDaemon(args []string) error {
 			if err := gp.HandOffNeedsEpochs(); err != nil {
 				return fmt.Errorf("genesis: refusing to mint this network — %w. Set -epoch-blocks (the default for an untrusted network is 8), or run without -anchors", err)
 			}
-			if gb, gh, _, gerr := genesis.Build(store, &gp); gerr == nil {
+			gb, gh, _, gerr := genesis.Build(store, &gp)
+			if gerr != nil {
+				// The genesis block does not depend on where its manifesto is stored. A store with
+				// no room for it (a -capacity smaller than the manifesto) still mints this network's
+				// genesis, from memory; this node just does not host the manifesto. Without this the
+				// chain stayed empty and the validator's first proposal became a height-0 block that
+				// commits no rules, and so names no trusted validator.
+				fmt.Fprintln(os.Stderr, "genesis seed:", gerr, "— minting the genesis in memory; this node does not host the founding manifesto")
+				gb, gh, _, gerr = genesis.Build(memstore.New(), &gp)
+			}
+			if gerr == nil {
 				if err := ch.AppendGenesis(gb); err == nil {
 					gbh := gb.Hash()
 					fmt.Printf("genesis: %s\n", gh)
@@ -1555,7 +1569,7 @@ func cmdDaemon(args []string) error {
 					}
 				}
 			} else {
-				fmt.Fprintln(os.Stderr, "genesis seed:", gerr)
+				fmt.Fprintln(os.Stderr, "genesis:", gerr)
 			}
 		}
 		if *joinFlag {

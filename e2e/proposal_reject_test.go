@@ -43,7 +43,7 @@ func TestForgedBlockRejectedOverTCP(t *testing.T) {
 	bootA := pa[1] + "@" + pa[2]
 
 	f := startDaemon(t, "F(forger)", rejectVal(t.TempDir(),
-		"-bootstrap", bootA, "-forge-block", idA, "-id-seed", "8002")...)
+		"-bootstrap", bootA, "-forge-block", idA, "-sole-proposer", idA, "-id-seed", "8002")...)
 	f.waitFor(t, reBootstrap, 20*time.Second)
 
 	// The forger reports that the honest validator refused its forged proposal.

@@ -51,7 +51,7 @@ func TestTrustedOneValidatorGatesAreInPlace(t *testing.T) {
 	early := strings.Index(s, "if err := trustedRunsOneValidator(*objective, *minRep, q, *attesters); err != nil {")
 	join := strings.Index(s, "joinNetwork(fs, *storeDir, *bootstrap, *expectNetwork)")
 	gate := strings.Index(s, "if err := trustedRunsOneValidator(*objective, *minRep, *quorum, *attesters); err != nil {")
-	resolve := strings.Index(s, "soleID, spErr := trustedSoleProposer(!useObjective, *validator, id, *soleProposer)")
+	resolve := strings.Index(s, "soleID, spErr := trustedSoleProposer(!useObjective, namesItself, id, *soleProposer)")
 	build := strings.Index(s, "ch = chain.New(chain.Config{")
 	field := strings.Index(s, "SoleProposer: soleID,")
 	restart := strings.Index(s, "if err := trustedGenesisCheck(ch, useObjective); err != nil {")
@@ -61,6 +61,9 @@ func TestTrustedOneValidatorGatesAreInPlace(t *testing.T) {
 		t.Fatalf("SOURCE GATE: daemon.go must run the one-validator refusal before -join and again before chain.New, resolve the sole proposer before chain.New and commit it in its config, "+
 			"and check a trusted genesis names its validator before comparing params (offsets: early %d, join %d, gate %d, resolve %d, build %d, field %d, restart %d, params %d)",
 			early, join, gate, resolve, build, field, restart, params)
+	}
+	if !strings.Contains(s, `namesItself := *validator && *forgeBlock == ""`) {
+		t.Fatal("SOURCE GATE: daemon.go must name the validator itself for every validator but the -forge-block adversary (the string namesItself := *validator && *forgeBlock == \"\")")
 	}
 	if strings.Contains(s, "SetSoleProposer") {
 		t.Fatal("SOURCE GATE: daemon.go contains the string SetSoleProposer; the sole proposer comes from the genesis, and no role sets it on its own replica")

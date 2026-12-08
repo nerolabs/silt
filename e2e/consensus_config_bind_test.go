@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/nerolabs/silt/adapters/chainstore"
+	"github.com/nerolabs/silt/adapters/identity"
 	"github.com/nerolabs/silt/adapters/memstore"
 	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/core/genesis"
@@ -66,7 +67,9 @@ func TestGenesisHashMovesWithTheConsensusConfig(t *testing.T) {
 	}
 	h64, cfg64 := mint("cfgbind-mint-64", "4841", "64")
 	h32, cfg32 := mint("cfgbind-mint-32", "4842", "32")
-	h64again, _ := mint("cfgbind-mint-64-again", "4843", "64")
+	// The same identity as the first: a trusted genesis names its validator, so the same consensus
+	// config means the same validator too.
+	h64again, _ := mint("cfgbind-mint-64-again", "4841", "64")
 
 	if h64 == h32 {
 		t.Fatalf("THE BIND IS DECORATION: -bond-label-k 64 and 32 minted the SAME genesis block %s. "+
@@ -107,7 +110,10 @@ func TestDaemonRefusesToStartOnADivergentConsensusConfig(t *testing.T) {
 	// A committed genesis for a network whose bond verifier uses k=64. Every other field
 	// is left at zero: this test asserts on the -bond-label-k line specifically, and
 	// pinning the rest would only re-encode the daemon's flag defaults in a second place.
-	committed := chain.ConsensusParams{BondLabelSamples: 64}
+	// The genesis names this daemon (seed 4844) as the trusted network's validator, as every
+	// trusted genesis must.
+	self := identity.FromSeed(4844).NodeID()
+	committed := chain.ConsensusParams{BondLabelSamples: 64, SoleProposer: &self}
 	gb, _, _, err := genesis.Build(memstore.New(), &committed)
 	if err != nil {
 		t.Fatalf("build the committed genesis: %v", err)

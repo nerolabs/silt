@@ -56,6 +56,9 @@ func TestUnplaceablePublishFailsExplicitlyThenSucceedsOnRetry(t *testing.T) {
 	peer := a.waitFor(t, rePeer, 20*time.Second)
 	bootstrapA := peer[1] + "@" + peer[2]
 	regRef := a.waitFor(t, reRegistry, 20*time.Second)[1]
+	// The validator's first commit saves its chain, genesis entry included, so the entry count
+	// read below is the chain's and does not move under the publish for that reason.
+	a.waitFor(t, reOwnFirstCommit, 90*time.Second)
 
 	// Two holders that are full: a one-byte pledge refuses every chunk.
 	for _, seed := range []string{"4862", "4863"} {
@@ -103,7 +106,7 @@ func TestUnplaceablePublishFailsExplicitlyThenSucceedsOnRetry(t *testing.T) {
 	if link == "" {
 		t.Fatalf("the retry printed no link:\n%s", out)
 	}
-	a.waitFor(t, reCommitted, 20*time.Second)
+	a.waitFor(t, reCommittedEntry, 20*time.Second) // the publish's block, not the first commit's
 	if after := committedEntries(t, storeA); after == before {
 		t.Fatalf("the retry printed a link but committed no entry (still %s)", after)
 	}
@@ -136,6 +139,9 @@ func TestPublishToUnreachableHoldersFailsExplicitlyThenSucceedsOnRetry(t *testin
 	peer := a.waitFor(t, rePeer, 20*time.Second)
 	bootstrapA := peer[1] + "@" + peer[2]
 	regRef := a.waitFor(t, reRegistry, 20*time.Second)[1]
+	// The validator's first commit saves its chain, genesis entry included, so the entry count
+	// read below is the chain's and does not move under the publish for that reason.
+	a.waitFor(t, reOwnFirstCommit, 90*time.Second)
 
 	var holders []*daemon
 	for _, seed := range []string{"4867", "4868"} {
@@ -189,7 +195,7 @@ func TestPublishToUnreachableHoldersFailsExplicitlyThenSucceedsOnRetry(t *testin
 	if link == "" {
 		t.Fatalf("the retry printed no link:\n%s", out)
 	}
-	a.waitFor(t, reCommitted, 20*time.Second)
+	a.waitFor(t, reCommittedEntry, 20*time.Second) // the publish's block, not the first commit's
 	dst := filepath.Join(t.TempDir(), "fetched.bin")
 	runClientStderr(t, "swarm", "get", link, "-o", dst, "-peers", bootstrapA, "-registry", regRef)
 	got, err := os.ReadFile(dst)
@@ -200,3 +206,7 @@ func TestPublishToUnreachableHoldersFailsExplicitlyThenSucceedsOnRetry(t *testin
 		t.Fatalf("the retried publish did not fetch bit-perfect: got %d bytes, want %d", len(got), len(want))
 	}
 }
+
+// reCommittedEntry is a committed block that carries an entry: a publish, not the validator's first
+// commit of its own publish key.
+var reCommittedEntry = regexp.MustCompile(`chain: committed block \d+ \([1-9]\d* entries`)
