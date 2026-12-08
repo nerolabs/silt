@@ -150,6 +150,7 @@ var nodeConfigDecls = map[string]nodeConfigDecl{
 	"FetchAttempts":               {class: nodeClassLocal, why: "Chunk-fetch provider re-sweeps under transient failure."},
 	"FetchBackoff":                {class: nodeClassLocal, why: "Base delay between fetch re-sweeps."},
 	"HolderCooldown":              {class: nodeClassLocal, why: "Negative cache on holders that timed out."},
+	"RefusedCooldown":             {class: nodeClassLocal, why: "How long THIS node skips re-dialling a peer whose every path was just refused. Transport scheduling; no verdict reads it."},
 	"BondAuditInterval":           {class: nodeClassLocal, why: "How often THIS node challenges peers' bonds. It drives the LOCAL reputation view, which the objective path deliberately does not read (D2 / red-team F6)."},
 	"BondMaxAge":                  {class: nodeClassLocal, why: "Local decay of un-re-proven standing in the reputation view. The ON-CHAIN lapse is chain.Config.BondTTLBlocks, which IS carried."},
 	"ChainSyncInterval":           {class: nodeClassLocal, why: "Reconcile cadence. It changes WHEN this node catches up, never WHAT it accepts."},
