@@ -30,7 +30,7 @@ git clone https://github.com/nerolabs/silt && cd silt
 
 That starts a small silt network on your own machine — three validators and a storage node, on
 loopback only — and prints the address of the web UI and the commands to publish and fetch. Ctrl-C
-stops it. You need Go 1.26.5 or newer to build it from source; there are no binary releases.
+stops it. You need Go 1.27.2 or newer to build it from source; there are no binary releases.
 
 ## Break it
 
@@ -200,7 +200,7 @@ a security property, not a courtesy.
 
 ## Build
 
-Requires Go 1.26.5 or newer. No cgo, no native toolkit.
+Requires Go 1.27.2 or newer. No cgo, no native toolkit.
 
 ```sh
 go build ./cmd/silt                 # single binary at ./silt
