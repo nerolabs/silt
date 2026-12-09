@@ -346,6 +346,11 @@ else
   # above never committed either) — crediting that as C2-b PASS would fake-green the
   # whole property.
   echo "  s1's verdict line was: ${CAP:-<empty>}"
+  echo "  -- s1 after its restart with the capture attempt (last 25 lines) --"
+  dc logs s1 2>&1 | tail -25 | sed 's/^/    /'
+  echo "  -- s2's node log, the proposal path (last 15 matching lines) --"
+  dc exec -T s2 sh -c 'cat /data/debug.log' 2>/dev/null | grep -E 'gather/prepare|ChainHead|propos' | tail -15 | sed 's/^/    /'
+  echo "  -- heads: s1 $(head_height s1), s2 $(head_height s2) --"
   fail "C2-b: NO block beyond the anchored ceiling h${h_ceiling}, but NO training-wheels gate reason surfaced in s2's node log (REASON='${REASON}') — cannot distinguish the standing/anchor gate refusing the Sybil's proposal from a chain that simply never runs (a dead swarm) or a proposal that never reached s2. Expected s2 to log 'gather/prepare: REJECTED (ValidateProposal)' with '… is not a launch anchor', 'immature network requires anchor' or 'reputation below threshold'. The anchored C2-a positive control must commit AND that specific refusal must appear."
 fi
 
