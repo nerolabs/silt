@@ -39,7 +39,14 @@ func TestAPeerThatIsStillStartingIsReachedOnTheRequestsRetries(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			node.New(lateIdent.NodeID(), daemonRequestConfig(), walltime.New(loop), tr, memstore.New())
+			// The node is built on its loop: the joiner is already re-dialling this address, so a
+			// frame can arrive while node.New is still setting the transport's handler.
+			built := make(chan struct{})
+			loop.Post("build", func() {
+				node.New(lateIdent.NodeID(), daemonRequestConfig(), walltime.New(loop), tr, memstore.New())
+				close(built)
+			})
+			<-built
 			t.Cleanup(func() {
 				tr.Close()
 				loop.Stop()
