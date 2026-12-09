@@ -109,7 +109,7 @@ echo "== wait for both nodes to detect NAT and register via the relay =="
 for n in nodeA nodeB; do
   ok=0
   for _ in $(seq 1 40); do
-    if dc logs "$n" 2>&1 | grep -q "relay-via: registered"; then ok=1; break; fi
+    if grep -q "relay-via: registered" <<<"$(dc logs "$n" 2>&1)"; then ok=1; break; fi
     sleep 1
   done
   [ "$ok" = 1 ] || { echo "FAIL: $n did not register via the relay"; dc logs "$n" | tail -20; exit 1; }

@@ -53,7 +53,7 @@ await_log() { # service pattern [timeout_s]
   local svc="$1" pat="$2" t="${3:-60}" deadline
   deadline=$(( $(date +%s) + t ))
   while [ "$(date +%s)" -lt "$deadline" ]; do
-    dc logs "$svc" 2>&1 | grep -qE "$pat" && return 0
+    grep -qE "$pat" <<<"$(dc logs "$svc" 2>&1)" && return 0
     sleep 1
   done
   return 1
@@ -158,7 +158,7 @@ dc -f docker-compose.yml -f docker-compose.deny.yml up -d --force-recreate opA
 await_log opA 'denylist: ([0-9]+ root|honoring)' 90 || { echo "FAIL: opA never logged a denylist enforcement line"; dc logs opA | tail -20; pass=0; }
 DENYLINE=$(dc logs opA 2>&1 | grep -iE 'denylist: ([0-9]+ root|honoring|purged)' | tail -1)
 echo "  opA: $DENYLINE"
-echo "$DENYLINE" | grep -qiE 'purged [1-9]' || fail "opA denylist did not report purging any held chunks"
+grep -qiE 'purged [1-9]' <<<"$DENYLINE" || fail "opA denylist did not report purging any held chunks"
 OBJ_A_AFTER=$(objects opA); OBJ_B_AFTER=$(objects opB)
 echo "  objects after deny: opA=$OBJ_A_AFTER (was $OBJ_A_BEFORE)  opB=$OBJ_B_AFTER (was $OBJ_B_BEFORE)"
 [ "${OBJ_A_AFTER:-0}" -lt "${OBJ_A_BEFORE:-0}" ] || fail "opA object count did not drop after takedown (no purge)"

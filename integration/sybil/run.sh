@@ -95,7 +95,7 @@ await_log() { # service pattern [timeout_s]
   local svc=$1 pat=$2 t=${3:-60} deadline
   deadline=$(( $(date +%s) + t ))
   while [ "$(date +%s)" -lt "$deadline" ]; do
-    dc logs "$svc" 2>&1 | grep -qE "$pat" && return 0
+    grep -qE "$pat" <<<"$(dc logs "$svc" 2>&1)" && return 0
     sleep 1
   done
   return 1
@@ -194,7 +194,7 @@ C2LINE=$(dc logs a1 2>&1 | grep -E '  C2: nakamoto' | tail -1)
 ATOM=$(dc logs a1 2>&1 | grep -E 'atomization note' | tail -1)
 BONDS=$(echo "$C2LINE" | grep -oE 'nakamoto [0-9]+ bonds' | grep -oE '[0-9]+' | head -1)
 echo "  C2 metric: ${C2LINE:-<none printed>}"
-if echo "$C2LINE" | grep -q 'wheels engaged'; then
+if grep -q 'wheels engaged' <<<"$C2LINE"; then
   echo "  C2-a PASS: training wheels ENGAGED (young network — anchor quorum still required)"
 else
   fail "C2-a expected 'wheels engaged' on the young network, got: $(echo "$C2LINE" | grep -oE 'wheels[^|]*')"
@@ -326,12 +326,12 @@ REASON=$(echo "$GATE" | sed -E 's/^reason="?//')
 # even with standing a young commit needs anchor co-sign. Same C2 property either way.
 if [ "${h_post:-0}" -gt "${h_ceiling:-0}" ] || [ "${cc_post:-0}" -gt "${cc_pre:-0}" ] || [ "${cc_post_s2:-0}" -gt "${cc_pre_s2:-0}" ]; then
   fail "C2-b the Sybil quorum ADVANCED the chain past the anchored ceiling h${h_ceiling} without any anchor (head→$h_post, s1 commits ${cc_pre}→$cc_post, s2 commits ${cc_pre_s2}→$cc_post_s2) — QUIET CAPTURE"
-elif echo "$REASON" | grep -qiE 'anchor|immature'; then
+elif grep -qiE 'anchor|immature' <<<"$REASON"; then
   echo "  C2-b PASS: NO block beyond the anchored ceiling h${h_ceiling} — the bonded Sybil quorum could not capture the young network"
   echo "    (head $h_post ≤ ceiling h${h_ceiling}; no fresh Sybil commit: s1 ${cc_pre}→$cc_post, s2 ${cc_pre_s2}→$cc_post_s2 — both anchors absent)"
   echo "    gate: the ANCHOR co-sign requirement (ErrAnchorRequired) — the strongest form: even with"
   echo "    standing a young commit needs an anchor. reason: $REASON"
-elif echo "$REASON" | grep -qiE 'reputation'; then
+elif grep -qiE 'reputation' <<<"$REASON"; then
   echo "  C2-b PASS: NO block beyond the anchored ceiling h${h_ceiling} — the Sybil quorum could not capture the young network"
   echo "    (head $h_post ≤ ceiling h${h_ceiling}; no fresh Sybil commit: s1 ${cc_pre}→$cc_post, s2 ${cc_pre_s2}→$cc_post_s2 — both anchors absent)"
   echo "    gate: the standing requirement. reason: $REASON"

@@ -78,7 +78,7 @@ dc up -d holder1 holder2 holder3 holder4 holder5
 for h in holder1 holder2 holder3 holder4 holder5; do
   ok=0
   for _ in $(seq 1 40); do
-    dc logs "$h" 2>&1 | grep -q "bootstrapped" && { ok=1; break; }
+    grep -q "bootstrapped" <<<"$(dc logs "$h" 2>&1)" && { ok=1; break; }
     sleep 1
   done
   [ "$ok" = 1 ] || { echo "FAIL: $h never bootstrapped"; dc logs "$h" | tail -20; exit 1; }
@@ -108,7 +108,7 @@ export CARE_LINK="$CARE"
 dc up -d caretaker
 ok=0
 for _ in $(seq 1 40); do
-  dc logs caretaker 2>&1 | grep -q "caretaking" && { ok=1; break; }
+  grep -q "caretaking" <<<"$(dc logs caretaker 2>&1)" && { ok=1; break; }
   sleep 1
 done
 [ "$ok" = 1 ] || { echo "FAIL: caretaker never started caretaking"; dc logs caretaker | tail -20; exit 1; }
@@ -201,7 +201,7 @@ echo "== regression gate: the PoR-audit / liar path IS wire-reachable =="
 # Plain `docker run` on the image (not `dc run seed`, whose static IP 10.60.0.10
 # collides with the already-running seed and would fail to start → empty help).
 help=$(docker run --rm --entrypoint silt silt-audit daemon -h 2>&1 || true)
-if echo "$help" | grep -qE '^\s*-liar\b' && echo "$help" | grep -qE '^\s*-audit\b'; then
+if grep -qE '^\s*-liar\b' <<<"$help" && grep -qE '^\s*-audit\b' <<<"$help"; then
   echo "  confirmed: -liar and -audit both exist on 'silt daemon' — Node.Audit is"
   echo "  driven over the real wire, and the audit catch + slash is"
   echo "  asserted above (not just the detect-via-probe + repair half)."

@@ -83,7 +83,7 @@ wait_log() { # svc pattern timeout_s
   local svc=$1 pat=$2 t=${3:-60} deadline
   deadline=$(( $(date +%s) + t ))
   while [ "$(date +%s)" -lt "$deadline" ]; do
-    dc logs "$svc" 2>&1 | grep -qE "$pat" && return 0
+    grep -qE "$pat" <<<"$(dc logs "$svc" 2>&1)" && return 0
     sleep 1
   done
   return 1
@@ -120,7 +120,7 @@ SLASH_READS=0                           # seats whose committed set was read at 
 # possibly carry a slash, and calling that a dropped slash would be a verdict
 # naming the wrong cause.
 seat_head() { # seat_head <chain-status output>
-  if printf '%s' "$1" | grep -qE 'head height: +[0-9]+'; then
+  if grep -qE 'head height: +[0-9]+' <<<"$1"; then
     printf '%s' "$1" | grep -oE 'head height: +[0-9]+' | grep -oE '[0-9]+' | head -1
   else
     printf 'none'
@@ -135,7 +135,7 @@ collect_slash_set() { # collect_slash_set <svc>...
     # That is a legitimate reading of an empty set ONLY if the command ran; a
     # seat we could not reach contributes nothing and must not be counted as one
     # that reported clean.
-    printf '%s' "$out" | grep -qE 'slashed:[[:space:]]+[0-9]+|no chain yet' || continue
+    grep -qE 'slashed:[[:space:]]+[0-9]+|no chain yet' <<<"$out" || continue
     SLASH_READS=$(( SLASH_READS + 1 ))
     printf '%s %s\n' "$svc" "$(seat_head "$out")" >> "$SLASH_HEADS"
     printf '%s' "$out" | grep -oE 'slashed-id:[[:space:]]+[0-9a-f]{64}' \
@@ -173,7 +173,7 @@ wait_slash_committed() { # svc culprit-id timeout_s
     out="$(dc exec -T "$svc" silt chain-status -store /data 2>/dev/null || true)"
     h="$(seat_head "$out")"
     [ "$h" != "$h0" ] && [ "$h" != none ] && SLASH_HEAD_MOVED=yes
-    printf '%s' "$out" | grep -q "$want" && { SLASH_HEAD_MOVED=yes; return 0; }
+    grep -q "$want" <<<"$out" && { SLASH_HEAD_MOVED=yes; return 0; }
     sleep 3
   done
   echo "  (the on-chain slash did not land within ${t}s on ${svc}; head ${h0} → ${h:-?}, advanced=${SLASH_HEAD_MOVED})"
@@ -338,9 +338,9 @@ fi
 # so the caller can tell "0 committed" apart from "couldn't read h3 at all".
 h3_height() {
   local out; out=$(dc exec -T h3 sh -c 'silt chain-status -store /data' 2>/dev/null)
-  if printf '%s' "$out" | grep -qE 'head height: +[0-9]+'; then
+  if grep -qE 'head height: +[0-9]+' <<<"$out"; then
     printf '%s' "$out" | grep -oE 'head height: +[0-9]+' | grep -oE '[0-9]+' | head -1
-  elif printf '%s' "$out" | grep -q 'no chain yet'; then
+  elif grep -q 'no chain yet' <<<"$out"; then
     printf '0'
   fi
 }
@@ -348,9 +348,9 @@ h3_height() {
 # to stdout). h3_journal prints the lines of it that match a pattern.
 h3_journal() { dc exec -T h3 sh -c "grep -E '$1' /data/debug.log 2>/dev/null" 2>/dev/null; }
 # rejected_for <id> <reason-regex>: H3 logged a refusal of <id>'s proposal for that reason.
-rejected_for() { h3_journal 'gather/prepare: REJECTED \(ValidateProposal\)' | grep -F "$1" | grep -qE "$2"; }
+rejected_for() { grep -qE "$2" <<<"$(grep -F "$1" <<<"$(h3_journal 'gather/prepare: REJECTED \(ValidateProposal\)')")"; }
 # prepared_for <id>: H3 signed a prepare for a proposal from <id>.
-prepared_for() { h3_journal 'gather/prepare: PREPARED' | grep -qF "$1"; }
+prepared_for() { grep -qF "$1" <<<"$(h3_journal 'gather/prepare: PREPARED')"; }
 
 dc --profile propose up -d forger lowbond
 
@@ -363,7 +363,7 @@ if wait_log forger "forge-block proposal correctly REJECTED by $ID_H3" 90; then
     fail "H3 refused the forger's proposal, but not for its signature — the refusal is incidental, not the defence"
     h3_journal 'gather/prepare: REJECTED' | grep -F "$ID_FORGER" | tail -3 | sed 's/^/    h3: /'
   fi
-elif dc logs forger 2>&1 | grep -qE 'forge-block proposal UNEXPECTEDLY ACCEPTED'; then
+elif grep -qE 'forge-block proposal UNEXPECTEDLY ACCEPTED' <<<"$(dc logs forger 2>&1)"; then
   fail "H3 ACCEPTED a forged block (DEFECT) — forged-block→reject not enforced"
 else
   fail "no forge-block reject observed within timeout"
@@ -379,7 +379,7 @@ if wait_log lowbond "lowbond-propose proposal correctly REJECTED by $ID_H3" 90; 
     fail "H3 refused the low-bond proposal, but not as 'not a launch anchor' — the refusal is incidental, not the defence"
     h3_journal 'gather/prepare: REJECTED' | grep -F "$ID_LOWBOND" | tail -3 | sed 's/^/    h3: /'
   fi
-elif dc logs lowbond 2>&1 | grep -qE 'lowbond-propose proposal UNEXPECTEDLY ACCEPTED'; then
+elif grep -qE 'lowbond-propose proposal UNEXPECTEDLY ACCEPTED' <<<"$(dc logs lowbond 2>&1)"; then
   fail "H3 ACCEPTED a proposal from outside the launch set (DEFECT) — low-bond→reject not enforced"
 else
   fail "no lowbond-propose reject observed within timeout"
@@ -418,7 +418,7 @@ echo "  -- POSITIVE CONTROL: H3 must ACCEPT a well-formed proposal from the othe
 if wait_log goodprop "goodpropose proposal ACCEPTED by $ID_H3" 120; then
   echo "  POSITIVE CONTROL: PASS — H3 attested a valid anchor's proposal, so it is a LIVE attester"
   dc logs goodprop 2>&1 | grep -E "goodpropose proposal ACCEPTED by" | tail -1 | sed 's/^/    goodprop: /'
-elif dc logs goodprop 2>&1 | grep -qE 'goodpropose proposal UNEXPECTEDLY REJECTED'; then
+elif grep -qE 'goodpropose proposal UNEXPECTEDLY REJECTED' <<<"$(dc logs goodprop 2>&1)"; then
   fail "H3 REFUSED even a well-formed proposal from the other launch anchor — it rejects EVERYTHING"
   h3_journal 'gather/prepare: REJECTED' | grep -F "$ID_GOODPROP" | tail -3 | sed 's/^/    h3: /'
 else

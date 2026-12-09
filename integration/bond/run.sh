@@ -70,7 +70,7 @@ FLOOR_OUT=$(dc run --rm --no-deps -T \
 FLOOR_RC=$?
 echo "  exit code: $FLOOR_RC (nonzero = refused to run)"
 echo "  refusal  : $(echo "$FLOOR_OUT" | grep -m1 'below the anti-release floor')"
-if [ "$FLOOR_RC" -ne 0 ] && echo "$FLOOR_OUT" | grep -q "is below the anti-release floor"; then
+if [ "$FLOOR_RC" -ne 0 ] && grep -q "is below the anti-release floor" <<<"$FLOOR_OUT"; then
   echo "  NEGATIVE-0: PASS (sub-floor bond fails closed — earns NO standing)"
 else
   echo "  NEGATIVE-0: FAIL (sub-floor bond was NOT refused)"; echo "$FLOOR_OUT" | tail -5; pass=0
@@ -86,7 +86,7 @@ dc up -d honest peer >/dev/null 2>&1 || { echo "FAIL: compose up"; exit 1; }
 # line on stdout (the daemon prints it the instant Seal returns).
 sealed=0
 for _ in $(seq 1 600); do
-  if dc logs honest 2>&1 | grep -q "bond: sealed a .* bond"; then sealed=1; break; fi
+  if grep -q "bond: sealed a .* bond" <<<"$(dc logs honest 2>&1)"; then sealed=1; break; fi
   sleep 0.1
 done
 t1=$(date +%s.%N)
@@ -129,7 +129,7 @@ echo "  polling for a live proof-of-space-time verdict (up to 40s)…"
 PEER_VERDICT=""
 for _ in $(seq 1 40); do
   PEER_VERDICT=$(dc exec -T peer sh -c 'grep "bond challenge" /data/debug.log 2>/dev/null | tail -1' | tr -d '\r')
-  echo "$PEER_VERDICT" | grep -q "passed=true" && break
+  grep -q "passed=true" <<<"$PEER_VERDICT" && break
   sleep 1
 done
 HON_STANDING=$(dc exec -T honest sh -c 'grep "standing self" /data/debug.log 2>/dev/null | tail -1' | tr -d '\r')
@@ -143,8 +143,8 @@ echo "  honest's self-narrated standing : ${HON_STANDING:-<none>}"
 CHAL_TS=$(dc exec -T peer sh -c 'grep "bond challenge" /data/debug.log 2>/dev/null | grep -oE "^[0-9T:.-]+Z" | tail -2' | tr "\n" " ")
 echo "  last two peer challenge timestamps: ${CHAL_TS:-<none>}"
 
-echo "$PEER_VERDICT" | grep -q "passed=true"  || { echo "FAIL(pos): peer did not VERIFY honest's real bond over the wire"; pass=0; }
-echo "$HON_STANDING"  | grep -qE "reputation=[1-9]" || { echo "FAIL(pos): honest earned no standing from its real bond"; pass=0; }
+grep -q "passed=true" <<<"$PEER_VERDICT"  || { echo "FAIL(pos): peer did not VERIFY honest's real bond over the wire"; pass=0; }
+grep -qE "reputation=[1-9]" <<<"$HON_STANDING" || { echo "FAIL(pos): honest earned no standing from its real bond"; pass=0; }
 [ "${PLOT_BYTES:-0}" -gt 0 ] 2>/dev/null || { echo "FAIL(pos): no plot on disk"; pass=0; }
 # SCOPE (be precise): this live topology runs -min-bond-floor=0, so PHASE 1 proves
 # only "a real plot seals expensive and verifies cheap over the wire" — it does NOT
@@ -174,9 +174,9 @@ for _ in $(seq 1 90); do
   sleep 1
 done
 echo "  peer goodpropose verdict: ${GOODVERDICT:-<none delivered>}"
-if echo "$GOODVERDICT" | grep -q "goodpropose proposal ACCEPTED"; then
+if grep -q "goodpropose proposal ACCEPTED" <<<"$GOODVERDICT"; then
   echo "  POSITIVE-2: PASS (honest ATTESTS a well-formed, qualified-bond proposal — the attest path is alive)"
-elif echo "$GOODVERDICT" | grep -q "UNEXPECTEDLY REJECTED"; then
+elif grep -q "UNEXPECTEDLY REJECTED" <<<"$GOODVERDICT"; then
   echo "  POSITIVE-2: FAIL — honest REFUSED a well-formed, 64M-bonded proposal; its attest path rejects EVERYTHING,"
   echo "    so the low-bond 'REJECTED' below would be a reject-all confound, NOT proof of the bond gate."; dc logs honest 2>&1 | tail -15; pass=0
 else
@@ -199,7 +199,7 @@ dc --profile adversary up -d adversary >/dev/null 2>&1
 # DELIVERY: undeliverable ⇒ harness gap, never a property FAIL. (The blind field
 # integration/redteam covers the same refusal.)
 armed=0
-for _ in $(seq 1 40); do dc logs adversary 2>&1 | grep -q "ADVERSARY: -lowbond-propose set" && { armed=1; break; }; sleep 1; done
+for _ in $(seq 1 40); do grep -q "ADVERSARY: -lowbond-propose set" <<<"$(dc logs adversary 2>&1)" && { armed=1; break; }; sleep 1; done
 # Delivery semantics (core/node/adversary.go:95): ProposeBadBlock emits a verdict
 # (REJECTED/ACCEPTED) IFF honest RESPONDS; on an unreachable target the RPC errors and
 # the daemon retries silently. So "no verdict" ⟺ the proposal was never delivered —
@@ -223,11 +223,11 @@ echo "  adversary armed=$armed; verdict: ${ADV_VERDICT:-<none delivered>}"
 # cannot be it.
 ADV_REASON=$(dc exec -T honest sh -c "grep -E 'gather/prepare: REJECTED \\(ValidateProposal\\)' /data/debug.log 2>/dev/null" | grep -F "$ADV_ID" | tail -1 | tr -d '\r')
 echo "  honest's recorded reason: ${ADV_REASON:-<none>}"
-if echo "$ADV_VERDICT" | grep -q "correctly REJECTED" && ! echo "$ADV_REASON" | grep -q "is not a launch anchor"; then
+if grep -q "correctly REJECTED" <<<"$ADV_VERDICT" && ! grep -q "is not a launch anchor" <<<"$ADV_REASON"; then
   echo "  NEGATIVE-2: FAIL (honest refused the proposal, but not as 'not a launch anchor': the refusal is incidental, not the defence)"; pass=0
-elif echo "$ADV_VERDICT" | grep -q "correctly REJECTED"; then
+elif grep -q "correctly REJECTED" <<<"$ADV_VERDICT"; then
   echo "  NEGATIVE-2: PASS (under-bonded proposal from outside the launch set refused before attest, as 'not a launch anchor')"
-elif echo "$ADV_VERDICT" | grep -q "UNEXPECTEDLY ACCEPTED"; then
+elif grep -q "UNEXPECTEDLY ACCEPTED" <<<"$ADV_VERDICT"; then
   echo "  NEGATIVE-2: FAIL (a proposal from outside the launch set was ACCEPTED over the wire — real C1 breach)"; dc logs adversary | tail -15; pass=0
 else
   echo "  NEGATIVE-2: GAP — the adversary could not DELIVER a proposal to honest within 150s"

@@ -425,8 +425,8 @@ WS_CHECKPOINT="" dc up -d witnessbox >/dev/null 2>&1
 sleep 8
 WB_LOG=$(dc logs witnessbox 2>&1)
 WB_EXIT=$(docker inspect -f '{{.State.ExitCode}} {{.State.Running}}' "$(dc ps -aq witnessbox)" 2>/dev/null)
-echo "$WB_LOG" | grep -q 'refusing to sync: weak subjectivity' \
-  && echo "$WB_LOG" | grep -q 'a floor box anchors on a checkpoint, and this release ships none for this network' \
+grep -q 'refusing to sync: weak subjectivity' <<<"$WB_LOG" \
+  && grep -q 'a floor box anchors on a checkpoint, and this release ships none for this network' <<<"$WB_LOG" \
   || fail "a witness box with no -ws-checkpoint did not refuse to start with the anchor-rule message — $(echo "$WB_LOG" | tail -5)"
 [ "$WB_EXIT" = "3 false" ] \
   || fail "a witness box with no -ws-checkpoint did not exit 3 (the weak-subjectivity refusal): exit/running = '${WB_EXIT}'"
@@ -483,7 +483,7 @@ L6=FAIL; L7=FAIL; L6_WHY=""; L7_WHY=""
 ACCEPTED_HEIGHTS=""; waited=0; round=1
 while [ "$waited" -lt "$WITNESS_BUDGET" ]; do
   got=$(dc logs witnessbox 2>/dev/null | grep -oE 'floor-box: verdict=ACCEPTED height=[0-9]+' | awk -F= '{print $NF}' | tail -1)
-  if [ -n "$got" ] && ! printf '%s\n' $ACCEPTED_HEIGHTS | grep -qx "$got"; then
+  if [ -n "$got" ] && ! grep -qx "$got" <<<"$(printf '%s\n' $ACCEPTED_HEIGHTS)"; then
     ACCEPTED_HEIGHTS="$ACCEPTED_HEIGHTS $got"
     n=$(printf '%s\n' $ACCEPTED_HEIGHTS | grep -c .)
     echo "    accepted height ${got} (${n}/${WITNESS_HEIGHTS})"
