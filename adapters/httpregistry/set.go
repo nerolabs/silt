@@ -82,3 +82,10 @@ func (s *Set) All(ctx context.Context) ([]ports.Entry, error) {
 	}
 	return nil, errors.Join(errs...)
 }
+
+// SetDebugLog has every client in the set report its publishes' connection use (Client.SetDebugLog).
+func (s *Set) SetDebugLog(fn func(event string, kv ...any)) {
+	for _, c := range s.clients {
+		c.SetDebugLog(fn)
+	}
+}

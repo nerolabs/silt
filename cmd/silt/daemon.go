@@ -2176,6 +2176,13 @@ func cmdDaemon(args []string) error {
 			return err
 		}
 		fmt.Printf("registry: %s\n", *registryURL)
+		// Each publish through the registry says, at debug, how it used its connection, so a
+		// publish that fails on EOF can be read from this node's log.
+		if d, ok := reg.(interface {
+			SetDebugLog(func(string, ...any))
+		}); ok && lg != nil {
+			d.SetDebugLog(func(event string, kv ...any) { lg.Log(ports.LogDebug, event, kv...) })
+		}
 	}
 
 	if *denylistPath != "" {
