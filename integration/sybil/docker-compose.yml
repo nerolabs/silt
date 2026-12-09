@@ -142,6 +142,8 @@ services:
       - -mdns=false
       - -log=info
       - -lowbond-propose=${S1_PROPOSE_TO:-}   # C2-b: run.sh restarts s1 with a target to make the capture attempt
+    volumes:
+      - s1-data:/data   # C2-b restarts s1 with its capture attempt; its chain must survive the restart
     networks:
       swarm: { ipv4_address: 10.90.0.4 }
 
@@ -201,3 +203,6 @@ services:
       - -mdns=false
       - -log=info
     networks: [swarm]
+
+volumes:
+  s1-data: {}
