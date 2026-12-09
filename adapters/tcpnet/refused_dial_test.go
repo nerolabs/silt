@@ -55,14 +55,16 @@ func daemonRequestConfig() node.Config {
 	return cfg
 }
 
-// A NODE RESTARTING WITH WARM PEERS THAT ARE DOWN BOOTSTRAPS IN A ROUND TRIP, NOT A RETRY LADDER.
+// A NODE RESTARTING WITH WARM PEERS THAT ARE DOWN BOOTSTRAPS WITHIN ITS BACKOFFS, NOT ITS TIMEOUTS.
 //
 // Its peers.json names one live peer and two whose ports refuse the connection. Every dial to
-// those two fails at once, so their requests fail at once and the join moves on: it completes
-// about as fast as the live peer answers. Before, the dropped frames left each request to wait out
-// its timeout and every retry (about 10 s on this ladder, about 20 s under netem's loss arm),
-// which is what stalled the seizure drill's restarted holder.
-func TestARestartWithDownWarmPeersBootstrapsWithoutWaitingOutTheirRetries(t *testing.T) {
+// those two fails at once, so each attempt ends at once and the next follows after the backoff:
+// the join completes in the ladder's backoffs (250 + 500 + 1000 ms on this ladder). Before, the
+// dropped frames left each attempt to wait out its timeout (about 10 s on this ladder, about 20 s
+// under netem's loss arm), which is what stalled the seizure drill's restarted holder. The
+// backoffs are kept, not skipped, because a refused port also means a peer that is still starting
+// (TestAPeerThatIsStillStartingIsReachedOnTheRequestsRetries).
+func TestARestartWithDownWarmPeersBootstrapsWithinItsBackoffs(t *testing.T) {
 	cfg := daemonRequestConfig()
 	live := startRealNode(t, 7301, cfg)
 	b := startRealNode(t, 7302, cfg)
@@ -83,12 +85,12 @@ func TestARestartWithDownWarmPeersBootstrapsWithoutWaitingOutTheirRetries(t *tes
 		undeliverable, timeouts, table = b.nd.Stats.Undeliverable, b.nd.Stats.Timeouts, b.nd.Table().Size()
 		done()
 	})
-	t.Logf("bootstrapped in %v: %d requests failed at once for want of a path, %d timeouts, table %d", took.Round(time.Millisecond), undeliverable, timeouts, table)
-	if took > 1500*time.Millisecond {
-		t.Fatalf("the join took %v with two refused warm peers: their requests waited out the retry ladder instead of failing at once", took)
+	t.Logf("bootstrapped in %v: %d attempts ended at once for want of a path, %d timeouts, table %d", took.Round(time.Millisecond), undeliverable, timeouts, table)
+	if took > 3*time.Second {
+		t.Fatalf("the join took %v with two refused warm peers: their attempts waited out timeouts instead of ending at once", took)
 	}
-	if undeliverable < 2 || timeouts != 0 {
-		t.Fatalf("both refused peers' requests must fail at once, none by timeout: undeliverable=%d timeouts=%d", undeliverable, timeouts)
+	if want := 2 * (cfg.RequestRetries + 1); undeliverable != want || timeouts != 0 {
+		t.Fatalf("each attempt to both refused peers must end at once, none by timeout: undeliverable=%d (want %d) timeouts=%d", undeliverable, want, timeouts)
 	}
 	if table < 1 {
 		t.Fatal("the join must still reach the live peer")
