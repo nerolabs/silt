@@ -40,6 +40,7 @@ import (
 	"github.com/nerolabs/silt/adapters/lan"
 	"github.com/nerolabs/silt/adapters/logfile"
 	"github.com/nerolabs/silt/adapters/markstore"
+	"github.com/nerolabs/silt/adapters/memstore"
 	"github.com/nerolabs/silt/adapters/nodestore"
 	"github.com/nerolabs/silt/adapters/proofcache"
 	"github.com/nerolabs/silt/adapters/relay"
@@ -130,7 +131,8 @@ func cmdDaemon(args []string) error {
 	byzantineQuorum := fs.Bool("byzantine-quorum", false, "size the commit quorum at the Byzantine threshold (M0 H4): the support set becomes a supermajority n−f of the qualified bonded set, so two quorums always share an honest validator (safety as the set grows). LEFT UNSET it defaults ON for an untrusted objective validator; an explicit =false opts out (trusted swarm). With it on, the local -quorum is no longer a validity term: the bar is the derived one, which may sit BELOW -quorum (3 → 2 at four anchors; 0 in a mature epoch, where weight is the bar), and -quorum stays the proposer-side gather target")
 	objective := fs.Bool("objective", true, "DEFAULT-ON for an untrusted validator: consensus by OBJECTIVE on-chain bond (F6), so eligibility and quorum are a function of verifiable on-chain bond registrations — identical on every replica — and honest replicas can't diverge under a partition (the M0 consensus denial). Bootstrap a multi-validator quorum with -anchors (the launch set); validators register their real bonds live as they propose. Auto-off for a trusted swarm (-min-rep 0). -objective=false is accepted only with -min-rep 0: the reputation mode it once selected is removed")
 	minBond := fs.String("min-bond", "1M", "objective mode: the minimum bonded size a validator must prove on-chain to qualify (its -bond must clear this)")
-	minRep := fs.Int64("min-rep", 100, "reputation a proposer/attester must have EARNED (bonds+audits) to write — safe default; 0 = a trusted network, which runs exactly one validator: it self-commits with -quorum 0 and no -attesters (both are refused), other nodes follow it, and a block another validator proposes is refused and reported. Unsafe on an open network")
+	minRep := fs.Int64("min-rep", 100, "reputation a proposer/attester must have EARNED (bonds+audits) to write — safe default; 0 = a trusted network, which runs exactly one validator: it self-commits with -quorum 0 and no -attesters (both are refused), and the genesis it mints names it (-sole-proposer). Every node on the network refuses a block anyone else proposes, and the validator reports one. Other nodes follow it with -join, or with -sole-proposer set to its node ID")
+	soleProposer := fs.String("sole-proposer", "", "a trusted network's (-min-rep 0) one validator, by node ID: the genesis commits it and every node refuses a block anyone else proposes. A trusted validator names itself when this is unset; a follower or floor box sets it (or uses -join). Refused on an objective network")
 	bondSize := fs.String("bond", "64M", "storage bond a validator seals to earn consensus standing, proven to peers over time (persisted to disk; a restart reloads it) — a bigger bond earns more standing")
 	minBondFloor := fs.String("min-bond-floor", "0", "anti-release floor (M0 F1/F2): a bond smaller than this earns NO standing, because it could be released and re-sealed just-in-time. Size it against the anti-release COMPUTE window (re-seal time × plot throughput) — NOT the transport -request-timeout: at ~270 MB/s and a ~2s compute window that is ~540 MiB, so a real open deployment sets e.g. 1G. Build-immutable #3/#4: raising -request-timeout for durability must NOT move this floor. 0 = off (safe only for a trusted/demo swarm)")
 	bondAudit := fs.Duration("bond-audit", 60*time.Second, "how often a validator challenges its peers' bonds and refreshes its own standing")
@@ -1293,7 +1295,7 @@ func cmdDaemon(args []string) error {
 			// in invariant_b_test.go (S6).
 			if !coldStartScaffoldOK(useObjective, len(anchorSet), *matureValidators, *wsCheckpoint) {
 				if follow {
-					return errors.New("consensus: refusing to start — -economy keeps a NON-VOTING chain replica so this node can read who is bonded when it judges repair claims, and a replica must be built under the network's own consensus flags. Pass the validators' -anchors, -min-bond, -min-bond-floor, -mature-validators and -quorum (or -min-rep 0 to follow a trusted swarm's chain), with -attesters naming validators to sync from")
+					return errors.New("consensus: refusing to start — -economy keeps a NON-VOTING chain replica so this node can read who is bonded when it judges repair claims, and a replica must be built under the network's own consensus flags. Pass the validators' -anchors, -min-bond, -min-bond-floor, -mature-validators and -quorum (or -min-rep 0 with -join, or with -sole-proposer naming its validator, to follow a trusted network's chain), with -attesters naming validators to sync from")
 				}
 				return fmt.Errorf("consensus: refusing to start — an untrusted objective validator with no cold-start scaffolding would treat itself as mature from genesis (no anchor co-sign), letting a young or Sybil quorum self-certify and capture. Launch a fresh network with -anchors ID,... and -mature-validators N (the training-wheels launch set), OR join an already-mature network with -ws-checkpoint HEIGHT:HASH; alternatively -min-rep 0 for a trusted swarm (a launch set needs at least 2 anchors: at 1 the Byzantine threshold is 0, the anchor majority is self-satisfied by the proposer, and finality engages at 0 — the sole anchor commits alone and those blocks read as final)")
 			}
@@ -1340,6 +1342,15 @@ func cmdDaemon(args []string) error {
 		// THE PUBLISH-KEY WINDOWS (keys 32 and 33) are committed resolved, so the overlap a node
 		// applies never depends on how it reads a default.
 		pkRotation, pkOverlap := committedPublishKeyWindows(*strictPayloads, len(tokenIssuerIDs)+len(pinnedKeys), *publishKeyRotation, *publishKeyOverlap, effEpoch)
+		// A trusted network's genesis names its one validator, and every replica refuses a block
+		// anyone else proposes (soleproposer.go).
+		// The -forge-block adversary proposes on another validator's trusted network, so it names
+		// that validator as a follower does (-sole-proposer) and mints the network's genesis.
+		namesItself := *validator && *forgeBlock == ""
+		soleID, spErr := trustedSoleProposer(!useObjective, namesItself, id, *soleProposer)
+		if spErr != nil {
+			return spErr
+		}
 		ch = chain.New(chain.Config{
 			MinProposerRep: *minRep, MinAttesterRep: *minRep, Quorum: *quorum,
 			ByzantineQuorum: effByz,
@@ -1383,6 +1394,8 @@ func cmdDaemon(args []string) error {
 			// Publish keys on chain: genesis config, keys 32 and 33, committed where registrations are taken.
 			PublishKeyRotationBlocks: pkRotation,
 			PublishKeyOverlapBlocks:  pkOverlap,
+			// A trusted network's one validator: genesis config, key 34.
+			SoleProposer: soleID,
 		}, ledger.Reputation)
 		// Every chain role checks tokens, followers and floor boxes included, against the same
 		// committed quorum; on a network that pins no issuer keys it fetches them from peers.
@@ -1412,11 +1425,6 @@ func cmdDaemon(args []string) error {
 			}
 			return s, nil
 		})
-		// A trusted validator runs alone: its replica takes no block another validator proposed
-		// (chain/soleproposer.go), and the node reports one if it arrives (node/othervalidator.go).
-		if *validator && !useObjective {
-			ch.SetSoleProposer(id)
-		}
 		// ROOT CAUSE FIX — wire the bond verifier BEFORE the replay.
 		// objective is MinBond>0 AND verifyBond!=nil;
 		// EnableObjectiveChain used to wire it ~80 lines below, so
@@ -1537,7 +1545,17 @@ func cmdDaemon(args []string) error {
 			if err := gp.HandOffNeedsEpochs(); err != nil {
 				return fmt.Errorf("genesis: refusing to mint this network — %w. Set -epoch-blocks (the default for an untrusted network is 8), or run without -anchors", err)
 			}
-			if gb, gh, _, gerr := genesis.Build(store, &gp); gerr == nil {
+			gb, gh, _, gerr := genesis.Build(store, &gp)
+			if gerr != nil {
+				// The genesis block does not depend on where its manifesto is stored. A store with
+				// no room for it (a -capacity smaller than the manifesto) still mints this network's
+				// genesis, from memory; this node just does not host the manifesto. Without this the
+				// chain stayed empty and the validator's first proposal became a height-0 block that
+				// commits no rules, and so names no trusted validator.
+				fmt.Fprintln(os.Stderr, "genesis seed:", gerr, "— minting the genesis in memory; this node does not host the founding manifesto")
+				gb, gh, _, gerr = genesis.Build(memstore.New(), &gp)
+			}
+			if gerr == nil {
 				if err := ch.AppendGenesis(gb); err == nil {
 					gbh := gb.Hash()
 					fmt.Printf("genesis: %s\n", gh)
@@ -1551,7 +1569,7 @@ func cmdDaemon(args []string) error {
 					}
 				}
 			} else {
-				fmt.Fprintln(os.Stderr, "genesis seed:", gerr)
+				fmt.Fprintln(os.Stderr, "genesis:", gerr)
 			}
 		}
 		if *joinFlag {
@@ -1589,6 +1607,11 @@ func cmdDaemon(args []string) error {
 		// own chain contradicts — measured, with the source gates green over it. It returns
 		// rather than warns: a warning lets the node start and reach the divergent verdicts
 		// anyway.
+		// A trusted chain whose genesis names no validator (minted before the field existed)
+		// accepts blocks from any key that reaches it, so no node restarts on one.
+		if err := trustedGenesisCheck(ch, useObjective); err != nil {
+			return err
+		}
 		if err := ch.CheckConsensusParams(cfg.BondLabelSamples); err != nil {
 			return fmt.Errorf("consensus config: REFUSING TO START — %w", err)
 		}
@@ -1725,7 +1748,8 @@ func cmdDaemon(args []string) error {
 			fmt.Printf("consensus: OBJECTIVE fork-choice (default; on-chain bond ≥ %s); %d anchor(s) bootstrap the launch set, shed at maturity\n",
 				*minBond, len(anchorSet))
 		} else {
-			fmt.Println("consensus: trusted self-commit (-min-rep 0) — objective fork-choice off")
+			sole, _ := ch.SoleProposer()
+			fmt.Printf("consensus: trusted self-commit (-min-rep 0) — objective fork-choice off; the genesis names %s as this network's one validator, and every node refuses a block anyone else proposes\n", sole)
 		}
 		// Publisher privacy (T3): this validator issues blind-signed publish
 		// tokens, and (when -require-tokens) the chain accepts only entries that
@@ -2076,12 +2100,12 @@ func cmdDaemon(args []string) error {
 	// (OnCommit holds one hook, so it rides theirs rather than replacing them).
 	notePublishing()
 
-	// ANOTHER VALIDATOR ON A TRUSTED NETWORK. Its blocks are refused (SetSoleProposer above); the
-	// operator hears of it here, on the status page and in debug.log. The node keeps running: a
-	// block from a peer must never be able to stop it.
+	// ANOTHER VALIDATOR ON A TRUSTED NETWORK. Its blocks are invalid on every node (the genesis names
+	// this validator, -sole-proposer); the operator hears of it here, on the status page and in
+	// debug.log. The node keeps running: a block from a peer must never be able to stop it.
 	if *validator && ch != nil && !useObjective {
 		nd.SetOnOtherValidator(func(o node.OtherValidator) {
-			fmt.Printf("consensus: another validator %s is proposing on this network; trusted mode runs one validator. Its block at height %d (via %s) is refused and this chain is unchanged (%d refused)\n", o.ID, o.Height, o.Via, o.Count)
+			fmt.Printf("consensus: another validator %s is proposing on this network; the genesis names this node as the network's one validator. Its block at height %d (via %s) is refused and this chain is unchanged (%d refused)\n", o.ID, o.Height, o.Via, o.Count)
 		})
 	}
 

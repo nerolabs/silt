@@ -162,6 +162,9 @@ type ConsensusParams struct {
 	// open network (Config). omitempty, as key 23.
 	PublishKeyRotationBlocks uint64 `cbor:"32,keyasint,omitempty"`
 	PublishKeyOverlapBlocks  uint64 `cbor:"33,keyasint,omitempty"`
+	// SoleProposer names a trusted network's one validator (Config). A pointer so that a genesis
+	// without it omits the key and keeps its hash: a zero array would still be encoded.
+	SoleProposer *ports.NodeID `cbor:"34,keyasint,omitempty"`
 }
 
 // TokenIssuerKey is one pinned publish key: the issuer and its blindtoken.MarshalPub bytes.
@@ -254,7 +257,25 @@ func ParamsFromConfig(cfg Config, bondLabelSamples int) ConsensusParams {
 		TokenQuorum:              cfg.TokenQuorum,
 		PublishKeyRotationBlocks: cfg.PublishKeyRotationBlocks,
 		PublishKeyOverlapBlocks:  cfg.PublishKeyOverlapBlocks,
+		SoleProposer:             soleProposerParam(cfg.SoleProposer),
 	}
+}
+
+// soleProposerParam is the committed form of Config.SoleProposer: nil for the zero ID, so a genesis
+// that names no one omits key 34.
+func soleProposerParam(id ports.NodeID) *ports.NodeID {
+	if id == (ports.NodeID{}) {
+		return nil
+	}
+	return &id
+}
+
+// soleProposerText renders a committed sole proposer for Diff and refusals.
+func soleProposerText(id *ports.NodeID) string {
+	if id == nil {
+		return "none"
+	}
+	return id.String()
 }
 
 // Diff reports the fields on which two parameter sets differ, as human-readable lines. It is what
@@ -290,6 +311,7 @@ func (p ConsensusParams) Diff(q ConsensusParams) []string {
 	add("-require-tokens", p.TokenQuorum, q.TokenQuorum)
 	add("-publish-key-rotation-blocks", p.PublishKeyRotationBlocks, q.PublishKeyRotationBlocks)
 	add("-publish-key-overlap-blocks", p.PublishKeyOverlapBlocks, q.PublishKeyOverlapBlocks)
+	add("-sole-proposer", soleProposerText(p.SoleProposer), soleProposerText(q.SoleProposer))
 	add("-allow-publisher", p.AllowPublisher, q.AllowPublisher)
 	add("-bond-label-k", p.BondLabelSamples, q.BondLabelSamples)
 	// The name reaches no validity verdict, but it IS committed, so a node whose -network-name

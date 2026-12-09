@@ -131,6 +131,13 @@ var genesisFlags = []genesisFlag{
 	{"publish-key-overlap-blocks", func(p *chain.ConsensusParams) (string, bool) {
 		return gitoa(p.PublishKeyOverlapBlocks), p.PublishKeyOverlapBlocks > 0
 	}, sameString},
+	// A trusted network's one validator: committed only by a trusted genesis.
+	{"sole-proposer", func(p *chain.ConsensusParams) (string, bool) {
+		if p.SoleProposer == nil {
+			return "", false
+		}
+		return p.SoleProposer.String(), true
+	}, sameString},
 	{"entry-bytes-cap", func(p *chain.ConsensusParams) (string, bool) {
 		// Only a strict genesis commits the ceiling; one without the field (no strict payloads)
 		// leaves the flag alone, and the daemon commits nothing for it.
@@ -191,6 +198,10 @@ func joinNetwork(fs *flag.FlagSet, storeDir, bootstrap, expect string) (ports.Ha
 	// A genesis that could hand off with epochs off is refused here as AppendGenesis refuses it,
 	// before any flag is adopted from it.
 	if err := g.Params.HandOffNeedsEpochs(); err != nil {
+		return none, "", nil, fmt.Errorf("-join: refusing %s: %w", display, err)
+	}
+	// A trusted genesis must name its validator, and an objective one must not name one.
+	if err := chain.TrustedGenesisNamesValidator(g.Params); err != nil {
 		return none, "", nil, fmt.Errorf("-join: refusing %s: %w", display, err)
 	}
 

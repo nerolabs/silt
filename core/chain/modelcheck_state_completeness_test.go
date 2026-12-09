@@ -277,10 +277,6 @@ var stateClass = map[string]struct {
 	// may claim. The class doc used to add "identical on every replica by configuration",
 	// which is FALSE here and not marginally: the wiring is (*node.Node).IssuerKeyOf,
 	// returning n.peerIssuerKeys[v]. NOT THIS FILE'S TO FIX — recorded, not repaired.
-	"soleProposer": {injected, "replica-local policy set by `SetSoleProposer` on a trusted validator (soleproposer.go): " +
-		"the one proposer this replica takes a block from. Never derived from history, never committed, and not " +
-		"carried by `adopt` because the adopting replica keeps its own."},
-	"soleProposerSet": {injected, "whether `SetSoleProposer` ran; see soleProposer."},
 	"issuerKey": {injected, "injected callback, set by `SetIssuerKeyFetch`. Wired in cmd/silt to (*node.Node).IssuerKeyOf, which answers from a " +
 		"PEER-POPULATED cache (node.peerIssuerKeys), and `ValidateEntry` reads it on the " +
 		"block-validity path. So it is injected AND divergent; this row states that rather " +

@@ -10,10 +10,10 @@ import (
 
 // OtherValidator is what a trusted validator has seen of another validator on its network.
 //
-// A trusted network (-min-rep 0) runs exactly one validator, and the validator's replica takes
-// no block proposed by anyone else (chain.SetSoleProposer). The refusal keeps its chain its own,
-// but two trusted validators then run two chains under one network identity, so the refusal must
-// not be silent: the node counts it, logs it and shows it on its status. Only a block whose own
+// A trusted network (-min-rep 0) runs exactly one validator, and its genesis names it: every
+// replica refuses a block proposed by anyone else (chain.ForeignProposerError). Another key
+// proposing means someone is running a second validator, or trying to take the network over, so
+// the refusal must not be silent: the node counts it, logs it and shows it on its status. Only a block whose own
 // checks passed is counted (it chains to this replica and its proposer signature verifies), so a
 // forged block names no one. Nothing here stops the node: a peer that could stop a trusted
 // validator by sending it a block would have a remote kill switch.

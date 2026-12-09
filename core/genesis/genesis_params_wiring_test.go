@@ -192,6 +192,10 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	//	 and 33 (omitempty), and representativeParams sets both. The paramless and production
 	//	 genesis are unchanged (no params, or not a strict network without issuers). The move also
 	//	 adds a block field (PublishKeys, key 28) and three SMT tags, priced by the freeze gates.
+	//	245fc5c9…f098 -> 7111dcf3…4858, 2026-12-08: a trusted network names its validator:
+	//	 ConsensusParams gained SoleProposer at cbor key 34 (a pointer, omitempty), and
+	//	 representativeParams sets it. The paramless genesis, and every genesis that names no
+	//	 validator (every objective network's), are unchanged: key 34 is omitted.
 	//
 	// WHY IT IS PAID ONCE PER MOVE. Block.Hash covers Params and (*Chain).ChainID is
 	// blocks[0].Hash, so every field added here — and every byte of every Entry — re-mints
@@ -205,7 +209,7 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	// and a block-format change have different prices; all three of these are the first kind.
 	const (
 		wantParamless  = "c4d38e6d35a294c0f11479a6b02ecb0d6cd4c4ce65f34d2a611b045784789dc6"
-		wantWithParams = "245fc5c9213fd750a6fc33838f74b8f7a8171602ac0c07686433ad9b7658f098"
+		wantWithParams = "7111dcf329812da5c27641201abb76e0b106ea53d5a6e6c5407a45eefd554858"
 	)
 	p := representativeParams()
 	withParams, _, _, err := genesis.Build(memstore.New(), &p)
@@ -269,5 +273,10 @@ func representativeParams() chain.ConsensusParams {
 		DrawWindowSeconds:        43200,
 		PublishKeyRotationBlocks: 1777,
 		PublishKeyOverlapBlocks:  55,
+		SoleProposer:             &fixtureSoleProposer,
 	}
 }
+
+// fixtureSoleProposer is a distinguishing value for the trusted-network field. The fixture mixes
+// fields of both modes on purpose: it pins the encoding, not a network anyone would run.
+var fixtureSoleProposer = ports.NodeID{0xe5}

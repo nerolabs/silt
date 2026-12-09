@@ -32,6 +32,7 @@ func TestAFollowerOnAnotherGenesisRefusesToStart(t *testing.T) {
 		// A trusted follower (-min-rep 0), its flags differing from the founder's by a network name,
 		// so its own genesis is a different network.
 		"-economy", "-min-rep", "0", "-quorum", "0", "-network-name", "another-net", "-bootstrap", peer[1]+"@"+peer[2],
+		"-sole-proposer", peer[1], // names the founder, as a trusted follower must
 		"-capacity", "1G", "-id-seed", "1402")
 	founder := a.waitFor(t, reNetworkGenesis, 20*time.Second)[1]
 	line := f.waitFor(t, rePeerGenesisRefusal, 30*time.Second)

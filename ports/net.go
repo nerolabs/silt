@@ -502,6 +502,25 @@ type Transport interface {
 	SetHandler(func(from NodeID, msg Message))
 }
 
+// Undeliverable is a frame the transport gave up on before it reached the wire because the peer's
+// own port refused every connection, and no other lane to it was open: a failure that is final and
+// known at once. (A relay that cannot reach its target, or a dial that times out, is not reported:
+// either may clear within the request's retries.) RID and Kind are the message's, so the sender can
+// tell which request it was.
+type Undeliverable struct {
+	To   NodeID
+	RID  uint64
+	Kind MsgKind
+	Err  error
+}
+
+// UndeliverableReporter is a Transport that says when it drops a frame for want of any path,
+// rather than letting the request wait out its timeout. The callback runs on the handler's
+// thread, as a received message does.
+type UndeliverableReporter interface {
+	SetOnUndeliverable(func(Undeliverable))
+}
+
 // PeerClass is the OBSERVED address class of a peer, as the transport saw it
 // (the DHT eclipse cap keyed on the contacted-at address). Never a declared
 // label: a class is a fact about a completed conversation.
