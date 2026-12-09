@@ -8,7 +8,7 @@
 # the host build; see it for the exact `go build` invocation.
 FROM debian:bookworm-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates procps iputils-ping \
+ && apt-get install -y --no-install-recommends ca-certificates procps iputils-ping curl \
  && rm -rf /var/lib/apt/lists/*
 COPY silt /usr/local/bin/silt
 RUN chmod +x /usr/local/bin/silt

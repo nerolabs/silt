@@ -146,6 +146,9 @@ identity: from the post-quantum release on, a node's ID is derived from a hybrid
 ML-DSA-44) key, so the same seed or stored key yields a different node ID than it did on earlier
 builds. A node can't be upgraded in place from such a build; it comes back as a different node.
 
+A trusted network (one validator, `-quorum 0 -min-rep 0`) minted before this release needs a new
+genesis: this release refuses a trusted chain whose genesis doesn't name its validator.
+
 ```
 git checkout 2ae72212169570070fb1c93dad64a9e50f965303 && go build -o silt ./cmd/silt
 silt daemon -network-name silt-experiment -stacked-activation-height=0 -strict-payloads=false \

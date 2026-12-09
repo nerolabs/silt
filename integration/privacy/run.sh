@@ -157,29 +157,36 @@ else
   fail "P1 unlinkable publish did NOT commit on the default chain (link=$LINK commits ${c1_before}→$c1_after)"
 fi
 
-# P2 — refuse-to-surveil: an -allow-publisher publish is REFUSED, no new commit.
+# P2 — refuse-to-surveil: an -allow-publisher publish is REFUSED, and no entry for it is committed.
 echo ""
 echo "== P2 refuse-to-surveil — the default chain REFUSES a durable Publisher link =="
-c2_before=$(commit_count dc valA); e2_before=$(entries_count dc valA); e2_before=${e2_before:-0}
+e2_before=$(entries_count dc valA); e2_before=${e2_before:-0}
 OUT2=$(publish dc -allow-publisher); echo "$OUT2" | sed 's/^/    /'
 sleep 4
-c2_after=$(commit_count dc valA); e2_after=$(entries_count dc valA); e2_after=${e2_after:-0}
+e2_after=$(entries_count dc valA); e2_after=${e2_after:-0}
 # The rejection reason may surface to the publisher (OUT2) OR in valA's log —
 # look in both for the durable-Publisher refusal.
 REJECT=$( { echo "$OUT2"; dc logs valA 2>&1; } | grep -iE 'ErrPublisherEntry|carries a durable Publisher|permanent linkage|publish unlinkably' | tail -1)
-# refuse-to-surveil requires BOTH signals: the chain recorded no new commit/entry
-# AND the daemon explicitly REFUSED the durable-Publisher link. No-commit alone is
-# not enough — a publish that silently failed to reach the chain (scatter error,
-# no quorum, a dial failure) would also produce no commit, and passing on that
-# would fake green (immutable #3: assert the refusal, not the absence of a side
-# effect). The refusal reason reliably reaches the publisher (HTTP 500) or valA's log.
-if [ "${c2_after:-0}" -eq "${c2_before:-0}" ] && [ "${e2_after:-0}" -eq "${e2_before:-0}" ] && [ -n "$REJECT" ]; then
-  echo "  P2 PASS: the -allow-publisher entry was REFUSED — no new commit (commits stayed $c2_before, entries stayed $e2_before) and the daemon logged the reason:"
+# The DIRECT check: the refused entry's root is not on the chain. valA's chain-backed registry
+# answers a lookup only for a committed entry, so a 404 for that root is the chain saying it
+# holds no such entry (and with it, no durable Publisher for it).
+P2_ROOT=$( { echo "$OUT2"; echo "$REJECT"; } | grep -oE 'entry [0-9a-f]{64}' | head -1 | awk '{print $2}')
+P2_LOOKUP=""
+[ -n "$P2_ROOT" ] && P2_LOOKUP=$(dc exec -T valA curl -sk -o /dev/null -w '%{http_code}' "https://127.0.0.1:4003/lookup?root=$P2_ROOT" 2>/dev/null)
+# refuse-to-surveil requires every signal: the chain recorded no new ENTRY, the refused
+# entry's root is not committed, AND the daemon explicitly REFUSED the durable-Publisher link.
+# No-entry alone is not enough — a publish that silently failed to reach the chain (scatter
+# error, no quorum, a dial failure) would also add none, and passing on that would fake green
+# (immutable #3: assert the refusal, not the absence of a side effect). Block COMMITS are not a
+# signal: an objective, strict chain keeps committing bond-initialization, beacon and
+# publish-key blocks with no entry in them.
+if [ "${e2_after:-0}" -eq "${e2_before:-0}" ] && [ -n "$REJECT" ] && [ "$P2_LOOKUP" = "404" ]; then
+  echo "  P2 PASS: the -allow-publisher entry was REFUSED — entries stayed $e2_before, its root ${P2_ROOT:0:16}… is not on the chain (lookup 404), and the daemon logged the reason:"
   echo "    $REJECT"
-elif [ "${c2_after:-0}" -ne "${c2_before:-0}" ] || [ "${e2_after:-0}" -ne "${e2_before:-0}" ]; then
-  fail "P2 the default chain COMMITTED an -allow-publisher (durable-Publisher) entry — refuse-to-surveil BREACHED (commits ${c2_before}→$c2_after, entries ${e2_before}→$e2_after)"
+elif [ "${e2_after:-0}" -ne "${e2_before:-0}" ] || { [ -n "$P2_LOOKUP" ] && [ "$P2_LOOKUP" != "404" ]; }; then
+  fail "P2 the default chain COMMITTED an -allow-publisher (durable-Publisher) entry — refuse-to-surveil BREACHED (entries ${e2_before}→$e2_after, lookup of ${P2_ROOT:-?} answered ${P2_LOOKUP:-nothing})"
 else
-  fail "P2 no durable-Publisher refusal observed: commits/entries did not change, but no ErrPublisherEntry rejection surfaced either — cannot distinguish 'chain refused the link' from 'the publish never reached the chain' (reject='<none>')"
+  fail "P2 no durable-Publisher refusal observed, or the refused root could not be looked up: entries ${e2_before}→$e2_after, REJECT='${REJECT}', root='${P2_ROOT}', lookup='${P2_LOOKUP}' — cannot tell 'chain refused the link' from 'the publish never reached the chain'"
 fi
 
 # P3 — authorized yet unlinkable: a -token-quorum publish commits with a blind

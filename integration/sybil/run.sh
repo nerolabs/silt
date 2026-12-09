@@ -284,30 +284,30 @@ echo "  both anchors stopped; the Sybil set (s1 proposes, s2 attests) now tries 
 # (a1 is stopped): s1 is fully synced (C2-a/C2-a2 proved it).
 h_ceiling=$(head_height s1); h_ceiling=${h_ceiling:-$h1}
 cc_pre=$(commit_count s1); cc_pre_s2=$(commit_count s2)
-# the audit /: publish through the LIVE Sybils only. $ALL still lists the
-# just-stopped anchors, and a content scatter that cannot reach them errors the
-# `swarm add` out BEFORE it ever hits s1's registry — so the deterministic
-# proposer-standing refusal (chain.ValidateProposal → ErrLowReputation, a SYNC 500
-# on a bonded-0 proposer) is never captured and the reason comes back empty (the
-# original flake: a dead-peer scatter failure masqueraded as "no gate reason").
-# Peering only s1,s2 makes s1's synchronous refusal reliably observable — and that
-# specific string proves s1 is ALIVE and the standing gate fired (a dead swarm
-# yields a dial error, a capture yields a committed block; neither yields this).
-LIVE_SYBILS="$BOOT_S1,$BOOT_S2"
+# THE CAPTURE ATTEMPT is a direct proposal, not a publish. With tokens required, a publish
+# through the Sybils fails at its token gather (the issuers are the stopped anchors) before s1
+# ever proposes, so it could never show the gate this leg is about. A validator can always try to
+# propose a block, whatever the token posture: s1 restarts with -lowbond-propose aimed at s2 and
+# sends it one well-formed block at s2's head. The gate's own refusal is read where it is made, in
+# s2's node log ("gather/prepare: REJECTED (ValidateProposal) … reason=…"), and the ceiling check
+# below still decides whether any block got past it.
+S1_PROPOSE_TO="$S2_ID" dc up -d --no-deps --force-recreate s1 >/dev/null 2>&1 || fail "could not restart s1 with the capture attempt"
+cc_pre=0 # s1's commit lines are read from its new container: any fresh one is a commit after the restart
 CAP=""
-for _ in $(seq 1 12); do
-  CAP=$(publish s1 "$REG_S1" "$LIVE_SYBILS" 2>&1)
-  echo "$CAP" | grep -qiE 'reputation below threshold|immature network requires anchor' && break
+for _ in $(seq 1 60); do
+  CAP=$(dc logs s1 2>&1 | grep -E "lowbond-propose proposal (correctly REJECTED|UNEXPECTEDLY ACCEPTED) by $S2_ID" | tail -1)
+  [ -n "$CAP" ] && break
   sleep 2
 done
+echo "  s1's proposal to s2: ${CAP:-<no verdict>}"
 sleep 3
 h_post=$(head_height s1); h_post=${h_post:-0}
 cc_post=$(commit_count s1); cc_post_s2=$(commit_count s2)
-# Attribute to the DETERMINISTIC product strings only (chain.go ErrLowReputation /
-# ErrAnchorRequired). The old alternation grepped `quorum`, but ErrNoQuorum's text
-# is "insufficient valid attestations" (no such word) — and the sync standing check
-# short-circuits BEFORE any gather, so the no-quorum path isn't even reached here.
-REASON=$(echo "$CAP" | grep -oiE '(immature network requires anchor[^:"]*|reputation below threshold[^:"]*)' | head -1)
+# Attribute to the DETERMINISTIC product refusal only, as s2 logged it: the young network's
+# anchor gate (a proposer that is not a launch anchor; ErrAnchorRequired at commit) or the
+# standing gate (ErrLowReputation).
+GATE=$(dc exec -T s2 sh -c 'cat /data/debug.log' 2>/dev/null | grep -E 'gather/prepare: REJECTED \(ValidateProposal\)' | grep -oE 'reason="?[^"]*' | grep -iE 'is not a launch anchor|immature network requires anchor|reputation below threshold' | tail -1)
+REASON=$(echo "$GATE" | sed -E 's/^reason="?//')
 # The OUTCOME under test: did the Sybil set capture the chain? PASS iff it did NOT
 # advance beyond the anchors without them. The two capture signals are both SYNC-
 # IMMUNE — critical, because under load s1 can SYNC the anchors' already-committed
@@ -345,8 +345,8 @@ else
   # stalled chain is indistinguishable from a DEAD swarm (e.g. the anchored C2-a control
   # above never committed either) — crediting that as C2-b PASS would fake-green the
   # whole property.
-  echo "  CAP was: ${CAP:-<empty>}"
-  fail "C2-b: NO block beyond the anchored ceiling h${h_ceiling}, but NO training-wheels gate reason surfaced (REASON='${REASON}') — cannot distinguish the standing/anchor gate refusing the Sybils from a chain that simply never runs (a dead swarm) or a publish that never reached s1's registry. Expected s1 to synchronously refuse with 'reputation below threshold: proposer … bonded 0' or 'immature network requires anchor'. The anchored C2-a positive control must commit AND that specific refusal must appear."
+  echo "  s1's verdict line was: ${CAP:-<empty>}"
+  fail "C2-b: NO block beyond the anchored ceiling h${h_ceiling}, but NO training-wheels gate reason surfaced in s2's node log (REASON='${REASON}') — cannot distinguish the standing/anchor gate refusing the Sybil's proposal from a chain that simply never runs (a dead swarm) or a proposal that never reached s2. Expected s2 to log 'gather/prepare: REJECTED (ValidateProposal)' with '… is not a launch anchor', 'immature network requires anchor' or 'reputation below threshold'. The anchored C2-a positive control must commit AND that specific refusal must appear."
 fi
 
 # ── C2-c: the equal-bond split is legible (bonus) ────────────────────────────

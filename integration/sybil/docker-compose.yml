@@ -141,6 +141,7 @@ services:
       - -capacity=1G
       - -mdns=false
       - -log=info
+      - -lowbond-propose=${S1_PROPOSE_TO:-}   # C2-b: run.sh restarts s1 with a target to make the capture attempt
     networks:
       swarm: { ipv4_address: 10.90.0.4 }
 
@@ -168,7 +169,7 @@ services:
       - -domain=sybilfarm
       - -capacity=1G
       - -mdns=false
-      - -log=info
+      - -log=debug   # C2-b reads the anchor gate's refusal reason from s2's node log
     networks:
       swarm: { ipv4_address: 10.90.0.5 }
 

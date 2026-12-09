@@ -23,7 +23,7 @@
 # availability never drops. Every assertion keys off a REAL observed CLI line /
 # stdout field / on-disk fact — no invented strings.
 #
-# Usage: ./run.sh                    d56effe2 → HEAD (see V1_REF below for why not v0.1.1)
+# Usage: ./run.sh                    e7410b53 → HEAD (see V1_REF below for why not earlier)
 #  V1_REF=<ref> EXPECT=clean ./run.sh   any recent ref → HEAD; demands a clean reload
 #  ROLLING=1 ...                        upgrade one node at a time
 #  PUBLISHES=N ...                      files published on V1 (default 3)
@@ -33,13 +33,16 @@ set -uo pipefail
 cd "$(dirname "$0")"
 ROOT=$(cd ../.. && pwd)
 FILE_BYTES=${FILE_BYTES:-3000000}
-# V1, the OLD version (V2 is always HEAD), defaults to d56effe2: the post-quantum stack's landing on
-# main. #1014 (hybrid consensus) changed how a seed maps to a NodeID: `silt id -id-seed 1` is 171e68f0…
-# on every binary before it and 1f7c03ec… from it on. A node upgraded in place from a pre-#1014 binary
-# (v0.1.1 included) therefore comes back as a different identity, so there is no in-place upgrade
-# from those binaries, and v0.1.1 → HEAD fails at the seed-NodeID check before it tests anything. Move
-# this default to the first release tagged after d56effe2.
-V1_REF=${V1_REF:-d56effe2}
+# V1, the OLD version (V2 is always HEAD), defaults to e7410b53: the first commit a trusted
+# network can be upgraded in place from. Two boundaries sit before it:
+#  - #1014 (hybrid consensus) changed how a seed maps to a NodeID: `silt id -id-seed 1` is
+#    171e68f0… on every binary before it and 1f7c03ec… from it on, so a node upgraded from a
+#    pre-#1014 binary (v0.1.1 included) comes back as a different identity;
+#  - #1033 made a trusted network's genesis name its validator, and a later binary refuses a
+#    trusted chain whose genesis names none ("it predates -sole-proposer"). This suite's seed is a
+#    trusted validator, so from d56effe2 (the post-quantum landing) it never comes up on V2.
+# Move this default to the first release tagged after e7410b53.
+V1_REF=${V1_REF:-e7410b53}
 
 export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-upgrade}
 dcs() { docker compose "$@"; }
