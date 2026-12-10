@@ -613,6 +613,10 @@ type pending struct {
 	cancel func()
 	to     ports.NodeID
 	kind   ports.MsgKind // the request's kind, to match a dropped frame (onUndeliverable) to it
+	// retry schedules the request's next attempt after its backoff and reports true, or reports
+	// false when the ladder is spent. onUndeliverable uses it: a refused dial ends the attempt,
+	// not the request.
+	retry func() bool
 	// What this exchange was sized against, kept so its outcome can be observed as a
 	// rate. payload is the EFFECTIVE payload requestTimeoutFor used — which for a
 	// windowed chain fetch is the anticipated reply, not the tiny request — so the
@@ -2125,6 +2129,13 @@ func (n *Node) requestAttempt(to ports.NodeID, msg ports.Message, attempt int, c
 		delete(n.refusedUntil, to)
 	}
 	p := &pending{cb: cb, to: to, kind: msg.Kind, sent: n.clock.Now(), payload: payload, replySized: msg.Kind == ports.MsgGetChain}
+	p.retry = func() bool {
+		if holderFetch || attempt >= n.cfg.RequestRetries || (discovery && n.corpseGated(to, n.clock.Now())) {
+			return false
+		}
+		n.clock.AfterFunc(n.cfg.RequestBackoff<<attempt, func() { n.requestAttempt(to, msg, attempt+1, cb) })
+		return true
+	}
 	p.cancel = n.clock.AfterFunc(timeout, func() {
 		delete(n.pending, rid)
 		n.Stats.Timeouts++
@@ -2713,13 +2724,13 @@ func (n *Node) boundRoot(id ports.ChunkID) (ports.Hash, bool) {
 	return ports.Hash{}, false
 }
 
-// onUndeliverable fails the request a dropped frame carried, at once. The transport calls it when
-// the peer's own port refused every connection (ports.Undeliverable). Waiting out the
-// timeout and its retry ladder could only re-send into the same refusal; a node restarting with
-// peers.json entries for peers that are down spent about 20 s doing that before it bootstrapped.
-// A frame that was not one of this node's pending requests (a reply, say) changes nothing. The
-// peer is not dialled again for RefusedCooldown, and leaves the routing table as a peer that
-// timed out does.
+// onUndeliverable ends the attempt a dropped frame carried, at once. The transport calls it when
+// the peer's own port refused every connection (ports.Undeliverable). The request then goes on to
+// its next attempt after the backoff instead of waiting out the timeout: a node restarting with
+// peers.json entries for peers that are down spent about 20 s waiting out timeouts before it
+// bootstrapped. Once the ladder is spent the request fails, the peer is not dialled again for
+// RefusedCooldown, and it leaves the routing table as a peer that timed out does. A frame that
+// was not one of this node's pending requests (a reply, say) changes nothing.
 func (n *Node) onUndeliverable(u ports.Undeliverable) {
 	p, ok := n.pending[u.RID]
 	if !ok || p.to != u.To || p.kind != u.Kind {
@@ -2728,6 +2739,17 @@ func (n *Node) onUndeliverable(u ports.Undeliverable) {
 	p.cancel()
 	delete(n.pending, u.RID)
 	n.Stats.Undeliverable++
+	// A refused port is final for a peer that is down and passing for one that is starting: its
+	// process has not bound the port yet. So the refusal ends this attempt at once, and the
+	// request goes on to its next one after the backoff, as a timeout would, without waiting out
+	// the timeout. A peer that is down still fails within the backoffs (about 1.75 s on the
+	// daemon's ladder, not the timeout ladder's 10 s or more); a peer that is starting is reached.
+	// The cross-NAT restart drill needs this: after a whole-swarm restart a node came up before
+	// its relay was listening, and its bootstrap and its reprovide to the relay were refused.
+	if p.retry != nil && p.retry() {
+		n.logf(ports.LogDebug, "request retry after a refused dial", "to", u.To, "kind", u.Kind)
+		return
+	}
 	now := n.clock.Now()
 	if n.cfg.RefusedCooldown > 0 {
 		if len(n.refusedUntil) >= maxDeadHolders {
