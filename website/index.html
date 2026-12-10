@@ -102,8 +102,9 @@
         <p>Every signature in a block is hybrid: Ed25519 and ML-DSA-44, and both must
         verify. Connections use the hybrid X25519 + ML-KEM-768 key exchange, and files
         are AES-256-GCM. The one classical part is the blind publishing token, which is
-        RSA: a quantum computer could forge tokens and publish without paying, but it
-        could not link a token to its publisher. <a href='/docs#crypto'>What is post-quantum, exactly →</a></p>
+        RSA: a quantum computer could forge tokens and publish without paying on an open
+        network, but it could not link a token to its publisher, and on a closed network every
+        entry also needs the issuers' hybrid endorsements. <a href='/docs#crypto'>What is post-quantum, exactly →</a></p>
       </div>
       <div class="layer">
         <div><div class="k">Reaches across NATs</div><h3>Two home routers still connect</h3></div>

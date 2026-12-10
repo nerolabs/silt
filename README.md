@@ -114,10 +114,13 @@ are RSA, and the section below says exactly what that does and doesn't expose.
     silt's key checks reject the known weak shapes, but they cannot prove a modulus is well
     formed, so against such an issuer blindness rests on those checks.
   - **Unforgeability is classical.** An adversary that can factor an issuer's RSA modulus, as a
-    large quantum computer could, can compute the private key and mint tokens under it. It could
-    then publish without paying for a token, and on a network that names its token issuers,
-    publish without being one. It could not link any token to its publisher, and it could not
-    forge a hybrid signature: a forged token buys a publish, not a block, a vote or a bond.
+    large quantum computer could, can compute the private key and mint tokens under it. On an open
+    network that lets it publish without paying for a token. On a closed network it buys nothing:
+    there every entry also needs endorsements from the genesis-named issuers, each a hybrid
+    signature checked against the issuer's identity, so publishing still needs a forged ML-DSA
+    signature. Every closed network minted with this release's defaults (strict payloads) is of
+    this kind; a closed network with strict payloads off checks tokens alone. In no case could the
+    adversary link a token to its publisher, or forge a block, a vote or a bond.
 - **No upgrade in place.** The post-quantum release gives every node a new identity: the same
   seed yields a different node ID than earlier builds did. A node from an earlier build comes back
   as a different node; see the [operator guide](docs/OPERATING.md#joining-the-test-network).
