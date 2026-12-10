@@ -37,12 +37,13 @@ func newOtherRig(t *testing.T, sole, forge bool) *otherRig {
 	chain.Sign(&g, a.Signer())
 	nd := New(a.NodeID(), DefaultConfig(), sched, net.Endpoint(a.NodeID()), memstore.New())
 	nd.SetLedger(credit.New(50_000, 0))
-	ch := chain.New(chain.Config{Quorum: 0}, func(ports.NodeID) int64 { return 0 })
+	cfg := chain.Config{Quorum: 0}
+	if sole {
+		cfg.SoleProposer = a.NodeID() // the genesis names this node
+	}
+	ch := chain.New(cfg, func(ports.NodeID) int64 { return 0 })
 	if err := ch.AppendGenesis(g); err != nil {
 		t.Fatal(err)
-	}
-	if sole {
-		ch.SetSoleProposer(a.NodeID())
 	}
 	nd.EnableChain(ch, a.Signer())
 	lg := &levelCaptureLog{}
@@ -86,7 +87,7 @@ func (r *otherRig) logged() int {
 // A trusted validator refuses a committed block another validator proposed, keeps its chain, and
 // reports the other validator: counted on every refusal, logged at error on the 1st, 2nd, 4th ...
 // (5 refusals, 3 lines), and shown by OtherValidator. A forged block is refused and reports no one.
-// Ablation: without the sole-proposer setting the same block is appended.
+// Ablation: on a network that names no validator the same block is appended.
 func TestTrustedValidatorReportsAnotherValidatorAndKeepsItsChain(t *testing.T) {
 	r := newOtherRig(t, true, false)
 	r.send(5)
@@ -121,7 +122,7 @@ func TestTrustedValidatorReportsAnotherValidatorAndKeepsItsChain(t *testing.T) {
 	ab := newOtherRig(t, false, false)
 	ab.send(1)
 	if ab.n.Chain().Len() != 2 {
-		t.Fatalf("ablation: without the sole-proposer setting the block must be appended, len %d", ab.n.Chain().Len())
+		t.Fatalf("ablation: on a network that names no validator the block must be appended, len %d", ab.n.Chain().Len())
 	}
 	if ab.n.OtherValidator().Count != 0 {
 		t.Fatal("ablation: a replica without the setting reported another validator")
@@ -159,6 +160,6 @@ func TestTrustedValidatorSignsNoProposalFromAnotherValidator(t *testing.T) {
 	ab := newOtherRig(t, false, false)
 	ab.propose()
 	if len(ab.votes) != 1 || !ab.votes[0] {
-		t.Fatalf("ablation: without the sole-proposer setting the proposal must be attested, replies %v", ab.votes)
+		t.Fatalf("ablation: on a network that names no validator the proposal must be attested, replies %v", ab.votes)
 	}
 }

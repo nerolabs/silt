@@ -187,6 +187,9 @@ func v5RequireProposerQualified(v StateView, b *Block) (FloorBoxOutcome, error) 
 
 	// ---- LEGACY: !slashed && rep >= MinProposerRep, rendered the node's way. ----
 	if !v.Objective() {
+		if sole := p.SoleProposer; sole != (ports.NodeID{}) && id != sole {
+			return Reject, &ForeignProposerError{Proposer: id, Height: b.Height}
+		}
 		rep, av := v.Rep(id)
 		if av != Present {
 			return IndeterminateTrustlessly, stall("rep[proposer] (legacy mode)")
