@@ -22,6 +22,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
+	"syscall"
 	"time"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -415,7 +417,7 @@ func serve(addr string, reg ports.Registry, tlsCfg *tls.Config, opts ...ServeOpt
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		IdleTimeout:       serverIdleTimeout,
 	}
 	go srv.Serve(ln)
 	return ln.Addr().String(), func() { lim.close(); srv.Close() }, nil
@@ -426,7 +428,21 @@ type Client struct {
 	base     string
 	hc       *http.Client
 	accepted func(base string)
+	debugLog func(event string, kv ...any)
 }
+
+// SetDebugLog has fn hear, at debug level, how each publish used its connection (debugPublish).
+func (c *Client) SetDebugLog(fn func(event string, kv ...any)) { c.debugLog = fn }
+
+// clientIdleConnTimeout is how long a client keeps an idle connection to a registry for reuse. It is
+// half the server's idle timeout (serverIdleTimeout), so the client stops reusing a connection well before
+// the server can be closing it: reusing one the server is closing at that moment sends a request
+// down a dead connection, and a POST that dies that way before any response is not retried (Go
+// replays only idempotent requests), so the publish fails with EOF.
+var clientIdleConnTimeout = serverIdleTimeout / 2 // a var only so a test can scale it
+
+// serverIdleTimeout is how long a registry server keeps an idle client connection open.
+const serverIdleTimeout = 60 * time.Second
 
 // OnAccepted registers fn to run once per Publish, when the registry has taken the
 // entry (200 or 202) and before the client waits on its commit. It splits a
@@ -444,7 +460,9 @@ func (c *Client) Base() string { return c.base }
 const sessionProofPath = "/session-proof"
 
 func NewClient(baseURL string) *Client {
-	return &Client{base: baseURL, hc: &http.Client{Timeout: 10 * time.Second}}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.IdleConnTimeout = clientIdleConnTimeout
+	return &Client{base: baseURL, hc: &http.Client{Timeout: 10 * time.Second, Transport: tr}}
 }
 
 // NewPinnedClient talks https to a registry hosted by the daemon whose
@@ -466,6 +484,7 @@ func NewPinnedClient(baseURL string, expect ports.NodeID) *Client {
 			DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				return dialProved(ctx, network, addr, cfg, expect)
 			},
+			IdleConnTimeout: clientIdleConnTimeout,
 		},
 	}}
 }
@@ -530,7 +549,7 @@ func (c *Client) Publish(ctx context.Context, e ports.Entry) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.hc.Do(req)
+	resp, err := c.doTraced(req)
 	if err != nil {
 		return fmt.Errorf("httpregistry publish: %w: %w", ErrUnavailable, err)
 	}
@@ -769,4 +788,51 @@ func (c *Client) All(ctx context.Context) ([]ports.Entry, error) {
 func retryLater(w http.ResponseWriter, err error) {
 	w.Header().Set("Retry-After", "10")
 	http.Error(w, err.Error(), http.StatusServiceUnavailable)
+}
+
+// doTraced sends a publish, and with a debug log set says how it used its connection: whether the
+// connection was reused and how long it had been idle, whether the request was fully written, and,
+// on failure, which side ended the exchange. That is the evidence a publish that fails on EOF needs:
+// a reused connection the server had closed reads as "server closed", with the request written or
+// not.
+func (c *Client) doTraced(req *http.Request) (*http.Response, error) {
+	if c.debugLog == nil {
+		return c.hc.Do(req)
+	}
+	var reused, wasIdle, wrote bool
+	var idle time.Duration
+	var writeErr error
+	trace := &httptrace.ClientTrace{
+		GotConn:      func(i httptrace.GotConnInfo) { reused, wasIdle, idle = i.Reused, i.WasIdle, i.IdleTime },
+		WroteRequest: func(i httptrace.WroteRequestInfo) { wrote, writeErr = i.Err == nil, i.Err },
+	}
+	start := time.Now()
+	resp, err := c.hc.Do(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
+	kv := []any{"registry", c.base, "reused", reused, "was_idle", wasIdle, "idle", idle.Round(time.Millisecond),
+		"request_written", wrote, "elapsed", time.Since(start).Round(time.Millisecond)}
+	if writeErr != nil {
+		kv = append(kv, "write_err", writeErr)
+	}
+	if err != nil {
+		c.debugLog("registry publish failed", append(kv, "closed_by", closedBy(err), "err", err)...)
+		return nil, err
+	}
+	c.debugLog("registry publish answered", append(kv, "status", resp.StatusCode)...)
+	return resp, nil
+}
+
+// closedBy names the side that ended a failed exchange, as far as the error says: the server
+// closing the connection (EOF, a reset) or this client (its deadline or context).
+func closedBy(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "client (deadline or cancel)"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, syscall.ECONNRESET):
+		return "server (connection closed)"
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return "client (timeout)"
+	}
+	return "unknown"
 }
