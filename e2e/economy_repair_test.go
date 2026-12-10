@@ -636,7 +636,38 @@ func repairEconomyOnTheWire(t *testing.T, forge bool) {
 	// STEP 2 — KILL ALL byte-holders of the target columns, then re-read once and
 	// kill any straggler that converged between the stabilize check and the kill.
 	killedAt := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	reOverSlack := regexp.MustCompile(`stripe repair pending confirmation.*missing=(\d+)`)
+	caretakerOverSlack := func() bool {
+		for _, c := range caretakers {
+			b, err := os.ReadFile(filepath.Join(c.store, "debug.log"))
+			if err != nil {
+				continue
+			}
+			for _, ln := range strings.Split(string(b), "\n") {
+				if len(ln) < 24 || ln[:24] < killedAt {
+					continue
+				}
+				if strings.Contains(ln, "stripe repaired") || reOverSlack.MatchString(ln) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	repairedDuringKill := false
 	for pass := 0; pass < 3; pass++ {
+		if pass > 0 && caretakerOverSlack() {
+			// A caretaker has seen a stripe over slack, or repaired it, since the kill: the
+			// premise holds. A target column's new holders are now that repair's outputs, not
+			// stragglers that survived the kill, and killing them would only undo the repair this
+			// test waits for. With the paramedic sweeping every 2 s, a repair can finish before
+			// a straggler pass reads the holders view (20 s or more on CI): it then placed the
+			// rebuilt columns on fresh nodes, each pass killed them, and the premise failed with
+			// "copies keep converging" (CI, 6 and 8 Dec 2026).
+			repairedDuringKill = true
+			t.Logf("pass %d: a caretaker reported a stripe over slack since the kill; the target columns' new holders are its repair, not stragglers", pass)
+			break
+		}
 		killedThisPass := 0
 		for _, col := range targets {
 			for _, id := range killableHolders(holders, col) {
@@ -661,7 +692,7 @@ func repairEconomyOnTheWire(t *testing.T, forge bool) {
 			stillHeld++
 		}
 	}
-	if stillHeld > 0 {
+	if stillHeld > 0 && !repairedDuringKill {
 		t.Fatalf("premise setup: %d of %d target columns still have a killable holder after 3 kill passes — "+
 			"copies keep converging (harness bug):\n%v", stillHeld, len(targets), holders)
 	}
@@ -689,25 +720,7 @@ func repairEconomyOnTheWire(t *testing.T, forge bool) {
 	// holder of the target columns — staying within the n−k bound — then wait again.
 	// Each re-kill removes strictly more real bytes of the SAME target columns, so it
 	// never widens the loss past the columns already chosen (the bound holds).
-	reOverSlack := regexp.MustCompile(`stripe repair pending confirmation.*missing=(\d+)`)
-	caretakerOverSlack := func() bool {
-		for _, c := range caretakers {
-			b, err := os.ReadFile(filepath.Join(c.store, "debug.log"))
-			if err != nil {
-				continue
-			}
-			for _, ln := range strings.Split(string(b), "\n") {
-				if len(ln) < 24 || ln[:24] < killedAt {
-					continue
-				}
-				if strings.Contains(ln, "stripe repaired") || reOverSlack.MatchString(ln) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	premiseEstablished := false
+	premiseEstablished := repairedDuringKill // a caretaker already saw the loss during the kill
 	const confirmRounds = 5
 	for round := 0; round < confirmRounds && !premiseEstablished; round++ {
 		// Watch the caretaker ground truth for ~2 sweeps + heal margin.
