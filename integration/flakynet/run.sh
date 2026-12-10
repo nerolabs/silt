@@ -81,7 +81,7 @@ echo "== wait (≤${WARM_TIMEOUT}s) for the chain to WARM (a committed block) un
 warm=0; t0=$(date +%s)
 head_h() { dc exec -T "$1" silt chain-status -store /data 2>/dev/null | awk '/head height/{print $3}' | tr -d '\r'; }
 while [ $(( $(date +%s) - t0 )) -lt "$WARM_TIMEOUT" ]; do
-  if dc logs valA 2>&1 | grep -qE 'chain: committed block [1-9]'; then warm=1; break; fi
+  if grep -qE 'chain: committed block [1-9]' <<<"$(dc logs valA 2>&1)"; then warm=1; break; fi
   # a throwaway publish from valA proposes the first block; retry it as standing accrues
   dc exec -T valA sh -c "head -c 4096 </dev/urandom >/tmp/w.bin; silt swarm add /tmp/w.bin -peers '$ID_A@10.60.0.11:4001,$ID_B@10.60.0.12:4001,$ID_C@10.60.0.13:4001,$ID_D@10.60.0.14:4001' -registry '$ID_A@https://10.60.0.11:4003' -token-quorum 2 -chunk-size 65536 -mode convergent" >/dev/null 2>&1 || true
   sleep 5
