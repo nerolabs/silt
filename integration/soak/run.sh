@@ -150,7 +150,7 @@ echo "== wait for every holder to bootstrap =="
 for svc in "${CHURN_POOL[@]}" caretaker; do
   ok=0
   for _ in $(seq 1 60); do
-    if dc logs "$svc" 2>&1 | grep -q "bootstrapped"; then ok=1; break; fi
+    if grep -q "bootstrapped" <<<"$(dc logs "$svc" 2>&1)"; then ok=1; break; fi
     sleep 1
   done
   [ "$ok" = 1 ] || { echo "FAIL: $svc never bootstrapped"; dc logs "$svc" | tail -15; exit 1; }
@@ -194,7 +194,7 @@ if [ -n "${CARE1:-}" ]; then
   SOAK_CARE_LINK="$CARE1" dc up -d --force-recreate caretaker >/dev/null 2>&1
   ok=0
   for _ in $(seq 1 60); do
-    dc logs caretaker 2>&1 | grep -q 'caretaking' && { ok=1; break; }
+    grep -q 'caretaking' <<<"$(dc logs caretaker 2>&1)" && { ok=1; break; }
     sleep 1
   done
   if [ "$ok" = 1 ]; then

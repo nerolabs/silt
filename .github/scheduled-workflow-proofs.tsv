@@ -17,3 +17,4 @@
 # workflow path<TAB>run id<TAB>head sha<TAB>date<TAB>note
 .github/workflows/nightly-netem.yml	45454440286	35c48b0172396dba431a40cca7911369a00eee58	2026-11-24	the privacy drills added as their own job per arm (SUITE=privacy); all 12 jobs green on workflow_dispatch
 .github/workflows/fuzz.yml	47679768941	be72fe0cb855acb166cf7f6642bac817f5c452f3	2026-12-06	the Go 1.27 bump (go-version 1.26 -> 1.27); Fuzz each decoder green on workflow_dispatch
+.github/workflows/nightly-netem.yml	48321576242	3032066f86018dc2f78a5b068c5508b3b87d5408	2026-12-09	every integration suite, one job per suite, plus the adversarial, privacy and flakynet arms; all 29 jobs green on workflow_dispatch, no re-runs

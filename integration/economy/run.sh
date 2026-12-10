@@ -60,13 +60,13 @@ sed 's/^/  sim: /' /tmp/econ_sim.out
 SUM=$(grep -E '^economy-summary:' /tmp/econ_sim.out | tail -1)
 [ -n "$SUM" ] || fail "sim emitted no machine-readable 'economy-summary:' line (economy observatory did not run)"
 # The top earner served >0 bytes and CAN publish again.
-echo "$SUM" | grep -qE 'top_served=[1-9][0-9]*'   || fail "top earner served 0 bytes (no per-byte earning)"
-echo "$SUM" | grep -qE 'top_can_publish=true'      || fail "top earner served bytes yet CANNOT re-publish (earning did not credit)"
+grep -qE 'top_served=[1-9][0-9]*' <<<"$SUM"   || fail "top earner served 0 bytes (no per-byte earning)"
+grep -qE 'top_can_publish=true' <<<"$SUM"      || fail "top earner served bytes yet CANNOT re-publish (earning did not credit)"
 # A freeloader served 0 bytes and CANNOT publish (broke).
-echo "$SUM" | grep -qE 'freeloader_served=0'       || fail "the tracked freeloader served >0 bytes (not a real freeloader)"
-echo "$SUM" | grep -qE 'freeloader_can_publish=false' || fail "a freeloader that served 0 bytes CAN still publish (freeloader not broke)"
+grep -qE 'freeloader_served=0' <<<"$SUM"       || fail "the tracked freeloader served >0 bytes (not a real freeloader)"
+grep -qE 'freeloader_can_publish=false' <<<"$SUM" || fail "a freeloader that served 0 bytes CAN still publish (freeloader not broke)"
 # Every freeloader was gate-rejected on the second publish.
-echo "$SUM" | grep -qE 'all_freeloaders_rejected=true' || fail "not all freeloaders were gate-rejected"
+grep -qE 'all_freeloaders_rejected=true' <<<"$SUM" || fail "not all freeloaders were gate-rejected"
 [ "$pass" = 1 ] && echo "  CLAIM (a): PASS — hosts earn per byte served; freeloaders cannot re-publish"
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -81,7 +81,7 @@ dc up -d val1 holder leech
 echo "== wait for val1 to serve the registry and require tokens =="
 ok=0
 for _ in $(seq 1 40); do
-  if dc logs val1 2>&1 | grep -qE 'registry: chain-backed'; then ok=1; break; fi
+  if grep -qE 'registry: chain-backed' <<<"$(dc logs val1 2>&1)"; then ok=1; break; fi
   sleep 1
 done
 [ "$ok" = 1 ] || { fail "val1 never served the registry"; dc logs val1 | tail -20; }
@@ -96,8 +96,8 @@ val1_entries() { dc exec -T val1 sh -c 'silt chain-status -store /data' 2>/dev/n
 
 echo "== wait for the launch anchors' first committed block =="
 # A real condition, not a fixed sleep: the chain is live once the anchors commit a block.
-for _ in $(seq 1 120); do dc logs val1 2>&1 | grep -q 'chain: committed block' && break; sleep 1; done
-dc logs val1 2>&1 | grep -q 'chain: committed block' || fail "the launch anchors committed no block in 120s"
+for _ in $(seq 1 120); do grep -q 'chain: committed block' <<<"$(dc logs val1 2>&1)" && break; sleep 1; done
+grep -q 'chain: committed block' <<<"$(dc logs val1 2>&1)" || fail "the launch anchors committed no block in 120s"
 dc logs val1 2>&1 | grep -m1 'chain: committed block' | sed 's/^/  /'
 
 # The validators run objective launch anchors, where each one's publish (token-issuing) key
@@ -229,7 +229,7 @@ echo "  committed entries around the replay: ${H_DS_BEFORE:-?} -> ${H_DS_AFTER:-
 # The registry's local pre-check rejects the replayed serial and returns the exact
 # ErrTokenSpent reason to the client (as it does for the token-less control above).
 if grep -qiE 'already spent|double-spend|serial.*spent' /tmp/econ_ds.out || \
-   dc logs val1 2>&1 | grep -qiE 'already spent|double-spend|token.*spent'; then
+   grep -qiE 'already spent|double-spend|token.*spent' <<<"$(dc logs val1 2>&1)"; then
   echo "  double-spend: PASS — the re-presented serial was refused with ErrTokenSpent"
   grep -iE 'already spent|double-spend|serial.*spent' /tmp/econ_ds.out | tail -1 | sed 's/^/    client: /'
   # Belt-and-braces: the replayed publish must also NOT have committed.

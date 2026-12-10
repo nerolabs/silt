@@ -73,7 +73,6 @@ services:
       - -quorum=1
       - -min-bond=1M
       - -min-bond-floor=0
-      - -byzantine-quorum=false
       - -attesters=${A2_ID:-x}
       - -bond=8M
       - -bond-audit=1s
@@ -105,7 +104,6 @@ services:
       - -quorum=1
       - -min-bond=1M
       - -min-bond-floor=0
-      - -byzantine-quorum=false
       - -attesters=${A1_ID:-x}
       - -bootstrap=${A1_ID:-x}@10.90.0.2:4001
       - -bond=8M
@@ -135,7 +133,6 @@ services:
       - -quorum=1
       - -min-bond=1M
       - -min-bond-floor=0
-      - -byzantine-quorum=false
       - -attesters=${A1_ID:-x},${A2_ID:-x},${S2_ID:-x}
       - -bootstrap=${A1_ID:-x}@10.90.0.2:4001
       - -bond=8M
@@ -144,6 +141,9 @@ services:
       - -capacity=1G
       - -mdns=false
       - -log=info
+      - -lowbond-propose=${S1_PROPOSE_TO:-}   # C2-b: run.sh restarts s1 with a target to make the capture attempt
+    volumes:
+      - s1-data:/data   # C2-b restarts s1 with its capture attempt; its chain must survive the restart
     networks:
       swarm: { ipv4_address: 10.90.0.4 }
 
@@ -164,7 +164,6 @@ services:
       - -quorum=1
       - -min-bond=1M
       - -min-bond-floor=0
-      - -byzantine-quorum=false
       - -attesters=${A1_ID:-x},${A2_ID:-x},${S1_ID:-x}
       - -bootstrap=${A1_ID:-x}@10.90.0.2:4001
       - -bond=8M
@@ -172,7 +171,7 @@ services:
       - -domain=sybilfarm
       - -capacity=1G
       - -mdns=false
-      - -log=info
+      - -log=debug   # C2-b reads the anchor gate's refusal reason from s2's node log
     networks:
       swarm: { ipv4_address: 10.90.0.5 }
 
@@ -195,7 +194,6 @@ services:
       - -quorum=1
       - -min-bond=1M
       - -min-bond-floor=0
-      - -byzantine-quorum=false
       - -attesters=${A1_ID:-x},${A2_ID:-x},${S1_ID:-x}
       - -bootstrap=${A1_ID:-x}@10.90.0.2:4001
       - -bond=8M
@@ -205,3 +203,6 @@ services:
       - -mdns=false
       - -log=info
     networks: [swarm]
+
+volumes:
+  s1-data: {}

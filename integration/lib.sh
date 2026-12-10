@@ -29,6 +29,13 @@ ft_result_line() {
   grep -oiE "RESULT: (PASS|FAIL|FINDING)[^\"]*" "$1" 2>/dev/null | tail -1
 }
 
+# Under `set -o pipefail`, never pipe a command into `grep -q` when the pipeline's
+# status decides anything. grep -q exits on its first match; the command feeding it
+# then dies of SIGPIPE, and pipefail reports that as the pipeline failing, so a log
+# that DOES contain the line reads as one that doesn't. Capture first, then grep:
+#   grep -q 'pattern' <<<"$(dc logs svc 2>&1)"      not   dc logs svc 2>&1 | grep -q 'pattern'
+#   grep -q 'pattern' <<<"$VAR"                      not   echo "$VAR" | grep -q 'pattern'
+
 # ft_classify <exit_code> <result_line> — PASS | FINDING | FAIL | TIMEOUT.
 # rc==124 is `timeout` killing a suite that ran long — a distinct TIMEOUT, NOT a
 # product FAIL (a slow/loaded host or a too-tight per-suite cap, not a regression;

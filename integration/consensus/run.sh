@@ -82,7 +82,7 @@ await_log() { # service pattern [timeout_s]
   local svc=$1 pat=$2 t=${3:-60} deadline
   deadline=$(( $(date +%s) + t ))
   while [ "$(date +%s)" -lt "$deadline" ]; do
-    dc logs "$svc" 2>&1 | grep -qE "$pat" && return 0
+    grep -qE "$pat" <<<"$(dc logs "$svc" 2>&1)" && return 0
     sleep 1
   done
   return 1
@@ -148,11 +148,11 @@ NEG_OUT=$(docker run --rm silt-consensus \
 # false-pass as "correctly refused". Require both: the registry bound, AND the
 # publish reached it (the entry was accepted/registered — a lone validator
 # registers the entry but never COMMITS it for lack of a qualified quorum).
-if ! echo "$NEG_OUT" | grep -q -- "---reg-bound---yes"; then
+if ! grep -q -- "---reg-bound---yes" <<<"$NEG_OUT"; then
   fail "P0-BROKEN: the lone validator's registry never bound — a 'no commit' result is meaningless (write path not exercised)"
-elif echo "$NEG_OUT" | sed -n '/---neg-add---/,/---neg-commits---/p' | grep -qiE 'connection refused|no route to host|dial|no such host|registry.*unreachable'; then
+elif grep -qiE 'connection refused|no route to host|dial|no such host|registry.*unreachable' <<<"$(sed -n '/---neg-add---/,/---neg-commits---/p' <<<"$NEG_OUT")"; then
   fail "P0-BROKEN: the publish never reached the registry (dial/connection error) — a 'no commit' result is meaningless, not a real refusal"
-elif echo "$NEG_OUT" | sed -n '/---neg-commits---/,$p' | grep -qE '^[1-9]'; then
+elif grep -qE '^[1-9]' <<<"$(sed -n '/---neg-commits---/,$p' <<<"$NEG_OUT")"; then
   fail "P0 unbonded publish COMMITTED — rubber-stamp (negative control failed)"
 else
   echo "  P0 PASS: registry bound + publish reached it, yet the unqualified validator refused to commit (no committed block)"
@@ -224,7 +224,7 @@ publish() { # publish <svc> <name> <boot> <reg> [budget_s] [per_attempt_s]
     # sweep, so the suite can look like it merely lost a link.
     out=$(timeout "$attempt" docker compose exec -T "$svc" sh -c "head -c 32768 /dev/urandom > /tmp/$name.bin; \
       silt swarm add /tmp/$name.bin -peers '$boot' -registry '$reg' 2>&1")
-    echo "$out" | grep -qoE 'silt:v1:[A-Za-z0-9_:-]+' && { echo "$out" | grep -oE 'silt:v1:[A-Za-z0-9_:-]+' | head -1; return 0; }
+    grep -qoE 'silt:v1:[A-Za-z0-9_:-]+' <<<"$out" && { echo "$out" | grep -oE 'silt:v1:[A-Za-z0-9_:-]+' | head -1; return 0; }
     sleep 1
   done
   echo ""
@@ -274,7 +274,7 @@ H1=$(head_hash valA); h1=$(head_height valA)
 H2=$(head_hash valD); h2=$(head_height valD)
 echo "  majority head: height=$h1 hash=${H1:0:16}…"
 echo "  minority head: height=${h2:-<none>} hash=${H2:0:16}…"
-if dc logs valD 2>&1 | grep -qE 'chain: committed block [1-9]'; then
+if grep -qE 'chain: committed block [1-9]' <<<"$(dc logs valD 2>&1)"; then
   fail "P2 the SUB-QUORUM minority COMMITTED a block — a lone anchor cannot hold the derived 3-of-4 majority, so this is a quorum-intersection violation (I1)"
 elif [ "${h1:-0}" -le 0 ]; then
   fail "P2 the majority did not advance (h=$h1) — the partition proves nothing if nobody committed"
