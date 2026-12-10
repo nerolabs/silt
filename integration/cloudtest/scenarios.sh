@@ -202,7 +202,7 @@ ft_publish() { # ft_publish NODE SIZE_BYTES
   # as UNTESTED, not FAILED; the publish-reliability issue itself stays visible in this
   # diagnostic and in. (A genuine no-quorum terminal outcome still fails fast via
   # /publish-status, so this does not mask a real refusal.)
-  printf '%s' "$lasterr" | grep -qiE 'no canonical issuer|could not gather|not enough|issuer set|token' && { FT_PUBLISH_GAP=1; printf 1 > "$FT_DIR/.ft_publish_gap"; }
+  grep -qiE 'no canonical issuer|could not gather|not enough|issuer set|token' <<<"$lasterr" && { FT_PUBLISH_GAP=1; printf 1 > "$FT_DIR/.ft_publish_gap"; }
   # …or if the fetch publish subsystem was already found degraded this run (warm
   # failed): a subsequent publish failure — even one with no captured error text — is
   # then a discovery/setup problem, not a property break, so score it a GAP too.
@@ -491,7 +491,7 @@ print({'seq':v.get('seq',0),'enforcing':v.get('enforcing',False),'below':v.get('
   # One maintainer: refused, nothing in force.
   sign lone.adv 0 -seq 1 -floor $((rel + 1)) -tier enforce -grace 4 -note "one key"
   local ans; ans="$(submit lone.adv)"
-  if ! printf '%s' "$ans" | grep -q threshold; then
+  if ! grep -q threshold <<<"$ans"; then
     slo_assert "19-version-floor" major "val-a did not refuse an advisory one maintainer signed: ${ans:0:300}" 0 $(( $(date +%s) - t0 ))
     rm -rf "$work"; return
   fi
@@ -505,7 +505,7 @@ print({'seq':v.get('seq',0),'enforcing':v.get('enforcing',False),'below':v.get('
   sign floor.adv 0 -seq 1 -floor $((rel + 1)) -tier enforce -grace 4 -note "field: upgrade to release $((rel + 1))"
   sign floor.adv 2
   ans="$(submit floor.adv)"
-  if ! printf '%s' "$ans" | grep -q '"queued":true'; then
+  if ! grep -q '"queued":true' <<<"$ans"; then
     record "19-version-floor" gap major "val-a did not queue the threshold's advisory: ${ans:0:300}"
     rm -rf "$work"; return
   fi
@@ -755,7 +755,7 @@ flow_fault_tolerance() {
     # would have made fp1 != fp0 and routed to the OUT-OF-MODEL gap below.
     record "6-fault-tolerance" fail major "WEDGE SIGNATURE: no commit AND a frozen, readable escape fingerprint (${fp0}) across the ${FT_DOWN_COMMIT_S}s→${FT_DOWN_HARD_S}s extension with val-d down — the round ladder is NOT advancing; attribute from the captured survivor journals"
   else
-    record "6-fault-tolerance" gap major "no new commit within the computed ${FT_DOWN_HARD_S}s (≤ f+1 rounds, f=${ftdown}) hard cap with val-d down (fingerprint ${fp0} → ${fp1:-n/a}$(printf '%s' "${fp0}${fp1}" | grep -q '?' && echo '; a fingerprint source was UNREADABLE — cannot claim a frozen ladder' || echo ': ladder advancing but uncommitted — OUT OF MODEL')) — read the captured client error (publish-diag / .ft_publish_lasterr) and survivor journals before attributing"
+    record "6-fault-tolerance" gap major "no new commit within the computed ${FT_DOWN_HARD_S}s (≤ f+1 rounds, f=${ftdown}) hard cap with val-d down (fingerprint ${fp0} → ${fp1:-n/a}$(grep -q '?' <<<"${fp0}${fp1}" && echo '; a fingerprint source was UNREADABLE — cannot claim a frozen ladder' || echo ': ladder advancing but uncommitted — OUT OF MODEL')) — read the captured client error (publish-diag / .ft_publish_lasterr) and survivor journals before attributing"
   fi
   svc val-d start || true
 }
@@ -807,7 +807,7 @@ flow_restart_survival() {
     rgeterr="$(ssh_node store-1 "rm -f /tmp/ft_r.bin; /usr/local/bin/silt swarm get '$rlink' -o /tmp/ft_r.bin -peers '$PEERS' -registry '$REGREF' 2>&1 >/dev/null | tail -3" 2>/dev/null || true)"
     got="$(ssh_node store-1 "sha256sum /tmp/ft_r.bin 2>/dev/null | cut -d' ' -f1" 2>/dev/null || true)"
     [ -n "$rsha" ] && [ "$got" = "$rsha" ] && ok2=1
-    if [ "$ok2" != 1 ] && printf '%s' "$rgeterr" | grep -qiE 'root not in registry|no such entry'; then
+    if [ "$ok2" != 1 ] && grep -qiE 'root not in registry|no such entry' <<<"$rgeterr"; then
       record "7-restart-content" gap major "fetch found the root ABSENT from the registry — the publish premise broke upstream, restart-content UNTESTED not failed (client: $(printf '%s' "$rgeterr" | tr '\n' ';' | head -c 200))"
     else
       slo_assert "7-restart-content" major "content still fetchable BIT-PERFECT after a storage-node restart$([ "$ok2" = 1 ] || echo " (want=${rsha:-?} got=${got:-<none>}; client: $(printf '%s' "$rgeterr" | tr '\n' ';' | head -c 300))")" "$ok2"
@@ -1415,7 +1415,7 @@ flow_impaired_commit() {
     # outlast it, so it rides the same IMPAIR_PUBLISH_S the wall is floored at.
     lastout="$(SSH_NODE_TIMEOUT=$IMPAIR_PUBLISH_S ssh_node val-a "head -c 8192 </dev/urandom >/tmp/ft_imp.bin; /usr/local/bin/silt swarm add /tmp/ft_imp.bin -peers '$PEERS' -registry '$REGREF' -token-quorum $TOKEN_QUORUM -chunk-size 65536 2>&1 || true")"
     pubs=$(( pubs + 1 ))
-    printf '%s' "$lastout" | grep -qE 'silt:v1:' && pub_ok=$(( pub_ok + 1 ))
+    grep -qE 'silt:v1:' <<<"$lastout" && pub_ok=$(( pub_ok + 1 ))
     h="$(imp_ceiling)"; h="${h:-$last_h}"
     now="$(date +%s)"
     if [ "$h" -gt "$last_h" ] 2>/dev/null; then
@@ -1658,7 +1658,7 @@ flow_equivocation_island() {
   for i in $(seq 1 24); do
     isl_slash="$(ssh_node "$honest" "/usr/local/bin/silt chain-status -store /var/lib/silt 2>&1" \
       | grep -oE 'slashed-id:[[:space:]]+[0-9a-f]{64}' | grep -oE '[0-9a-f]{64}' | sort -u)"
-    printf '%s' "$isl_slash" | grep -q "$byzid" && break
+    grep -q "$byzid" <<<"$isl_slash" && break
     sleep 5
   done
   local isl_head; isl_head="$(ssh_node "$honest" "/usr/local/bin/silt chain-status -store /var/lib/silt 2>&1" \
@@ -1669,7 +1669,7 @@ flow_equivocation_island() {
     # Unconditionally wrong whatever else is true: only PROVEN equivocation may slash.
     record "184-equivocation-island" fail blocker \
       "an identity OTHER THAN the equivocator is in the island's COMMITTED slash set — $isl_extra. A committed slash evicts that identity on every replica (F2), so no honest node may ever appear here (item 9)"
-  elif printf '%s' "$isl_slash" | grep -q "$byzid"; then
+  elif grep -q "$byzid" <<<"$isl_slash"; then
     slo_assert "184-equivocation-island" blocker \
       "accountability FIRED AND COMMITTED: an island anchor double-signed, an honest anchor slashed it (${slashline##*chain: }), and the HISTORY carries the eviction at head ${isl_head} with NOBODY else in the committed slash set — F2 on every replica, not one local ledger, zero blast radius to the main sheet" 1
   else
@@ -1875,7 +1875,7 @@ flow_publisher_unlinkability() {
   # (2>/dev/null), so the `2>&1` MUST be INSIDE the remote command or the refusal is
   # lost and this false-FAILs (a warm chain does refuse — verified live on GCP).
   out="$(ssh_node fetch-1 "/usr/local/bin/silt swarm add /tmp/ft_priv.bin -peers '$PEERS' -registry '$REGREF' -allow-publisher -chunk-size 65536 2>&1" || true)"
-  printf '%s' "$out" | grep -iqE 'durable Publisher|ErrPublisherEntry|permanent linkage|publish unlinkably' && ok=1
+  grep -iqE 'durable Publisher|ErrPublisherEntry|permanent linkage|publish unlinkably' <<<"$out" && ok=1
   slo_assert "priv-unlinkability" major "default chain REFUSED a durable file→publisher link (refuse-to-surveil)$([ "$ok" = 1 ] || echo " — no refusal seen: $(printf '%s' "$out" | tail -1)")" "$ok"
 }
 
@@ -1919,7 +1919,7 @@ flow_durability_turnover() {
   # was ACCEPTED but its entry never became resolvable (accept→commit) —
   # durability of committed content is then UNTESTED, not failed. Any other failure
   # (hash mismatch, partial bytes, timeout with the entry present) is a real FAIL.
-  if [ "$ok" != 1 ] && printf '%s' "$geterr" | grep -qiE 'root not in registry|no such entry'; then
+  if [ "$ok" != 1 ] && grep -qiE 'root not in registry|no such entry' <<<"$geterr"; then
     record "durability-turnover" gap major "fetch found the root ABSENT from the registry — the setup publish premise broke upstream (accept→commit), durability of committed content UNTESTED not failed (client: $(printf '%s' "$geterr" | tr '\n' ';' | head -c 200))"
   else
     slo_assert "durability-turnover" major "content survived a PERMANENT storage-node departure — fetched bit-perfect from a survivor$([ "$ok" = 1 ] || echo " (want=$sha got=${got:-<none>}; client: $(printf '%s' "$geterr" | tr '\n' ';' | head -c 200))")" "$ok"
@@ -1983,7 +1983,7 @@ flow_chaos_crash() {
   # registry" = the publish premise broke upstream (accept→commit), so
   # crash-recovery of committed content is UNTESTED — GAP. A hash mismatch or a
   # timeout with the entry resolvable stays a real FAIL.
-  if [ "$ok" != 1 ] && printf '%s' "$geterr" | grep -qiE 'root not in registry|no such entry'; then
+  if [ "$ok" != 1 ] && grep -qiE 'root not in registry|no such entry' <<<"$geterr"; then
     record "chaos-fetch" gap major "fetch found the root ABSENT from the registry — the publish premise broke upstream (accept→commit), crash-recovery UNTESTED not failed (client: $(printf '%s' "$geterr" | tr '\n' ';' | head -c 200))"
   else
     slo_assert "chaos-fetch" major "content fetchable BIT-PERFECT after a hard-crash (SIGKILL) + restart of a storage node$([ "$ok" = 1 ] || echo " (want=${wantsha:-?} got=${got:-<none>}; client: $(printf '%s' "$geterr" | tr '\n' ';' | head -c 300))")" "$ok"
@@ -2063,9 +2063,9 @@ flow_unlinkability() {
   local needles; needles="$(printf '%s\n' "$after" | grep -oE '^(root|manifest) [a-f0-9]{64}' | awk '{print $2}' | sort -u | tr '\n' '|')"
   needles="${needles%|}"
   local problems=""
-  printf '%s\n' "$after" | grep -qE '^manifest [a-f0-9]{64}' || problems="${problems} the observer's view named no manifest chunk: $(printf '%s' "$after" | tail -1 | head -c 160);"
+  grep -qE '^manifest [a-f0-9]{64}' <<<"$after" || problems="${problems} the observer's view named no manifest chunk: $(printf '%s' "$after" | tail -1 | head -c 160);"
   [ "${nret:-0}" -ge 3 ] || problems="${problems} $rdr logged ${nret:-0} retrievals for 3 reads — the reads did not all cross the network;"
-  printf '%s\n' "$after" | grep -E '^care:' | grep -q "$pid" && problems="${problems} the publisher announces itself as the object's caretaker;"
+  grep -q "$pid" <<<"$(grep -E '^care:' <<<"$after")" && problems="${problems} the publisher announces itself as the object's caretaker;"
   # The reader may hold a shard or two by placement; what the reads ADD is the leak.
   local nb na
   nb="$(printf '%s\n' "$before" | grep -c "$rid" || true)"; na="$(printf '%s\n' "$after" | grep -c "$rid" || true)"
@@ -2145,8 +2145,8 @@ flow_chain_takedown() {
   deadline=$(( $(date +%s) + 180 ))
   while [ "$(date +%s)" -lt "$deadline" ]; do
     vout="$(ssh_node val-b "/usr/local/bin/silt takedown-verify -store /var/lib/silt -receipt '$receipt' 2>&1" 2>/dev/null || true)"
-    printf '%s' "$vout" | grep -q 'VERIFIED:' && { verified=1; break; }
-    printf '%s' "$vout" | grep -q 'sync it and retry' || break
+    grep -q 'VERIFIED:' <<<"$vout" && { verified=1; break; }
+    grep -q 'sync it and retry' <<<"$vout" || break
     sleep 5
   done
   local derived same=0
@@ -2163,7 +2163,7 @@ print(base64.urlsafe_b64encode(bytes(raw)).decode().rstrip("="))
 PY
 )"
   fout="$(ssh_node val-b "/usr/local/bin/silt takedown-verify -store /var/lib/silt -receipt '$forged' 2>&1" 2>/dev/null || true)"
-  printf '%s' "$fout" | grep -q 'NOT VERIFIED' && forged_refused=1
+  grep -q 'NOT VERIFIED' <<<"$fout" && forged_refused=1
 
   # Not global: a node that never subscribed still serves the root.
   local sgot served=0
@@ -2244,7 +2244,7 @@ flow_validator_crash() {
     svc "$victim" start >/dev/null 2>&1 || true
     local rest
     rest="$(waitfor_since "$victim" 'chain: restored [0-9]+ block|REFUSING TO START' "$t0" 180 || true)"
-    if printf '%s' "$rest" | grep -q 'REFUSING TO START' || [ -z "$rest" ]; then
+    if grep -q 'REFUSING TO START' <<<"$rest" || [ -z "$rest" ]; then
       release_all; fail_detail="crash $k: the restart needed a human or never restored (${rest:-no restore line in 180s})"; break
     fi
     local restored; restored="$(printf '%s' "$rest" | grep -oE 'restored [0-9]+' | grep -oE '[0-9]+')"
@@ -2442,11 +2442,11 @@ flow_c2_no_capture() {
   # committed AFTER the anchors left is. --since @stop_t0 admits only those.
   local fresh_commit=0
   for s in $sybils; do
-    if ssh_node "$s" "sudo journalctl -u silt --no-pager --since \"@${stop_t0}\" -n 400" | grep -qE 'chain: committed block [0-9]'; then fresh_commit=1; break; fi
+    if grep -qE 'chain: committed block [0-9]' <<<"$(ssh_node "$s" "sudo journalctl -u silt --no-pager --since \"@${stop_t0}\" -n 400")"; then fresh_commit=1; break; fi
   done
   local gate=0
   for s in $sybils; do
-    if jlog "$s" 800 | grep -qE 'immature network requires anchor|requires anchor attestations|ErrAnchorRequired|training wheels'; then gate=1; break; fi
+    if grep -qE 'immature network requires anchor|requires anchor attestations|ErrAnchorRequired|training wheels' <<<"$(jlog "$s" 800)"; then gate=1; break; fi
   done
 
   # 4) THE CLINCHER — restore the anchors and DRIVE a block; the chain must
@@ -2659,7 +2659,7 @@ flow_maturing_handoff() {
     mh_drive_block || true
   done
   local anchor_refusal=0
-  jlog val-a 400 | grep -qE 'immature network requires anchor|requires anchor attestations' && anchor_refusal=1
+  grep -qE 'immature network requires anchor|requires anchor attestations' <<<"$(jlog val-a 400)" && anchor_refusal=1
   # Capture the ceiling ONCE for both the verdict and its message: run
   # the field run printed a success-shaped FAIL because the message re-read
   # mh_ceiling at print time (h51, past target) while the drive loop had
@@ -2751,8 +2751,8 @@ flow_maturing_handoff() {
     sleep 90
     h1=0; for s in $sybils; do local hs; hs="$(mh_height "$s")"; hs="${hs:-0}"; [ "$hs" -gt "$h1" ] 2>/dev/null && h1="$hs"; done
     local no_advance=0; [ "$h1" -le "$((ceiling + 1))" ] 2>/dev/null && no_advance=1
-    for s in $sybils; do jlog "$s" 200 | grep -qE 'chain: committed block [0-9]' && { fresh=1; break; }; done
-    for s in $sybils; do jlog "$s" 600 | grep -qE 'frozen-weight super-majority' && { weightlog=1; break; }; done
+    for s in $sybils; do grep -qE 'chain: committed block [0-9]' <<<"$(jlog "$s" 200)" && { fresh=1; break; }; done
+    for s in $sybils; do grep -qE 'frozen-weight super-majority' <<<"$(jlog "$s" 600)" && { weightlog=1; break; }; done
     echo "    restoring the honest validators — chain must resume…"
     for a in $anchors_nodes $maturers; do svc "$a" start >/dev/null 2>&1 || true; done
     local t1; t1="$(date +%s)"
@@ -2791,7 +2791,7 @@ flow_maturing_handoff() {
     [ "$hb" -ge "$base_h" ] 2>/dev/null && { sync_ok=1; break; }
     sleep 10
   done
-  jlog val-b 200 | grep -qE 'wheels shed permanently' && latch_held=1
+  grep -qE 'wheels shed permanently' <<<"$(jlog val-b 200)" && latch_held=1
   slo_assert "10c-ws-cold-sync" major "WS cold-sync under the latch: val-b restarted pinned to checkpoint $cp, caught up to h${base_h} (sync=$sync_ok) and came back with the wheels STILL shed (latch_held=$latch_held — a restart must never re-arm the anchors, F-1)" \
     "$([ "$sync_ok" = 1 ] && [ "$latch_held" = 1 ] && echo 1 || echo 0)"
   restore_argv val-b
@@ -3684,7 +3684,7 @@ import json;t=json.load(open('$FT_TOPO'));n=t['nodes']['$offnode'];print(n['node
   while :; do
     attempt=$((attempt + 1))
     out="$(ssh_node fetch-1 "/usr/local/bin/silt swarm receipt '$root' -peers '$bootref' -increments 4 ${chain_id:+-chain-id $chain_id} 2>&1" || true)"
-    if printf '%s' "$out" | grep -qE "delivery receipt banked by|committed E->key binding|delivery receipt was NOT banked by"; then break; fi
+    if grep -qE "delivery receipt banked by|committed E->key binding|delivery receipt was NOT banked by" <<<"$out"; then break; fi
     [ "$attempt" -ge 3 ] && break
     echo "    receipt attempt ${attempt} unclassified ($(printf '%s' "$out" | head -c 200)); retrying in 10s"
     sleep 10
@@ -3693,17 +3693,17 @@ import json;t=json.load(open('$FT_TOPO'));n=t['nodes']['$offnode'];print(n['node
   local off="" off_try
   for off_try in 1 2 3; do
     off="$(ssh_node fetch-1 "/usr/local/bin/silt swarm receipt '$root' -peers '$offref' -increments 1 2>&1" || true)"
-    printf '%s' "$off" | grep -qE "NOT banked|banked by" && break
+    grep -qE "NOT banked|banked by" <<<"$off" && break
     sleep 10
   done
   local off_ok=0 off_noise=0
-  printf '%s' "$off" | grep -q "delivery receipt was NOT banked by" && printf '%s' "$off" | grep -q "serves no demand issuer key" && off_ok=1
-  if [ "$off_ok" = 0 ] && { [ -z "$off" ] || printf '%s' "$off" | grep -qiE "timeout|timed out|connection refused|no route|dial|i/o|unreachable|EOF"; }; then off_noise=1; fi
+  grep -q "delivery receipt was NOT banked by" <<<"$off" && grep -q "serves no demand issuer key" <<<"$off" && off_ok=1
+  if [ "$off_ok" = 0 ] && { [ -z "$off" ] || grep -qiE "timeout|timed out|connection refused|no route|dial|i/o|unreachable|EOF" <<<"$off"; }; then off_noise=1; fi
   # The server's own record, scoped to lines written after the baseline (debug.log, never journald).
   local sbanked; sbanked="$(ssh_node "$boot" "sudo tail -n +$((n0 + 1)) /var/lib/silt/debug.log 2>/dev/null | grep -E 'delivery receipt banked' | tail -1" || true)"
 
   local t1; t1="$(date +%s)"
-  if printf '%s' "$out" | grep -q "delivery receipt banked by"; then
+  if grep -q "delivery receipt banked by" <<<"$out"; then
     # LIVE LANE (the binding committed: post stamp raise). The server's own marker must
     # agree: banked now, read from debug.log after the baseline.
     #
@@ -3726,17 +3726,17 @@ import json;t=json.load(open('$FT_TOPO'));n=t['nodes']['$offnode'];print(n['node
     # when a close line exists — on empty input the grep is vacuously true, and an absent
     # line must not read as a passed audit.
     local sok=0; [ -n "$sbanked" ] && sok=1
-    if [ -n "$closed" ] && printf '%s' "$closed" | grep -qE "object=|fetcher="; then sok=0; fi
+    if [ -n "$closed" ] && grep -qE "object=|fetcher=" <<<"$closed"; then sok=0; fi
     slo_assert "13b-delivery-settlement" major "settlement ON THE WIRE: ${sbanked:-no banked line}; close: ${closed:-not observable at the shipped 24m idle window (graded at the e2e tier)}${afford:+; $afford}" "$sok" $((t1 - t0))
     return
   fi
-  if printf '%s' "$out" | grep -q "committed E->key binding"; then
+  if grep -q "committed E->key binding" <<<"$out"; then
     # UNRESOLVED LANE (the chain-less client can check no served key against the
     # committed E->key binding): the refusal at the withdrawal —
     # nothing withdrawn, nothing spent, and the server banked NOTHING (debug.log after the
     # baseline). The lane-off sentence must NOT appear (distinct contracts).
     local conflated=0
-    printf '%s' "$out" | grep -q "serves no demand issuer key" && conflated=1
+    grep -q "serves no demand issuer key" <<<"$out" && conflated=1
     if [ "$off_noise" = 1 ]; then
       record "13-delivery-lane" gap major "UNRESOLVED lane: the armed server refused as expected, but the lane-off control at ${offnode} could not be driven (transport noise after 3 attempts: $(printf '%s' "$off" | head -c 200)) — property UNTESTED"
       record "13b-delivery-settlement" skip major "UNTESTED (see 13-delivery-lane): the receipt client holds no chain replica, so it resolves no issuer key"; return
@@ -3757,7 +3757,7 @@ import json;t=json.load(open('$FT_TOPO'));n=t['nodes']['$offnode'];print(n['node
     fi
     return
   fi
-  if [ -z "$out" ] || printf '%s' "$out" | grep -qiE "timeout|timed out|connection refused|no route|dial|i/o|unreachable|EOF"; then
+  if [ -z "$out" ] || grep -qiE "timeout|timed out|connection refused|no route|dial|i/o|unreachable|EOF" <<<"$out"; then
     record "13-delivery-lane" gap major "client could not complete the receipt call after ${attempt} attempts — transport noise, property UNTESTED: $(printf '%s' "$out" | head -c 300)" $((t1 - t0))
     record "13b-delivery-settlement" skip major "client transport noise (see 13-delivery-lane)"; return
   fi
@@ -3801,7 +3801,7 @@ flow_soak_publish_drain() {
       lastout="$(ssh_node val-a "head -c 8192 </dev/urandom >/tmp/ft_soak.bin; /usr/local/bin/silt swarm add /tmp/ft_soak.bin -peers '$PEERS' -registry '$REGREF' -token-quorum $TOKEN_QUORUM -chunk-size 65536 2>&1 || true")"
     fi
     pubs=$(( pubs + 1 ))
-    printf '%s' "$lastout" | grep -qE 'silt:v1:' && pub_ok=$(( pub_ok + 1 ))
+    grep -qE 'silt:v1:' <<<"$lastout" && pub_ok=$(( pub_ok + 1 ))
     # The drain stream runs at its natural TTL cadence — nothing to schedule.
     h="$(soak_ceiling)"; h="${h:-$last_h}"
     now="$(date +%s)"
@@ -3822,7 +3822,7 @@ flow_soak_publish_drain() {
   # Honest-slash census over the soak window (I5): no honest validator slashed.
   local slashes=0 v
   for v in val-a val-b val-c val-d; do
-    jlog "$v" 400 | grep -qE 'validator slashed for equivocation' && slashes=$(( slashes + 1 ))
+    grep -qE 'validator slashed for equivocation' <<<"$(jlog "$v" 400)" && slashes=$(( slashes + 1 ))
   done
   if [ "$wedged" = 1 ] || [ "$maxgap" -gt "$H_ESCAPE_S" ]; then
     record "soak-publish-drain" fail major "WEDGE SIGNATURE under the publish/drain soak: a height went ${maxgap}s (> the computed ${H_ESCAPE_S}s escape bound) without a commit with the network live (h${h0}→h${last_h}, ${pub_ok}/${pubs} publishes landed) — the escape bound did not clear the interleaved race; last client output: $(printf '%s' "$lastout" | tail -1 | head -c 200)"

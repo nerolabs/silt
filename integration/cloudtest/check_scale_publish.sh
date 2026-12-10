@@ -13,7 +13,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 # GNU date carries %N; on macOS it is gdate.
-if ! date +%N | grep -qE '^[0-9]+$'; then
+if ! grep -qE '^[0-9]+$' <<<"$(date +%N)"; then
   command -v gdate >/dev/null || { echo "check_scale_publish: needs GNU date (coreutils)"; exit 1; }
   mkdir -p "$tmp/bin"; ln -s "$(command -v gdate)" "$tmp/bin/date"; export PATH="$tmp/bin:$PATH"
 fi

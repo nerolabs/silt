@@ -30,7 +30,7 @@ if [ "${1:-}" = setup ]; then
   printf '  GCP project id [%s]: ' "${cur:-none}"; read -r proj
   proj="${proj:-$cur}"
   [ -n "$proj" ] && [ "$proj" != none ] || { echo "  ✗ a project id is required (billing MUST be enabled on it)"; exit 1; }
-  if ! gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null | grep -q .; then
+  if ! grep -q . <<<"$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null)"; then
     echo "  → no active gcloud login; opening the browser…"; gcloud auth login || exit 1
   fi
   if ! gcloud auth application-default print-access-token >/dev/null 2>&1; then

@@ -51,7 +51,7 @@ STUB_DEBUGLOG="$AFTER info round-change: advancing (view-change) height=64 round
 $AFTER info round-change: recorded (view-change) height=64 round=1
 $AFTER info round-change: advancing (view-change) height=64 round=2"
 fp="$(ft_escape_progress "$KILL" val-a)"
-if printf '%s' "$fp" | grep -q 'rc=3 '; then ok "live ladder read rc=3: $fp"
+if grep -q 'rc=3 ' <<<"$fp"; then ok "live ladder read rc=3: $fp"
 else bad "live ladder must count round-changes from debug.log, got: $fp"; fi
 
 # ── Case 2: two samples of a LIVE ladder differ (more round-changes appear) →
@@ -67,7 +67,7 @@ else bad "advancing ladder must change the fingerprint, got equal: $fp0"; fi
 #  two such samples must not compare equal-and-frozen and manufacture a wedge
 STUB_JOURNAL=""; STUB_DEBUGLOG=""
 fpu="$(ft_escape_progress "$KILL" val-a)"
-if printf '%s' "$fpu" | grep -q 'rc=?'; then ok "unreadable debug.log reads rc=? (UNKNOWN, not 0): $fpu"
+if grep -q 'rc=?' <<<"$fpu"; then ok "unreadable debug.log reads rc=? (UNKNOWN, not 0): $fpu"
 else bad "an unreadable source must be UNKNOWN (?), got: $fpu"; fi
 # the WEDGE-FAIL guard: fp with a `?` must be rejected ("${fp#*?}" != fp)
 if [ "${fpu#*\?}" != "$fpu" ]; then ok "the '?' guard rejects an UNKNOWN fingerprint from the WEDGE branch"
@@ -82,7 +82,7 @@ STUB_DEBUGLOG="$AFTER info round-change: recorded (view-change) height=64 round=
 $AFTER info round-change: recorded (view-change) height=64 round=1"
 fa="$(ft_escape_progress "$KILL" val-a)"
 fb="$(ft_escape_progress "$KILL" val-a)"
-if [ "$fa" = "$fb" ] && [ "${fa#*\?}" = "$fa" ] && printf '%s' "$fa" | grep -q 'h=0'; then
+if [ "$fa" = "$fb" ] && [ "${fa#*\?}" = "$fa" ] && grep -q 'h=0' <<<"$fa"; then
   ok "a frozen readable ladder is a true wedge (fp0==fp1, no '?', h=0): $fa"
 else bad "frozen readable ladder must be a stable readable fingerprint, got: $fa / $fb"; fi
 
