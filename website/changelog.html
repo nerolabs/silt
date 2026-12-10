@@ -31,6 +31,14 @@
 
   <h2>Upcoming</h2>
   <ul>
+    <li><b>Post-quantum.</b> Every signature in the current block format is hybrid Ed25519 +
+      ML-DSA-44, and both halves must verify. Connections use TLS 1.3 with the hybrid X25519 +
+      ML-KEM-768 key exchange, and each side then proves its hybrid key over the session. Files stay
+      AES-256-GCM. Storage bonds rest on SHA-256 alone: a hash-onion beacon replaced the RSA-2048
+      VDF. Blind tokens remain RSA, so their unlinkability holds against a quantum computer and their
+      unforgeability does not; the <a href="/docs#crypto">docs</a> say exactly what that exposes.
+      Every node gets a new identity, so a node from an earlier build can't be upgraded in place.
+      Building needs Go 1.27.2 or newer.</li>
     <li><b>Fixed: followers and floor boxes accepted publish entries without a valid token on networks
       that require one; validators always refused them.</b> A floor box relied on to catch a
       dishonest majority could have missed such writes. The number of token signatures an entry needs

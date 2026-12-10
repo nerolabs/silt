@@ -98,6 +98,14 @@
         IP address, so publish from a different place than your bonded node.</p>
       </div>
       <div class="layer">
+        <div><div class="k">Post-quantum</div><h3>Built for an adversary with a quantum computer</h3></div>
+        <p>Every signature in a block is hybrid: Ed25519 and ML-DSA-44, and both must
+        verify. Connections use the hybrid X25519 + ML-KEM-768 key exchange, and files
+        are AES-256-GCM. The one classical part is the blind publishing token, which is
+        RSA: a quantum computer could forge tokens and publish without paying, but it
+        could not link a token to its publisher. <a href='/docs#crypto'>What is post-quantum, exactly →</a></p>
+      </div>
+      <div class="layer">
         <div><div class="k">Reaches across NATs</div><h3>Two home routers still connect</h3></div>
         <p>Nodes behind ordinary home routers find each other and move data — a
         content-blind relay bridges them, and where the network allows it they
@@ -152,11 +160,11 @@
       <div class="stratum-label">Strata · the registry chain</div>
       <h2 style="font-size:clamp(1.8rem,4vw,2.6rem);max-width:15ch">History by earned agreement, not by mining.</h2>
       <p class="dim" style="margin-top:1.2rem;max-width:52ch">The list of what the network hosts is an append-only chain the operators
-      keep together. A block commits only when a quorum of reputable validators
-      sign it — no single node decides, and no electricity is burned. Because a
-      node's identity <em>is</em> its key, a bad reputation can't be shed without
-      becoming a stranger again.</p>
-      <p class="dim" style="max-width:52ch"><a href='/docs#consensus'>How reputation and quorum work →</a></p>
+      keep together. A block commits only when a quorum of bonded validators
+      signs it — no single node decides, and no electricity is burned. Because a
+      node's identity <em>is</em> its key, a slashed identity can't shed its record
+      without becoming a stranger again, with a new bond to earn.</p>
+      <p class="dim" style="max-width:52ch"><a href='/docs#consensus'>How bonds and quorums work →</a></p>
     </div>
     <p class="dim" style="font-size:0.8rem;margin:0 0 0.5rem">An illustration, not live data.</p>
     <div class="chain" aria-label="an illustration of the chain">
@@ -178,8 +186,9 @@
       your only copy of anything in it, and don't use it where being identified could put
       you at risk: it does not hide your IP address from the nodes you talk to. It has
       been through three red-team passes, each an AI agent given only the repository, and every
-      finding is fixed. The fixes have not been re-tested by anyone else, and three parts built
-      since the last pass (stacked bonds, the light client and the genesis-replacement fix) have
+      finding is fixed. The fixes have not been re-tested by anyone else, and four parts built
+      since the last pass (stacked bonds, the light client, the genesis-replacement fix and the
+      post-quantum build) have
       not been red-teamed. No human security audit has been done. Please read the
       <a href="https://github.com/nerolabs/silt/blob/main/ADVERSARY.md">threat model</a>
       — finding a way to break a promise it makes is exactly the review we most
