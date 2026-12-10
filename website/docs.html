@@ -109,24 +109,29 @@ siltcare:v1:<span class="o">&lt;root&gt;</span>:<span class="g">&lt;layout-key&g
     <tr><td class="mono">POST /publish</td><td>Propose an entry; commits only with quorum. Answers 402 if the entry's publish fee isn't covered by credit.</td></tr>
   </table>
   <p>The registry reference clients use is <span class="mono">&lt;host-ID&gt;@https://host:port</span> —
-  self-authenticating: the TLS handshake must present the key that hashes to that ID.</p>
+  self-authenticating: the connection must prove the hybrid key that hashes to that ID.</p>
   <p>The web UI (<span class="mono">-ui</span>) adds read-only JSON at <span class="mono">/api/status</span>,
   <span class="mono">/api/roots</span>, <span class="mono">/api/registry</span>, and <span class="mono">/api/chain</span>,
   plus <span class="mono">/api/publish</span> and <span class="mono">/api/fetch</span>. These power the
   dashboard and the network observatory; they expose only what any participant could already assemble.</p>
 
-  <h2 id="consensus">Consensus &amp; reputation</h2>
+  <h2 id="consensus">Consensus</h2>
   <p>The registry is an append-only chain. Each block hashes the previous one, so
   history can't be edited in the middle without forging everything after it. A
-  block commits only when it satisfies:</p>
-  <pre class="code">reputation(proposer)  ≥  MinProposerRep
-  AND
-≥ Quorum distinct attesters, each with reputation ≥ MinAttesterRep,
-  none of them the proposer, having signed the block hash</pre>
-  <p>An attestation is an Ed25519 signature over the block hash, which covers the
-  block's height, its parent, and its entries — so a signature endorses exact
-  content in an exact place in history. Every replica re-validates all of it;
-  latecomers re-check the whole chain as they sync.</p>
+  block commits only when an intersecting quorum of the network's validators has
+  signed it:</p>
+  <pre class="code">before the hand-off:  every launch anchor but a third of them (3 of 4, 4 of 5)
+after the hand-off:   more than &frac23; of the frozen epoch's committed bonded weight</pre>
+  <p>A vote is a hybrid signature (Ed25519 and ML-DSA-44, both required) over the
+  block hash, the vote's phase and round, and the network's chain ID. The block
+  hash covers the block's height, its parent, and its entries, so a signature
+  endorses exact content in an exact place in one network's history. Every replica
+  re-validates all of it; latecomers re-check the whole chain as they sync.</p>
+  <p>The hand-off moves consensus from the launch anchors to the bonded validators.
+  It happens at an epoch boundary once the network meets its maturity bar and a
+  strict majority of the launch anchors hold a qualified bond, so the set it hands
+  to always includes the founders. Until then the founders' anchors decide what
+  enters the chain.</p>
   <p>The default untrusted posture makes fork-choice <b>objective</b>: a validator's
   weight is its <b>on-chain storage bond</b> — stacked storage proved on chain and then
   challenged, which costs real, identity-bound disk — recomputed identically by every replica, so
@@ -136,7 +141,7 @@ siltcare:v1:<span class="o">&lt;root&gt;</span>:<span class="g">&lt;layout-key&g
   never head-count — free identities can't vote their way in), and during the
   launch window commits additionally require sign-off from the named anchor
   validators — explicit, time-boxed training wheels that shed on measured
-  decentralization. Standing is not free reputation: the target pricing is the
+  decentralization. Standing is not free: the target pricing is the
   non-substitutable composition <span class="mono">C_honest = disk &times;
   address-diversity &times; time &times; served-demand</span>, so forging a
   fraction <em>q</em> of it costs roughly <em>q</em> of honest provision
@@ -154,6 +159,27 @@ siltcare:v1:<span class="o">&lt;root&gt;</span>:<span class="g">&lt;layout-key&g
   founding <b>genesis</b> block is the one exception — it needs no quorum, because it
   is declared identically on every node rather than agreed, exactly as Bitcoin
   hardcodes its first block.</p>
+
+  <p>A <b>trusted</b> network (<span class="mono">-min-rep 0</span>) is the one exception to
+  objective consensus: it runs exactly one validator, and its genesis names it. Every
+  node refuses a block any other key proposes. The older reputation mode is gone;
+  the daemon refuses it.</p>
+
+  <h2 id="crypto">Cryptography</h2>
+  <p>Signatures, connections and stored data are post-quantum. Blind tokens are
+  RSA, so their unforgeability is classical.</p>
+  <table>
+    <tr><th>what</th><th>how</th><th>against a quantum computer</th></tr>
+    <tr><td>Identities and every signature in the current block format</td><td>Hybrid Ed25519 + ML-DSA-44 (FIPS 204), from one 32-byte seed; both halves must verify. A node ID is the SHA-256 of the hybrid public key.</td><td>Holds while ML-DSA holds.</td></tr>
+    <tr><td>Connections</td><td>TLS 1.3 with the hybrid X25519 + ML-KEM-768 key exchange (Go's default, kept and pinned by a test). After the handshake each side signs the session's exporter value with its hybrid key.</td><td>Secrecy and authentication hold.</td></tr>
+    <tr><td>Files</td><td>AES-256-GCM chunks and manifests; every name is a SHA-256 hash.</td><td>About 128 bits after Grover's algorithm.</td></tr>
+    <tr><td>Storage bonds</td><td>SHA-256 only. Layer challenges come from a hash-onion commit-reveal beacon, which replaced an RSA-2048 VDF.</td><td>Holds.</td></tr>
+    <tr><td>Blind tokens (publish, credit, demand, relay)</td><td>RSA full-domain-hash blind signatures (Chaum, 1982), input checks of RFC 9474, bound to the network's chain ID.</td><td>Unlinkability holds: it is information-theoretic for a correctly generated key. Unforgeability does not: whoever factors an issuer's modulus can mint its tokens, and so publish without paying on an open network. On a closed network an entry also needs hybrid endorsements from the named issuers, so forged tokens publish nothing. No forger can link a token to its publisher or forge a hybrid signature.</td></tr>
+  </table>
+  <p>Identities changed at the post-quantum release: the same seed yields a different
+  node ID than earlier builds did, so a node can't be upgraded in place. The full
+  statement is in the
+  <a href="https://github.com/nerolabs/silt#cryptography">README</a>.</p>
 
   <h2>Going deeper</h2>
   <p>The repository carries a set of short, friendly notes on the mathematics —

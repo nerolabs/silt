@@ -57,18 +57,73 @@ pass's four fixes: two held and two were bypassed (the privacy and accountabilit
 repair bounty and relay payment (#968, #969). Every finding is fixed; the fixes have not yet been
 re-tested by anyone else, and no human security audit has been done.
 
-Not yet red-teamed: three parts built after the 1 December pass. These are stacked bonds (the
-Sybil row's fix), the light client that settles delivery without holding the chain, and the fix
-that stops a peer from replacing a new node's genesis.
-
-Publish and retrieval tokens use RSA blind signatures: RSA full-domain-hash blind signing (Chaum,
-1982) with the input checks of RFC 9474. They are implemented in this repository on Go's `math/big`,
-not taken from an audited library.
+Not yet red-teamed: four parts built after the 1 December pass. These are stacked bonds (the
+Sybil row's fix), the light client that settles delivery without holding the chain, the fix that
+stops a peer from replacing a new node's genesis, and the post-quantum build described below.
 
 Found a way to break silt? Report it privately first, through GitHub's private vulnerability
 reporting or to security@silthq.com; [`SECURITY.md`](SECURITY.md) has the details. Don't open a
 public issue for a break. To report abuse of the network, write to
 abuse@silthq.com; the [operator guide](docs/OPERATING.md#reporting-abuse) says what happens next.
+
+## Cryptography
+
+silt's signatures, connections and stored data are post-quantum. Its blind tokens are not: they
+are RSA, and the section below says exactly what that does and doesn't expose.
+
+- **Signatures are hybrid.** An identity is one 32-byte seed from which silt derives two keys: an
+  Ed25519 key and an ML-DSA-44 key (FIPS 204). A signature verifies only if both halves verify, so
+  it holds while either algorithm holds. Every signature in the current block format is hybrid:
+  blocks, votes, bond registrations, publish-key records. A node's ID is the SHA-256 of its hybrid
+  public key. Ed25519 alone is checked in two places: on blocks of older formats, so an archive of
+  an older network still replays, and in the TLS handshake, which the next point covers.
+- **Connections are post-quantum in secrecy and authentication.** Nodes talk over TLS 1.3 with the
+  hybrid X25519 + ML-KEM-768 key exchange. That is Go's default; silt keeps it, and a test pins
+  that two silt nodes agree on it. The certificate's handshake signature is Ed25519, so after the
+  handshake each side also signs that session's exporter value with its hybrid key: passing for a
+  node needs a fresh ML-DSA signature over that one session. silt does not refuse a peer that
+  offers only X25519; every silt build offers the hybrid exchange.
+- **Stored data is AES-256-GCM.** Chunks and manifests are encrypted with 256-bit keys, and every
+  name is a SHA-256 hash. A quantum computer's known speed-up against these (Grover's algorithm)
+  leaves about 128 bits of security.
+- **Bonds rest on SHA-256 alone.** The stacked plot, its proofs and its audits are SHA-256
+  computations. An earlier build drew each layer's challenge from an RSA-2048 VDF, which one
+  factoring would have skipped for every bond. The challenge now comes from a hash-onion
+  commit-reveal beacon: each proposer commits to the end of a SHA-256 chain, and reveals the next
+  link in each block it proposes as that height's designated proposer. A bond proves that its identity holds a plot of its size; it is not a proof of
+  elapsed time. Time is bound by re-proving the bond before its time-to-live runs out, and by the
+  audit's limit on how long an answer may take.
+- **Blocks name known keys by ID.** A hybrid key is 1,344 bytes, so an attestation names a signer of
+  the epoch's frozen set by its node ID instead of carrying the key. With that, 37 signers, a
+  block every 45.9 s, every block's entries at the 32 KiB ceiling and archives shedding the
+  prepare certificate after 60 days, five years of full history is about 488 GiB. A 600 GiB
+  volunteer archive holds that for up to 47 signers; a test recomputes the figure from the
+  shipped encoding.
+- **Tokens are bound to their network.** A token's signed input includes the network's chain ID,
+  its genesis hash, so a token signed for one network doesn't verify on another. On an open
+  network a token signature counts only under a key its signer registered on chain, or one the
+  genesis pins. No node judges a token by a key it fetched.
+- **Blind tokens are RSA.** Publish tokens, and the credit, demand and relay tokens, are RSA
+  full-domain-hash blind signatures (Chaum, 1982) with the input checks of RFC 9474. They are
+  implemented in this repository on Go's `math/big`, not taken from an audited library. Their two
+  properties rest on different things:
+  - **Unlinkability is information-theoretic.** For an issuer key generated as silt generates it,
+    the blinding factor is uniformly random, so what the issuer sees when it signs is independent
+    of the token it later sees spent. No adversary, with or without a quantum computer, can link
+    the two from that view. An issuer that deliberately mints a malformed key is a different case:
+    silt's key checks reject the known weak shapes, but they cannot prove a modulus is well
+    formed, so against such an issuer blindness rests on those checks.
+  - **Unforgeability is classical.** An adversary that can factor an issuer's RSA modulus, as a
+    large quantum computer could, can compute the private key and mint tokens under it. On an open
+    network that lets it publish without paying for a token. On a closed network it buys nothing:
+    there every entry also needs endorsements from the genesis-named issuers, each a hybrid
+    signature checked against the issuer's identity, so publishing still needs a forged ML-DSA
+    signature. Every closed network minted with this release's defaults (strict payloads) is of
+    this kind; a closed network with strict payloads off checks tokens alone. In no case could the
+    adversary link a token to its publisher, or forge a block, a vote or a bond.
+- **No upgrade in place.** The post-quantum release gives every node a new identity: the same
+  seed yields a different node ID than earlier builds did. A node from an earlier build comes back
+  as a different node; see the [operator guide](docs/OPERATING.md#joining-the-test-network).
 
 ## How it compares
 
@@ -89,7 +144,7 @@ abuse@silthq.com; the [operator guide](docs/OPERATING.md#reporting-abuse) says w
 
 silt is **two planes on one substrate**: a *storage plane* (content-addressed,
 erasure-coded, peer-served chunks with NAT traversal) and a *trust plane*
-(consensus-secured registry, reputation, and revocation). The storage plane stands
+(consensus-secured registry, bonded standing, and revocation). The storage plane stands
 alone and is the default; the trust plane is opt-in and secures governance.
 
 Neither plane is the product. silt is the **substrate** other things are built on.

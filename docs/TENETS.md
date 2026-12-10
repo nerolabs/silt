@@ -475,7 +475,7 @@ version-floor advisory) lives in the code.
 **8. Validators / consensus participants.**
 - **Outcomes:** honest work grows their standing; Byzantine peers can't cheat
   them; influence is earned, not bought raw; low overhead.
-- **Promise:** consensus is deterministic and reputation-gated; standing costs
+- **Promise:** consensus is deterministic and bond-gated; standing costs
   sustained, challenged real work (M0), not a stake or a coin; equivocation and
   forgery are detected and cost the actor.
 
