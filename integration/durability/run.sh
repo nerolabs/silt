@@ -113,7 +113,7 @@ echo "== phase 2: $HOLDERS holders + a persistent client =="
 dc up -d --scale holder="$HOLDERS" holder client >/dev/null 2>&1 || fail "up holders"
 bootok=0; HIDS=()
 while IFS= read -r _id; do [ -n "$_id" ] && HIDS+=("$_id"); done < <(dc ps -q holder)
-for id in "${HIDS[@]}"; do for _ in $(seq 1 60); do docker logs "$id" 2>&1 | grep -q bootstrapped && { bootok=$((bootok+1)); break; }; sleep 1; done; done
+for id in "${HIDS[@]}"; do for _ in $(seq 1 60); do grep -q bootstrapped <<<"$(docker logs "$id" 2>&1)" && { bootok=$((bootok+1)); break; }; sleep 1; done; done
 echo "  $bootok/$HOLDERS holders bootstrapped"
 [ "$bootok" -ge "$HOLDERS" ] || fail "only $bootok/$HOLDERS holders bootstrapped"
 CLIENT=$(dc ps -q client)   # persistent box we exec ephemeral swarm add/get on
@@ -132,7 +132,7 @@ echo "== phase 4: caretaker (repair engine) =="
 export CARE_LINK="$CARE"
 dc up -d caretaker >/dev/null 2>&1 || fail "up caretaker"
 CARE_CID=$(dc ps -q caretaker)
-for _ in $(seq 1 40); do docker logs "$CARE_CID" 2>&1 | grep -q caretaking && break; sleep 1; done
+for _ in $(seq 1 40); do grep -q caretaking <<<"$(docker logs "$CARE_CID" 2>&1)" && break; sleep 1; done
 echo "  caretaker up; waiting for its first sweep to establish full redundancy…"
 sweeps=$(wait_fresh_sweep 0) || echo "  (no sweep line within the window — proceeding; reachable will read '?')"
 

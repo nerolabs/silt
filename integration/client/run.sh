@@ -99,7 +99,7 @@ echo "== phase 2: $HOLDERS holders (so a UI publish really scatters) =="
 dc up -d --scale holder="$HOLDERS" holder >/dev/null 2>&1 || fail "up holders"
 bootok=0
 for id in $(dc ps -q holder); do
-  for _ in $(seq 1 60); do docker logs "$id" 2>&1 | grep -q bootstrapped && { bootok=$((bootok+1)); break; }; sleep 1; done
+  for _ in $(seq 1 60); do grep -q bootstrapped <<<"$(docker logs "$id" 2>&1)" && { bootok=$((bootok+1)); break; }; sleep 1; done
 done
 echo "  $bootok/$HOLDERS holders bootstrapped"
 # A UI publish can only "really scatter" if live holders actually joined the
@@ -121,7 +121,7 @@ WANT=$(dc exec -T ui sh -c "sha256sum /tmp/up.bin | cut -d' ' -f1")
 PUB=""
 for _ in $(seq 1 20); do
   PUB=$(ucurl -H "Authorization: Bearer $TOKEN" -F "file=@/tmp/up.bin" http://127.0.0.1:8081/api/publish)
-  echo "$PUB" | grep -qoE 'silt:v1:[A-Za-z0-9_:-]+' && break; sleep 3
+  grep -qoE 'silt:v1:[A-Za-z0-9_:-]+' <<<"$PUB" && break; sleep 3
 done
 echo "  response: $(echo "$PUB" | head -c 240)"
 LINK=$(echo "$PUB" | grep -oE 'silt:v1:[A-Za-z0-9_:-]+' | head -1)

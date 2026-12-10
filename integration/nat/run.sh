@@ -47,7 +47,7 @@ echo "== wait for both nodes to detect NAT and register via the relay =="
 for n in nodeA nodeB; do
   ok=0
   for _ in $(seq 1 40); do
-    if dc logs "$n" 2>&1 | grep -q "relay-via: registered"; then ok=1; break; fi
+    if grep -q "relay-via: registered" <<<"$(dc logs "$n" 2>&1)"; then ok=1; break; fi
     sleep 1
   done
   [ "$ok" = 1 ] || { echo "FAIL: $n did not register via the relay"; dc logs "$n" | tail -20; exit 1; }
@@ -64,7 +64,7 @@ REG="$RELAY_ID@https://10.10.0.10:4003"
 echo "== #27 P1: nodes learn their NAT-mapped public endpoint via the relay =="
 obsA=$(dc exec -T nodeA sh -c 'grep -oE "observed public endpoint.*" /data/debug.log 2>/dev/null | tail -1' | tr -d '\r')
 echo "  nodeA (LAN 10.20.0.100) observed as: ${obsA:-<none>}"
-echo "$obsA" | grep -q "10.10.0.11" || { echo "FAIL: nodeA should learn its NAT-mapped public IP 10.10.0.11, not its LAN address (#27 P1)"; exit 1; }
+grep -q "10.10.0.11" <<<"$obsA" || { echo "FAIL: nodeA should learn its NAT-mapped public IP 10.10.0.11, not its LAN address (#27 P1)"; exit 1; }
 
 echo "== publish a ${FILE_BYTES}-byte file from nodeA (behind NAT A) =="
 dc exec -T nodeA sh -c "head -c $FILE_BYTES /dev/urandom > /tmp/f.bin; sha256sum /tmp/f.bin | cut -d' ' -f1 > /tmp/f.sha; silt swarm add /tmp/f.bin -peers '$PEERS' -registry '$REG'" >/tmp/nat_add.txt 2>&1
@@ -100,7 +100,7 @@ if [ "${RESTART:-0}" = 1 ] && [ "$pass" = 1 ]; then
   echo "== #69: restart the whole swarm (stores persist, provider records don't), then re-fetch =="
   dc restart >/dev/null 2>&1
   for _ in $(seq 1 60); do
-    dc logs --since 2m nodeA 2>&1 | grep -q "relay-via: registered" && break
+    grep -q "relay-via: registered" <<<"$(dc logs --since 2m nodeA 2>&1)" && break
     sleep 1
   done
   # After re-bootstrap the holder re-announces its held shards (AnnounceHeld reads the

@@ -38,7 +38,7 @@ import (
 //     role, and useObjective decides the network's mode; any other condition is treated as "may
 //     hold" for every role. The harness's networks are objective (its probes build one young
 //     objective network), so the walk runs with useObjective true; a trusted network (-min-rep 0)
-//     is walked separately (TestTheTrustedNetworkSplitIsOnlyTheSoleProposer).
+//     is walked separately (TestOnATrustedNetworkEveryRoleRefusesAnotherProposer).
 //  3. Every validity setter must reach every role, or none. A setter that reaches some roles and not
 //     others is a split, reported by name with the roles it misses.
 //
@@ -656,27 +656,22 @@ func isIdent(e ast.Expr, name string) bool {
 	return ok && id.Name == name
 }
 
-// TestTheTrustedNetworkSplitIsOnlyTheSoleProposer: on a trusted network (-min-rep 0) one validity
-// input is role-local by design. SetSoleProposer makes a trusted validator's replica refuse every
-// block another validator proposed (Append and Reconcile; chain/soleproposer.go), because a trusted
-// network runs exactly one validator and its chain must stay its own; the node reports the other
-// validator instead of adopting it. A follower or a floor box on that network keeps the network's
-// rule, so the two verdicts differ on exactly one kind of block: one another validator proposed.
+// TestOnATrustedNetworkEveryRoleRefusesAnotherProposer: a trusted network (-min-rep 0) has no
+// role-local validity input. Its genesis names its one validator (chain.Config.SoleProposer), and
+// every replica, whatever its role, refuses a block anyone else proposed.
 //
-// The test pins that and nothing more:
-//   - on an objective network SetSoleProposer reaches no role, so it can never split the
-//     harness's own networks (moving the call out of its !useObjective guard reddens this);
-//   - on a trusted network it reaches the validator alone, and no other validity setter splits;
-//   - the verdicts: the validator refuses a block by another validator and the follower accepts
-//     it, while a block by the validator itself is accepted by both (the control).
+// The test pins:
+//   - on a trusted network every validity setter reaches every role or none (no exception);
+//   - the verdicts: each role builds its config the daemon's way (trustedSoleProposer: the
+//     validator names itself, a follower and a floor box name it with -sole-proposer or -join),
+//     all three commit the same genesis, all three refuse a block by another proposer, and all
+//     three accept the validator's own block (the control).
 //
 // RUNTIME GATE: the verdict half below drives real replicas.
-func TestTheTrustedNetworkSplitIsOnlyTheSoleProposer(t *testing.T) {
+func TestOnATrustedNetworkEveryRoleRefusesAnotherProposer(t *testing.T) {
 	setters := validitySetters(t)
-	if got := roleReach(t, setters)["SetSoleProposer"]; len(got) != 0 {
-		t.Fatalf("SetSoleProposer reaches %v on an objective network; it must stay behind the daemon's !useObjective guard", got)
-	}
 	trusted := roleReachOn(t, setters, false)
+	everyRole := 0
 	for name, roles := range trusted {
 		n := 0
 		for _, r := range chainRoles {
@@ -684,29 +679,40 @@ func TestTheTrustedNetworkSplitIsOnlyTheSoleProposer(t *testing.T) {
 				n++
 			}
 		}
-		if n == 0 || n == len(chainRoles) {
-			continue
+		if n == len(chainRoles) {
+			everyRole++
 		}
-		if name == "SetSoleProposer" && n == 1 && roles[roleValidator] {
-			continue
+		if n != 0 && n != len(chainRoles) {
+			t.Fatalf("SOURCE GATE: on a trusted network, validity setter %s reaches %v and not every role", name, roles)
 		}
-		t.Fatalf("SOURCE GATE: on a trusted network, validity setter %s reaches %v and not every role; only SetSoleProposer (validator alone) is role-local by design", name, roles)
 	}
-	if !trusted["SetSoleProposer"][roleValidator] {
-		t.Fatal("HARNESS VACUOUS: SetSoleProposer does not reach a trusted validator; the daemon's guard or this walk changed")
+	if everyRole == 0 {
+		t.Fatal("HARNESS VACUOUS: no validity setter reaches every role on a trusted network; the walk changed")
 	}
 
-	// The verdicts, on real replicas of one trusted network.
+	// The verdicts, on real replicas of one trusted network, one per role.
 	a1, a2 := identity.FromSeed(51101), identity.FromSeed(51102)
-	g := chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{{Root: ports.HashBytes([]byte("g-trusted"))}}}
+	cfgFor := func(r chainRole) chain.Config {
+		self, typed := identity.FromSeed(51103).NodeID(), a1.NodeID().String()
+		if r == roleValidator {
+			self, typed = a1.NodeID(), ""
+		}
+		id, err := trustedSoleProposer(true, r == roleValidator, self, typed)
+		if err != nil {
+			t.Fatalf("%s: %v", r, err)
+		}
+		return chain.Config{Quorum: 0, SoleProposer: id}
+	}
+	p := chain.ParamsFromConfig(cfgFor(roleValidator), 0)
+	g := chain.Block{Version: 1, Height: 0, Entries: []ports.Entry{{Root: ports.HashBytes([]byte("g-trusted"))}}, Params: &p}
 	chain.Sign(&g, a1.Signer())
-	replica := func(sole bool) *chain.Chain {
-		ch := chain.New(chain.Config{Quorum: 0}, func(ports.NodeID) int64 { return 0 })
+	replica := func(r chainRole) *chain.Chain {
+		ch := chain.New(cfgFor(r), func(ports.NodeID) int64 { return 0 })
 		if err := ch.AppendGenesis(g); err != nil {
 			t.Fatal(err)
 		}
-		if sole {
-			ch.SetSoleProposer(a1.NodeID())
+		if err := ch.CheckConsensusParams(0); err != nil {
+			t.Fatalf("%s: its config must match the network's genesis: %v", r, err)
 		}
 		return ch
 	}
@@ -716,16 +722,13 @@ func TestTheTrustedNetworkSplitIsOnlyTheSoleProposer(t *testing.T) {
 		return b
 	}
 	other, own := block(a2, "by-another-validator"), block(a1, "by-the-validator")
-	if err := replica(true).Append(other); !errors.Is(err, chain.ErrForeignProposer) {
-		t.Fatalf("the trusted validator must refuse another validator's block as ErrForeignProposer, got %v", err)
-	}
-	if err := replica(false).Append(other); err != nil {
-		t.Fatalf("a follower keeps the network's rule and accepts the block: %v", err)
-	}
-	for _, sole := range []bool{true, false} {
-		if err := replica(sole).Append(own); err != nil {
-			t.Fatalf("CONTROL (sole=%v): the validator's own block must be accepted by every role: %v", sole, err)
+	for _, r := range chainRoles {
+		if err := replica(r).Append(other); !errors.Is(err, chain.ErrForeignProposer) {
+			t.Fatalf("%s: a block by another proposer must be refused as ErrForeignProposer, got %v", r, err)
+		}
+		if err := replica(r).Append(own); err != nil {
+			t.Fatalf("CONTROL (%s): the named validator's block must be accepted: %v", r, err)
 		}
 	}
-	t.Log("trusted network: the validator refuses another validator's block, a follower accepts it; the validator's own block is accepted by both")
+	t.Log("trusted network: every role refuses another proposer's block and accepts the named validator's")
 }

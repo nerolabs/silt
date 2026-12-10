@@ -12,7 +12,9 @@ import (
 
 var (
 	reTrustedHasPeers = regexp.MustCompile(`a trusted network \(-min-rep 0\) runs exactly one validator, so a trusted validator takes no -quorum and no -attesters`)
-	reOtherValidator  = regexp.MustCompile(`consensus: another validator ([0-9a-f]{64}) is proposing on this network; trusted mode runs one validator`)
+	reOtherValidator  = regexp.MustCompile(`consensus: another validator ([0-9a-f]{64}) is proposing on this network`)
+	reNamesAnother    = regexp.MustCompile(`this trusted network's genesis names another validator`)
+	rePeersServeOther = regexp.MustCompile(`genesis: REFUSING TO START — this node's chain is .*, but its -bootstrap peers serve`)
 	reOwnFirstCommit  = regexp.MustCompile(`chain: saved \d+ block\(s\) \[commit\] head=1:([0-9a-f]{64})`)
 	reTrustedLine     = regexp.MustCompile(`consensus: trusted self-commit`)
 	reReorged         = regexp.MustCompile(`adopted a competing fork`)
@@ -92,46 +94,50 @@ func TestTrustedValidatorRefusesAQuorumOrAttesters(t *testing.T) {
 	r.waitFor(t, rePeer, 20*time.Second)
 }
 
-// TestTwoTrustedValidatorsKeepTheirOwnChains: two trusted validators started together, each
-// bootstrapping to the other (the one shape the start-up refusal cannot see), each commit their
-// own first block. Neither adopts the other's: each reports the other by ID, keeps its own head,
-// and never reorgs. Without the refusal the higher head hash was reorged onto the other's block
-// at the first sync sweep (the ablations are TestSoleProposerRefusesAnotherValidatorsBlockByEveryPath
-// and TestTrustedValidatorReportsAnotherValidatorAndKeepsItsChain).
-func TestTwoTrustedValidatorsKeepTheirOwnChains(t *testing.T) {
+// refusedWith starts a daemon that must print re and exit non-zero before it becomes a peer.
+func refusedWith(t *testing.T, name string, re *regexp.Regexp, args ...string) {
+	t.Helper()
+	d := startDaemon(t, name, args...)
+	if _, err := d.waitForErr(t, re, 20*time.Second); err != nil {
+		t.Fatalf("%s: %v\n%s", name, err, d.out.dump())
+	}
+	var ee *exec.ExitError
+	if err := d.wait(); !errors.As(err, &ee) || ee.ExitCode() == 0 {
+		t.Fatalf("%s: the daemon must exit non-zero, got %v\n%s", name, err, d.out.dump())
+	}
+	if m := d.out.find(rePeer); m != nil {
+		t.Fatalf("%s: the daemon became a peer before refusing: %q", name, m[0])
+	}
+}
+
+// TestASecondTrustedValidatorIsRefused: a trusted network's genesis names its one validator, so a
+// second validator cannot run on it. One that -joins the running network is refused (the genesis
+// names another validator), and one that founds its own network and bootstraps to the first is
+// refused too: its genesis names itself, so it is a different network. The first validator keeps
+// its chain, reorgs nothing and reports no other validator.
+func TestASecondTrustedValidatorIsRefused(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e spawns processes; skipped under -short")
 	}
-	idA, idB := identity.FromSeed(5211).NodeID().String(), identity.FromSeed(5212).NodeID().String()
-	pA, pB := reservePort(t), reservePort(t)
-	sA, sB := t.TempDir(), t.TempDir()
-	a := startDaemon(t, "two-A", trustedArgs(pA, sA, "5211", "-bootstrap", idB+"@"+pB)...)
-	b := startDaemon(t, "two-B", trustedArgs(pB, sB, "5212", "-bootstrap", idA+"@"+pA)...)
-
+	sA := t.TempDir()
+	a := startDaemon(t, "second-A", trustedArgs("127.0.0.1:0", sA, "5211")...)
+	peer := a.waitFor(t, rePeer, 20*time.Second)
 	ownA := a.waitFor(t, reOwnFirstCommit, 90*time.Second)[1]
-	ownB := b.waitFor(t, reOwnFirstCommit, 90*time.Second)[1]
-	if ownA == ownB {
-		t.Fatalf("setup: both validators committed the same first block %s; the test needs two", ownA)
-	}
-	if got := a.waitFor(t, reOtherValidator, 120*time.Second)[1]; got != idB {
-		t.Fatalf("A reported %s, want B %s", got, idB)
-	}
-	if got := b.waitFor(t, reOtherValidator, 120*time.Second)[1]; got != idA {
-		t.Fatalf("B reported %s, want A %s", got, idA)
-	}
+	boot := peer[1] + "@" + peer[2]
+
+	refusedWith(t, "second-B-join", reNamesAnother, trustedArgs("127.0.0.1:0", t.TempDir(), "5212", "-join", "-bootstrap", boot)...)
+	refusedWith(t, "second-B-found", rePeersServeOther, trustedArgs("127.0.0.1:0", t.TempDir(), "5212", "-bootstrap", boot)...)
+
 	a.cmd.Process.Kill()
-	b.cmd.Process.Kill()
-	_, _ = a.wait(), b.wait()
-	for _, c := range []struct {
-		name, store, own string
-		d                *daemon
-	}{{"A", sA, ownA, a}, {"B", sB, ownB, b}} {
-		if m := c.d.out.find(reReorged); m != nil {
-			t.Fatalf("%s reorged onto the other validator's chain: %q", c.name, m[0])
-		}
-		if got := storeHead(t, c.store); got != c.own {
-			t.Fatalf("%s's head is %s, want its own first block %s: its chain changed", c.name, got, c.own)
-		}
+	_ = a.wait()
+	if m := a.out.find(reReorged); m != nil {
+		t.Fatalf("A reorged: %q", m[0])
+	}
+	if m := a.out.find(reOtherValidator); m != nil {
+		t.Fatalf("A reported another validator, but none ran on its network: %q", m[0])
+	}
+	if got := storeHead(t, sA); got != ownA {
+		t.Fatalf("A's head is %s, want its own first block %s: its chain changed", got, ownA)
 	}
 }
 

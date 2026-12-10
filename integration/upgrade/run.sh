@@ -23,7 +23,7 @@
 # availability never drops. Every assertion keys off a REAL observed CLI line /
 # stdout field / on-disk fact — no invented strings.
 #
-# Usage: ./run.sh                    v0.1.1 → HEAD; expects the safe refusal (FINDING, exit 0)
+# Usage: ./run.sh                    e7410b53 → HEAD (see V1_REF below for why not earlier)
 #  V1_REF=<ref> EXPECT=clean ./run.sh   any recent ref → HEAD; demands a clean reload
 #  ROLLING=1 ...                        upgrade one node at a time
 #  PUBLISHES=N ...                      files published on V1 (default 3)
@@ -33,7 +33,16 @@ set -uo pipefail
 cd "$(dirname "$0")"
 ROOT=$(cd ../.. && pwd)
 FILE_BYTES=${FILE_BYTES:-3000000}
-V1_REF=${V1_REF:-v0.1.1}        # the OLD version; V2 is always HEAD
+# V1, the OLD version (V2 is always HEAD), defaults to e7410b53: the first commit a trusted
+# network can be upgraded in place from. Two boundaries sit before it:
+#  - #1014 (hybrid consensus) changed how a seed maps to a NodeID: `silt id -id-seed 1` is
+#    171e68f0… on every binary before it and 1f7c03ec… from it on, so a node upgraded from a
+#    pre-#1014 binary (v0.1.1 included) comes back as a different identity;
+#  - #1033 made a trusted network's genesis name its validator, and a later binary refuses a
+#    trusted chain whose genesis names none ("it predates -sole-proposer"). This suite's seed is a
+#    trusted validator, so from d56effe2 (the post-quantum landing) it never comes up on V2.
+# Move this default to the first release tagged after e7410b53.
+V1_REF=${V1_REF:-e7410b53}
 
 export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-upgrade}
 dcs() { docker compose "$@"; }
@@ -112,7 +121,7 @@ echo "== wait for holders to bootstrap to the seed =="
 for n in holderA holderB; do
   ok=0
   for _ in $(seq 1 40); do
-    dcs logs "$n" 2>&1 | grep -qE "bootstrapped|re-announced" && { ok=1; break; }
+    grep -qE "bootstrapped|re-announced" <<<"$(dcs logs "$n" 2>&1)" && { ok=1; break; }
     sleep 1
   done
   [ "$ok" = 1 ] || fail "$n never bootstrapped on V1"
@@ -196,7 +205,7 @@ echo "  V1 on-disk: holderA objects=$CHUNKS_A_PRE proofs=$PROOFS_A_PRE ; seed ch
 wait_ready() { # service
   local s=$1
   for _ in $(seq 1 40); do
-    dcs logs --since 2m "$s" 2>&1 | grep -qE "serving; Ctrl-C|bootstrapped|re-announced|reloaded storage proofs" && return 0
+    grep -qE "serving; Ctrl-C|bootstrapped|re-announced|reloaded storage proofs" <<<"$(dcs logs --since 2m "$s" 2>&1)" && return 0
     sleep 1
   done
   return 1
@@ -231,7 +240,7 @@ elif [ "$pass" = 1 ]; then
   dcs stop >/dev/null 2>&1
   SEED_VER=v2 HOLDERA_VER=v2 HOLDERB_VER=v2 dcs up -d --force-recreate >/dev/null 2>&1
   for s in holderA holderB; do wait_ready "$s" || fail "$s did not come ready on V2"; done
-  wait_ready seed || dcs logs seed 2>&1 | grep -q 'chain replay: REFUSING TO START' \
+  wait_ready seed || grep -q 'chain replay: REFUSING TO START' <<<"$(dcs logs seed 2>&1)" \
     || fail "seed neither came ready on V2 nor refused its chain"
 fi
 
@@ -240,7 +249,7 @@ fi
 # to start that names the loss and leaves chain.cbor byte-identical. Starting
 # from genesis, or from a silently truncated prefix, is the failure.
 SEED_REFUSED=0; CHAIN_UNTOUCHED=0; CHAIN_PRESERVED=0
-if dcs logs seed 2>&1 | grep -q 'chain replay: REFUSING TO START'; then
+if grep -q 'chain replay: REFUSING TO START' <<<"$(dcs logs seed 2>&1)"; then
   SEED_REFUSED=1
   echo "== the seed REFUSED to start on the V1 chain =="
   dcs logs seed 2>&1 | grep 'chain replay: REFUSING TO START' | tail -1 | cut -c1-240 | sed 's/^/  /'
@@ -294,13 +303,13 @@ echo "  V2 reports: head=${HEAD_V2:-?} entries=${ENTRIES_V2:-?}   (V1 wrote: hea
 # on disk (CHAIN_PRE>0), V2 must POSITIVELY report a reloaded head + block count
 # (`head height:` / `blocks: N`) and must NOT say "no chain yet". If nothing was
 # committed on V1 (chain.cbor empty) there is nothing to reload — not a failure.
-if [ "$SEED_REFUSED" = 1 ] || echo "$CS" | grep -qiE 'unsupported block version|decode block'; then
+if [ "$SEED_REFUSED" = 1 ] || grep -qiE 'unsupported block version|decode block' <<<"$CS"; then
   :  # the V1 chain was refused → CHAIN_OK stays 0
 elif [ -n "$HEAD_V1" ]; then
   # V1 named its own head: V2 must reload exactly that head and entry count.
   [ "$HEAD_V2" = "$HEAD_V1" ] && [ "$ENTRIES_V2" = "$ENTRIES_V1" ] && CHAIN_OK=1
 elif [ "${CHAIN_PRE:-0}" -gt 0 ] 2>/dev/null; then
-  if echo "$CS" | grep -qiE 'head height:|blocks: +[1-9]' && ! echo "$CS" | grep -qi 'no chain yet'; then
+  if grep -qiE 'head height:|blocks: +[1-9]' <<<"$CS" && ! grep -qi 'no chain yet' <<<"$CS"; then
     CHAIN_OK=1
   fi
 else

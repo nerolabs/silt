@@ -61,7 +61,7 @@ export SEED_PEER="$SEED_ID@$SEEDIP:4001" SEED_REG="$SEED_ID@https://$SEEDIP:4003
 echo "  seed: $SEED_PEER"
 dc up -d --scale holder="$HOLDERS" holder client >/dev/null 2>&1 || fail "up holders"
 bootok=0
-for id in $(dc ps -q holder); do for _ in $(seq 1 60); do docker logs "$id" 2>&1 | grep -q bootstrapped && { bootok=$((bootok+1)); break; }; sleep 1; done; done
+for id in $(dc ps -q holder); do for _ in $(seq 1 60); do grep -q bootstrapped <<<"$(docker logs "$id" 2>&1)" && { bootok=$((bootok+1)); break; }; sleep 1; done; done
 echo "  $bootok/$HOLDERS holders bootstrapped"
 CLIENT=$(dc ps -q client)
 
@@ -109,7 +109,7 @@ echo "  restarted the same containers; waiting for re-bootstrap + #69 reprovide�
 reprovided=0
 for id in $HIDS; do
   for _ in $(seq 1 60); do
-    docker logs "$id" 2>&1 | grep -qE 're-announced [0-9]+ held chunks' && { reprovided=$((reprovided+1)); break; }
+    grep -qE 're-announced [0-9]+ held chunks' <<<"$(docker logs "$id" 2>&1)" && { reprovided=$((reprovided+1)); break; }
     sleep 1
   done
 done
@@ -139,7 +139,7 @@ if [ "$WAVES" -ge 2 ]; then
   START_TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   docker start "$SID" >/dev/null 2>&1 || true
   regback=0
-  for _ in $(seq 1 40); do docker logs --since "$START_TS" "$SID" 2>&1 | grep -qE 'registry: .*serving' && { regback=1; break; }; sleep 1; done
+  for _ in $(seq 1 40); do grep -qE 'registry: .*serving' <<<"$(docker logs --since "$START_TS" "$SID" 2>&1)" && { regback=1; break; }; sleep 1; done
   [ "$regback" = 1 ] || fail "seed/registry did not log 'registry: … serving' AFTER its restart (registry did not come back)"
   echo "  seed restarted; registry serving again. Probing cold-fetch recovery (generous window)…"
   # First confirm the persisted REGISTRY/CHAIN reloaded: the manifest is fetchable
@@ -159,7 +159,7 @@ if [ "$WAVES" -ge 2 ]; then
     echo "    restarting ONE holder to force its #69 re-announce to the restarted seed…"
     KICK=$(echo "$HIDS" | awk '{print $1}')
     docker kill --signal=KILL "$KICK" >/dev/null 2>&1 || true; sleep 2; docker start "$KICK" >/dev/null 2>&1 || true
-    for _ in $(seq 1 40); do docker logs "$KICK" 2>&1 | grep -qE 're-announced [0-9]+ held chunks' && break; sleep 1; done
+    for _ in $(seq 1 40); do grep -qE 're-announced [0-9]+ held chunks' <<<"$(docker logs "$KICK" 2>&1)" && break; sleep 1; done
     kicked=0
     for _ in $(seq 1 6); do fetch_ok && { kicked=1; break; }; sleep 5; done
     FINDING=1

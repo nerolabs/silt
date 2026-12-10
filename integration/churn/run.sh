@@ -88,7 +88,7 @@ echo "== wait for every holder to bootstrap into the swarm =="
 for id in "${HOLDER_IDS[@]}"; do
   ok=0
   for _ in $(seq 1 60); do
-    docker logs "$id" 2>&1 | grep -q 'bootstrapped' && { ok=1; break; }
+    grep -q 'bootstrapped' <<<"$(docker logs "$id" 2>&1)" && { ok=1; break; }
     sleep 1
   done
   [ "$ok" = 1 ] || { echo "FAIL: holder ${id:0:12} never bootstrapped"; docker logs "$id" | tail -15; exit 1; }
@@ -118,7 +118,7 @@ export FCARE_LINK="$FCARE"
 dc up -d fcaretaker >/dev/null 2>&1
 FCARE_CID=$(dc ps -q fcaretaker)
 fcare_count() { docker exec "$FCARE_CID" sh -c "grep -c \"$1\" /data/debug.log 2>/dev/null || true" | tr -d ' \r\n'; }
-ok=0; for _ in $(seq 1 40); do docker logs "$FCARE_CID" 2>&1 | grep -q 'caretaking' && { ok=1; break; }; sleep 1; done
+ok=0; for _ in $(seq 1 40); do grep -q 'caretaking' <<<"$(docker logs "$FCARE_CID" 2>&1)" && { ok=1; break; }; sleep 1; done
 [ "$ok" = 1 ] || { echo "FAIL: fcaretaker never logged 'caretaking'"; docker logs "$FCARE_CID" | tail -20; exit 1; }
 echo "  letting fcaretaker warm-start + complete one intact sweep (${STEADY_WAIT}s)…"
 sleep "$STEADY_WAIT"
@@ -178,7 +178,7 @@ dc up -d caretaker
 CARE_CID=$(dc ps -q caretaker)
 ok=0
 for _ in $(seq 1 40); do
-  docker logs "$CARE_CID" 2>&1 | grep -q 'caretaking' && { ok=1; break; }
+  grep -q 'caretaking' <<<"$(docker logs "$CARE_CID" 2>&1)" && { ok=1; break; }
   sleep 1
 done
 [ "$ok" = 1 ] || { echo "FAIL: caretaker never logged 'caretaking'"; docker logs "$CARE_CID" | tail -20; exit 1; }
