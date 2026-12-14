@@ -2574,7 +2574,8 @@ func cmdDaemon(args []string) error {
 				// -forge-block / -lowbond-propose: ADVERSARY / TEST HARNESS — send ONE crafted
 				// proposal to a peer and report whether the honest validator refused it, proving
 				// the two ValidateProposal defences
-				// over the real wire. Retry only until the target is reachable. NEVER honest.
+				// over the real wire. Retry until the target is reachable and its head has not
+				// moved under the proposal. NEVER honest.
 				badPropose := func(targetStr string, forge bool, label string) {
 					if targetStr == "" {
 						return

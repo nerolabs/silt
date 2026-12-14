@@ -28,6 +28,7 @@ package node
 // a full suite budget. With standing held constant, a refusal can only be the era.
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/identity"
@@ -44,8 +45,15 @@ import (
 // and qualifies every identity so reputation is never the reason for a refusal.
 func eraMintPair(t *testing.T, seedAdv, seedTarget int64) (adv, target *Node, sched *simclock.Scheduler) {
 	t.Helper()
+	adv, target, sched, _ = eraMintPairNet(t, seedAdv, seedTarget)
+	return adv, target, sched
+}
+
+// eraMintPairNet is eraMintPair that also returns the network, for a test that orders deliveries.
+func eraMintPairNet(t *testing.T, seedAdv, seedTarget int64) (adv, target *Node, sched *simclock.Scheduler, net *simnet.Network) {
+	t.Helper()
 	sched = simclock.New()
-	net := simnet.New(sched, 17, simnet.DefaultConfig())
+	net = simnet.New(sched, 17, simnet.DefaultConfig())
 	ledger := credit.New(50_000, 0)
 	repFn := func(id ports.NodeID) int64 { return ledger.Reputation(id) }
 
@@ -78,7 +86,7 @@ func eraMintPair(t *testing.T, seedAdv, seedTarget int64) (adv, target *Node, sc
 		ledger.RecordBondChallenge(id, ports.HashBytes(id[:]), 64<<20, true, 1)
 	}
 	t.Cleanup(sched.Run)
-	return adv, target, sched
+	return adv, target, sched, net
 }
 
 // TestAdversaryGoodProposalIsAcceptedAtTheChainsEra is the load-bearing one. It is the
@@ -136,6 +144,78 @@ func TestAdversaryForgedProposalIsRefusedForTheForgery(t *testing.T) {
 	}
 	if !refused {
 		t.Fatal("an honest target ACCEPTED a block whose proposer signature was corrupted (DEFECT)")
+	}
+}
+
+// TestRefusalDrillDoesNotCountARefusalForAMovedHead: the target commits a block while the
+// drill's proposal is in flight, so it refuses the proposal for its parent. That refusal says
+// nothing about the forgery, and the drill must not report it as the defence holding: it
+// reports ErrNotAtTargetHead, and its caller retries. Before this, the drill reported
+// "correctly REJECTED", and only the e2e test's check of the target's log caught it.
+func TestRefusalDrillDoesNotCountARefusalForAMovedHead(t *testing.T) {
+	adv, target, _, net := eraMintPairNet(t, 8105, 8106)
+	net.EnableHeldDelivery()
+	held := -1
+	drain := func() {
+		for steps := 0; steps < 10000; steps++ {
+			next := -1
+			for _, m := range net.Pending() {
+				if m.ID == held {
+					continue
+				}
+				if held < 0 && m.Kind == ports.MsgProposeBlock && m.From == adv.ID() {
+					held = m.ID // the drill's proposal: keep it in flight
+					continue
+				}
+				next = m.ID
+				break
+			}
+			if next < 0 {
+				return
+			}
+			net.Deliver(next)
+		}
+		t.Fatal("the network did not go quiet")
+	}
+
+	var refused, badDone bool
+	var perr error
+	adv.ProposeBadBlock(target.ID(), true, func(r bool, err error) { refused, perr, badDone = r, err, true })
+	drain()
+	if held < 0 {
+		t.Fatal("the drill never sent its proposal")
+	}
+	before, _ := target.Chain().Head()
+
+	// The target commits a block while the drill's proposal is still in flight.
+	prev, height := adv.Chain().Head()
+	b, err := adv.mintAdversaryBlock(height, prev, "commit", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var committed, commitDone bool
+	var cerr error
+	adv.proposeAndCommitTo(b, target.ID(), func(ok bool, err error) { committed, cerr, commitDone = ok, err, true })
+	drain()
+	if !commitDone || cerr != nil || !committed {
+		t.Fatalf("could not commit a block on the target: done=%v committed=%v err=%v", commitDone, committed, cerr)
+	}
+	if after, _ := target.Chain().Head(); after == before {
+		t.Fatal("the target's head did not move; the test cannot show the race")
+	}
+
+	id := held
+	held = -2
+	net.Deliver(id)
+	drain()
+	if !badDone {
+		t.Fatal("the drill never completed")
+	}
+	if refused {
+		t.Fatal("the drill counted a refusal for a stale parent as the forgery being refused (false green)")
+	}
+	if !errors.Is(perr, ErrNotAtTargetHead) {
+		t.Fatalf("want ErrNotAtTargetHead so the caller retries, got %v", perr)
 	}
 }
 

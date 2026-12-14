@@ -126,7 +126,8 @@ func (n *Node) proposeAndCommitTo(b *chain.Block, target ports.NodeID, done func
 // ProposeBadBlock sends ONE crafted proposal to an honest target and reports whether
 // the target REFUSED it — how proves over the wire that honest validators reject a
 // proposal that fails ValidateProposal before attesting. The block is built at the
-// target's head with a valid entry, so the ONLY thing wrong is the fault under test:
+// target's head with a valid entry, and a refusal counts only while the target's head is
+// still that parent, so the ONLY thing wrong is the fault under test:
 //
 // - forge=true (forged-block→reject): the proposer signature is corrupted AFTER
 // signing, so ValidateProposal's hybrid signature check fails — refused for a bad signature,
@@ -162,7 +163,26 @@ func (n *Node) ProposeBadBlock(target ports.NodeID, forge bool, done func(refuse
 				done(false, err)
 				return
 			}
-			done(!resp.OK, nil) // OK:false = refused to attest = the defence held
+			if resp.OK {
+				done(false, nil) // attested: the defence did NOT hold
+				return
+			}
+			// A REFUSAL COUNTS ONLY AT THE HEAD THE BLOCK WAS BUILT ON. The target can
+			// commit a block between the head check above and its judgement of this
+			// proposal, and then it refuses the proposal for its parent. The reply is a bare
+			// OK=false either way, so ask again: if the target's head is no longer prev, this
+			// refusal says nothing about the fault under test, and the caller retries.
+			n.atTargetHead(target, func(herr error) {
+				if herr != nil {
+					done(false, herr)
+					return
+				}
+				if now, _ := n.chain.Head(); now != prev {
+					done(false, ErrNotAtTargetHead)
+					return
+				}
+				done(true, nil)
+			})
 		})
 	})
 }

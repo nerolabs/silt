@@ -88,8 +88,9 @@ func TestLowBondProposerRejectedObjectiveOverTCP(t *testing.T) {
 	l := startDaemon(t, "L(low-bond)", objective(t.TempDir(), "8103",
 		"-bond", "1M", "-bootstrap", bootA, "-lowbond-propose", idA)...)
 	l.waitFor(t, regexp.MustCompile(`lowbond-propose proposal correctly REJECTED by `+idA), 60*time.Second)
-	// ...and the refusal is the launch-set rule, not something incidental: the drill builds its
-	// block at A's head (it waits for that), so a wrong parent cannot be the reason.
+	// ...and the refusal is the launch-set rule, not something incidental. The drill builds its
+	// block at A's head and counts a refusal only while A's head is still that parent, so a
+	// block A commits meanwhile makes the drill retry rather than pass on a wrong parent.
 	waitForInLog(t, filepath.Join(storeA, "debug.log"),
 		regexp.MustCompile(`gather/prepare: REJECTED \(ValidateProposal\).*is not a launch anchor`), 30*time.Second)
 }
