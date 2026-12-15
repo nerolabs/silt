@@ -38,7 +38,7 @@
       VDF. Blind tokens remain RSA, so their unlinkability holds against a quantum computer and their
       unforgeability does not; the <a href="/docs#crypto">docs</a> say exactly what that exposes.
       Every node gets a new identity, so a node from an earlier build can't be upgraded in place.
-      Building needs Go 1.27.2 or newer.</li>
+      Building needs Go 1.27.5 or newer.</li>
     <li><b>Fixed: followers and floor boxes accepted publish entries without a valid token on networks
       that require one; validators always refused them.</b> A floor box relied on to catch a
       dishonest majority could have missed such writes. The number of token signatures an entry needs
@@ -108,8 +108,6 @@
     and is repaired while a node holds its care link; the docs no longer say the network keeps
     every file alive on its own. Claim 1 now states its boundary: it stops at the network layer,
     so publish from a different place than your bonded node.</li>
-    only when two validators agree on it. It used to take the first answer, so one dishonest
-    validator could choose which validators signed, and narrow who the publisher could be.</li>
     <li>A node's serve limits now cover chain sync and witnesses, not only pieces, so
     <code>-serve-daily</code> bounds everything a node sends to strangers. A new
     <code>-serve-ip-rate</code> limits all the peers on one address together (one IPv4 address, or
