@@ -70,6 +70,11 @@ var reMaintainerPub = regexp.MustCompile(`maintainer public key: ([0-9a-f]+)`)
 //   - Once the grace period passes, the upgraded validators refuse the old node's consensus
 //     messages, and the old node still serves the content it holds.
 //   - A recall lifts the floor.
+//
+// reConsensusTrace picks the debug-log lines that say who proposed, who was asked, and what
+// the version floor refused.
+var reConsensusTrace = regexp.MustCompile(`version-floor|gather: (starting|requesting prepare|NO PREPARE)|REJECTED|round-(change|cert)`)
+
 func TestVersionFloorOverTCP(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e spawns processes; skipped under -short")
@@ -95,9 +100,12 @@ func TestVersionFloorOverTCP(t *testing.T) {
 		ids = append(ids, identity.FromSeed(s).NodeID().String())
 	}
 	anchors := strings.Join(ids, ",")
+	// Each node's store, by name: a failed wait prints the consensus lines of its debug log.
+	stores := map[string]string{}
 	common := func(name string, seed int64, extra ...string) []string {
+		stores[name] = t.TempDir()
 		return append([]string{
-			"-listen", "127.0.0.1:0", "-store", t.TempDir(), "-validator",
+			"-listen", "127.0.0.1:0", "-store", stores[name], "-validator", "-log", "debug",
 			"-min-bond", "1M", "-mature-validators", "4", "-anchors", anchors, "-quorum", "1",
 			"-min-bond-floor", "0", "-bond", "8M", "-bond-audit", "1s",
 			"-capacity", "1G", "-mdns=false", "-id-seed", fmt.Sprint(seed),
@@ -229,6 +237,22 @@ func TestVersionFloorOverTCP(t *testing.T) {
 						lines = lines[len(lines)-12:]
 					}
 					tails = append(tails, "--- "+dm.name+" ---\n"+strings.Join(lines, "\n"))
+				}
+				// WHO ASKED WHOM, AND WHAT WAS REFUSED. The stdout tails show commits only; the
+				// question a timeout here raises is which consensus messages the old node sent or
+				// was asked for after enforcement. Those lines are in each node's debug log.
+				for _, name := range []string{"A", "B", "C", "D"} {
+					raw, _ := os.ReadFile(filepath.Join(stores[name], "debug.log"))
+					var keep []string
+					for _, l := range strings.Split(string(raw), "\n") {
+						if reConsensusTrace.MatchString(l) {
+							keep = append(keep, l)
+						}
+					}
+					if len(keep) > 80 {
+						keep = keep[len(keep)-80:]
+					}
+					tails = append(tails, "--- "+name+" debug.log (consensus) ---\n"+strings.Join(keep, "\n"))
 				}
 				t.Fatalf("timed out waiting for %s:\n%s\n%s", what, heights(), strings.Join(tails, "\n"))
 			}
