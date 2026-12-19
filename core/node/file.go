@@ -10,6 +10,8 @@
 package node
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -771,9 +773,12 @@ func (n *Node) netGet(reg ports.Registry, h link.Handle, w io.Writer, retain boo
 	})
 }
 
-// netGetEntry is netGet past the (async) registry resolution. reg is
-// threaded for pipeline.Get's final verification read only.
-func (n *Node) netGetEntry(reg ports.Registry, entry ports.Entry, h link.Handle, w io.Writer, retain bool, done func(error)) {
+// netGetEntry is netGet past the (async) registry resolution. The final verification reads
+// the entry netGet already resolved (resolvedEntry), never reg again: it runs on the node's
+// loop, where a second reg.Lookup is either a blocking HTTP round-trip (a chainless node) or,
+// on a validator whose registry is the chainhost adapter, a task posted to this same loop and
+// waited on, which holds the thread for the adapter's whole timeout and fails the fetch.
+func (n *Node) netGetEntry(_ ports.Registry, entry ports.Entry, h link.Handle, w io.Writer, retain bool, done func(error)) {
 	// Held-before snapshot (the repairStripe discipline): only what THIS call
 	// pulls may be dropped or retained — a chunk the node already hosted stays
 	// exactly as it was, proofs and records included.
@@ -822,7 +827,7 @@ func (n *Node) netGetEntry(reg ports.Registry, entry ports.Entry, h link.Handle,
 		// it verifies every hash against the root and repairs from parity
 		// where it can.
 		finish := func() {
-			err := pipeline.Get(bg(), workingStore{n}, reg, h, w)
+			err := pipeline.Get(bg(), workingStore{n}, resolvedEntry{entry}, h, w)
 			if err == nil {
 				// No root: an INFO line is written to this node's disk by default,
 				// and a dated list of the roots it read is a reading history.
@@ -1231,4 +1236,24 @@ func (n *Node) confirmColumnHolders(provs []ports.NodeID, shards []ports.ChunkID
 		nextShard(0)
 	}
 	nextProv(0)
+}
+
+// resolvedEntry is a registry that answers only for the one entry a caller already resolved.
+// pipeline.Get still checks the manifest it loads against the link's root, so this narrows
+// nothing it verifies; it only keeps a loop-context read from going back to the registry.
+type resolvedEntry struct{ e ports.Entry }
+
+func (r resolvedEntry) Lookup(_ context.Context, root ports.Hash) (ports.Entry, bool, error) {
+	if root != r.e.Root {
+		return ports.Entry{}, false, nil
+	}
+	return r.e, true, nil
+}
+
+func (resolvedEntry) Publish(context.Context, ports.Entry) error {
+	return errors.New("resolvedEntry: read-only")
+}
+
+func (resolvedEntry) All(context.Context) ([]ports.Entry, error) {
+	return nil, errors.New("resolvedEntry: no listing")
 }

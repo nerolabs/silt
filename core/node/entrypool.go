@@ -99,6 +99,14 @@ func (n *Node) queuePendingEntry(e ports.Entry) bool {
 // loop, and inclusion is read from the chain. The entry ALSO enters this
 // node's own mempool when it is itself proposer-eligible (the registry
 // validator publishing through its own replica — the common daemon path).
+//
+// EVERY ELIGIBLE PROPOSER, NOT ONLY THE CONFIGURED PEERS. peers is the static
+// -attesters list, fixed at boot. A validator that bonded later, or a host
+// started with no list, is missing from it, and the entry then reaches the
+// round's designee only through a view change: a publish waited a full round
+// timeout (30–90 s) whenever the next designee was not this node. The chain's
+// own proposer set is the list that matters, so the entry goes to it as well.
+// Receivers queue without re-broadcasting, so the union cannot loop.
 func (n *Node) SubmitEntry(e ports.Entry, peers []ports.NodeID) {
 	if n.chain == nil {
 		return
@@ -107,10 +115,12 @@ func (n *Node) SubmitEntry(e ports.Entry, peers []ports.NodeID) {
 		n.queuePendingEntry(e)
 	}
 	raw := entryEncode(e)
-	for _, p := range peers {
-		if p == n.id {
+	sent := map[ports.NodeID]bool{n.id: true}
+	for _, p := range append(append([]ports.NodeID{}, peers...), n.chain.EligibleProposers()...) {
+		if sent[p] {
 			continue
 		}
+		sent[p] = true
 		n.request(p, ports.Message{Kind: ports.MsgSubmitEntry, Data: raw}, func(ports.Message, error) {})
 	}
 }
