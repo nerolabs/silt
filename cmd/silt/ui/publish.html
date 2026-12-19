@@ -80,7 +80,10 @@ go.onclick = async () => {
     msg.innerHTML = `
       <p class="ok" style="margin:0.6rem 0">✓ ${j.name} scattered — ${j.placed} chunk replicas placed</p>
       <p class="dim" style="margin:0 0 0.6rem">${j.caretaker
-        ? "🛡 this daemon is now caretaking it — repairing lost redundancy as nodes come and go."
+        ? (j.careSaved === undefined ? "This node is repairing lost pieces now. Keep the care link."
+          : j.careSaved === false
+          ? "⚠ This node is repairing the file now, but could not save the care link. Care stops on restart. Save the care link below and restart with -care to resume."
+          : "This node is repairing lost pieces. Keep -care-published enabled on restart to resume care from the saved link.")
         : "⚠ no caretaker running — redundancy will decay. Give the care link below to another node to run -care. This daemon does not care for its own publishes by default: caring announces its identity next to the file, which links you to it."}</p>
       <h2>silt link — share to grant reading</h2>
       <div class="linkbox" onclick="copy(this)">${j.link}</div>

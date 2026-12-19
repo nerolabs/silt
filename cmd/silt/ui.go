@@ -832,7 +832,7 @@ func (s *uiServer) libraryView(doc libraryDoc, auth readerAuth) libraryDoc {
 	if !(auth.privacy && !auth.tokenHeader) {
 		return doc
 	}
-	out := libraryDoc{NetworkFiles: doc.NetworkFiles, OpaqueToYou: doc.OpaqueToYou, LinksWithheld: true}
+	out := libraryDoc{ListingKnown: doc.ListingKnown, NetworkFiles: doc.NetworkFiles, OpaqueToYou: doc.OpaqueToYou, LinksWithheld: true}
 	out.Library = make([]libraryRow, 0, len(doc.Library))
 	for _, r := range doc.Library {
 		out.Library = append(out.Library, libraryRow{
@@ -2070,6 +2070,9 @@ type libraryRow struct {
 // libraryDoc is the GET /api/library document. Typed, so the view function's allow-list
 // discipline has a type to hold it to (an untyped map cannot carry one).
 type libraryDoc struct {
+	// When the public registry omits bulk listing, absence from the index
+	// tells us nothing. Never poll individual saved roots on refresh.
+	ListingKnown  bool         `json:"listingKnown"`
 	Library       []libraryRow `json:"library"`
 	NetworkFiles  int          `json:"networkFiles"`
 	OpaqueToYou   int          `json:"opaqueToYou"`
@@ -2084,9 +2087,11 @@ func (s *uiServer) apiLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	// Build a root→entry index from the registry once.
 	index := map[string]ports.Entry{}
+	listingKnown := false
 	networkTotal := 0
 	if s.reg != nil {
 		if entries, err := s.reg.All(r.Context()); err == nil {
+			listingKnown = true
 			networkTotal = len(entries)
 			for _, e := range entries {
 				index[e.Root.String()] = e
@@ -2114,7 +2119,7 @@ func (s *uiServer) apiLibrary(w http.ResponseWriter, r *http.Request) {
 			opaque++
 		}
 	}
-	doc := s.libraryView(libraryDoc{Library: rows, NetworkFiles: networkTotal, OpaqueToYou: opaque}, s.readerAuthFor(r))
+	doc := s.libraryView(libraryDoc{Library: rows, ListingKnown: listingKnown, NetworkFiles: networkTotal, OpaqueToYou: opaque}, s.readerAuthFor(r))
 	writeJSON(w, &doc)
 }
 

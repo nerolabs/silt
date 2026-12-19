@@ -55,13 +55,15 @@ async function refresh() {
                      : "consume-only";
     const lib = await (await fetch("/api/library")).json();
     document.querySelector("#lib tbody").innerHTML = (lib.library||[]).map(f => {
-      const status = f.onChain
-        ? `<span class="ok">available (${f.manifestChunks||""}on network)</span>`
-        : `<span class="warn">not seen on this network</span>`;
+      const status = !lib.listingKnown
+        ? '<span class="dim">registration unknown</span>'
+        : f.onChain
+        ? `<span class="ok">registered</span>`
+        : `<span class="warn">not registered here</span>`;
       return `<tr>
         <td>${f.label || '<span class="dim">unnamed</span>'}</td>
         <td class="mono">${f.root.slice(0,24)}…</td>
-        <td>${fmtB(f.fileSize)}</td>
+        <td>${lib.listingKnown && f.onChain ? fmtB(f.fileSize) : "—"}</td>
         <td>${status}</td>
         <td style="text-align:right">
           ${siltRender.libraryGetCell(f, lib)}
@@ -71,11 +73,16 @@ async function refresh() {
     const note = document.getElementById("linknote");
     if (note) { note.textContent = lib.linksWithheld ? siltRender.LINK_WITHHELD_HINT : ""; note.hidden = !lib.linksWithheld; }
 
-    document.getElementById("opaque").textContent =
+    const disconnected = s.registryConfigured === false;
+    document.getElementById("opaque").textContent = disconnected
+      ? "No registry configured. To download, restart with -registry or open the Web UI printed by ./examples/try-a-local-network.sh."
+      : !lib.listingKnown
+      ? "The registry listing is unavailable. You can still try a download with Get."
+      :
       `The network hosts ${lib.networkFiles} registered identifier(s); ` +
       `${lib.opaqueToYou} of them you have no key for (opaque to you, by design).`;
 
-    document.querySelectorAll(".get").forEach(b => b.onclick = () => get(b.dataset.link, b));
+    document.querySelectorAll(".get").forEach(b => { b.disabled = disconnected; b.onclick = () => get(b.dataset.link, b); });
     document.querySelectorAll(".rm").forEach(b => b.onclick = () => remove(b.dataset.root));
   } catch (e) { /* node starting */ }
 }
