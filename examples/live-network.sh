@@ -20,7 +20,8 @@
 #   ./examples/live-network.sh              # run until Ctrl-C
 #   ./examples/live-network.sh --check 180  # run 180 s, then check and stop (exit 0 = healthy)
 #
-# It uses `silt` from PATH when there is one, and otherwise builds it from this repository.
+# It builds `silt` from this repository, so the network runs the code you cloned. Set
+# SILT=/path/to/silt to use your own build; outside a clone it falls back to `silt` from PATH.
 # Scratch state lives in $SILT_LIVE_DIR (default: a fresh temporary directory). Everything stays
 # on this machine.
 
@@ -29,14 +30,18 @@ CHECK=0; CHECK_SECS=180
 if [ "${1:-}" = "--check" ]; then CHECK=1; CHECK_SECS="${2:-180}"; fi
 STORAGE="${STORAGE:-4}"; FLOOR_BOXES="${FLOOR_BOXES:-3}"; PEOPLE="${PEOPLE:-4}"
 
-if command -v silt >/dev/null 2>&1; then
-  SILT="$(command -v silt)"
-else
-  REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-  [ -d "$REPO/cmd/silt" ] || { echo "no silt on PATH and not inside the silt repository"; exit 1; }
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ -n "${SILT:-}" ]; then
+  [ -x "$SILT" ] || { echo "SILT=$SILT is not an executable"; exit 1; }
+elif [ -d "$REPO/cmd/silt" ] && [ -f "$REPO/go.mod" ]; then
+  command -v go >/dev/null 2>&1 || { echo "building silt needs Go 1.27.5 or newer: https://go.dev/dl/"; exit 1; }
   echo "building silt…"
   (cd "$REPO" && go build -o "$REPO/silt" ./cmd/silt) || exit 1
   SILT="$REPO/silt"
+elif command -v silt >/dev/null 2>&1; then
+  SILT="$(command -v silt)"
+else
+  echo "not inside the silt repository and no silt on PATH"; exit 1
 fi
 
 W="${SILT_LIVE_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/silt-live.XXXXXX")}"
