@@ -564,6 +564,7 @@ type chainInfo struct {
 // statusInfo is the GET /api/status document. It is a NAMED type because it is cached:
 // see statusSnapshotInterval for why, and computeStatus/apiStatus for how.
 type statusInfo struct {
+	RegistryConfigured *bool `json:"registryConfigured,omitempty"`
 	// NetworkIdentity is the network this node is on, "name [tag] (genesis hash)" (the name never
 	// without its tag): from its own chain, or, for a node that holds none, from a peer's genesis.
 	NetworkIdentity string `json:"networkIdentity,omitempty"`
@@ -755,6 +756,10 @@ func (s *uiServer) readerAuthFor(r *http.Request) readerAuth {
 func (s *uiServer) readerView(doc *statusInfo, r *http.Request) *statusInfo {
 	out := *doc
 	auth := s.readerAuthFor(r)
+	if auth.token {
+		configured := s.reg != nil
+		out.RegistryConfigured = &configured
+	}
 	if !auth.token {
 		out.Durability = withheldDurability(doc.Durability) //
 		out.ServeMint = nil                                 // F2: its skim sum reconstructs a lone object's funded figure

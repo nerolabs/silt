@@ -201,19 +201,20 @@
     </div>
     <h2 style="font-size:clamp(1.9rem,4.5vw,2.8rem);max-width:16ch">Try Silt on your computer</h2>
     <p class="dim" style="margin-top:1rem;max-width:58ch">Start a private test network with three validators and one storage node.
-    They talk to each other on this computer only. You’ll need Git, Bash and Go 1.27.5 or newer.</p>
+    They talk to each other on this computer only. Silt is experimental and unaudited.
+    There are no binary releases yet, so build from source. You’ll need Git, Bash and Go 1.27.5 or newer.</p>
     <pre class="code">git clone https://github.com/nerolabs/silt &amp;&amp; cd silt
 ./examples/try-a-local-network.sh</pre>
     <p class="dim" style="margin-top:1rem">Open the <b>Web UI</b> address printed in your terminal.
-    Choose <b>Publish</b> and select a small test file. Copy the reading link, then paste it into
+    If the dashboard says “Publishing is not open yet”, wait for that message to disappear. Choose <b>Publish</b> and select a small test file.
+    Click <b>silt link</b> to copy it, then paste it into
     <b>Fetch</b> to download a copy. Keep the terminal open until you’re done.
     Press Ctrl-C to stop the network. The script prints the directory where it leaves the test data.</p>
     <p class="dim" style="margin-top:1rem">Prefer an automatic check? From the repository directory, run</p>
     <pre class="code">./examples/try-a-local-network.sh --check</pre>
     <p class="dim" style="margin-top:1rem">This starts a separate network, publishes a sample file,
     compares the download byte for byte and stops. Look for <b>CHECK PASSED</b>.</p>
-    <p class="dim" style="margin-top:1rem">Both commands use <code>silt</code> from your PATH if installed,
-    or build it from source.
+    <p class="dim" style="margin-top:1rem">Use a fresh checkout and make sure any <code>silt</code> on your PATH matches it.
     <a href="https://github.com/nerolabs/silt/blob/main/examples/README.md">Explore more local examples</a>.</p>
   </div>
 </section>

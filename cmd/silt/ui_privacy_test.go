@@ -453,7 +453,7 @@ func TestPrivacyWithheldDocumentsCarryOnlyAllowedKeys(t *testing.T) {
 		if name == "" || name == "-" {
 			continue
 		}
-		if !allowedStatus[name] && name != "stats" && name != "faucet" && name != "serveMint" && name != "deliverySettlement" && name != "traffic" {
+		if !allowedStatus[name] && name != "stats" && name != "faucet" && name != "serveMint" && name != "deliverySettlement" && name != "traffic" && name != "registryConfigured" {
 			t.Fatalf("statusInfo field %s (json %q) is neither allowed on the privacy view nor declared withheld — classify it", f.Name, name)
 		}
 	}
