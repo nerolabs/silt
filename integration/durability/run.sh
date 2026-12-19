@@ -102,18 +102,20 @@ care_reachable() { # last "repair sweep complete … shards=M reachable=N" -> "N
     | grep -oE 'shards=[0-9]+ reachable=[0-9]+' | sed -E 's/shards=([0-9]+) reachable=([0-9]+)/\2\/\1/' | tr -d ' \r\n'
 }
 care_repairs() { docker exec "$CARE_CID" sh -c 'grep -c "stripe repaired" /data/debug.log 2>/dev/null || true' 2>/dev/null | tr -d ' \r\n'; }
-care_sweeps() { # how many sweeps the caretaker has completed (each is one line)
+care_passes() { # how many repair passes the caretaker has finished (each is one line)
   [ -n "$CARE_CID" ] || { echo 0; return; }
-  docker exec "$CARE_CID" sh -c 'grep -c "repair sweep complete" /data/debug.log 2>/dev/null || true' 2>/dev/null | tr -d ' \r\n'
+  docker exec "$CARE_CID" sh -c 'grep -c "repair pass complete" /data/debug.log 2>/dev/null || true' 2>/dev/null | tr -d ' \r\n'
 }
-# Block until the caretaker has logged TWO "repair sweep complete" lines past the count we
-# pass in. The first completion after a kill may come from a sweep that started BEFORE the
-# kill and never saw it; the second started after the first ended, so it began after the
-# kill. Reading then means reachability reflects a whole sweep over the post-kill swarm.
-wait_fresh_sweep() { # wait_fresh_sweep <prev-count> — echoes the new count
+# Block until the caretaker has logged TWO "repair pass complete" lines past the count we
+# pass in. That line comes after repairStripes finishes; "repair sweep complete" comes before
+# repair starts, so it is no evidence that repair ran. The first pass to finish after a kill
+# may have started BEFORE the kill and never seen it; the second started after the first
+# ended, so it began after the kill. Call it with a count snapshotted AFTER the departure is
+# confirmed, so passes that finished during the previous cycle's fetch never count.
+wait_fresh_sweep() { # wait_fresh_sweep <count-after-departure> — echoes the new count
   local prev="$1" now
   for _ in $(seq 1 "${SWEEP_WAIT_TICKS:-60}"); do   # up to ~300s at 5s/tick: two 60s sweeps
-    now=$(care_sweeps); now=${now:-0}
+    now=$(care_passes); now=${now:-0}
     [ "$now" -ge $((prev + 2)) ] 2>/dev/null && { echo "$now"; return 0; }
     sleep 5
   done
@@ -215,10 +217,22 @@ for c in $(seq 1 "$TO_KILL"); do
   # No replacement means Docker never recycles this IP to a fresh identity, so a
   # dial to the departed node just times out honestly (no impostor artifact).
   victim=$(dc ps -q --status running holder | head -1)
-  [ -n "$victim" ] || { echo "  no running holder left to remove (pool exhausted early)"; break; }
-  docker rm -f "$victim" >/dev/null 2>&1 || true
+  # A departure counts only when it happened: a missing victim or a failed removal means the
+  # run would measure fewer losses than it reports, so it fails in every mode.
+  [ -n "$victim" ] || fail "cycle $c: no running holder left to remove ($killed_total of $TO_KILL removed); the run cannot reach $MIN_SURVIVORS survivors"
+  docker rm -f "$victim" >/dev/null 2>&1 || fail "cycle $c: docker rm of holder ${victim:0:12} failed"
+  dc ps -q --status running holder | grep -q "^${victim}" && fail "cycle $c: holder ${victim:0:12} still running after its removal"
   killed_total=$((killed_total+1))
   survivors=$(running_holders)
+  expected=$(( HOLDERS - killed_total ))
+  if [ "$survivors" -gt "$expected" ] 2>/dev/null; then
+    fail "cycle $c: $survivors holders running, expected $expected"
+  elif [ "$survivors" -lt "$expected" ] 2>/dev/null; then
+    # A holder left on its own (crashed or was OOM-killed): a product finding, not a harness slip.
+    [ "$STRICT" = 1 ] && fail "cycle $c: $survivors holders running, expected $expected (a holder left on its own)"
+    finding_exit "A holder left on its own during cycle $c: $survivors running, expected $expected."
+  fi
+  sweeps=$(care_passes); sweeps=${sweeps:-0}   # snapshot AFTER the confirmed departure
   # Block until the caretaker completes a NEW sweep — repair has had its turn, so
   # reachable/below-k reflect the POST-kill state, not a stale pre-kill line. If no
   # fresh sweep lands, the caretaker has WEDGED. Root-caused live (see below): it is
@@ -284,8 +298,14 @@ echo "  reconstructions during the shrink: $rep (total stripe repairs: $repairs_
 echo "  final confirmation fetch (warm, $((FETCH_RETRIES+2)) tries)…"
 FETCH_RETRIES=$((FETCH_RETRIES+2))
 final_survivors=$(running_holders)
+[ "$killed_total" -eq "$TO_KILL" ] && [ "$final_survivors" -eq "$MIN_SURVIVORS" ] 2>/dev/null \
+  || fail "the run ended with $killed_total of $TO_KILL departures and $final_survivors holders running, not $MIN_SURVIVORS: no result"
 if fetch_ok; then
-  echo "RESULT: PASS ✅  content OUTLIVED the nodes — survived $killed_total permanent departures"
+  if [ "$rep" -gt 0 ] 2>/dev/null; then
+    echo "RESULT: PASS ✅  durability with repair — survived $killed_total permanent departures"
+  else
+    echo "RESULT: PASS ✅  retrievability (no repair exercised) — survived $killed_total permanent departures"
+  fi
   echo "  ($HOLDERS → $final_survivors holders, no replacement):"
   if [ "$rep" -gt 0 ] 2>/dev/null; then
     echo "  the caretaker reconstructed from parity and re-scattered onto survivors ($rep stripe repairs),"
