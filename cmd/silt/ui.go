@@ -80,6 +80,7 @@ type uiServer struct {
 	peerCount     func() int
 	links         *linkbook.Book                       // client mode only (nil on a plain daemon)
 	carePublished bool                                 // daemon repairs content published through its own UI
+	careList      *careList                            // with carePublished: where UI publishes' care links are saved (carelist.go)
 	serveFetched  bool                                 // UI fetches are retained, hosted and announced (consumer==provider)
 	token         string                               // per-daemon bearer token gating state-changing calls
 	traffic       func() map[string]tcpnet.KindTraffic // the transport's meter; nil when there is none
@@ -1776,7 +1777,7 @@ func (s *uiServer) apiPublish(w http.ResponseWriter, r *http.Request) {
 	cared := false
 	if s.carePublished && s.reg != nil {
 		ch := h.Care()
-		s.onLoop(func() { s.nd.Care(s.reg, ch) })
+		s.careForPublished(ch) // saved, so a restart cares for it again
 		cared = true
 	}
 	if id, ok := s.currentNetworkID(); ok {
