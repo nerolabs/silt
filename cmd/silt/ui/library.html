@@ -61,7 +61,7 @@ async function refresh() {
         ? `<span class="ok">registered</span>`
         : `<span class="warn">not registered here</span>`;
       return `<tr>
-        <td>${f.label || '<span class="dim">unnamed</span>'}</td>
+        <td>${f.label ? f.label.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") : '<span class="dim">unnamed</span>'}</td>
         <td class="mono">${f.root.slice(0,24)}…</td>
         <td>${lib.listingKnown && f.onChain ? fmtB(f.fileSize) : "—"}</td>
         <td>${status}</td>
