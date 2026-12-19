@@ -103,7 +103,7 @@ func (r *netgetRig) candidates(t *testing.T) []ports.ChunkID {
 	if err != nil || !ok {
 		t.Fatalf("lookup: %v", err)
 	}
-	return append(append([]ports.ChunkID(nil), entry.ManifestChunks...), r.m.Leaves()...)
+	return append(manifestPieces(entry), r.m.Leaves()...)
 }
 
 func (r *netgetRig) heldOf(nd *Node, ids []ports.ChunkID) int {

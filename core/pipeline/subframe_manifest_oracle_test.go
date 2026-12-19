@@ -144,13 +144,29 @@ func rtStage(t *testing.T, size int, mode crypto.Mode, chunkSize, frameBytes int
 func rtManifestFrameBytes(t *testing.T, size int, mode crypto.Mode, chunkSize, frameBytes int, ez erasure.Params) int {
 	t.Helper()
 	o := rtStage(t, size, mode, chunkSize, frameBytes, ez)
-	total := 0
-	for _, id := range o.entry.ManifestChunks {
+	// The manifest's FRAMES carry the length signal. Its parity pieces are each exactly one frame
+	// long (checked here), so they repeat the frames' length and add none of their own.
+	l, err := pipeline.ParseManifestLayout(o.entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	total, frameLen := 0, -1
+	for _, id := range l.Data {
 		c, err := o.store.Get(context.Background(), id)
 		if err != nil {
 			t.Fatalf("manifest chunk %s: %v", id, err)
 		}
 		total += len(c.Data)
+		frameLen = len(c.Data)
+	}
+	for _, id := range l.Parity {
+		c, err := o.store.Get(context.Background(), id)
+		if err != nil {
+			t.Fatalf("manifest parity %s: %v", id, err)
+		}
+		if len(c.Data) != frameLen {
+			t.Fatalf("manifest parity is %d bytes, frames are %d: parity must not carry a length of its own", len(c.Data), frameLen)
+		}
 	}
 	return total
 }

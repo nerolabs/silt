@@ -79,6 +79,10 @@ func Options() pipeline.Options {
 		Mode:      crypto.Convergent,
 		Erasure:   erasure.Params{K: 10, N: 16},
 		Publisher: ID(),
+		// The manifesto's entry is inside the height-0 block, whose hash every node checks
+		// against its saved chain, and every node holds its chunks: its manifest keeps the
+		// uncoded layout so that hash does not move.
+		UncodedManifest: true,
 	}
 }
 

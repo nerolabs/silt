@@ -10,6 +10,7 @@ import (
 	"github.com/nerolabs/silt/core/chunk"
 	"github.com/nerolabs/silt/core/link"
 	"github.com/nerolabs/silt/core/manifest"
+	"github.com/nerolabs/silt/core/pipeline"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -74,9 +75,16 @@ func TestARangedFetchPullsOnlyItsChunks(t *testing.T) {
 	if leaves != 1 || store.puts[r.m.ChunkIDs()[13]] != 1 {
 		t.Fatalf("a range inside frame 13 pulled %d file shard(s); want only chunk 13 (puts: %d)", leaves, len(store.puts))
 	}
-	for _, id := range entry.ManifestChunks {
+	// A whole coded manifest needs only its frames: each frame is pulled once, and no parity.
+	ml, _ := pipeline.ParseManifestLayout(entry)
+	for _, id := range ml.Data {
 		if store.puts[id] != 1 {
 			t.Fatalf("the manifest chunk was pulled %d times on the first range, want 1", store.puts[id])
+		}
+	}
+	for _, id := range ml.Parity {
+		if store.puts[id] != 0 {
+			t.Fatalf("a manifest parity piece was pulled %d times though every frame was reachable", store.puts[id])
 		}
 	}
 
@@ -86,7 +94,7 @@ func TestARangedFetchPullsOnlyItsChunks(t *testing.T) {
 	if got := r.getRange(t, nd, off, 40); !bytes.Equal(got, r.data[off:off+40]) {
 		t.Fatal("the stripe-crossing range came back wrong")
 	}
-	for _, id := range entry.ManifestChunks {
+	for _, id := range ml.Data {
 		if store.puts[id] != 1 {
 			t.Fatalf("the second range pulled the manifest again (%d puts) instead of using the cache", store.puts[id])
 		}

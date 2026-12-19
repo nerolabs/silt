@@ -94,34 +94,36 @@ func buildOrphanWorld(t *testing.T) (store *memstore.Store, proofs *memproofs.St
 	// crash window. Killing the biggest holder instead leaves stripes below k:
 	// repair fails fast and cleans up before a meaty window opens.
 	leaves := m.Leaves()
-	type held struct{ idx, count int }
+	type held struct{ idx, count, worst int } // worst: most shards it holds of any one stripe
+	stripeOf := func(li int) int {            // leaves are every data shard, then every parity shard
+		if dataN := len(m.Chunks); li < dataN {
+			return li / m.K
+		} else {
+			return (li - dataN) / (m.N - m.K)
+		}
+	}
 	var hs []held
 	for i, nd := range nodes {
 		if i <= 1 {
 			continue
 		}
-		// Never kill a manifest holder: the rig's subject is the orphaned DATA working
-		// set, and a caretaker that cannot reassemble the manifest never opens the crash
-		// window at all ("repair sweep waiting: manifest not yet reassembled"). Which node
-		// holds the manifest is a function of its content hash — it moved when manifests
-		// were framed at true length and landed on the kill candidate.
-		holdsManifest := false
-		for _, id := range entry.ManifestChunks {
-			if ok, _ := nd.Store().Has(bg(), id); ok {
-				holdsManifest = true
-			}
-		}
-		if holdsManifest {
-			continue
-		}
-		c := 0
-		for _, id := range leaves {
+		// Any holder may be killed, manifest pieces and all. This rig used to skip manifest
+		// holders: an uncoded manifest frame on the killed node left the caretaker unable to
+		// reassemble the manifest, so the crash window never opened. The manifest is now coded
+		// like the data, so the pieces a dead holder took are rebuilt from the rest.
+		c, per := 0, map[int]int{}
+		for li, id := range leaves {
 			if ok, _ := nd.Store().Has(bg(), id); ok {
 				c++
+				per[stripeOf(li)]++
 			}
 		}
+		worst := 0
+		for _, k := range per {
+			worst = max(worst, k)
+		}
 		if c > 0 {
-			hs = append(hs, held{i, c})
+			hs = append(hs, held{i, c, worst})
 		}
 	}
 	if len(hs) < 3 {
@@ -129,15 +131,18 @@ func buildOrphanWorld(t *testing.T) (store *memstore.Store, proofs *memproofs.St
 	}
 	best := -1
 	for i := range hs {
-		if hs[i].count >= 6 && (best < 0 || hs[i].count < hs[best].count) {
+		// More than RepairSlack shards of one stripe, so killing it puts that stripe past the
+		// slack and repair fires. Counted per stripe directly: a total shard count stood in for
+		// it, and stopped meaning that once placement moved.
+		if hs[i].worst > cfg.RepairSlack && (best < 0 || hs[i].count < hs[best].count) {
 			best = i
 		}
 	}
 	if best < 0 {
-		t.Fatalf("rig: no holder carries ≥3 columns; counts=%v", hs)
+		t.Fatalf("rig: no holder carries more than RepairSlack shards of one stripe; holders=%v", hs)
 	}
 	net.Kill(nodes[hs[best].idx].ID())
-	t.Logf("world A: killed 1 holder carrying %d/%d shards", hs[best].count, len(leaves))
+	t.Logf("world A: killed 1 holder carrying %d/%d shards, %d of one stripe", hs[best].count, len(leaves), hs[best].worst)
 
 	// Snapshot what the caretaker legitimately holds before the sweep, then
 	// step the sweep and CRASH the world once survivor pulls are in the store.
