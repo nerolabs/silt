@@ -1774,10 +1774,12 @@ func (s *uiServer) apiPublish(w http.ResponseWriter, r *http.Request) {
 	// the commit names this node as the publisher to anyone watching the announces.
 	// Without a caretaker a file's redundancy decays as nodes churn, so the response
 	// says so and hands back the care link for another node to run.
-	cared := false
+	// careSaved is false only when care started but its link could not be saved, so this node
+	// stops caring for the file at its next restart; the page says so rather than implying it.
+	cared, careSaved := false, false
 	if s.carePublished && s.reg != nil {
 		ch := h.Care()
-		s.careForPublished(ch) // saved, so a restart cares for it again
+		careSaved = s.careForPublished(ch) // saved, so a restart cares for it again
 		cared = true
 	}
 	if id, ok := s.currentNetworkID(); ok {
@@ -1789,6 +1791,7 @@ func (s *uiServer) apiPublish(w http.ResponseWriter, r *http.Request) {
 		"careLink":  h.Care().String(),
 		"placed":    placed,
 		"caretaker": cared,
+		"careSaved": careSaved,
 	})
 }
 

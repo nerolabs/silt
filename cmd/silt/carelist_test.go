@@ -53,3 +53,13 @@ func TestCareListOffWithoutCarePublished(t *testing.T) {
 		t.Fatal("no care list with -care-published on")
 	}
 }
+
+// TestCareListSaveFailureIsReported: a care link that cannot be saved returns an error, which
+// the publish response reports as careSaved=false, so the page never implies care that a
+// restart will drop.
+func TestCareListSaveFailureIsReported(t *testing.T) {
+	l := newCareList(filepath.Join(t.TempDir(), "no-such-store"))
+	if err := l.Add(careFor(3)); err == nil {
+		t.Fatal("saving into a missing store directory reported success")
+	}
+}
