@@ -18,6 +18,11 @@ import "github.com/nerolabs/silt/ports"
 // per-address bucket is keyed by the address the peer's DIRECT connection comes from (an IPv4
 // address or an IPv6 /64), so fresh identities from one machine share one rate. The daily total
 // is the bound on egress either way.
+//
+// The daily total survives a restart (SetServeDayStore). Before the node serves past its saved
+// reservation it saves a larger one, reaching serveDayStep further ahead; after a restart on the
+// same UTC day it counts the whole reservation as served. So a restart can only make the node
+// serve less that day, never more, and the store is written about 64 times a day at most.
 type serveLimits struct {
 	perPeer int64 // bytes per second per peer identity; 0 = no per-peer limit
 	perAddr int64 // bytes per second per peer address; 0 = no per-address limit
@@ -27,6 +32,52 @@ type serveLimits struct {
 	addrBuckets map[uint64]*serveBucket
 	day         int64 // the UTC day servedDay counts
 	servedDay   int64
+	reserved    int64               // bytes saved to store as reserved for day; >= servedDay once saved
+	store       ports.ServeDayStore // nil: the count lives in memory only (tests, sim)
+}
+
+// serveDayStep is how far past what is needed a saved reservation reaches: 1/64 of the ceiling,
+// and at least 64 MiB, so a busy day costs about 64 small writes.
+func serveDayStep(daily int64) int64 { return max(daily/64, 64<<20) }
+
+// SetServeDayStore installs the store that carries the day's served total across restarts and
+// loads it. A reservation saved earlier the same UTC day counts as served in full. A load error
+// is returned for the caller to refuse the start: starting from zero is the reset this prevents.
+func (n *Node) SetServeDayStore(s ports.ServeDayStore) error {
+	v, ok, err := s.Load()
+	if err != nil {
+		return err
+	}
+	l := &n.serveLim
+	l.store = s
+	l.serveRollDay(n.clock.Now())
+	if ok && v.Day == l.day {
+		l.servedDay = max(l.servedDay, v.Reserved)
+		l.reserved = max(l.reserved, v.Reserved)
+	}
+	return nil
+}
+
+// serveReserve makes the saved reservation cover servedDay+size before those bytes go out. It
+// reports false when the store could not save, and the caller then refuses the reply: the
+// ceiling fails closed rather than serving bytes a restart would forget.
+func (n *Node) serveReserve(size int64) bool {
+	l := &n.serveLim
+	if l.store == nil || l.daily <= 0 {
+		return true
+	}
+	need := l.servedDay + size
+	if need <= l.reserved {
+		return true
+	}
+	res := min(need+serveDayStep(l.daily), max(need, l.daily))
+	if err := l.store.Save(ports.ServeDay{Day: l.day, Reserved: res}); err != nil {
+		n.Stats.ServeReserveFailed++
+		n.logf(ports.LogWarn, "serve limit: could not save the day's reservation; refusing limited replies until it saves", "err", err)
+		return false
+	}
+	l.reserved = res
+	return true
 }
 
 type serveBucket struct {
@@ -73,7 +124,7 @@ func (n *Node) serveLimited(from ports.NodeID) bool {
 // serveRollDay starts a new day's count when the UTC day has changed.
 func (l *serveLimits) serveRollDay(now ports.Time) {
 	if d := int64(now) / int64(24*60*60*ports.Second); d != l.day {
-		l.day, l.servedDay = d, 0
+		l.day, l.servedDay, l.reserved = d, 0, 0
 	}
 }
 
@@ -133,6 +184,9 @@ func (n *Node) serveAllowed(from ports.NodeID, size int64) bool {
 		n.Stats.ServeRefusedRate++
 		return false
 	}
+	if !n.serveReserve(size) {
+		return false
+	}
 	n.serveCharge(from, size, true)
 	return true
 }
@@ -170,7 +224,15 @@ func (n *Node) serveReplyBudget(from ports.NodeID) (bool, int64) {
 			n.Stats.ServeRefusedDaily++
 			return false, 0
 		}
+		if !n.serveReserve(1) {
+			return false, 0
+		}
 		tighten(l.daily - l.servedDay)
+		if l.store != nil {
+			// Keep the reply inside the saved reservation; a chain window may still overrun it
+			// by one block, which serveCharge then saves.
+			tighten(l.reserved - l.servedDay)
+		}
 	}
 	peer, addr := n.serveBuckets(from, now)
 	for _, b := range []*serveBucket{peer, addr} {
@@ -208,6 +270,9 @@ func (n *Node) serveCharge(from ports.NodeID, size int64, daily bool) {
 	l.serveRollDay(now)
 	if l.daily > 0 && daily {
 		l.servedDay += size
+		if l.servedDay > l.reserved {
+			n.serveReserve(0) // an overrun of at most one block; save it now
+		}
 	}
 	peer, addr := n.serveBuckets(from, now)
 	for _, b := range []*serveBucket{peer, addr} {

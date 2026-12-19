@@ -44,6 +44,7 @@ import (
 	"github.com/nerolabs/silt/adapters/nodestore"
 	"github.com/nerolabs/silt/adapters/proofcache"
 	"github.com/nerolabs/silt/adapters/relay"
+	"github.com/nerolabs/silt/adapters/servestore"
 	"github.com/nerolabs/silt/adapters/tcpnet"
 	"github.com/nerolabs/silt/adapters/walltime"
 	"github.com/nerolabs/silt/core/blindtoken"
@@ -783,6 +784,12 @@ func cmdDaemon(args []string) error {
 			}
 		}
 		nd.SetServeLimits(rate, daily)
+		if daily > 0 {
+			// The day's served total is saved in the store, so a restart does not reset it.
+			if err := nd.SetServeDayStore(servestore.New(filepath.Join(*storeDir, "serve-day.json"))); err != nil {
+				return fmt.Errorf("-serve-daily: %w", err)
+			}
+		}
 		who := "every peer"
 		if *writersFlag != "" {
 			who = "peers outside -writers"
