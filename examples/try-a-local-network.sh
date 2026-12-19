@@ -8,8 +8,9 @@
 #   ./examples/try-a-local-network.sh           # run until Ctrl-C
 #   ./examples/try-a-local-network.sh --check   # publish and fetch one file, then stop
 #
-# It uses `silt` from PATH when there is one, and otherwise builds it from this
-# repository. Scratch state lives in $SILT_TRY_DIR (default: a fresh temporary directory).
+# It builds `silt` from this repository, so the network always runs the code you cloned.
+# Set SILT=/path/to/silt to use a binary you built yourself; outside a clone it falls back to
+# `silt` from PATH. Scratch state lives in $SILT_TRY_DIR (default: a fresh temporary directory).
 #
 # The validators run the defended configuration — objective, bond-weighted consensus with
 # three launch anchors — with small bonds (8 MiB each) so a laptop seals them in seconds.
@@ -19,14 +20,20 @@ set -uo pipefail
 CHECK=0
 [ "${1:-}" = "--check" ] && CHECK=1
 
-if command -v silt >/dev/null 2>&1; then
-  SILT="$(command -v silt)"
-else
-  REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-  [ -d "$REPO/cmd/silt" ] || { echo "no silt on PATH and not inside the silt repository"; exit 1; }
+# A silt left on PATH from an older clone would run old code against this one's flags, so a
+# clone builds its own; PATH is only the fallback for a script copied out of the repository.
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ -n "${SILT:-}" ]; then
+  [ -x "$SILT" ] || { echo "SILT=$SILT is not an executable"; exit 1; }
+elif [ -d "$REPO/cmd/silt" ] && [ -f "$REPO/go.mod" ]; then
+  command -v go >/dev/null 2>&1 || { echo "building silt needs Go 1.27.5 or newer: https://go.dev/dl/"; exit 1; }
   echo "building silt…"
   (cd "$REPO" && go build -o "$REPO/silt" ./cmd/silt) || exit 1
   SILT="$REPO/silt"
+elif command -v silt >/dev/null 2>&1; then
+  SILT="$(command -v silt)"
+else
+  echo "not inside the silt repository and no silt on PATH"; exit 1
 fi
 
 W="${SILT_TRY_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/silt-try.XXXXXX")}"
@@ -64,17 +71,17 @@ PIDS+=($!)
 REG=$(await "$W/a.out" '^registry:' 30 | sed -E 's/.*serving ([^ ]+).*/\1/') || exit 1
 UI=$(await "$W/a.out" '^ui: http' 30 | awk '{print $2}') || exit 1
 for n in b c store; do await "$W/$n.out" '^peer:' 30 >/dev/null || exit 1; done
+# The UI accepts a file only once the validators can issue publish tokens. Before that a publish
+# is refused, so the address is printed only after validator a logs that publishing is open.
+echo "waiting for publishing to open (the validators seal their bonds first)…"
+await "$W/a.out" '^publishing: open' 120 >/dev/null || exit 1
 
 if [ "$CHECK" = 1 ]; then
   head -c 300000 /dev/urandom >"$W/hello.bin"
-  link=""
-  for _ in $(seq 1 30); do
-    out=$("$SILT" swarm add "$W/hello.bin" -peers "$PEERA" -registry "$REG" 2>&1)
-    link=$(printf '%s' "$out" | grep -oE 'silt:v1:[^ ]+' | head -1)
-    [ -n "$link" ] && break
-    sleep 2
-  done
-  [ -n "$link" ] || { echo "CHECK FAILED: the network never committed a publish"; printf '%s\n' "$out" | tail -5; exit 1; }
+  # One attempt, as a person would make it: once publishing is open, the first publish must work.
+  out=$("$SILT" swarm add "$W/hello.bin" -peers "$PEERA" -registry "$REG" 2>&1)
+  link=$(printf '%s' "$out" | grep -oE 'silt:v1:[^ ]+' | head -1)
+  [ -n "$link" ] || { echo "CHECK FAILED: the first publish after publishing opened was refused"; printf '%s\n' "$out" | tail -5; exit 1; }
   "$SILT" swarm get "$link" -o "$W/hello.out" -peers "$PEERA" -registry "$REG" >/dev/null 2>&1
   if cmp -s "$W/hello.bin" "$W/hello.out"; then echo "CHECK PASSED: published and fetched back bit-perfect"; exit 0; fi
   echo "CHECK FAILED: the fetched file differs from the published one"; exit 1

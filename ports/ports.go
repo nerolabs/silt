@@ -425,6 +425,22 @@ type SignMarkStore interface {
 	Save(SignMark) error
 }
 
+// ServeDay is a node's daily serve reservation: the UTC day number (whole days since the Unix
+// epoch) and the bytes reserved against that day's -serve-daily ceiling. Reserved is always at
+// least what the node served that day.
+type ServeDay struct {
+	Day      int64
+	Reserved int64
+}
+
+// ServeDayStore persists the reservation so the daily ceiling survives a restart. Save must make
+// it durable before returning: the node saves a larger reservation BEFORE it serves past the old
+// one, so a crash leaves at most an unused reservation, never served bytes the store did not count.
+type ServeDayStore interface {
+	Load() (ServeDay, bool, error) // ok=false: nothing persisted yet
+	Save(ServeDay) error
+}
+
 // EpochRecordStore keeps the epoch-handoff records a node builds at each mature epoch boundary:
 // the boundary block, its certificate, and the frozen set it commits, with proofs. A light client
 // walks them from the genesis to the current validator set (core/node/epochrecords.go). Records

@@ -407,6 +407,9 @@ type Stats struct {
 	// chain windows and witnesses. Rate counts the per-peer and per-address limits.
 	ServeRefusedRate  int64
 	ServeRefusedDaily int64
+	// ServeReserveFailed counts daily-limited replies refused because the day's serve
+	// reservation could not be saved (the ceiling fails closed rather than going uncounted).
+	ServeReserveFailed int64
 	// ShardsPlaced counts every placement a Distribute landed: a publish's progress, which a
 	// client watches so a large upload is bounded by stalling, not by its size.
 	ShardsPlaced int64

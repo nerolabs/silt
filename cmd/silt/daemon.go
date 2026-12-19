@@ -44,6 +44,7 @@ import (
 	"github.com/nerolabs/silt/adapters/nodestore"
 	"github.com/nerolabs/silt/adapters/proofcache"
 	"github.com/nerolabs/silt/adapters/relay"
+	"github.com/nerolabs/silt/adapters/servestore"
 	"github.com/nerolabs/silt/adapters/tcpnet"
 	"github.com/nerolabs/silt/adapters/walltime"
 	"github.com/nerolabs/silt/core/blindtoken"
@@ -783,6 +784,12 @@ func cmdDaemon(args []string) error {
 			}
 		}
 		nd.SetServeLimits(rate, daily)
+		if daily > 0 {
+			// The day's served total is saved in the store, so a restart does not reset it.
+			if err := nd.SetServeDayStore(servestore.New(filepath.Join(*storeDir, "serve-day.json"))); err != nil {
+				return fmt.Errorf("-serve-daily: %w", err)
+			}
+		}
 		who := "every peer"
 		if *writersFlag != "" {
 			who = "peers outside -writers"
@@ -2236,6 +2243,7 @@ func cmdDaemon(args []string) error {
 			peerCount:     func() int { return tr.PeerCount() },
 			traffic:       tr.Traffic,
 			carePublished: *carePublished,
+			careList:      careListIf(*carePublished, *storeDir),
 			serveFetched:  *serveFetched,
 			token:         token,
 			privacy:       privacyOn,
@@ -2766,6 +2774,20 @@ func cmdDaemon(args []string) error {
 			nd.AnnounceHeld(func(count int) {
 				if count > 0 {
 					fmt.Printf("re-announced %d held chunks\n", count)
+				}
+				if reg != nil && *carePublished {
+					// Content published through this daemon's UI with -care-published on: care for
+					// it again after a restart, as it was cared for before.
+					saved, lerr := newCareList(*storeDir).Load()
+					if lerr != nil {
+						fmt.Fprintln(os.Stderr, "care-published:", lerr)
+					}
+					for _, ch := range saved {
+						nd.Care(reg, ch)
+					}
+					if len(saved) > 0 {
+						fmt.Printf("caretaking %d file(s) published through this UI (saved in %s)\n", len(saved), careListFile)
+					}
 				}
 				if reg != nil && *care != "" {
 					for _, r := range strings.Split(*care, ",") {
@@ -3927,4 +3949,12 @@ func reputationModeRemoved(objective bool, minRep int64) error {
 		return errReputationModeRemoved
 	}
 	return nil
+}
+
+// careListIf returns the UI's care list when -care-published is on, and nil otherwise.
+func careListIf(on bool, storeDir string) *careList {
+	if !on {
+		return nil
+	}
+	return newCareList(storeDir)
 }
