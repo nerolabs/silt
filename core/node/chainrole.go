@@ -338,7 +338,23 @@ var errIssuersDisagree = errors.New("node: validators returned different canonic
 //
 // A chain-holder's answer that ranks no issuers is an answer too: its quorum is what a publisher
 // on a token-free network needs to learn.
+//
+// A disagreement is asked again, up to issuerDisagreeRetries times issuerDisagreeWait apart. Two
+// honest validators one block apart disagree for as long as the commit takes to reach the
+// slower one: a publish key registered in the newer block is on one list and not the other.
+// Failing at once failed a publish during that second (Try silt CI, 19 Dec 2026). The rule for
+// taking an answer is unchanged on every attempt, so a liar can only delay a publisher, never
+// choose its signers.
 func (n *Node) agreedIssuers(vs []ports.NodeID, done func([]ports.NodeID, int, error)) {
+	n.agreedIssuersAttempt(vs, 0, done)
+}
+
+const (
+	issuerDisagreeRetries = 3
+	issuerDisagreeWait    = 2 * ports.Second
+)
+
+func (n *Node) agreedIssuersAttempt(vs []ports.NodeID, attempt int, done func([]ports.NodeID, int, error)) {
 	seen := make(map[ports.NodeID]bool, len(vs))
 	uniq := make([]ports.NodeID, 0, len(vs))
 	for _, v := range vs {
@@ -421,6 +437,10 @@ func (n *Node) agreedIssuers(vs []ports.NodeID, done func([]ports.NodeID, int, e
 					settle(a) // the only chain-holder that answered; nothing contradicts it
 				}
 			default:
+				if attempt < issuerDisagreeRetries {
+					n.clock.AfterFunc(issuerDisagreeWait, func() { n.agreedIssuersAttempt(vs, attempt+1, done) })
+					return
+				}
 				done(nil, 0, errIssuersDisagree)
 			}
 		})
