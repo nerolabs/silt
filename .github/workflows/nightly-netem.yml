@@ -143,13 +143,9 @@ jobs:
   # the shipped defaults (3 copies, 6 of 16 holders gone for good, a running caretaker): every
   # fresh fetch must return the published bytes and no stripe may fall below k, or it is red.
   durability-strict:
-    name: durability (strict, shipped defaults) — integration gate (docker) ${{ matrix.repeat }}
+    name: durability (strict, shipped defaults) — integration gate (docker)
     runs-on: ubuntu-latest
     timeout-minutes: 75
-    strategy:   # TEMPORARY: six independent runs to measure an intermittent cycle-5 fetch failure
-      fail-fast: false
-      matrix:
-        repeat: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
