@@ -213,7 +213,10 @@ fetch_diagnose() {
   echo "  DIAGNOSTIC get (debug log, 420s ceiling): $(( $(date +%s) - t0 ))s; want sha $WANT; bootstrap peers given: $(echo "$peers" | tr ',' '\n' | grep -c .)"
   docker exec "$CLIENT" sh -c 'grep -E "^(exit|sha)=|fetch elapsed" /tmp/diag.out; \
     echo "  dial failures: $(grep -c "dial failed" /tmp/diag.out) to $(grep "dial failed" /tmp/diag.out | grep -oE "addr=[0-9.]+:[0-9]+" | sort -u | wc -l) address(es)"; \
-    grep -E "dial failed|timed out|no provider|providers|fetch|stripe|manifest" /tmp/diag.out | cut -c1-240 | tail -40' 2>/dev/null | sed 's/^/    /'
+    echo "  message kinds (count, first words):"; \
+    grep -E "^[0-9T:.-]+Z " /tmp/diag.out | cut -d" " -f3-6 | sed -E "s/[0-9a-f]{16,}//g; s/=[^ ]*//g" | sort | uniq -c | sort -rn | head -25; \
+    echo "  the 8 largest gaps between consecutive log lines (seconds, then the line after the gap):"; \
+    grep -E "^[0-9T:.-]+Z " /tmp/diag.out | awk "{ split(\$1,a,\"T\"); split(a[2],b,\":\"); t=b[1]*3600+b[2]*60+b[3]; if (NR>1) printf \"%.1f\\t%s\\n\", t-p, substr(\$0,1,230); p=t }" | sort -rn | head -8' 2>/dev/null | sed 's/^/    /'
 }
 # The AUTHORITATIVE content-loss signal: the caretaker logs "repair below k" when it
 # tried to reconstruct a stripe but could not gather even k shards — the stripe is
