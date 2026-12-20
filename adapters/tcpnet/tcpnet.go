@@ -910,8 +910,8 @@ func (t *Transport) deliver(to ports.NodeID, pair addrPair, frame []byte, freshD
 		return
 	}
 	if freshDial {
-		if pc, refused := t.dialAndWrite(to, pair, frame); pc == nil {
-			t.lastResort(to, frame, tag, refused)
+		if pc, final := t.dialAndWrite(to, pair, frame); pc == nil {
+			t.lastResort(to, frame, tag, final)
 		}
 		return
 	}
@@ -927,12 +927,16 @@ func (t *Transport) deliver(to ports.NodeID, pair addrPair, frame []byte, freshD
 		if call.pc != nil && call.pc.write(frame) == nil {
 			return
 		}
-		t.lastResort(to, frame, tag, call.pc == nil && call.refused)
+		var final error
+		if call.pc == nil {
+			final = call.final
+		}
+		t.lastResort(to, frame, tag, final)
 		return
 	}
 	defer t.finishDial(to, call)
-	if call.pc, call.refused = t.dialAndWrite(to, pair, frame); call.pc == nil {
-		t.lastResort(to, frame, tag, call.refused)
+	if call.pc, call.final = t.dialAndWrite(to, pair, frame); call.pc == nil {
+		t.lastResort(to, frame, tag, call.final)
 	}
 }
 
@@ -940,9 +944,9 @@ func (t *Transport) deliver(to ports.NodeID, pair addrPair, frame []byte, freshD
 // live conn while it runs. pc is the conn it produced, or nil if every address
 // failed; it is set before done is closed.
 type dialCall struct {
-	done    chan struct{}
-	pc      *peerConn
-	refused bool // every address dialled was refused by the peer's own port (dialAndWrite)
+	done  chan struct{}
+	pc    *peerConn
+	final error // why every dial failed for good (errRefused, errDialTimedOut), or nil (dialAndWrite)
 }
 
 // joinDial returns the dial in progress to id, or starts one and reports that the
@@ -978,13 +982,13 @@ func (t *Transport) finishDial(id ports.NodeID, call *dialCall) {
 // peer that has not re-registered after a restart), a dial that timed out, an address not yet
 // known: each may clear within the request's ladder, so those frames drop as before and the
 // request's retries stay worth having (the cross-NAT restart drill, integration/nat with RESTART=1, depends on them).
-func (t *Transport) lastResort(to ports.NodeID, frame []byte, tag frameTag, refused bool) {
+func (t *Transport) lastResort(to ports.NodeID, frame []byte, tag frameTag, final error) {
 	if t.writeViaCtrlLane(to, frame) {
 		return
 	}
-	t.logf(ports.LogDebug, "every dial to peer failed — frame dropped", "to", to, "bytes", len(frame), "refused", refused)
-	if refused {
-		t.undeliverable(to, tag, errRefused)
+	t.logf(ports.LogDebug, "every dial to peer failed — frame dropped", "to", to, "bytes", len(frame), "final", final)
+	if final != nil {
+		t.undeliverable(to, tag, final)
 	}
 }
 
@@ -992,11 +996,14 @@ func (t *Transport) lastResort(to ports.NodeID, frame []byte, tag frameTag, refu
 // connection, and no lane to it is open.
 var errRefused = errors.New("tcpnet: the peer's port refused the connection")
 
+// errDialTimedOut: the peer's only address did not answer inside the dial budget.
+var errDialTimedOut = fmt.Errorf("tcpnet: %w", ports.ErrDialTimedOut)
+
 // dialAndWrite dials to, direct address first and then the relay form, adopts the
 // conn, writes frame on it and starts its read loop. It returns the conn, or nil if
 // no address could be dialled or the first write failed.
-func (t *Transport) dialAndWrite(to ports.NodeID, pair addrPair, frame []byte) (*peerConn, bool) {
-	directFailed := false
+func (t *Transport) dialAndWrite(to ports.NodeID, pair addrPair, frame []byte) (*peerConn, error) {
+	directFailed, directTimedOut := false, false
 	tried, refused := 0, 0
 	for _, addr := range []string{pair.direct, pair.relay} {
 		if addr == "" {
@@ -1011,6 +1018,10 @@ func (t *Transport) dialAndWrite(to ports.NodeID, pair addrPair, frame []byte) (
 			if addr == pair.direct && errors.Is(err, syscall.ECONNREFUSED) {
 				refused++
 			}
+			var ne net.Error
+			if addr == pair.direct && errors.As(err, &ne) && ne.Timeout() {
+				directTimedOut = true
+			}
 			continue
 		}
 		if directFailed && addr == pair.relay {
@@ -1021,7 +1032,7 @@ func (t *Transport) dialAndWrite(to ports.NodeID, pair addrPair, frame []byte) (
 		t.observeConn(to, conn.RemoteAddr(), viaRelay) // the handshake completed in dialPeer
 		if err := pc.write(frame); err != nil {
 			t.dropConn(to, pc)
-			return nil, false
+			return nil, nil
 		}
 		go t.readLoopWith(conn, viaRelay, pc)
 		if viaRelay {
@@ -1030,11 +1041,20 @@ func (t *Transport) dialAndWrite(to ports.NodeID, pair addrPair, frame []byte) (
 			// fails — this relay conn keeps serving.
 			t.maybeRequestPunch(to)
 		}
-		return pc, false
+		return pc, nil
 	}
 	// Every dial failed. The caller falls back to the control lane, which is still a
-	// path to this peer and beats dropping the frame.
-	return nil, tried > 0 && refused == tried
+	// path to this peer and beats dropping the frame. The failure is FINAL, and reported, when
+	// every address refused, or when the peer's only address (no relay form) timed out: a host
+	// that has left answers nothing, and a retry would wait out the same silence. A peer with a
+	// relay form keeps its retries, so a relay that cannot reach a NATed peer yet still can.
+	if tried > 0 && refused == tried {
+		return nil, errRefused
+	}
+	if pair.relay == "" && directTimedOut {
+		return nil, errDialTimedOut
+	}
+	return nil, nil
 }
 
 // writeViaCtrlLane sends a frame down the control lane as a LAST RESORT, and

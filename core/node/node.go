@@ -2769,7 +2769,10 @@ func (n *Node) onUndeliverable(u ports.Undeliverable) {
 	// daemon's ladder, not the timeout ladder's 10 s or more); a peer that is starting is reached.
 	// The cross-NAT restart drill needs this: after a whole-swarm restart a node came up before
 	// its relay was listening, and its bootstrap and its reprovide to the relay were refused.
-	if p.retry != nil && p.retry() {
+	// A timed-out dial to a peer's only address is not retried: unlike a refusal (which a peer
+	// still starting gives), it says the host is not there, and a retry would wait out the same
+	// silence. A fetch that re-dialled each departed holder this way spent most of 55 s on them.
+	if p.retry != nil && !errors.Is(u.Err, ports.ErrDialTimedOut) && p.retry() {
 		n.logf(ports.LogDebug, "request retry after a refused dial", "to", u.To, "kind", u.Kind)
 		return
 	}

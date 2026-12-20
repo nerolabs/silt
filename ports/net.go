@@ -11,6 +11,7 @@
 package ports
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/nerolabs/silt/core/hybridsig"
@@ -513,6 +514,12 @@ type Undeliverable struct {
 	Kind MsgKind
 	Err  error
 }
+
+// ErrDialTimedOut is an Undeliverable's reason when the peer's only address (it has no relay
+// form) did not answer a connect inside the dial budget. A live host refuses a closed port at
+// once, so this says the host is gone, as a refusal says the port is closed. A retry would
+// dial the same silent address again.
+var ErrDialTimedOut = errors.New("the peer's only address did not answer")
 
 // UndeliverableReporter is a Transport that says when it drops a frame for want of any path,
 // rather than letting the request wait out its timeout. The callback runs on the handler's
