@@ -288,6 +288,16 @@ echo "  height ${H_STOP} → ${H_DECAY}; bonded=${DECAYED}"
 if [ "${H_DECAY:-0}" -le "${H_STOP:-0}" ]; then
   fail "the chain did not advance past height ${H_STOP} after v4 stopped (now ${H_DECAY}). The TTL sweep runs inside block application, so with no blocks there is no eviction to observe — this is a liveness failure of the three survivors, not a decay result."
 fi
+# v4's last renewal can be in the block it stopped at, so its standing cannot lapse
+# until more than BOND_TTL blocks commit after that. A window of BOND_TTL blocks or
+# fewer in which v4 kept its standing says nothing about decay either way.
+if [ "$DECAY_OK" -ne 0 ] && [ $(( ${H_DECAY:-0} - ${H_STOP:-0} )) -le "$BOND_TTL" ]; then
+  for svc in v1 v2 v3; do
+    echo "  ${svc}: height $(head_height "$svc"); last log lines:"
+    dc logs --tail 25 "$svc" 2>&1 | sed "s/^/    ${svc}: /"
+  done
+  fail "the chain advanced only $(( ${H_DECAY:-0} - ${H_STOP:-0} )) block(s) (height ${H_STOP} → ${H_DECAY}) in ${DECAY_BUDGET}s after v4 stopped, and v4's standing cannot lapse until more than ${BOND_TTL} commit. The TTL sweep runs inside block application, so this window cannot show decay — this is a liveness failure of the three survivors, not a decay result. Their last log lines are above."
+fi
 if [ "$DECAY_OK" -ne 0 ]; then
   fail "v4 stopped re-proving at height ${H_STOP} and the committed bonded set is STILL ${DECAYED} at height ${H_DECAY}, ${DECAY_BUDGET}s later — past a TTL of ${BOND_TTL} blocks. An identity is coasting on a proof it can no longer answer for, which is the economy of scale this arm exists to deny."
 fi
