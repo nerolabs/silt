@@ -706,6 +706,10 @@ type Node struct {
 	// refusedUntil holds peers whose every path just failed, until when they are not dialled
 	// (RefusedCooldown). Bounded like dead: entries expire, and the map is swept past maxDeadHolders.
 	refusedUntil map[ports.NodeID]ports.Time
+	// expiredReqs remembers requests that ended by timeout, so a dial failure the transport
+	// reports after that (onUndeliverable) is still matched to a request this node sent.
+	// Bounded: cleared whenever it reaches maxDeadHolders entries.
+	expiredReqs map[uint64]expiredReq
 
 	// repairConfirm counts consecutive sweeps a stripe's repair condition
 	// (missing > slack, or over-exposure) has held — the confirmation
@@ -1801,6 +1805,7 @@ func New(id ports.NodeID, cfg Config, clock ports.Clock, tr ports.Transport, sto
 		reachable:              make(map[ports.NodeID]ports.Time),
 		dead:                   make(map[ports.NodeID]corpse),
 		refusedUntil:           make(map[ports.NodeID]ports.Time),
+		expiredReqs:            make(map[uint64]expiredReq),
 		repairConfirm:          make(map[stripeKey]int),
 		bountyPaid:             make(map[bountyPosKey]bool),
 		lossSeen:               make(map[bountyPosKey]ports.Time),
@@ -2141,6 +2146,7 @@ func (n *Node) requestAttempt(to ports.NodeID, msg ports.Message, attempt int, c
 	}
 	p.cancel = n.clock.AfterFunc(timeout, func() {
 		delete(n.pending, rid)
+		n.rememberExpired(rid, to, msg.Kind)
 		n.Stats.Timeouts++
 		// WHAT THE EXPIRY PROVED, before deciding what to do about it: this peer's
 		// path did not carry `payload` inside `timeout`. That is the only sample a
@@ -2737,6 +2743,20 @@ func (n *Node) boundRoot(id ports.ChunkID) (ports.Hash, bool) {
 func (n *Node) onUndeliverable(u ports.Undeliverable) {
 	p, ok := n.pending[u.RID]
 	if !ok || p.to != u.To || p.kind != u.Kind {
+		// THE LATE REPORT. A dial to a host that is gone takes its whole connect budget (2 s) to
+		// fail, and a request's attempt timeout is about as long, so the timeout usually ends the
+		// attempt first and the transport's report arrives for a request no longer pending. It
+		// was dropped, and every later attempt and request dialled the same dead address again:
+		// a fresh fetch after 6 of 16 holders left spent 40-55 s re-dialling them (51 failed
+		// dials to 6 addresses), past the durability gate's deadline. The failed dial is
+		// evidence about the peer, not about one request, so it cools the peer as a live
+		// request's would. Only a request this node sent counts: a reply that could not be
+		// delivered still changes nothing.
+		if e, sent := n.expiredReqs[u.RID]; sent && e.to == u.To && e.kind == u.Kind {
+			delete(n.expiredReqs, u.RID)
+			n.coolUnreachable(u.To, u.Kind)
+			n.logf(ports.LogDebug, "late dial failure: peer cooled", "to", u.To, "kind", u.Kind, "err", u.Err)
+		}
 		return
 	}
 	p.cancel()
@@ -2753,6 +2773,29 @@ func (n *Node) onUndeliverable(u ports.Undeliverable) {
 		n.logf(ports.LogDebug, "request retry after a refused dial", "to", u.To, "kind", u.Kind)
 		return
 	}
+	n.coolUnreachable(u.To, u.Kind)
+	n.logf(ports.LogDebug, "request failed at once: no path to the peer", "to", u.To, "kind", u.Kind, "err", u.Err)
+	p.cb(ports.Message{}, fmt.Errorf("%w (to %s): %v", ErrPeerUnreachable, u.To, u.Err))
+}
+
+// expiredReq is a request that ended by timeout: whom it went to and what it asked.
+type expiredReq struct {
+	to   ports.NodeID
+	kind ports.MsgKind
+}
+
+// rememberExpired records a timed-out request so a late dial failure can be matched to it.
+func (n *Node) rememberExpired(rid uint64, to ports.NodeID, kind ports.MsgKind) {
+	if len(n.expiredReqs) >= maxDeadHolders {
+		clear(n.expiredReqs)
+	}
+	n.expiredReqs[rid] = expiredReq{to: to, kind: kind}
+}
+
+// coolUnreachable is what a failed dial proves about a peer: it is not dialled again for
+// RefusedCooldown (requests to it fail at once), and, unless it is a configured static peer or
+// the request was a bond challenge, it leaves the routing table as a peer that timed out does.
+func (n *Node) coolUnreachable(to ports.NodeID, kind ports.MsgKind) {
 	now := n.clock.Now()
 	if n.cfg.RefusedCooldown > 0 {
 		if len(n.refusedUntil) >= maxDeadHolders {
@@ -2762,12 +2805,10 @@ func (n *Node) onUndeliverable(u ports.Undeliverable) {
 				}
 			}
 		}
-		n.refusedUntil[u.To] = now.Add(n.cfg.RefusedCooldown)
+		n.refusedUntil[to] = now.Add(n.cfg.RefusedCooldown)
 	}
-	if u.Kind != ports.MsgBondChallenge && !n.staticPeers[u.To] {
-		n.table.Remove(u.To)
-		delete(n.reachable, u.To)
+	if kind != ports.MsgBondChallenge && !n.staticPeers[to] {
+		n.table.Remove(to)
+		delete(n.reachable, to)
 	}
-	n.logf(ports.LogDebug, "request failed at once: no path to the peer", "to", u.To, "kind", u.Kind, "err", u.Err)
-	p.cb(ports.Message{}, fmt.Errorf("%w (to %s): %v", ErrPeerUnreachable, u.To, u.Err))
 }
