@@ -195,6 +195,9 @@ fetch_ok() { # 0 = a bit-perfect copy came back within FETCH_RETRIES attempts
     # Say why: a failed fetch with no reason cannot be fixed. 124 is the timeout's exit.
     echo "    fetch attempt $i/$FETCH_RETRIES failed after $(( $(date +%s) - t0 ))s (timeout ${FETCH_TIMEOUT}s, ${got:+wrong bytes}${got:-no file}); its last lines:" >&2
     docker exec "$CLIENT" sh -c 'tail -12 /tmp/get.out' 2>/dev/null | sed 's/^/      /' >&2
+    # The first failure of a run gets the debug-logged diagnostic: failures are intermittent, so
+    # waiting for a cycle to fail outright misses most of them.
+    if [ -z "$DIAGNOSED" ]; then DIAGNOSED=1; fetch_diagnose >&2; fi
     [ "$i" -lt "$FETCH_RETRIES" ] && sleep 5
   done
   return 1
@@ -300,7 +303,6 @@ for c in $(seq 1 "$TO_KILL"); do
   else
     fetch_warns=$((fetch_warns+1))
     echo "  cycle $c/$TO_KILL: killed ${victim:0:12}; survivors=$survivors; reachable=$reach; repairs=$repairs; fetch ⚠ transient (no below-k — content intact; continuing)"
-    fetch_diagnose
     [ "$STRICT" = 1 ] && fail "cycle $c: a fresh fetch did not return the published bytes in $FETCH_RETRIES tries at $survivors survivors (strict: every cycle must retrieve)"
   fi
 done
