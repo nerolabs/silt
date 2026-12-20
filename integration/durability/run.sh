@@ -199,6 +199,19 @@ fetch_ok() { # 0 = a bit-perfect copy came back within FETCH_RETRIES attempts
   done
   return 1
 }
+# fetch_diagnose: after a cycle's fetches all failed, one more get with the client's debug log on
+# and its own operation ceiling as the timeout, to tell "slow" from "cannot", and to show where
+# the time went: how many dials failed, to how many distinct addresses, and the last lines.
+fetch_diagnose() {
+  local peers t0 rc; peers=$(survivor_peers); t0=$(date +%s)
+  docker exec "$CLIENT" sh -c \
+    "SILT_SWARM_DEBUG=1 timeout 420 silt swarm get '$LINK' -o /tmp/d.bin -peers '$peers' -registry '$SEED_REG' >/tmp/diag.out 2>&1; echo \"exit=\$?\" >>/tmp/diag.out; \
+     echo \"sha=\$(sha256sum /tmp/d.bin 2>/dev/null | cut -d' ' -f1)\" >>/tmp/diag.out; rm -f /tmp/d.bin" >/dev/null 2>&1
+  echo "  DIAGNOSTIC get (debug log, 420s ceiling): $(( $(date +%s) - t0 ))s; want sha $WANT; bootstrap peers given: $(echo "$peers" | tr ',' '\n' | grep -c .)"
+  docker exec "$CLIENT" sh -c 'grep -E "^(exit|sha)=|fetch elapsed" /tmp/diag.out; \
+    echo "  dial failures: $(grep -c "dial failed" /tmp/diag.out) to $(grep "dial failed" /tmp/diag.out | grep -oE "addr=[0-9.]+:[0-9]+" | sort -u | wc -l) address(es)"; \
+    grep -E "dial failed|timed out|no provider|providers|fetch|stripe|manifest" /tmp/diag.out | cut -c1-240 | tail -40' 2>/dev/null | sed 's/^/    /'
+}
 # The AUTHORITATIVE content-loss signal: the caretaker logs "repair below k" when it
 # tried to reconstruct a stripe but could not gather even k shards — the stripe is
 # genuinely unrecoverable. That, not a flaky fetch, is what ends the durability
@@ -287,6 +300,7 @@ for c in $(seq 1 "$TO_KILL"); do
   else
     fetch_warns=$((fetch_warns+1))
     echo "  cycle $c/$TO_KILL: killed ${victim:0:12}; survivors=$survivors; reachable=$reach; repairs=$repairs; fetch ⚠ transient (no below-k — content intact; continuing)"
+    fetch_diagnose
     [ "$STRICT" = 1 ] && fail "cycle $c: a fresh fetch did not return the published bytes in $FETCH_RETRIES tries at $survivors survivors (strict: every cycle must retrieve)"
   fi
 done
