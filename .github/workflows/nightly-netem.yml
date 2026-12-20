@@ -137,6 +137,23 @@ jobs:
       - name: GCP-shaped impairment (jitter; findings are reproducers, exit 0)
         run: ./integration/flakynet/run.sh
 
+  # The durability GATE. The `durability` suite below is exploratory: it stresses past the claim
+  # (one copy per piece, 16→6 holders) and exits 0 on a finding, writing it to the job summary.
+  # This job runs the same harness with STRICT=1, which tests exactly what the README claims at
+  # the shipped defaults (3 copies, 6 of 16 holders gone for good, a running caretaker): every
+  # fresh fetch must return the published bytes and no stripe may fall below k, or it is red.
+  durability-strict:
+    name: durability (strict, shipped defaults) — integration gate (docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: STRICT=1 integration/durability/run.sh
+        run: STRICT=1 ./integration/durability/run.sh
+
   # Every other integration suite under integration/*/run.sh, ONE JOB PER SUITE, on a clean
   # network. On 2026-11-27 a clean-clone run of integration/run-all.sh found four suites red that no
   # check had run since September: two broke the day before on a changed client default, and

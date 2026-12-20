@@ -3068,7 +3068,9 @@ func joinSwarm(peers string, replication int) (*ephemeral, func(fn func(done fun
 		// otherwise silent about placement attempts, so a delivered-but-unacked
 		// store (a silent extra copy on the receiver) is invisible from the
 		// client side. Opt-in via env — the CLI's normal output stays one line.
-		nd.SetLogger(logfile.New(os.Stderr, ports.LogDebug))
+		lg := logfile.New(os.Stderr, ports.LogDebug)
+		nd.SetLogger(lg)
+		tr.SetLogger(lg) // dial failures and timeouts are the transport's to report
 	}
 
 	ps, err := discovery.ParseList(peers)

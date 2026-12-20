@@ -35,13 +35,20 @@
 #  4. keep going until the pool reaches MIN_SURVIVORS, then a final confirmation
 #  fetch. PASS = below-k never fired AND the end-to-end fetch is bit-perfect.
 #
-# REPLICATION defaults to 1 so each departure genuinely strands columns and the
-# caretaker MUST reconstruct from parity (k=10 of n=16) to keep the stripe whole.
-# The default 16→6 shrink shows durability HOLD (no below-k, caretaker rebuilds)
-# while surfacing the durability↔retrievability boundary: a fresh client's fetch
-# degrades below ~11 survivors as re-scattered shards get hard to DISCOVER on a
-# small churned swarm (#43) — durable is not the same as retrievable. That gap is
-# the FINDING, reported with the exact retrieval floor, never hidden.
+# Two modes.
+#
+# STRICT=1 is the GATE, and tests what the README claims at the shipped defaults:
+# REPLICATION=3, 16 holders, 6 permanent departures (6 of every 16 pieces), a running
+# caretaker. Every cycle's fresh fetch and the final one must return the published bytes, and
+# no stripe may fall below k. Anything else exits non-zero. A missed sweep is a failure too:
+# a gate that times out has not shown the content survived.
+#
+# The default (exploratory) run stresses PAST the claim: REPLICATION=1, shrinking 16→6, so each
+# departure strands columns and the caretaker must rebuild from parity faster than loss. Its
+# outcome varies from night to night: content lost at 10 survivors on 2026-12-18, retrieval
+# failing at the end on 2026-12-16, a clean pass on 2026-12-15 and 2026-12-17. It exits 0 on a
+# FINDING (it is a measurement, not a gate) but writes each finding to the GitHub job summary as
+# a warning, so a finding is never a silent green.
 #
 # Usage:
 # ./run.sh # 16 holders → shrink to 6 (10 permanent deaths)
@@ -49,6 +56,7 @@
 #  REPLICATION=3 ./run.sh # shipped-default margin (survives more before repair is forced)
 #  HOLDERS=24 MIN_SURVIVORS=12 SWEEP_WAIT_TICKS=40 ./run.sh # ~200s/cycle repair window
 #  KEEP=1 ./run.sh
+#  STRICT=1 ./run.sh                      # the gate: shipped defaults, 6 of 16 holders depart
 # exit 0 = PASS (content outlived + still retrievable) / a reproduced FINDING; non-zero = FAIL
 # ─────────────────────────────────────────────────────────────────────────────
 set -uo pipefail
@@ -59,6 +67,11 @@ HOLDERS=${HOLDERS:-16}                 # starting storage pool size
 MIN_SURVIVORS=${MIN_SURVIVORS:-6}      # shrink down to this many, then stop (PASS)
 CYCLE_WAIT=${CYCLE_WAIT:-70}           # LEGACY/no-op: the per-cycle wait is now driven by SWEEP_WAIT_TICKS (block on a FRESH sweep), not this fixed sleep. Kept only so old invocations don't error.
 REPLICATION=${REPLICATION:-1}          # copies/column; 1 ⇒ every departure strands columns (honest stress)
+STRICT=${STRICT:-0}
+if [ "$STRICT" = 1 ]; then
+  # The claim, at the shipped defaults: 3 copies of each piece, 6 of 16 holders gone for good.
+  REPLICATION=3; HOLDERS=16; MIN_SURVIVORS=10; EXPECT=pass
+fi
 FILE_BYTES=${FILE_BYTES:-4000000}      # ~4 MB (multiple stripes)
 FETCH_TIMEOUT=${FETCH_TIMEOUT:-40}
 
@@ -69,6 +82,17 @@ dc() { docker compose -p "$PROJECT" "$@"; }
 cleanup() { [ "${KEEP:-0}" = 1 ] || dc down -v >/dev/null 2>&1 || true; }
 trap cleanup EXIT INT TERM
 fail() { echo "RESULT: FAIL ❌  $*"; exit 1; }
+# finding_exit TEXT: an exploratory run's FINDING is a measurement, so it exits 0, but it is
+# written to the job summary and raised as a warning so it is never read as a pass. Under
+# EXPECT=pass (and STRICT=1) it fails the run.
+finding_exit() {
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    printf '### durability (exploratory, REPLICATION=%s, %s→%s holders): FINDING\n\n%s\n' \
+      "$REPLICATION" "$HOLDERS" "$MIN_SURVIVORS" "$1" >>"$GITHUB_STEP_SUMMARY"
+  fi
+  [ -n "${GITHUB_ACTIONS:-}" ] && echo "::warning title=durability finding::$1"
+  [ "${EXPECT:-}" = pass ] && exit 1 || exit 0
+}
 CARE_CID=""
 # Repair events are logged at -log info to <store>/debug.log (NOT stdout), so we
 # read them from inside the caretaker container, same as the churn harness.
@@ -78,18 +102,21 @@ care_reachable() { # last "repair sweep complete … shards=M reachable=N" -> "N
     | grep -oE 'shards=[0-9]+ reachable=[0-9]+' | sed -E 's/shards=([0-9]+) reachable=([0-9]+)/\2\/\1/' | tr -d ' \r\n'
 }
 care_repairs() { docker exec "$CARE_CID" sh -c 'grep -c "stripe repaired" /data/debug.log 2>/dev/null || true' 2>/dev/null | tr -d ' \r\n'; }
-care_sweeps() { # how many sweeps the caretaker has completed (each is one line)
+care_passes() { # how many repair passes the caretaker has finished (each is one line)
   [ -n "$CARE_CID" ] || { echo 0; return; }
-  docker exec "$CARE_CID" sh -c 'grep -c "repair sweep complete" /data/debug.log 2>/dev/null || true' 2>/dev/null | tr -d ' \r\n'
+  docker exec "$CARE_CID" sh -c 'grep -c "repair pass complete" /data/debug.log 2>/dev/null || true' 2>/dev/null | tr -d ' \r\n'
 }
-# Block until the caretaker logs a NEW "repair sweep complete" line (one past the
-# count we pass in), so we read reachability AFTER repair has had its turn — not a
-# stale pre-kill line, and never coupled to guessing the 60s RepairInterval.
-wait_fresh_sweep() { # wait_fresh_sweep <prev-count> — echoes the new count
+# Block until the caretaker has logged TWO "repair pass complete" lines past the count we
+# pass in. That line comes after repairStripes finishes; "repair sweep complete" comes before
+# repair starts, so it is no evidence that repair ran. The first pass to finish after a kill
+# may have started BEFORE the kill and never seen it; the second started after the first
+# ended, so it began after the kill. Call it with a count snapshotted AFTER the departure is
+# confirmed, so passes that finished during the previous cycle's fetch never count.
+wait_fresh_sweep() { # wait_fresh_sweep <count-after-departure> — echoes the new count
   local prev="$1" now
-  for _ in $(seq 1 "${SWEEP_WAIT_TICKS:-30}"); do   # up to ~150s at 5s/tick
-    now=$(care_sweeps); now=${now:-0}
-    [ "$now" -gt "$prev" ] 2>/dev/null && { echo "$now"; return 0; }
+  for _ in $(seq 1 "${SWEEP_WAIT_TICKS:-60}"); do   # up to ~300s at 5s/tick: two 60s sweeps
+    now=$(care_passes); now=${now:-0}
+    [ "$now" -ge $((prev + 2)) ] 2>/dev/null && { echo "$now"; return 0; }
     sleep 5
   done
   echo "${now:-$prev}"; return 1
@@ -158,15 +185,38 @@ survivor_peers() { # comma-joined bootstrap list: seed + every running holder
 # so one blip is not read as loss; genuine loss never recovers on retry.
 FETCH_RETRIES=${FETCH_RETRIES:-3}
 fetch_ok() { # 0 = a bit-perfect copy came back within FETCH_RETRIES attempts
-  local got i peers; peers=$(survivor_peers)
+  local got i peers t0; peers=$(survivor_peers)
   for i in $(seq 1 "$FETCH_RETRIES"); do
+    t0=$(date +%s)
     got=$(docker exec "$CLIENT" sh -c \
-      "timeout $FETCH_TIMEOUT silt swarm get '$LINK' -o /tmp/g.bin -peers '$peers' -registry '$SEED_REG' >/dev/null 2>&1; \
+      "timeout $FETCH_TIMEOUT silt swarm get '$LINK' -o /tmp/g.bin -peers '$peers' -registry '$SEED_REG' >/tmp/get.out 2>&1; echo \"exit=\$?\" >>/tmp/get.out; \
        sha256sum /tmp/g.bin 2>/dev/null | cut -d' ' -f1; rm -f /tmp/g.bin" 2>/dev/null | grep -oE '^[a-f0-9]{64}' | head -1)
     [ "$got" = "$WANT" ] && return 0
+    # Say why: a failed fetch with no reason cannot be fixed. 124 is the timeout's exit.
+    echo "    fetch attempt $i/$FETCH_RETRIES failed after $(( $(date +%s) - t0 ))s (timeout ${FETCH_TIMEOUT}s, ${got:+wrong bytes}${got:-no file}); its last lines:" >&2
+    docker exec "$CLIENT" sh -c 'tail -12 /tmp/get.out' 2>/dev/null | sed 's/^/      /' >&2
+    # The first failure of a run gets the debug-logged diagnostic: failures are intermittent, so
+    # waiting for a cycle to fail outright misses most of them.
+    if [ -z "${DIAGNOSED:-}" ]; then DIAGNOSED=1; fetch_diagnose >&2; fi
     [ "$i" -lt "$FETCH_RETRIES" ] && sleep 5
   done
   return 1
+}
+# fetch_diagnose: after a cycle's fetches all failed, one more get with the client's debug log on
+# and its own operation ceiling as the timeout, to tell "slow" from "cannot", and to show where
+# the time went: how many dials failed, to how many distinct addresses, and the last lines.
+fetch_diagnose() {
+  local peers t0 rc; peers=$(survivor_peers); t0=$(date +%s)
+  docker exec "$CLIENT" sh -c \
+    "SILT_SWARM_DEBUG=1 timeout 420 silt swarm get '$LINK' -o /tmp/d.bin -peers '$peers' -registry '$SEED_REG' >/tmp/diag.out 2>&1; echo \"exit=\$?\" >>/tmp/diag.out; \
+     echo \"sha=\$(sha256sum /tmp/d.bin 2>/dev/null | cut -d' ' -f1)\" >>/tmp/diag.out; rm -f /tmp/d.bin" >/dev/null 2>&1
+  echo "  DIAGNOSTIC get (debug log, 420s ceiling): $(( $(date +%s) - t0 ))s; want sha $WANT; bootstrap peers given: $(echo "$peers" | tr ',' '\n' | grep -c .)"
+  docker exec "$CLIENT" sh -c 'grep -E "^(exit|sha)=|fetch elapsed" /tmp/diag.out; \
+    echo "  dial failures: $(grep -c "dial failed" /tmp/diag.out) to $(grep "dial failed" /tmp/diag.out | grep -oE "addr=[0-9.]+:[0-9]+" | sort -u | wc -l) address(es)"; \
+    echo "  message kinds (count, first words):"; \
+    grep -E "^[0-9T:.-]+Z " /tmp/diag.out | cut -d" " -f3-6 | sed -E "s/[0-9a-f]{16,}//g; s/=[^ ]*//g" | sort | uniq -c | sort -rn | head -25; \
+    echo "  the 8 largest gaps between consecutive log lines (seconds, then the line after the gap):"; \
+    grep -E "^[0-9T:.-]+Z " /tmp/diag.out | awk "{ split(\$1,a,\"T\"); split(a[2],b,\":\"); t=b[1]*3600+b[2]*60+b[3]; if (NR>1) printf \"%.1f\\t%s\\n\", t-p, substr(\$0,1,230); p=t }" | sort -rn | head -8' 2>/dev/null | sed 's/^/    /'
 }
 # The AUTHORITATIVE content-loss signal: the caretaker logs "repair below k" when it
 # tried to reconstruct a stripe but could not gather even k shards — the stripe is
@@ -190,10 +240,22 @@ for c in $(seq 1 "$TO_KILL"); do
   # No replacement means Docker never recycles this IP to a fresh identity, so a
   # dial to the departed node just times out honestly (no impostor artifact).
   victim=$(dc ps -q --status running holder | head -1)
-  [ -n "$victim" ] || { echo "  no running holder left to remove (pool exhausted early)"; break; }
-  docker rm -f "$victim" >/dev/null 2>&1 || true
+  # A departure counts only when it happened: a missing victim or a failed removal means the
+  # run would measure fewer losses than it reports, so it fails in every mode.
+  [ -n "$victim" ] || fail "cycle $c: no running holder left to remove ($killed_total of $TO_KILL removed); the run cannot reach $MIN_SURVIVORS survivors"
+  docker rm -f "$victim" >/dev/null 2>&1 || fail "cycle $c: docker rm of holder ${victim:0:12} failed"
+  dc ps -q --status running holder | grep -q "^${victim}" && fail "cycle $c: holder ${victim:0:12} still running after its removal"
   killed_total=$((killed_total+1))
   survivors=$(running_holders)
+  expected=$(( HOLDERS - killed_total ))
+  if [ "$survivors" -gt "$expected" ] 2>/dev/null; then
+    fail "cycle $c: $survivors holders running, expected $expected"
+  elif [ "$survivors" -lt "$expected" ] 2>/dev/null; then
+    # A holder left on its own (crashed or was OOM-killed): a product finding, not a harness slip.
+    [ "$STRICT" = 1 ] && fail "cycle $c: $survivors holders running, expected $expected (a holder left on its own)"
+    finding_exit "A holder left on its own during cycle $c: $survivors running, expected $expected."
+  fi
+  sweeps=$(care_passes); sweeps=${sweeps:-0}   # snapshot AFTER the confirmed departure
   # Block until the caretaker completes a NEW sweep — repair has had its turn, so
   # reachable/below-k reflect the POST-kill state, not a stale pre-kill line. If no
   # fresh sweep lands, the caretaker has WEDGED. Root-caused live (see below): it is
@@ -218,7 +280,7 @@ for c in $(seq 1 "$TO_KILL"); do
     echo "  shard's provider set; at real scale they are a tiny fraction, so the CLOUD test judges the true"
     echo "  finite-but-renewable envelope. EXPECT=pass to hard-fail."
     docker logs "$CARE_CID" 2>&1 | grep -iE 'repair sweep complete|stripe repaired|dial failed' | tail -6 | sed 's/^/    /'
-    [ "${EXPECT:-}" = pass ] && exit 1 || exit 0
+    finding_exit "Repair sweeps stopped completing at $survivors survivors after $killed_total permanent departures (dial-storm).${lostnote}"
   fi
   reach=$(care_reachable); repairs=$(care_repairs)
   rn=${reach%%/*}
@@ -235,7 +297,7 @@ for c in $(seq 1 "$TO_KILL"); do
     echo "  survivors held ≥k of — reconstruct-and-re-scatter could not outrun loss at this cadence."
     echo "  Loosen with SWEEP_WAIT_TICKS (more repair time; default 30 = ~150s/cycle) or REPLICATION=3 (more margin). This IS the finding."
     docker logs "$CARE_CID" 2>&1 | grep -iE 'repair sweep|stripe repaired|below k' | tail -8 | sed 's/^/    /'
-    [ "${EXPECT:-}" = pass ] && exit 1 || exit 0
+    finding_exit "Content LOST: a stripe fell below k after permanent departure $killed_total ($survivors survivors left)."
   fi
   # No content loss — the stripe set is intact. Confirm with a warm fetch.
   if fetch_ok; then
@@ -244,6 +306,7 @@ for c in $(seq 1 "$TO_KILL"); do
   else
     fetch_warns=$((fetch_warns+1))
     echo "  cycle $c/$TO_KILL: killed ${victim:0:12}; survivors=$survivors; reachable=$reach; repairs=$repairs; fetch ⚠ transient (no below-k — content intact; continuing)"
+    [ "$STRICT" = 1 ] && fail "cycle $c: a fresh fetch did not return the published bytes in $FETCH_RETRIES tries at $survivors survivors (strict: every cycle must retrieve)"
   fi
 done
 
@@ -258,8 +321,14 @@ echo "  reconstructions during the shrink: $rep (total stripe repairs: $repairs_
 echo "  final confirmation fetch (warm, $((FETCH_RETRIES+2)) tries)…"
 FETCH_RETRIES=$((FETCH_RETRIES+2))
 final_survivors=$(running_holders)
+[ "$killed_total" -eq "$TO_KILL" ] && [ "$final_survivors" -eq "$MIN_SURVIVORS" ] 2>/dev/null \
+  || fail "the run ended with $killed_total of $TO_KILL departures and $final_survivors holders running, not $MIN_SURVIVORS: no result"
 if fetch_ok; then
-  echo "RESULT: PASS ✅  content OUTLIVED the nodes — survived $killed_total permanent departures"
+  if [ "$rep" -gt 0 ] 2>/dev/null; then
+    echo "RESULT: PASS ✅  durability with repair — survived $killed_total permanent departures"
+  else
+    echo "RESULT: PASS ✅  retrievability (no repair exercised) — survived $killed_total permanent departures"
+  fi
   echo "  ($HOLDERS → $final_survivors holders, no replacement):"
   if [ "$rep" -gt 0 ] 2>/dev/null; then
     echo "  the caretaker reconstructed from parity and re-scattered onto survivors ($rep stripe repairs),"
@@ -287,4 +356,4 @@ echo "    durable is not the same as retrievable. The bytes outlived the nodes; 
 echo "    finding — real evidence of the boundary, not a faked green. (The"
 echo "    cloud test's larger swarms are where the healthy-retrieval envelope is measured — integration/cloudtest.)"
 docker logs "$CARE_CID" 2>&1 | grep -iE 'repair sweep|stripe repaired|below k' | tail -8 | sed 's/^/    /'
-[ "${EXPECT:-}" = pass ] && exit 1 || exit 0
+finding_exit "Retrieval failed at the end: no stripe fell below k across $killed_total departures, but a fresh fetch failed at $final_survivors survivors (it last worked at $retrieval_floor)."
