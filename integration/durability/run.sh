@@ -185,12 +185,16 @@ survivor_peers() { # comma-joined bootstrap list: seed + every running holder
 # so one blip is not read as loss; genuine loss never recovers on retry.
 FETCH_RETRIES=${FETCH_RETRIES:-3}
 fetch_ok() { # 0 = a bit-perfect copy came back within FETCH_RETRIES attempts
-  local got i peers; peers=$(survivor_peers)
+  local got i peers t0; peers=$(survivor_peers)
   for i in $(seq 1 "$FETCH_RETRIES"); do
+    t0=$(date +%s)
     got=$(docker exec "$CLIENT" sh -c \
-      "timeout $FETCH_TIMEOUT silt swarm get '$LINK' -o /tmp/g.bin -peers '$peers' -registry '$SEED_REG' >/dev/null 2>&1; \
+      "timeout $FETCH_TIMEOUT silt swarm get '$LINK' -o /tmp/g.bin -peers '$peers' -registry '$SEED_REG' >/tmp/get.out 2>&1; echo \"exit=\$?\" >>/tmp/get.out; \
        sha256sum /tmp/g.bin 2>/dev/null | cut -d' ' -f1; rm -f /tmp/g.bin" 2>/dev/null | grep -oE '^[a-f0-9]{64}' | head -1)
     [ "$got" = "$WANT" ] && return 0
+    # Say why: a failed fetch with no reason cannot be fixed. 124 is the timeout's exit.
+    echo "    fetch attempt $i/$FETCH_RETRIES failed after $(( $(date +%s) - t0 ))s (timeout ${FETCH_TIMEOUT}s, ${got:+wrong bytes}${got:-no file}); its last lines:" >&2
+    docker exec "$CLIENT" sh -c 'tail -12 /tmp/get.out' 2>/dev/null | sed 's/^/      /' >&2
     [ "$i" -lt "$FETCH_RETRIES" ] && sleep 5
   done
   return 1
