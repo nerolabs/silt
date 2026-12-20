@@ -31,7 +31,7 @@ func TestJudgeDefersTransientlyUnjudgeableClaim(t *testing.T) {
 	// hits — rather than dying on the manifest fetch.
 	entry, _, _ := s.reg.Lookup(bg(), s.root)
 	warmed := false
-	judge.fetchAll(entry.ManifestChunks, func(missing []ports.ChunkID) { warmed = len(missing) == 0 })
+	judge.fetchManifest(entry, func(err error) { warmed = err == nil })
 	s.sched.Run()
 	if !warmed {
 		t.Fatal("rig: judge manifest warm-up failed")

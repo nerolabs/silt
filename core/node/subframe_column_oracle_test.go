@@ -207,7 +207,8 @@ func TestShardChunkIDsAreNotDerivableWithoutTheLayoutKey(t *testing.T) {
 	// (core/node/node.go). This is the blob, still ciphertext.
 	public := bytes.NewBuffer(nil)
 	public.Write(entry.Root[:])
-	for _, id := range entry.ManifestChunks {
+	// Every manifest piece is public: the frames and, for a coded manifest, the parity.
+	for _, id := range manifestPieces(entry) {
 		public.Write(id[:])
 		c, err := store.Get(context.Background(), id)
 		if err != nil {

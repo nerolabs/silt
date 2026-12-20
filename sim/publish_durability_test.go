@@ -181,7 +181,11 @@ func TestManifestPlacementRetriesTransientFailure(t *testing.T) {
 	if derr != nil {
 		t.Fatalf("retry should have recovered from the transient failure, got: %v", derr)
 	}
-	for _, id := range entry.ManifestChunks {
+	ml, err := pipeline.ParseManifestLayout(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ml.All() { // every stored piece; the format tag is not a chunk
 		if ok, _ := flaky.Has(bgCtx, id); !ok {
 			t.Fatalf("manifest chunk %s not stored after retry", id)
 		}

@@ -65,6 +65,11 @@ const DefaultChunkSize = 256 << 10
 type Options struct {
 	ChunkSize int
 	Mode      crypto.Mode
+	// UncodedManifest stores the sealed manifest as plain frames, the layout before the manifest
+	// was erasure-coded (manifestcode.go). Only the genesis manifesto sets it: its entry is inside
+	// the height-0 block whose hash every node checks against its saved chain, and every node
+	// holds its chunks locally, so coding it would change that hash and add nothing.
+	UncodedManifest bool
 	// Erasure is the (k, n) code; zero value means DefaultParams.
 	Erasure erasure.Params
 	// Rand supplies key material for private mode. Injected, never
@@ -291,6 +296,13 @@ func Stage(ctx context.Context, store ports.ChunkStore, r io.Reader, opts Option
 			return link.Handle{}, ports.Entry{}, fmt.Errorf("add: storing manifest chunk %d: %w", i, err)
 		}
 		manifestIDs = append(manifestIDs, c.ID)
+	}
+	// The manifest is coded like the data, so any 10 of every 16 of its pieces rebuild it
+	// (manifestcode.go).
+	if !opts.UncodedManifest {
+		if manifestIDs, err = codeManifestFrames(ctx, store, mframes, manifestIDs); err != nil {
+			return link.Handle{}, ports.Entry{}, fmt.Errorf("add: %w", err)
+		}
 	}
 
 	entry := ports.Entry{
@@ -575,6 +587,20 @@ func ManifestFrameSize(blobLen, chunkSize int) int {
 // referenced by a registry entry — still ciphertext.
 func LoadBlob(ctx context.Context, store ports.ChunkStore, entry ports.Entry) ([]byte, error) {
 	var mbuf bytes.Buffer
+	l, err := ParseManifestLayout(entry)
+	if err != nil {
+		return nil, err
+	}
+	if l.Coded {
+		frames, err := codedManifestFrames(ctx, store, l)
+		if err != nil {
+			return nil, err
+		}
+		if err := chunk.Join(&mbuf, frames); err != nil {
+			return nil, fmt.Errorf("reassembling manifest: %w", err)
+		}
+		return mbuf.Bytes(), nil
+	}
 	mframes := make([][]byte, 0, len(entry.ManifestChunks))
 	for _, id := range entry.ManifestChunks {
 		c, err := store.Get(ctx, id)

@@ -381,8 +381,8 @@ func (n *Node) Audit(reg ports.Registry, ch link.CareHandle, done func(AuditRepo
 // auditEntry is Audit past the (async) registry resolution.
 func (n *Node) auditEntry(entry ports.Entry, ch link.CareHandle, done func(AuditReport)) {
 	var report AuditReport
-	n.fetchAll(entry.ManifestChunks, func(missing []ports.ChunkID) {
-		if len(missing) > 0 {
+	n.fetchManifest(entry, func(ferr error) {
+		if ferr != nil {
 			done(report)
 			return
 		}

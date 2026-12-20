@@ -35,7 +35,11 @@ func TestStageStoresButDoesNotPublish(t *testing.T) {
 	if len(entry.ManifestChunks) == 0 {
 		t.Fatal("Stage returned an entry with no manifest pointers")
 	}
-	for _, id := range entry.ManifestChunks {
+	l, err := pipeline.ParseManifestLayout(entry)
+	if err != nil || !l.Coded {
+		t.Fatalf("staged entry's manifest layout: coded=%v err=%v, want a coded manifest", l.Coded, err)
+	}
+	for _, id := range l.All() {
 		if _, err := store.Get(ctx, id); err != nil {
 			t.Fatalf("staged manifest chunk %s missing from store: %v", id, err)
 		}

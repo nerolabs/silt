@@ -61,8 +61,14 @@ func (n *Node) distributeFrom(src ports.ChunkStore, entry ports.Entry, m *manife
 	// recomputing the root O(n).
 	tree := manifest.BuildTree(leaves)
 	root := tree.Root()
-	manifestN := len(entry.ManifestChunks)
-	ids := append(append([]ports.ChunkID{}, entry.ManifestChunks...), leaves...)
+	ml, mlErr := pipeline.ParseManifestLayout(entry)
+	if mlErr != nil {
+		done(0, fmt.Errorf("distribute: %w", mlErr))
+		return
+	}
+	mpieces := ml.All() // the format tag is not a chunk: it is never placed
+	manifestN := len(mpieces)
+	ids := append(append([]ports.ChunkID{}, mpieces...), leaves...)
 	placed := 0
 	// B7: a chunk we actively tried to place but no node accepted (all
 	// candidates full or unreachable) can strand content behind an
@@ -76,6 +82,7 @@ func (n *Node) distributeFrom(src ports.ChunkStore, entry ports.Entry, m *manife
 	// placed shards to be reconstructable — the data-shard analogue of
 	// the required-chunk (manifest / uncoded) check below.
 	shardPlaced := make([]bool, len(ids))
+	placedByID := map[ports.ChunkID]bool{} // manifest pieces that landed on at least one node
 	// usedDomains counts how many of this file's columns already live in
 	// each failure domain, so the next column prefers a domain not yet
 	// used — spreading columns across AS/rack/geo/operator, not just node
@@ -94,27 +101,41 @@ func (n *Node) distributeFrom(src ports.ChunkStore, entry ports.Entry, m *manife
 		required bool  // no redundancy (manifest chunk or uncoded data): every one MUST place, or the file is unretrievable (B7)
 	}
 	var groups []group
+	// Manifest pieces are placed one per group under their own id, on the nodes closest to it,
+	// because that is where a fetcher walking to the id finds them: they travel without a storage
+	// proof, so they register under their id, not a column key. A coded manifest's pieces each get
+	// their own copies like any shard, and any k of a stripe's n rebuild it (manifestcode.go).
+	// Every piece must place, or the publish fails loud (B7), as for an uncoded frame. Two pieces
+	// can be the same bytes (a one-frame stripe's frame recurs among its parity), so each distinct
+	// id is placed once; placing it twice would find the publisher's copy already shipped and gone.
+	seenManifest := map[ports.ChunkID]bool{}
 	for i := 0; i < manifestN; i++ {
+		if seenManifest[ids[i]] {
+			continue
+		}
+		seenManifest[ids[i]] = true
 		groups = append(groups, group{key: ids[i], members: []int{i}, required: true})
+	}
+	byCol := map[int][]int{}
+	var cols []int
+	addToCol := func(col, i int) {
+		if _, seen := byCol[col]; !seen {
+			cols = append(cols, col)
+		}
+		byCol[col] = append(byCol[col], i)
 	}
 	if m.K == 0 {
 		for i := manifestN; i < len(ids); i++ {
 			groups = append(groups, group{key: ids[i], members: []int{i}, required: true})
 		}
 	} else {
-		byCol := map[int][]int{}
-		var cols []int
 		for i := manifestN; i < len(ids); i++ {
-			col := columnOfLeaf(m, i-manifestN)
-			if _, seen := byCol[col]; !seen {
-				cols = append(cols, col)
-			}
-			byCol[col] = append(byCol[col], i)
+			addToCol(columnOfLeaf(m, i-manifestN), i)
 		}
-		sort.Ints(cols) // deterministic order
-		for _, col := range cols {
-			groups = append(groups, group{key: colKey(root, col), members: byCol[col], column: true})
-		}
+	}
+	sort.Ints(cols) // deterministic order
+	for _, col := range cols {
+		groups = append(groups, group{key: colKey(root, col), members: byCol[col], column: true})
 	}
 
 	// A redundancy-free chunk (manifest / uncoded data) gets no second copy,
@@ -157,6 +178,11 @@ func (n *Node) distributeFrom(src ports.ChunkStore, entry ports.Entry, m *manife
 		// stripe; if that leaves a stripe with fewer stored shards than it
 		// needs, the file is unrecoverable and we must fail loud — never
 		// register a link for content the swarm can't rebuild.
+		if ml.Coded && distErr == nil {
+			if ok, s, cnt, need := pipeline.ManifestRecoverable(ml, func(id ports.ChunkID) bool { return placedByID[id] }); !ok {
+				distErr = fmt.Errorf("manifest stripe %d unrecoverable: only %d pieces placed, need %d (network full or unreachable)", s, cnt, need)
+			}
+		}
 		if m.K != 0 && distErr == nil {
 			if s, cnt, stored, need := understockedStripe(m, manifestN, shardPlaced); s >= 0 {
 				distErr = fmt.Errorf("stripe %d unrecoverable: only %d of %d shards placed, need %d (network full or unreachable)",
@@ -212,7 +238,7 @@ func (n *Node) distributeFrom(src ports.ChunkStore, entry ports.Entry, m *manife
 						}
 						if grp.required && distErr == nil {
 							kind := "manifest"
-							if g >= manifestN {
+							if grp.members[0] >= manifestN {
 								kind = "data"
 							}
 							distErr = fmt.Errorf("%s chunk %s placed on no node after %d attempts (network full or unreachable)",
@@ -258,6 +284,9 @@ func (n *Node) distributeFrom(src ports.ChunkStore, entry ports.Entry, m *manife
 					},
 					func(np int) {
 						shardPlaced[grp.members[k]] = np > 0
+						if grp.members[k] < manifestN && np > 0 {
+							placedByID[id] = true
+						}
 						// Keep the local copy of any redundancy-free chunk or
 						// coded shard that still has no home (a retry may yet
 						// ship it, or the publish fails loud); otherwise the
@@ -761,8 +790,9 @@ func (n *Node) netGetEntry(_ ports.Registry, entry ports.Entry, h link.Handle, w
 			}
 		}
 	}
-	snapshot(entry.ManifestChunks)
-	n.wantWorking(entry.ManifestChunks)
+	mpieces := manifestPieces(entry)
+	snapshot(mpieces)
+	n.wantWorking(mpieces)
 	var wantedLeaves []ports.ChunkID
 	// settle disposes of the working set (drop, or host+announce on a retained
 	// success), then reports err. leaves is nil on the early error paths.
@@ -770,7 +800,7 @@ func (n *Node) netGetEntry(_ ports.Registry, entry ports.Entry, h link.Handle, w
 		// Only the pieces this fetch pulled are its own to drop or retain (releasePulled). The
 		// in-memory overflow is never hosted, so it is released whatever happens next.
 		keep := retain && getErr == nil && m != nil
-		pulled := n.releasePulled(append(append([]ports.ChunkID(nil), entry.ManifestChunks...), wantedLeaves...), !keep)
+		pulled := n.releasePulled(append(append([]ports.ChunkID(nil), mpieces...), wantedLeaves...), !keep)
 		if keep {
 			n.retainPulled(m, h, pulled, func() { after(nil) })
 			return
@@ -780,9 +810,9 @@ func (n *Node) netGetEntry(_ ports.Registry, entry ports.Entry, h link.Handle, w
 		}
 		after(getErr)
 	}
-	n.fetchAll(entry.ManifestChunks, func(missing []ports.ChunkID) {
-		if len(missing) > 0 {
-			settle(nil, fmt.Errorf("netget: %d of %d manifest chunks unreachable", len(missing), len(entry.ManifestChunks)), done)
+	n.fetchManifest(entry, func(ferr error) {
+		if ferr != nil {
+			settle(nil, fmt.Errorf("netget: %w", ferr), done)
 			return
 		}
 		m, err := pipeline.LoadFull(bg(), workingStore{n}, entry, h)
@@ -1027,9 +1057,10 @@ func (n *Node) RootAnnouncers(reg ports.Registry, root ports.Hash, done func(map
 			done(nil, fmt.Errorf("announcers %s: %w", root, ports.ErrNoSuchEntry))
 			return
 		}
-		keys := make([]ports.ChunkID, 0, len(entry.ManifestChunks)+1)
+		mpieces := manifestPieces(entry)
+		keys := make([]ports.ChunkID, 0, len(mpieces)+1)
 		labels := make([]string, 0, cap(keys))
-		for _, id := range entry.ManifestChunks {
+		for _, id := range mpieces {
 			keys = append(keys, id)
 			labels = append(labels, "manifest "+id.String())
 		}
@@ -1053,9 +1084,9 @@ func (n *Node) RootAnnouncers(reg ports.Registry, root ports.Hash, done func(map
 
 // columnHoldersEntry is ColumnHolders past the (async) registry resolution.
 func (n *Node) columnHoldersEntry(entry ports.Entry, h link.Handle, done func(map[int][]ports.NodeID, error)) {
-	n.fetchAll(entry.ManifestChunks, func(missing []ports.ChunkID) {
-		if len(missing) > 0 {
-			done(nil, fmt.Errorf("holders: %d of %d manifest chunks unreachable", len(missing), len(entry.ManifestChunks)))
+	n.fetchManifest(entry, func(ferr error) {
+		if ferr != nil {
+			done(nil, fmt.Errorf("holders: %w", ferr))
 			return
 		}
 		m, err := pipeline.LoadFull(bg(), n.store, entry, h)
@@ -1068,7 +1099,7 @@ func (n *Node) columnHoldersEntry(entry ports.Entry, h link.Handle, done func(ma
 		if m.K == 0 {
 			// Uncoded: providers live under each chunk's own id; report them under
 			// column -1 (there are no erasure columns to reconstruct from).
-			ids := append(append([]ports.ChunkID{}, entry.ManifestChunks...), m.ChunkIDs()...)
+			ids := append(manifestPieces(entry), m.ChunkIDs()...)
 			var next func(i int)
 			next = func(i int) {
 				if i == len(ids) {

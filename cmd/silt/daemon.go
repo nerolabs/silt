@@ -2724,6 +2724,7 @@ func cmdDaemon(args []string) error {
 						fmt.Printf("revoke: target %s, curator %s — waiting until it is committed on-chain and this validator has standing to gather a takedown quorum\n",
 							root, ports.HashBytes(curator.Public()))
 						sawCommitted := false
+						lastRevokeErr := ""         // each distinct failure is printed once, so a stuck revoke says why
 						var fee *ports.PublishToken // acquired once, reused across quorum retries
 						var tryRevoke func()
 						tryRevoke = func() {
@@ -2754,6 +2755,10 @@ func cmdDaemon(args []string) error {
 							auth.Token = fee
 							nd.ProposeRevocation([]ports.Hash{root}, []chain.TakedownAuth{auth}, attesterIDs, attesterIDs, *quorum, func(err error) {
 								if err != nil {
+									if msg := err.Error(); msg != lastRevokeErr {
+										lastRevokeErr = msg
+										fmt.Printf("revoke: proposal of %s not committed (%v); retrying every 2s\n", root, err)
+									}
 									if errors.Is(err, publishtoken.ErrInsufficientSigs) {
 										// Its signers left the epoch set at a boundary: resending it is
 										// refused for good, so the retry acquires a new fee token from
