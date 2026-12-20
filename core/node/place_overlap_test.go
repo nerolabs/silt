@@ -59,9 +59,11 @@ func newFixedHopSwarmIn(t *testing.T, n int, cfg Config, domainOf func(i int) st
 }
 
 // An 8 KiB coded object is one data shard plus six parity shards, each its own
-// column, plus a manifest chunk: eight placement groups, each a lookup and
-// three copies. One after another that is at least 8 × (1 + 3) = 32 round
-// trips; overlapped it is about one lookup and one send.
+// column, and a one-frame manifest coded the same way: one frame and six parity
+// pieces, one of which repeats the frame's bytes, so six distinct pieces, each
+// placed under its own id. Thirteen placement groups, each a lookup and three
+// copies. One after another that is at least 13 × (1 + 3) = 52 round trips;
+// overlapped (eight groups in flight) it is a few.
 func TestDistributeOverlapsPlacementGroups(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Replication = 3
@@ -82,9 +84,9 @@ func TestDistributeOverlapsPlacementGroups(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	ids := append(append([]ports.ChunkID(nil), entry.ManifestChunks...), m.Leaves()...)
-	if len(ids) != 8 {
-		t.Fatalf("object has %d chunks, the arithmetic below assumes 8", len(ids))
+	ids := append(manifestPieces(entry), m.Leaves()...)
+	if len(ids) != 14 {
+		t.Fatalf("object has %d chunks, the arithmetic below assumes 14 (7 manifest pieces, 7 shards)", len(ids))
 	}
 
 	start := sched.Now()
@@ -115,11 +117,11 @@ func TestDistributeOverlapsPlacementGroups(t *testing.T) {
 
 	rtt := 2 * fixedHop
 	took := ports.Duration(end - start)
-	if took > 8*rtt {
-		t.Fatalf("placing 8 groups took %d round trips; overlapped it should take at most 8 (serially at least 32)",
+	if took > 13*rtt {
+		t.Fatalf("placing 13 groups took %d round trips; overlapped it should take at most 13 (serially at least 52)",
 			took/rtt)
 	}
-	t.Logf("placed 8 groups × %d copies in %.1f round trips", cfg.Replication, float64(took)/float64(rtt))
+	t.Logf("placed 13 groups × %d copies in %.1f round trips", cfg.Replication, float64(took)/float64(rtt))
 }
 
 // Columns placed together must still spread across failure domains: one

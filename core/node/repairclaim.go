@@ -172,8 +172,8 @@ func (n *Node) handleRepairClaim(from ports.NodeID, msg ports.Message) {
 		}
 		// (Re)acquire the manifest — mostly a local cache hit for a caretaker — then
 		// judge on the LAYOUT alone (the content keys stay sealed, M11).
-		n.fetchAll(entry.ManifestChunks, func(missing []ports.ChunkID) {
-			if len(missing) > 0 {
+		n.fetchManifest(entry, func(ferr error) {
+			if ferr != nil {
 				deny("manifest unreachable (transient)")
 				return
 			}

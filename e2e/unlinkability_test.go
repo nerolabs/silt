@@ -42,6 +42,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nerolabs/silt/adapters/chainstore"
 	"github.com/nerolabs/silt/adapters/memstore"
 	"github.com/nerolabs/silt/core/link"
 	"github.com/nerolabs/silt/core/pipeline"
@@ -307,9 +308,11 @@ func TestPublishersAndFetchersCannotBeLinkedToTheirObjects(t *testing.T) {
 }
 
 // ulContentNeedles fills each object's needles from the seized disks: its root, then its
-// manifest chunk IDs (from the announcers view, which names them), then every data and
-// parity chunk ID, read off the manifest opened with the link — so a holder's shard file
-// names and any proof that mentions a shard are caught, not only lines that name the root.
+// manifest piece IDs (from the committed entry on a seized chain file, cross-checked against
+// the announcers view), then every data and parity chunk ID, read off the manifest opened
+// with the link — so a holder's shard file names and any proof that mentions a shard are
+// caught, not only lines that name the root. The entry comes from the chain, not from the
+// announcers view: that view is a set, and a coded manifest's layout is an ordered list.
 func ulContentNeedles(t *testing.T, seized map[string][]byte, objects []*ulObject) {
 	t.Helper()
 	st := memstore.New()
@@ -318,25 +321,55 @@ func ulContentNeedles(t *testing.T, seized map[string][]byte, objects []*ulObjec
 			_ = st.Put(context.Background(), ports.NewChunk(b))
 		}
 	}
+	committed := map[ports.Hash]ports.Entry{}
+	for p := range seized {
+		if filepath.Base(p) != "chain.cbor" {
+			continue
+		}
+		bs, err := chainstore.Load(p)
+		if err != nil {
+			t.Fatalf("seized chain %s: %v", p, err)
+		}
+		for _, b := range bs {
+			for _, e := range b.Entries {
+				committed[e.Root] = e
+			}
+		}
+	}
 	for oi, o := range objects {
-		entry := ports.Entry{Root: o.handle.Root}
+		entry, ok := committed[o.handle.Root]
+		if !ok {
+			t.Fatalf("object %d: no seized chain commits its entry", oi)
+		}
+		layout, err := pipeline.ParseManifestLayout(entry)
+		if err != nil {
+			t.Fatalf("object %d: %v", oi, err)
+		}
+		pieces := map[ports.ChunkID]bool{}
+		for _, id := range layout.All() {
+			pieces[id] = true
+		}
+		named := 0
 		for label := range o.announced {
 			if hexID, ok := strings.CutPrefix(label, "manifest "); ok {
 				h, err := ports.ParseHash(hexID)
 				if err != nil {
 					t.Fatalf("object %d: manifest label %q: %v", oi, label, err)
 				}
-				entry.ManifestChunks = append(entry.ManifestChunks, ports.ChunkID(h))
+				if !pieces[ports.ChunkID(h)] {
+					t.Fatalf("object %d: the announcers view names manifest piece %s, which is not in the committed entry", oi, hexID)
+				}
+				named++
 			}
 		}
-		if len(entry.ManifestChunks) == 0 {
-			t.Fatalf("object %d: the announcers view named no manifest chunk", oi)
+		if named != len(pieces) {
+			t.Fatalf("object %d: the announcers view named %d manifest pieces, the committed entry has %d", oi, named, len(pieces))
 		}
 		m, err := pipeline.LoadFull(context.Background(), st, entry, o.handle)
 		if err != nil {
 			t.Fatalf("object %d: opening its manifest from the seized disks: %v", oi, err)
 		}
-		ids := append([]ports.ChunkID{ports.ChunkID(o.handle.Root)}, entry.ManifestChunks...)
+		ids := append([]ports.ChunkID{ports.ChunkID(o.handle.Root)}, layout.All()...)
 		ids = append(ids, m.Leaves()...)
 		for _, id := range ids {
 			o.needles = append(o.needles, []byte(hex.EncodeToString(id[:])), append([]byte(nil), id[:]...))

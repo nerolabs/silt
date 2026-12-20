@@ -54,13 +54,27 @@ func TestStageOutputIsUnchangedByStreaming(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The manifest is now erasure-coded (manifestcode.go). That adds parity pieces and a
+		// format tag and moves NOTHING else: the golden is checked over the uncoded view (the
+		// manifest frames, and every stored chunk but the manifest parity), so a change to the
+		// root, the key, the data shards or the manifest frames still fails here.
+		ml, err := pipeline.ParseManifestLayout(e)
+		if err != nil || !ml.Coded {
+			t.Fatalf("%s cs=%d size=%d: manifest layout coded=%v err=%v", mode, cs, size, ml.Coded, err)
+		}
+		parity := map[ports.ChunkID]bool{}
+		for _, id := range ml.Parity {
+			parity[id] = true
+		}
 		ids, _ := st.List(context.Background())
 		keys := make([]string, 0, len(ids))
 		for _, id := range ids {
-			keys = append(keys, id.String())
+			if !parity[id] {
+				keys = append(keys, id.String())
+			}
 		}
 		sort.Strings(keys)
-		got := fmt.Sprintf("GOLDEN %s %d %d root=%s key=%x fs=%d manifest=%v stored=%x", mode, cs, size, h.Root, h.Key, e.FileSize, e.ManifestChunks, keys)
+		got := fmt.Sprintf("GOLDEN %s %d %d root=%s key=%x fs=%d manifest=%v stored=%x", mode, cs, size, h.Root, h.Key, e.FileSize, ml.Data, keys)
 		if fmt.Sprintf("%x", sha256.Sum256([]byte(got))) != want {
 			t.Errorf("%s cs=%d size=%d: Stage produced different bytes than before", mode, cs, size)
 		}

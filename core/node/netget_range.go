@@ -128,16 +128,17 @@ func (n *Node) rangeManifest(entry ports.Entry, h link.Handle, done func(*manife
 		done(m, nil)
 		return
 	}
-	n.wantWorking(entry.ManifestChunks)
-	n.fetchAll(entry.ManifestChunks, func(missing []ports.ChunkID) {
+	mpieces := manifestPieces(entry)
+	n.wantWorking(mpieces)
+	n.fetchManifest(entry, func(ferr error) {
 		var m *manifest.Manifest
-		var err error
-		if len(missing) > 0 {
-			err = fmt.Errorf("%d of %d manifest chunks unreachable", len(missing), len(entry.ManifestChunks))
-		} else if m, err = pipeline.LoadFull(bg(), workingStore{n}, entry, h); err == nil && m.Root() != h.Root {
-			err = fmt.Errorf("manifest root %s does not match requested root %s", m.Root(), h.Root)
+		err := ferr
+		if err == nil {
+			if m, err = pipeline.LoadFull(bg(), workingStore{n}, entry, h); err == nil && m.Root() != h.Root {
+				err = fmt.Errorf("manifest root %s does not match requested root %s", m.Root(), h.Root)
+			}
 		}
-		n.releasePulled(entry.ManifestChunks, true)
+		n.releasePulled(mpieces, true)
 		if err != nil {
 			done(nil, err)
 			return

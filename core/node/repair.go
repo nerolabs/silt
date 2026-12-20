@@ -50,9 +50,14 @@ func (n *Node) Care(reg ports.Registry, ch link.CareHandle) {
 		if err != nil || !ok {
 			return
 		}
-		n.fetchAll(entry.ManifestChunks, func(missing []ports.ChunkID) {
-			if len(missing) == 0 {
-				n.announceAll(entry.ManifestChunks, func() {})
+		n.fetchManifest(entry, func(ferr error) {
+			if ferr == nil {
+				// Hold the WHOLE coded manifest, rebuilding any piece the swarm lost, so this
+				// caretaker can re-seed every piece (healManifest) and not just the ones it found.
+				if _, herr := pipeline.HealManifest(bg(), n.store, entry); herr != nil {
+					n.logf(ports.LogWarn, "caretaker could not rebuild the manifest's lost pieces", "root", ch.Root, "err", herr)
+				}
+				n.announceAll(manifestPieces(entry), func() {})
 				n.reconcileWorkingSet(entry, ch)
 			}
 		})
@@ -346,16 +351,19 @@ func (n *Node) repairRootEntry(entry ports.Entry, ch link.CareHandle, done func(
 	// (Re)acquire the manifest each sweep: mostly local cache hits, but
 	// a caretaker that missed its warm-start fetch keeps trying rather
 	// than sitting out the crisis.
-	n.fetchAll(entry.ManifestChunks, func(missing []ports.ChunkID) {
-		if len(missing) > 0 {
+	n.fetchManifest(entry, func(ferr error) {
+		if ferr != nil {
 			// Observability: this silent return is the churn stall — a
 			// caretaker that never reassembles the manifest never reaches the
 			// probe/repair stage, and before this log it did so invisibly (the
 			// sweep produced no output, indistinguishable from all-healthy).
 			n.logf(ports.LogInfo, "repair sweep waiting: manifest not yet reassembled",
-				"root", ch.Root, "manifest-missing", len(missing), "of", len(entry.ManifestChunks))
+				"root", ch.Root, "err", ferr)
 			done() // swarm can't supply it right now; retry next sweep
 			return
+		}
+		if _, herr := pipeline.HealManifest(bg(), n.store, entry); herr != nil {
+			n.logf(ports.LogWarn, "caretaker could not rebuild the manifest's lost pieces", "root", ch.Root, "err", herr)
 		}
 		n.repairRootWithLayout(entry, ch, done)
 	})
@@ -386,7 +394,7 @@ func (n *Node) repairRootWithLayout(entry ports.Entry, ch link.CareHandle, done 
 	// local copy is their only spare. Probe REMOTE availability (a
 	// local copy would mask the swarm having lost it) and re-seed any
 	// chunk the swarm no longer holds.
-	n.healManifest(entry.ManifestChunks, 0, func() {
+	n.healManifest(manifestPieces(entry), 0, func() {
 		manifestDone := n.clock.Now()
 		reachable := make(map[ports.ChunkID]bool, len(refs))
 		// shardDoms records the failure domains each shard's providers span,

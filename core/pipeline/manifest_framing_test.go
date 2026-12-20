@@ -26,10 +26,14 @@ func TestManifestIsFramedAtTrueLength(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entry.ManifestChunks) != 1 {
-		t.Fatalf("a small manifest split into %d frames, want 1", len(entry.ManifestChunks))
+	l, err := pipeline.ParseManifestLayout(entry)
+	if err != nil {
+		t.Fatal(err)
 	}
-	c, err := store.Get(context.Background(), entry.ManifestChunks[0])
+	if len(l.Data) != 1 {
+		t.Fatalf("a small manifest split into %d frames, want 1", len(l.Data))
+	}
+	c, err := store.Get(context.Background(), l.Data[0])
 	if err != nil {
 		t.Fatal(err)
 	}
