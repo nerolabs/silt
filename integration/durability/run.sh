@@ -197,7 +197,7 @@ fetch_ok() { # 0 = a bit-perfect copy came back within FETCH_RETRIES attempts
     docker exec "$CLIENT" sh -c 'tail -12 /tmp/get.out' 2>/dev/null | sed 's/^/      /' >&2
     # The first failure of a run gets the debug-logged diagnostic: failures are intermittent, so
     # waiting for a cycle to fail outright misses most of them.
-    if [ -z "$DIAGNOSED" ]; then DIAGNOSED=1; fetch_diagnose >&2; fi
+    if [ -z "${DIAGNOSED:-}" ]; then DIAGNOSED=1; fetch_diagnose >&2; fi
     [ "$i" -lt "$FETCH_RETRIES" ] && sleep 5
   done
   return 1
