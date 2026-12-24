@@ -144,8 +144,10 @@ func (n *Node) ForwardEntry(e ports.Entry, peers []ports.NodeID) {
 // serial spent since submit is dropped, exactly the reg queue's discipline;
 // one poisoned entry never kills the block), under the SEPARATE entry byte
 // budget (never the reg budget — Addition 1; at least one entry always folds
-// so an oversized entry cannot stall the queue). The queue keeps only the
-// still-valid entries that did not fit — the durable-queue rule.
+// so an oversized entry cannot stall the queue). The queue keeps every
+// still-valid entry, the embedded ones too: a proposal can fail after this, and a
+// submitter that has been answered may not send again. They leave when a block
+// carrying them commits (dropCommitted) — the durable-queue rule.
 // Dedup within the block by root AND token serial: two mempool entries can
 // each be valid against the chain yet conflict inside one block.
 func (n *Node) foldPendingEntries(b *chain.Block) {
@@ -173,10 +175,12 @@ func (n *Node) foldPendingEntries(b *chain.Block) {
 	held := 0
 	for _, pe := range n.pendingEntries {
 		if roots[pe.E.Root] {
-			continue // already in this block (or a duplicate) — drop from the queue
+			kept = append(kept, pe) // already in this block, which may still fail
+			continue
 		}
 		if pe.E.Token != nil && serials[string(pe.E.Token.Serial)] {
-			continue // its serial is spent by an earlier entry in this very block
+			kept = append(kept, pe) // dead only if this block commits; the next fold then drops it
+			continue
 		}
 		if err := n.chain.ValidateEntry(pe.E); err != nil {
 			// A token this node could not check yet (a signer's key not held, or being
@@ -201,6 +205,7 @@ func (n *Node) foldPendingEntries(b *chain.Block) {
 			continue
 		}
 		b.Entries = append(b.Entries, pe.E)
+		kept = append(kept, pe) // embedded is not committed: it leaves when a block commits it
 		roots[pe.E.Root] = true
 		if pe.E.Token != nil {
 			serials[string(pe.E.Token.Serial)] = true
@@ -260,8 +265,34 @@ func (n *Node) queuePendingBondReg(reg chain.BondReg) bool {
 	return true
 }
 
-// dropBondRegs takes regs off the queue. Every append calls it with the block's registrations,
-// whoever proposed the block: a submitter sends its registration to every peer, so each holds a
+// dropCommitted takes the work b carried off this node's queues. Every append calls it, whoever
+// proposed b, and so does a proposer whose own rules refuse b.
+func (n *Node) dropCommitted(b *chain.Block) {
+	n.dropBondRegs(b.BondRegs)
+	n.dropEntries(b.Entries)
+}
+
+// dropEntries takes entries off the queue, by root as the queue dedups them. A copy of a committed
+// entry would only be dropped at the next fold, and until then it counts as work: it arms the
+// drain and the round clock for a block that would carry nothing.
+func (n *Node) dropEntries(entries []ports.Entry) {
+	if len(entries) == 0 || len(n.pendingEntries) == 0 {
+		return
+	}
+	gone := make(map[ports.Hash]bool, len(entries))
+	for i := range entries {
+		gone[entries[i].Root] = true
+	}
+	kept := n.pendingEntries[:0:0]
+	for _, pe := range n.pendingEntries {
+		if !gone[pe.E.Root] {
+			kept = append(kept, pe)
+		}
+	}
+	n.pendingEntries = kept
+}
+
+// dropBondRegs takes regs off the queue. A submitter sends its registration to every peer, so each holds a
 // copy, and a copy left behind once one of them commits it is work that makes the next designee
 // propose again at once. The signature identifies a registration, so a newer one from the same
 // validator stays.

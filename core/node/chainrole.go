@@ -693,7 +693,7 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		}
 		if ok {
 			n.Stats.BlocksCommitted++
-			n.dropBondRegs(b.BondRegs)
+			n.dropCommitted(b)
 			n.releaseDrainAt(b.Height)
 			n.logf(ports.LogInfo, "block committed", "height", b.Height, "entries", len(b.Entries), "regs", len(b.BondRegs), "attestations", len(b.Atts), "via", "broadcast")
 			if n.onCommit != nil {
@@ -1212,7 +1212,7 @@ func (n *Node) appendExtension(window []chain.Block) (appended int, ext bool, er
 			// yet (a key missing or stale here) is re-checked before then.
 			return appended, true, n.tokenCheckOutcome(aerr, blockTokens(&window[i])...)
 		}
-		n.dropBondRegs(window[i].BondRegs)
+		n.dropCommitted(&window[i])
 		appended++
 		n.Stats.ChainSyncSuffixAppends++
 	}
@@ -1437,7 +1437,7 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 		}
 		// (B) Durable pending queue: every valid reg STAYS QUEUED, in arrival order. The ones the
 		// byte cap left out keep their seniority for the next block; the ones embedded leave when a
-		// block carrying them commits (dropBondRegs, at each append). Regs no longer valid for this
+		// block carrying them commits (dropCommitted, at each append). Regs no longer valid for this
 		// head are dropped here, and the submitter's next sweep resubmits.
 		//
 		// EMBEDDED IS NOT COMMITTED. A proposal can still fail below, on a new-view certificate that
@@ -1637,13 +1637,13 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 		// condition, not a permanent ceiling. See Chain.HeadCarrier.
 		b.LastCommit = n.chain.HeadCarrier()
 		if err := n.chain.PopulateEra4Roots(b); err != nil {
-			n.dropBondRegs(b.BondRegs) // as at the local pre-check below
+			n.dropCommitted(b) // as at the local pre-check below
 			done(fmt.Errorf("propose: era-4 root population: %w", err))
 			return
 		}
 	} else if mv >= chain.BlockVersionStateRoot {
 		if err := n.chain.PopulateEra3Roots(b); err != nil {
-			n.dropBondRegs(b.BondRegs) // as at the local pre-check below
+			n.dropCommitted(b) // as at the local pre-check below
 			done(fmt.Errorf("propose: era-3 root population: %w", err))
 			return
 		}
@@ -1656,9 +1656,9 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 	chain.Sign(b, n.signer)
 	if err := n.chain.ValidateProposal(b); err != nil {
 		// A block this node's own rules refuse would be refused again on every turn at this head.
-		// The registrations it carried were each valid alone, and one of them may be what the whole
-		// block's rules refuse, so none stays to be folded again. Their owners resubmit.
-		n.dropBondRegs(b.BondRegs)
+		// The registrations and entries it carried were each valid alone, and one of them may be what
+		// the whole block's rules refuse, so none stays to be folded again. Their owners resubmit.
+		n.dropCommitted(b)
 		done(fmt.Errorf("propose: local pre-check: %w", err))
 		return
 	}
@@ -1918,7 +1918,7 @@ func (n *Node) gatherTwoPhase(b *chain.Block, attesters, broadcast []ports.NodeI
 					done(fmt.Errorf("propose: commit rejected by own replica: %w", err))
 					return
 				}
-				n.dropBondRegs(b.BondRegs)
+				n.dropCommitted(b)
 				n.Stats.BlocksCommitted++
 				n.releaseDrainAt(b.Height)
 				n.logf(ports.LogInfo, "block committed", "height", b.Height, "round", round, "entries", len(b.Entries), "regs", len(b.BondRegs), "attestations", len(b.Atts), "via", "proposal")
@@ -2487,7 +2487,7 @@ func (n *Node) SyncChain(peers []ports.NodeID, done func(added int, err error)) 
 			if ok, rerr := n.chain.Reconcile(full); ok {
 				now := n.chain.Blocks(0)
 				for i := range served {
-					n.dropBondRegs(served[i].BondRegs)
+					n.dropCommitted(&served[i])
 				}
 				if d := n.chain.Len() - before; d > 0 {
 					added += d

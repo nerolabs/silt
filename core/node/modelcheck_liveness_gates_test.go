@@ -998,11 +998,30 @@ func TestModelCheck_EntryLaneWorklessDesigneeMustCommitWithinFPlus1Rounds(t *tes
 	bound := ports.Duration(sweepSum)*interval + skew + gatherG
 	deadline := sched.Now().Add(bound)
 
+	// What each seat did AT THE CONTESTED HEIGHT, watched as it happens. A seat's round state is
+	// replaced when its head moves, so a read at the deadline is of the next height: it once passed
+	// only because leftover copies of committed entries drove a round there with nothing to carry.
+	reached := make([]uint64, len(nodes))
+	ranOwn := make([]bool, len(nodes))
+	observe := func() {
+		for i, nd := range nodes {
+			rs := nd.rounds
+			if rs == nil || rs.Height != contested || rs.Round < 1 {
+				continue
+			}
+			reached[i] = max(reached[i], rs.Round)
+			for r := uint64(1); r <= rs.Round && !ranOwn[i]; r++ {
+				_, ranOwn[i] = rs.Changes[r][nd.id]
+			}
+		}
+	}
+
 	steps := 0
 	for sched.Now() < deadline && !committed() {
 		if !sched.Step() {
 			break
 		}
+		observe()
 		steps++
 	}
 	// Keep stepping to the FULL deadline (never past it) even after
@@ -1016,6 +1035,7 @@ func TestModelCheck_EntryLaneWorklessDesigneeMustCommitWithinFPlus1Rounds(t *tes
 		if !sched.Step() {
 			break
 		}
+		observe()
 	}
 
 	if honestSlashed {
@@ -1035,34 +1055,22 @@ func TestModelCheck_EntryLaneWorklessDesigneeMustCommitWithinFPlus1Rounds(t *tes
 	// is what makes the bound above non-vacuous for (A). Below the
 	// catch-up weight bar (verified above), nothing but (A) can move
 	// these seats.
-	for i, nd := range nodes {
+	for i := range nodes {
 		if i == killedIdx || armedSet[i] {
 			continue
 		}
-		rs := nd.roundsFor()
-		if rs.Round < 1 {
-			t.Fatalf("REPRODUCED (arming): quiescent seat %d never left round 0 (M1: the round clock "+
+		if reached[i] < 1 {
+			t.Fatalf("REPRODUCED (arming): quiescent seat %d never left round 0 at height %d (M1: the round clock "+
 				"is armed on unreplicated local mempool state) — armed set %v is below the catch-up weight bar, "+
 				"so only replicated arming (A) could have moved it. Consensus-adjacent, research-gated "+
-				"(build-immutable #6).", i, armed)
+				"(build-immutable #6).", i, contested, armed)
 		}
-		if _, ok := rs.Changes[rs.Round][nd.id]; !ok {
-			// The seat's round may have been entered via a relayed
-			// certificate (acceptRoundCert enters the round itself, c710776)
-			// rather than its OWN advanceToRound broadcast — check every
-			// round up to its current one for a self-authored entry.
-			selfAuthored := false
-			for r := uint64(1); r <= rs.Round; r++ {
-				if _, ok := rs.Changes[r][nd.id]; ok {
-					selfAuthored = true
-					break
-				}
-			}
-			if !selfAuthored {
-				t.Fatalf("REPRODUCED (arming): quiescent seat %d reached round %d but never recorded "+
-					"its OWN round-change envelope at any round <= its current one — it never ran its own "+
-					"pacemaker (maybeAdvanceRound), only observed others'.", i, rs.Round)
-			}
+		// The seat's round may have been entered via a relayed certificate (acceptRoundCert enters
+		// the round itself, c710776) rather than its OWN advanceToRound broadcast.
+		if !ranOwn[i] {
+			t.Fatalf("REPRODUCED (arming): quiescent seat %d reached round %d but never recorded "+
+				"its OWN round-change envelope at height %d — it never ran its own "+
+				"pacemaker (maybeAdvanceRound), only observed others'.", i, reached[i], contested)
 		}
 	}
 
