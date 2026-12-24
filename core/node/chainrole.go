@@ -1435,18 +1435,34 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 			embedded[pr.R.ValidatorID()] = true
 			used += sz
 		}
-		// (B) Durable pending queue: KEEP the valid regs that didn't fit this block's
-		// byte cap — IN ARRIVAL ORDER, so seniority is preserved and the drain
-		// proceeds at the cap rate with no starvation. Drop the embedded (now
-		// committed) regs and any no longer valid this sweep (stale beyond the head
-		// window or otherwise invalid — the submitter's next sweep resubmits).
-		kept := fresh[:0:0]
-		for _, pr := range fresh {
-			if !embedded[pr.R.ValidatorID()] {
-				kept = append(kept, pr)
+		// (B) Durable pending queue: every valid reg STAYS QUEUED, in arrival order, until this
+		// proposal commits. The ones the byte cap left out keep their seniority for the next block;
+		// the ones embedded leave the queue only on success (dropCarriedBondRegs). Regs no longer
+		// valid for this head are dropped here, and the submitter's next sweep resubmits.
+		//
+		// EMBEDDED IS NOT COMMITTED. A proposal can still fail below, on a new-view certificate that
+		// is not complete yet or on a gather short of quorum. Its submitter holds this node's
+		// receipt and does not send the same registration again while the head stands still
+		// (SubmitBondRenewal), so a registration taken off the queue by a failed attempt was held by
+		// nobody who could propose it. Seen with one validator of four stopped: each designee in
+		// turn spent the only pending renewal on an attempt made a moment before its certificate
+		// completed, then had nothing to carry, and no block committed for over four minutes.
+		n.pendingBondRegs = fresh
+		if len(embedded) > 0 {
+			carried := make(map[ports.Hash]bool, len(embedded))
+			for _, pr := range fresh {
+				if embedded[pr.R.ValidatorID()] {
+					carried[pr.D] = true
+				}
+			}
+			proposed := done
+			done = func(err error) {
+				if err == nil {
+					n.dropCarriedBondRegs(carried)
+				}
+				proposed(err)
 			}
 		}
-		n.pendingBondRegs = kept
 	}
 	// fold mempool ENTRIES into this block too — the fix's core. Entries
 	// are content the single (h, r) designee carries (FIFO, re-validated,

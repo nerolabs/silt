@@ -260,6 +260,18 @@ func (n *Node) queuePendingBondReg(reg chain.BondReg) bool {
 	return true
 }
 
+// dropCarriedBondRegs takes the registrations a block of this node's just committed off the queue,
+// by answer digest: a newer registration that replaced one while the block was gathering stays.
+func (n *Node) dropCarriedBondRegs(carried map[ports.Hash]bool) {
+	kept := n.pendingBondRegs[:0:0]
+	for _, pr := range n.pendingBondRegs {
+		if !carried[pr.D] {
+			kept = append(kept, pr)
+		}
+	}
+	n.pendingBondRegs = kept
+}
+
 // holdForKeys keeps pe in the mempool while its token's signer keys are fetched, within
 // mempoolKeyWait of when its wait began and maxMempoolKeyWaiting held entries per fold (held counts
 // them). It starts the fetch and, when it lands, offers a proposal so the entry is folded again.
