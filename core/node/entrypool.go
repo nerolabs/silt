@@ -174,11 +174,8 @@ func (n *Node) foldPendingEntries(b *chain.Block) {
 	kept := n.pendingEntries[:0]
 	held := 0
 	for _, pe := range n.pendingEntries {
-		if roots[pe.E.Root] {
-			kept = append(kept, pe) // already in this block, which may still fail
-			continue
-		}
-		if pe.E.Token != nil && serials[string(pe.E.Token.Serial)] {
+		inBlock := roots[pe.E.Root] // the caller put it there
+		if !inBlock && pe.E.Token != nil && serials[string(pe.E.Token.Serial)] {
 			// Its serial is spent by an entry ahead of it, which stays queued if this block fails, so
 			// it could never win. Kept, it would also slip past the key wait's bounds below.
 			continue
@@ -196,6 +193,10 @@ func (n *Node) foldPendingEntries(b *chain.Block) {
 			continue
 		}
 		pe.KeyWait = false
+		if inBlock {
+			kept = append(kept, pe) // the block may still fail
+			continue
+		}
 		sz := int64(chain.EntryBytes(pe.E))
 		if capBytes > 0 && sz > capBytes {
 			n.logf(ports.LogWarn, "entry mempool: dropped an entry larger than the network's entry ceiling", "root", pe.E.Root, "bytes", sz, "ceiling", capBytes)

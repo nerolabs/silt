@@ -167,6 +167,40 @@ func TestAMempoolEntryWaitsForItsSignersKeyAndCommits(t *testing.T) {
 			t.Fatal("an entry whose key never came was held past mempoolKeyWait")
 		}
 	})
+	t.Run("the hold is bounded for an entry its caller already put in the block", func(t *testing.T) {
+		r := newTokenRig(t)
+		prop, signer := r.server, r.second
+		signer.issuerKeyDER = nil
+		e := r.entry(t, "never-a-key-proposed-directly", signer.ID())
+		prop.queuePendingEntry(e)
+		direct := func() { prop.foldPendingEntries(r.nextBlock(prop, e)) }
+		direct()
+		if len(prop.pendingEntries) != 1 || !prop.pendingEntries[0].KeyWait {
+			t.Fatalf("the entry is not waiting for its key under the bounds: %d queued", len(prop.pendingEntries))
+		}
+		// It counts: with the other places taken it is the one past the limit.
+		waiting := prop.pendingEntries[0]
+		full := make([]pendingEntry, 0, maxMempoolKeyWaiting+1)
+		for i := 0; i < maxMempoolKeyWaiting; i++ {
+			w := waiting
+			w.E.Root = ports.HashBytes([]byte{byte(i), byte(i >> 8)})
+			tok := *e.Token
+			tok.Serial = append([]byte{byte(i), byte(i >> 8)}, tok.Serial...)
+			w.E.Token = &tok
+			full = append(full, w)
+		}
+		prop.pendingEntries = append(full, waiting)
+		direct()
+		if n := len(prop.pendingEntries); n > maxMempoolKeyWaiting {
+			t.Fatalf("%d entries wait for keys, over the limit of %d", n, maxMempoolKeyWaiting)
+		}
+		prop.pendingEntries = []pendingEntry{waiting}
+		r.sched.RunUntil(r.sched.Now().Add(mempoolKeyWait + ports.Second))
+		direct()
+		if len(prop.pendingEntries) != 0 {
+			t.Fatal("an entry whose key never came was held past mempoolKeyWait")
+		}
+	})
 	t.Run("CONTROL: a forged token is dropped", func(t *testing.T) {
 		r := newTokenRig(t)
 		prop, signer := r.server, r.second
