@@ -1423,7 +1423,6 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 		for _, r := range b.BondRegs { // the proposer's own reg (F6), if any, spends budget first
 			used += int64(len(bondRegEncode(r)))
 		}
-		embedded := make(map[ports.NodeID]bool, len(fresh))
 		for _, pr := range fresh {
 			sz := int64(len(bondRegEncode(pr.R)))
 			// Always embed at least one reg (never stall the queue on a single oversized
@@ -1434,7 +1433,6 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 				continue
 			}
 			b.BondRegs = append(b.BondRegs, pr.R)
-			embedded[pr.R.ValidatorID()] = true
 			used += sz
 		}
 		// (B) Durable pending queue: every valid reg STAYS QUEUED, in arrival order. The ones the
@@ -2488,6 +2486,9 @@ func (n *Node) SyncChain(peers []ports.NodeID, done func(added int, err error)) 
 			diag.reconciles++
 			if ok, rerr := n.chain.Reconcile(full); ok {
 				now := n.chain.Blocks(0)
+				for i := range served {
+					n.dropBondRegs(served[i].BondRegs)
+				}
 				if d := n.chain.Len() - before; d > 0 {
 					added += d
 				}
