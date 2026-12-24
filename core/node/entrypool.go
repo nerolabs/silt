@@ -270,8 +270,8 @@ func (n *Node) dropCommitted(b *chain.Block) {
 	n.dropEntries(b.Entries)
 }
 
-// dropEntries takes entries off the queue, by root as the queue dedups them, and with them any
-// entry that spends the same token. One left behind would only be dropped at the next fold, and
+// dropEntries takes entries off the queue, by root as the queue dedups them, and with them, where
+// the chain requires tokens, any entry that spends the same one. One left behind would only be dropped at the next fold, and
 // until then it counts as work: it arms the drain and the round clock for a block that would carry
 // nothing.
 func (n *Node) dropEntries(entries []ports.Entry) {
@@ -282,7 +282,7 @@ func (n *Node) dropEntries(entries []ports.Entry) {
 	serials := map[string]bool{}
 	for i := range entries {
 		roots[entries[i].Root] = true
-		if entries[i].Token != nil {
+		if entries[i].Token != nil && n.chain.TokenQuorum() > 0 { // else a spent serial bars nothing
 			serials[string(entries[i].Token.Serial)] = true
 		}
 	}

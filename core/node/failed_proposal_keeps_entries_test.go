@@ -47,28 +47,41 @@ func TestAFailedProposalKeepsTheEntriesItCarried(t *testing.T) {
 	}
 }
 
-// TWO ENTRIES SPENDING ONE TOKEN: ONE IS FOLDED, AND THE OTHER WAITS UNTIL A BLOCK COMMITS.
+// TWO ENTRIES SPENDING ONE TOKEN: ONE IS IN THE BLOCK, AND THE OTHER WAITS UNTIL A BLOCK COMMITS.
 //
-// The first here is the caller's own and is on no queue. If its block fails and the queued one was
-// dropped for the conflict, nobody holds either. Once a block commits the token's spend, the other
-// can never commit and must leave.
+// The first is the caller's own and is on no queue. If its block failed and the queued one had been
+// dropped for the conflict, nobody would hold either. Once a block commits the spend, the other can
+// never commit where tokens are required, and leaves. Where they are not, it is still valid.
 func TestAnEntryWaitsOutABlockThatSpendsItsToken(t *testing.T) {
-	designee, _, _, _ := renewalNet(t)
-	direct, queued, other := mkEntry("direct-spend"), mkEntry("queued-spend"), mkEntry("another-token")
-	direct.Token = &ports.PublishToken{Serial: []byte("one-serial")}
-	queued.Token = direct.Token
-	other.Token = &ports.PublishToken{Serial: []byte("two-serial")}
-	designee.pendingEntries = []pendingEntry{{E: queued}, {E: other}}
-	b := chain.Block{Entries: []ports.Entry{direct}}
-	designee.foldPendingEntries(&b)
-	if len(b.Entries) != 2 || b.Entries[1].Root != other.Root {
-		t.Fatalf("the block carries %d entries, want the direct one and the one on another token", len(b.Entries))
+	check := func(t *testing.T, nd *Node, direct, queued, other ports.Entry, wantAfter int) {
+		t.Helper()
+		nd.pendingEntries = []pendingEntry{{E: queued}, {E: other}}
+		b := chain.Block{Entries: []ports.Entry{direct}}
+		nd.foldPendingEntries(&b)
+		if len(b.Entries) != 2 || b.Entries[1].Root != other.Root {
+			t.Fatalf("the block carries %d entries, want the direct one and the one on another token", len(b.Entries))
+		}
+		if len(nd.pendingEntries) != 2 {
+			t.Fatalf("%d entries stayed queued behind a block that may fail, want both", len(nd.pendingEntries))
+		}
+		nd.dropCommitted(&chain.Block{Entries: []ports.Entry{direct}})
+		if n := len(nd.pendingEntries); n != wantAfter || nd.pendingEntries[n-1].E.Root != other.Root {
+			t.Fatalf("after the spend committed %d entries are queued, want %d", n, wantAfter)
+		}
 	}
-	if len(designee.pendingEntries) != 2 {
-		t.Fatalf("%d entries stayed queued behind a block that may fail, want both", len(designee.pendingEntries))
-	}
-	designee.dropCommitted(&chain.Block{Entries: []ports.Entry{direct}})
-	if len(designee.pendingEntries) != 1 || designee.pendingEntries[0].E.Root != other.Root {
-		t.Fatalf("after the spend committed %d entries are queued, want only the one on another token", len(designee.pendingEntries))
-	}
+	t.Run("tokens required", func(t *testing.T) {
+		r := newTokenRig(t)
+		direct := r.entry(t, "direct-spend", r.server.ID())
+		queued := mkEntry("queued-spend")
+		queued.Token = direct.Token
+		check(t, r.server, direct, queued, r.entry(t, "another-token", r.server.ID()), 1)
+	})
+	t.Run("tokens optional", func(t *testing.T) {
+		designee, _, _, _ := renewalNet(t)
+		direct, queued, other := mkEntry("direct-spend"), mkEntry("queued-spend"), mkEntry("another-token")
+		direct.Token = &ports.PublishToken{Serial: []byte("one-serial")}
+		queued.Token = direct.Token
+		other.Token = &ports.PublishToken{Serial: []byte("two-serial")}
+		check(t, designee, direct, queued, other, 2)
+	})
 }
