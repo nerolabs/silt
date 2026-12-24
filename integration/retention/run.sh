@@ -117,6 +117,7 @@ cleanup() {
   if [ -n "${KEEP_LOGS:-}" ]; then
     mkdir -p "$KEEP_LOGS"
     for v in v1 v2 v3 v4; do dc logs -t --no-color "$v" >"$KEEP_LOGS/$v.log" 2>&1; done
+    for v in v1 v2 v3 v4; do dc cp "$v:/data/debug.log" "$KEEP_LOGS/$v.debug.log" || echo "KEEP_LOGS: no debug.log from $v"; done
   fi
   ft_sweep "$PROJECT"
   rm -f "$(dirname "$0")/silt"
