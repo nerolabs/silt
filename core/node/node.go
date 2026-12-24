@@ -198,7 +198,8 @@ type Config struct {
 	// mempool, or after a commit leaves entries waiting, instead of only on the sync
 	// sweep. On the sweep alone a block follows its work by up to ChainSyncInterval,
 	// which capped the chain at one entry budget per interval. The delay batches the
-	// entries that arrive close together into one block. 0 = sweep only.
+	// entries that arrive close together into one block. A peer's bond registration is offered
+	// too, but only once the head has been still for ChainSyncInterval. 0 = sweep only.
 	ProposeDelay ports.Duration
 	// BootstrapRetryInterval is how often an ISOLATED node (empty routing table)
 	// re-runs the Kademlia join against its original -bootstrap seeds. silt's
@@ -1234,6 +1235,11 @@ type Node struct {
 	// held request is never held twice.
 	parkedProposals []parkedProposal
 	answeringParked bool
+	// headSeen is the head this node last noticed and headSeenAt when it first did; renewalArmed is
+	// set while a renewal's offer is scheduled (eagerpropose.go).
+	headSeen     ports.Hash
+	headSeenAt   ports.Time
+	renewalArmed bool
 	// proposeArmed is set while a ProposeDelay offer is scheduled (eagerpropose.go).
 	proposeArmed bool
 	onSlash      func(culprit ports.NodeID, height uint64)

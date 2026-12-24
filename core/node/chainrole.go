@@ -706,6 +706,7 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 		n.reply(from, msg, ports.Message{Kind: ports.MsgCommitAck, OK: ok})
 		if ok {
 			n.answerParkedProposals(func(parkedProposal) bool { return true })
+			n.noteHead()
 			n.offerProposal()
 		}
 	case ports.MsgGetChain:
@@ -864,6 +865,7 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 					// about.
 					d := chain.AnswerDigestOf(reg.Answer)
 					n.send(from, ports.Message{Kind: ports.MsgHaveBondReg, HeldRegs: []ports.Hash{d}})
+					n.offerRenewal() // a quiet chain's designee need not wait for its next sweep
 				}
 				n.maybeProposeAtRound() // a designee that already holds its round certificate proposes now
 			}
@@ -1922,6 +1924,7 @@ func (n *Node) gatherTwoPhase(b *chain.Block, attesters, broadcast []ports.NodeI
 				n.offerStackedStep()
 				n.retainWitnessHead()
 				n.broadcastCommit(b, broadcast, func() { done(nil) })
+				n.noteHead()
 				n.offerProposal()
 				return
 			}
@@ -2763,6 +2766,7 @@ func (n *Node) chainSyncTick() {
 	if len(peers) > 0 {
 		was := n.chainHeadHash()
 		n.SyncChain(peers, func(added int, _ error) {
+			n.noteHead()
 			// A changed head is reported even when no block was added: an equal-height reorg
 			// replaces the head without lengthening the chain, and the caller persists on this call.
 			if (added > 0 || n.chainHeadHash() != was) && n.chainSyncOnCatchUp != nil {
