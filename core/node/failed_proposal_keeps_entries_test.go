@@ -3,6 +3,7 @@ package node
 import (
 	"testing"
 
+	"github.com/nerolabs/silt/core/chain"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -42,6 +43,27 @@ func TestAFailedProposalKeepsTheEntriesItCarried(t *testing.T) {
 	for i, nd := range append([]*Node{designee}, peers...) {
 		if len(nd.pendingEntries) != 0 {
 			t.Fatalf("validator %d still queues an entry that has committed", i)
+		}
+	}
+}
+
+// TWO QUEUED ENTRIES SPENDING ONE TOKEN DO NOT BOTH WAIT BEHIND A FAILING BLOCK. The first is
+// folded and stays queued. The second could never commit after it, and kept, it would escape the
+// time and count bounds on entries waiting for a signer's key.
+func TestAnEntrySpendingAFoldedTokenLeavesTheQueue(t *testing.T) {
+	designee, _, _, _ := renewalNet(t)
+	first, second := mkEntry("first-spend"), mkEntry("second-spend")
+	tok := &ports.PublishToken{Serial: []byte("one-serial")}
+	first.Token, second.Token = tok, tok
+	designee.pendingEntries = []pendingEntry{{E: first}, {E: second, KeyWait: true}}
+	for attempt := 1; attempt <= 2; attempt++ { // a failed attempt folds again
+		var b chain.Block
+		designee.foldPendingEntries(&b)
+		if len(b.Entries) != 1 || b.Entries[0].Root != first.Root {
+			t.Fatalf("attempt %d folded %d entries, want the first spend alone", attempt, len(b.Entries))
+		}
+		if len(designee.pendingEntries) != 1 || designee.pendingEntries[0].E.Root != first.Root {
+			t.Fatalf("attempt %d left %d entries queued, want the first spend alone", attempt, len(designee.pendingEntries))
 		}
 	}
 }

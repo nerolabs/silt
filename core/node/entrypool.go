@@ -179,7 +179,8 @@ func (n *Node) foldPendingEntries(b *chain.Block) {
 			continue
 		}
 		if pe.E.Token != nil && serials[string(pe.E.Token.Serial)] {
-			kept = append(kept, pe) // dead only if this block commits; the next fold then drops it
+			// Its serial is spent by an entry ahead of it, which stays queued if this block fails, so
+			// it could never win. Kept, it would also slip past the key wait's bounds below.
 			continue
 		}
 		if err := n.chain.ValidateEntry(pe.E); err != nil {

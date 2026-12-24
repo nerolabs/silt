@@ -1065,12 +1065,12 @@ func TestModelCheck_EntryLaneWorklessDesigneeMustCommitWithinFPlus1Rounds(t *tes
 				"so only replicated arming (A) could have moved it. Consensus-adjacent, research-gated "+
 				"(build-immutable #6).", i, contested, armed)
 		}
-		// The seat's round may have been entered via a relayed certificate (acceptRoundCert enters
-		// the round itself, c710776) rather than its OWN advanceToRound broadcast.
+		// Its own envelope shows the seat took part in the round. It does not show that this seat's
+		// timer fired first: catch-up and a relayed certificate record one too. What pins arming is
+		// the whole set moving while the armed seats' weight is below the catch-up bar.
 		if !ranOwn[i] {
 			t.Fatalf("REPRODUCED (arming): quiescent seat %d reached round %d but never recorded "+
-				"its OWN round-change envelope at height %d — it never ran its own "+
-				"pacemaker (maybeAdvanceRound), only observed others'.", i, reached[i], contested)
+				"its OWN round-change envelope at height %d — it only observed others'.", i, reached[i], contested)
 		}
 	}
 
