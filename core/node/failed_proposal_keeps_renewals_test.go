@@ -71,13 +71,7 @@ func TestAFailedProposalKeepsTheRenewalsItCarried(t *testing.T) {
 	if len(designee.pendingBondRegs) != 1 || !peers[0].ownRegAcks[designee.ID()] {
 		t.Fatalf("premise: the designee holds %d renewals and its receipt is %v", len(designee.pendingBondRegs), peers[0].ownRegAcks[designee.ID()])
 	}
-	propose := func() error {
-		prev, height := designee.chain.Head()
-		got := errNoAnswer
-		designee.proposeBlock(&chain.Block{Version: chain.BlockVersion, Height: height, Prev: prev}, all, all, 0, func(err error) { got = err })
-		sched.RunUntil(sched.Now().Add(5 * ports.Second))
-		return got
-	}
+	propose := func() error { return proposeNow(designee, all, sched) }
 
 	designee.roundsFor().Round = 1 // entered, with no certificate held
 	if err := propose(); err == nil || err == errNoAnswer {
@@ -101,3 +95,68 @@ func TestAFailedProposalKeepsTheRenewalsItCarried(t *testing.T) {
 }
 
 var errNoAnswer = errors.New("the proposal never answered")
+
+// proposeNow has nd propose at its head and reports how the proposal ended.
+func proposeNow(nd *Node, all []ports.NodeID, sched *simclock.Scheduler) error {
+	prev, height := nd.chain.Head()
+	got := errNoAnswer
+	nd.proposeBlock(&chain.Block{Version: chain.BlockVersion, Height: height, Prev: prev}, all, all, 0, func(err error) { got = err })
+	sched.RunUntil(sched.Now().Add(5 * ports.Second))
+	return got
+}
+
+// A COMMITTED RENEWAL LEAVES EVERY VALIDATOR'S QUEUE, NOT ONLY THE PROPOSER'S.
+//
+// A submitter sends its renewal to every peer. A copy left on the others is work, so the next
+// designee proposes it again at once: blocks 35 to 37 of one retention run landed inside 0.3 s
+// carrying the same validators' renewals, and a live validator's standing, counted in blocks,
+// lapsed. A renewal newer than the committed one must stay.
+func TestACommittedRenewalLeavesEveryValidatorsQueue(t *testing.T) {
+	designee, peers, all, sched := renewalNet(t)
+	peers[0].SubmitBondRenewal(all)
+	sched.RunUntil(sched.Now().Add(5 * ports.Second))
+	for i, p := range peers[1:] {
+		if len(p.pendingBondRegs) != 1 {
+			t.Fatalf("premise: validator %d holds %d renewals, want its copy", i+1, len(p.pendingBondRegs))
+		}
+	}
+	newer := peers[2].pendingBondRegs[0].R
+	newer.Sig = append([]byte(nil), newer.Sig...)
+	newer.Sig[0] ^= 1 // stands for a later registration of the same validator
+	peers[2].pendingBondRegs[0].R = newer
+
+	if err := proposeNow(designee, all, sched); err != nil {
+		t.Fatalf("premise: the proposal did not commit: %v", err)
+	}
+	if len(peers[1].pendingBondRegs) != 0 {
+		t.Fatal("a validator still holds a renewal another validator's block committed, and would propose it again")
+	}
+	if len(peers[2].pendingBondRegs) != 1 {
+		t.Fatal("committing one renewal dropped a different one from the same validator")
+	}
+}
+
+// A REGISTRATION THAT ONLY THE WHOLE BLOCK'S RULES REFUSE DOES NOT STAY TO REFUSE EVERY BLOCK.
+//
+// Each queued registration is checked alone, and a block is held to more than that. Here a peer's
+// registration carries a digest field its block may not. The proposal is refused by this node's own
+// rules, and at a head that stands still it would be refused on every later turn.
+func TestARegistrationTheBlockRefusesIsNotFoldedAgain(t *testing.T) {
+	designee, peers, all, sched := renewalNet(t)
+	peers[0].SubmitBondRenewal(all)
+	peers[1].SubmitBondRenewal(all)
+	sched.RunUntil(sched.Now().Add(5 * ports.Second))
+	if len(designee.pendingBondRegs) != 2 {
+		t.Fatalf("premise: the designee holds %d renewals, want 2", len(designee.pendingBondRegs))
+	}
+	designee.pendingBondRegs[0].R.AnswerDigest = &ports.Hash{1}
+	if !designee.chain.ValidateBondReg(designee.pendingBondRegs[0].R) {
+		t.Fatal("premise: the registration must pass alone")
+	}
+	if err := proposeNow(designee, all, sched); err == nil || err == errNoAnswer {
+		t.Fatalf("premise: the block answered %v, want a refusal by its proposer's own rules", err)
+	}
+	if n := len(designee.pendingBondRegs); n != 0 {
+		t.Fatalf("%d registrations stayed queued behind a block this node refuses, to be refused again every turn", n)
+	}
+}
