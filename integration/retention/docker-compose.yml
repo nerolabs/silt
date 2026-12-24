@@ -87,7 +87,7 @@ services:
                                   # so the bonded set the TTL prunes is unaffected.
       - -capacity=1G
       - -mdns=false
-      - -log=info
+      - -log=debug
     volumes:
       - data1:/data
     networks:
@@ -120,7 +120,7 @@ services:
       - -epoch-blocks=8           # epochs on: a network with anchors must run them
       - -capacity=1G
       - -mdns=false
-      - -log=info
+      - -log=debug
     volumes:
       - data2:/data
     networks:
@@ -153,7 +153,7 @@ services:
       - -epoch-blocks=8           # epochs on: a network with anchors must run them
       - -capacity=1G
       - -mdns=false
-      - -log=info
+      - -log=debug
     volumes:
       - data3:/data
     networks:
@@ -189,7 +189,7 @@ services:
       - -epoch-blocks=8           # epochs on: a network with anchors must run them
       - -capacity=1G
       - -mdns=false
-      - -log=info
+      - -log=debug
     volumes:
       - data4:/data
     networks:
