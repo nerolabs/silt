@@ -294,7 +294,9 @@ fi
 if [ "$DECAY_OK" -ne 0 ] && [ $(( ${H_DECAY:-0} - ${H_STOP:-0} )) -le "$BOND_TTL" ]; then
   for svc in v1 v2 v3; do
     echo "  ${svc}: height $(head_height "$svc"); last log lines:"
-    dc logs --tail 25 "$svc" 2>&1 | sed "s/^/    ${svc}: /"
+    # The node writes its consensus lines to its store's debug.log, not to the container's output.
+    dc exec -T "$svc" grep -E 'bond renewal|bond-reg|round-c|new-view|propose|gather|block committed' /data/debug.log 2>&1 \
+      | tail -40 | cut -c1-240 | sed "s/^/    ${svc}: /"
   done
   fail "the chain advanced only $(( ${H_DECAY:-0} - ${H_STOP:-0} )) block(s) (height ${H_STOP} → ${H_DECAY}) in ${DECAY_BUDGET}s after v4 stopped, and v4's standing cannot lapse until more than ${BOND_TTL} commit. The TTL sweep runs inside block application, so this window cannot show decay — this is a liveness failure of the three survivors, not a decay result. Their last log lines are above."
 fi
