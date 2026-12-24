@@ -174,12 +174,6 @@ func (n *Node) foldPendingEntries(b *chain.Block) {
 	kept := n.pendingEntries[:0]
 	held := 0
 	for _, pe := range n.pendingEntries {
-		inBlock := roots[pe.E.Root] // the caller put it there
-		if !inBlock && pe.E.Token != nil && serials[string(pe.E.Token.Serial)] {
-			// Its serial is spent by an entry ahead of it, which stays queued if this block fails, so
-			// it could never win. Kept, it would also slip past the key wait's bounds below.
-			continue
-		}
 		if err := n.chain.ValidateEntry(pe.E); err != nil {
 			// A token this node could not check yet (a signer's key not held, or being
 			// re-checked) is not dead weight: hold the entry, fetch the keys, re-fold later.
@@ -193,8 +187,10 @@ func (n *Node) foldPendingEntries(b *chain.Block) {
 			continue
 		}
 		pe.KeyWait = false
-		if inBlock {
-			kept = append(kept, pe) // the block may still fail
+		if roots[pe.E.Root] || (pe.E.Token != nil && serials[string(pe.E.Token.Serial)]) {
+			// This block already carries it, or spends its serial. The block may still fail, so it
+			// waits, after the checks above so that the key wait's bounds count it.
+			kept = append(kept, pe)
 			continue
 		}
 		sz := int64(chain.EntryBytes(pe.E))
@@ -274,20 +270,25 @@ func (n *Node) dropCommitted(b *chain.Block) {
 	n.dropEntries(b.Entries)
 }
 
-// dropEntries takes entries off the queue, by root as the queue dedups them. A copy of a committed
-// entry would only be dropped at the next fold, and until then it counts as work: it arms the
-// drain and the round clock for a block that would carry nothing.
+// dropEntries takes entries off the queue, by root as the queue dedups them, and with them any
+// entry that spends the same token. One left behind would only be dropped at the next fold, and
+// until then it counts as work: it arms the drain and the round clock for a block that would carry
+// nothing.
 func (n *Node) dropEntries(entries []ports.Entry) {
 	if len(entries) == 0 || len(n.pendingEntries) == 0 {
 		return
 	}
-	gone := make(map[ports.Hash]bool, len(entries))
+	roots := make(map[ports.Hash]bool, len(entries))
+	serials := map[string]bool{}
 	for i := range entries {
-		gone[entries[i].Root] = true
+		roots[entries[i].Root] = true
+		if entries[i].Token != nil {
+			serials[string(entries[i].Token.Serial)] = true
+		}
 	}
 	kept := n.pendingEntries[:0:0]
 	for _, pe := range n.pendingEntries {
-		if !gone[pe.E.Root] {
+		if !roots[pe.E.Root] && (pe.E.Token == nil || !serials[string(pe.E.Token.Serial)]) {
 			kept = append(kept, pe)
 		}
 	}
