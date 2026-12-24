@@ -864,6 +864,7 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 					// about.
 					d := chain.AnswerDigestOf(reg.Answer)
 					n.send(from, ports.Message{Kind: ports.MsgHaveBondReg, HeldRegs: []ports.Hash{d}})
+					n.offerRenewal() // round 0's designee need not wait for its next sweep
 				}
 				n.maybeProposeAtRound() // a designee that already holds its round certificate proposes now
 			}
