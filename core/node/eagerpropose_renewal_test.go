@@ -44,6 +44,7 @@ func renewalNet(t *testing.T, delay ports.Duration) (designee *Node, peers []*No
 		nd.EnableChain(ch, id.Signer())
 		nd.EnableObjectiveChain()
 		nd.chainSyncSeed = all
+		nd.noteHead()
 		nodes[id.NodeID()] = nd
 	}
 	_, next := nodes[all[0]].chain.Head()
@@ -59,13 +60,14 @@ func renewalNet(t *testing.T, delay ports.Duration) (designee *Node, peers []*No
 	return nodes[d], peers, all, sched
 }
 
-// A PEER'S RENEWAL REACHING THE DESIGNEE IS PROPOSED WITHOUT WAITING FOR A SWEEP.
+// A PEER'S RENEWAL REACHING THE DESIGNEE OF A QUIET CHAIN IS PROPOSED WITHOUT WAITING FOR A SWEEP.
 //
-// No node here sweeps, so on the sweep alone nothing is ever proposed. Two peers submit their
-// registrations over the wire; the designee must commit both in one block within ProposeDelay and
-// a moment for the gather, and then stay quiet.
-func TestAPeersRenewalIsProposedByTheDesigneeWithoutASweep(t *testing.T) {
+// No node here sweeps, so on the sweep alone nothing is ever proposed. The chain has been still
+// for a whole interval when two peers submit their registrations over the wire. The designee must
+// commit both in one block, inside round 0's second interval, and then stay quiet.
+func TestAQuietChainsDesigneeProposesAPeersRenewalWithoutASweep(t *testing.T) {
 	designee, peers, all, sched := renewalNet(t, ports.Second)
+	sched.RunUntil(sched.Now().Add(designee.cfg.ChainSyncInterval))
 	_, before := designee.chain.Head()
 	peers[0].SubmitBondRenewal(all)
 	peers[1].SubmitBondRenewal(all)
@@ -87,9 +89,32 @@ func TestAPeersRenewalIsProposedByTheDesigneeWithoutASweep(t *testing.T) {
 		}
 	}
 
-	sched.RunUntil(sched.Now().Add(60 * ports.Second))
+	sched.RunUntil(sched.Now().Add(120 * ports.Second))
 	if _, end := designee.chain.Head(); end != after {
-		t.Fatalf("with no new renewal the next height moved %d -> %d: an offer must follow an arrival, never a commit", after, end)
+		t.Fatalf("with no new renewal the next height moved %d -> %d", after, end)
+	}
+}
+
+// A MOVING CHAIN IS NOT HURRIED, AND ITS OFFER IS DEFERRED RATHER THAN DROPPED.
+//
+// A renewal that lands just after a block must not be proposed at once: that let blocks outrun the
+// sweep live validators renew on, and one lost its standing. Once the chain has then been still
+// for a whole interval, the same renewal, never re-sent, must be proposed.
+func TestARenewalOfferWaitsOutAQuietIntervalAfterABlock(t *testing.T) {
+	designee, peers, all, sched := renewalNet(t, ports.Second)
+	interval := designee.cfg.ChainSyncInterval
+	_, before := designee.chain.Head()
+	peers[0].SubmitBondRenewal(all) // the head was first seen at this instant
+	sched.RunUntil(sched.Now().Add(interval - ports.Second))
+	if len(designee.pendingBondRegs) != 1 {
+		t.Fatalf("premise: the designee holds %d renewals, want 1", len(designee.pendingBondRegs))
+	}
+	if _, h := designee.chain.Head(); h != before {
+		t.Fatalf("a renewal was proposed %v after the head moved, inside the quiet interval", interval-ports.Second)
+	}
+	sched.RunUntil(sched.Now().Add(10 * ports.Second))
+	if _, h := designee.chain.Head(); h != before+1 {
+		t.Fatalf("next height %d -> %d: the offer was dropped instead of deferred", before, h)
 	}
 }
 
@@ -103,7 +128,7 @@ func TestARenewalOfferLeavesTheOtherValidatorsQuiet(t *testing.T) {
 		}
 	}
 	peers[0].SubmitBondRenewal(others) // the designee never hears of it
-	sched.RunUntil(sched.Now().Add(10 * ports.Second))
+	sched.RunUntil(sched.Now().Add(2 * designee.cfg.ChainSyncInterval))
 	for _, p := range peers {
 		if p.Stats.DrainProposalsArmed != 0 || p.drainWaitSweeps != 0 {
 			t.Fatalf("a validator that is not the designee acted on an offer (proposals %d, wait %d)", p.Stats.DrainProposalsArmed, p.drainWaitSweeps)
@@ -119,11 +144,11 @@ func TestARenewalArmsNoOfferWhenTheDelayIsOff(t *testing.T) {
 	designee, peers, all, sched := renewalNet(t, 0)
 	_, before := designee.chain.Head()
 	peers[0].SubmitBondRenewal(all)
-	sched.RunUntil(sched.Now().Add(10 * ports.Second))
+	sched.RunUntil(sched.Now().Add(2 * designee.cfg.ChainSyncInterval))
 	if len(designee.pendingBondRegs) != 1 {
 		t.Fatalf("premise: the designee holds %d renewals, want 1", len(designee.pendingBondRegs))
 	}
-	if _, after := designee.chain.Head(); after != before || designee.proposeArmed {
+	if _, after := designee.chain.Head(); after != before || designee.renewalArmed {
 		t.Fatal("a renewal armed an offer with ProposeDelay off")
 	}
 }
