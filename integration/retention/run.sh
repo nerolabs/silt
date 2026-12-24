@@ -114,6 +114,11 @@ PROJECT=retention
 dc() { docker compose -p "$PROJECT" "$@"; }
 cleanup() {
   [ "${KEEP:-0}" = 1 ] && { echo "KEEP=1 — topology left up; tear it down with: docker compose -p ${PROJECT} down -v"; return 0; }
+  if [ -n "${KEEP_LOGS:-}" ]; then
+    mkdir -p "$KEEP_LOGS"
+    for v in v1 v2 v3 v4; do dc logs -t --no-color "$v" >"$KEEP_LOGS/$v.log" 2>&1; done
+    for v in v1 v2 v3 v4; do dc cp "$v:/data/debug.log" "$KEEP_LOGS/$v.debug.log" || echo "KEEP_LOGS: no debug.log from $v"; done
+  fi
   ft_sweep "$PROJECT"
   rm -f "$(dirname "$0")/silt"
 }
@@ -142,6 +147,17 @@ min_bonded_since_full() { # min_bonded_since_full <svc> <full>
 }
 
 head_height() { dc exec -T "$1" silt chain-status -store /data 2>/dev/null | awk '/head height/{print $3}' | tr -d '\r'; }
+
+# What the three survivors were doing, for a leg 3 that stalled. A node writes its
+# consensus lines to its store's debug.log, not to the container's output.
+survivors_logs() {
+  local svc
+  for svc in v1 v2 v3; do
+    echo "  ${svc}: height $(head_height "$svc"); last consensus lines:"
+    dc exec -T "$svc" grep -E 'bond renewal|bond-reg|round-c|new-view|propose|gather|block committed' /data/debug.log 2>&1 \
+      | tail -40 | cut -c1-240 | sed "s/^/    ${svc}: /"
+  done
+}
 
 # Block until a service's committed bonded set reaches N, printing progress so a
 # slow run is legible rather than silent. Echoes the value it actually reached.
@@ -286,16 +302,14 @@ echo "  height ${H_STOP} → ${H_DECAY}; bonded=${DECAYED}"
 # chain is not a denial, and a counter that fell while the chain stood still
 # would not have come from the sweep, which runs inside block application.
 if [ "${H_DECAY:-0}" -le "${H_STOP:-0}" ]; then
+  survivors_logs
   fail "the chain did not advance past height ${H_STOP} after v4 stopped (now ${H_DECAY}). The TTL sweep runs inside block application, so with no blocks there is no eviction to observe — this is a liveness failure of the three survivors, not a decay result."
 fi
 # v4's last renewal can be in the block it stopped at, so its standing cannot lapse
 # until more than BOND_TTL blocks commit after that. A window of BOND_TTL blocks or
 # fewer in which v4 kept its standing says nothing about decay either way.
 if [ "$DECAY_OK" -ne 0 ] && [ $(( ${H_DECAY:-0} - ${H_STOP:-0} )) -le "$BOND_TTL" ]; then
-  for svc in v1 v2 v3; do
-    echo "  ${svc}: height $(head_height "$svc"); last log lines:"
-    dc logs --tail 25 "$svc" 2>&1 | sed "s/^/    ${svc}: /"
-  done
+  survivors_logs
   fail "the chain advanced only $(( ${H_DECAY:-0} - ${H_STOP:-0} )) block(s) (height ${H_STOP} → ${H_DECAY}) in ${DECAY_BUDGET}s after v4 stopped, and v4's standing cannot lapse until more than ${BOND_TTL} commit. The TTL sweep runs inside block application, so this window cannot show decay — this is a liveness failure of the three survivors, not a decay result. Their last log lines are above."
 fi
 if [ "$DECAY_OK" -ne 0 ]; then
