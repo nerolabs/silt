@@ -78,9 +78,10 @@
   <p><b>4. Check that they agree.</b> Each anchor prints its network on start-up, and the tag must be
   the same on all of them. With the default rules, each validator's storage bond is a <b>stacked
   bond</b>, which stops any identity claiming more storage than it holds by more than about 4%. On
-  first start each anchor seals its bond before blocks commit, then proves it on chain layer by layer,
-  each layer's challenge drawn from the validators' own proposals a few blocks later. On a small
-  shared-core cloud machine expect about as long as sealing takes, about 11 minutes.</p>
+  first start each anchor seals its bond before blocks commit, which takes about
+  11 minutes on a small shared-core cloud machine, then proves it on chain in four layers. Each layer
+  waits for a draw that opens at most every 12 hours by default, so <b>becoming a validator takes up
+  to about 2 days</b>. Storing, serving, publishing and fetching don't wait for it.</p>
   <p><b>5. Publish the joining command and the tag.</b> Give people this, with your values in it:</p>
   <pre><code>silt daemon -join -bootstrap ID_A@HOST:4001 -expect-network 974c0f88ad62 \
   -store /var/lib/silt -capacity 50G</code></pre>

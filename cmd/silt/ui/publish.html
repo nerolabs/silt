@@ -78,7 +78,7 @@ go.onclick = async () => {
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || r.status);
     msg.innerHTML = `
-      <p class="ok" style="margin:0.6rem 0">✓ ${j.name} scattered — ${j.placed} chunk replicas placed</p>
+      <p class="ok" style="margin:0.6rem 0">✓ ${siltRender.esc(j.name)} scattered — ${j.placed} chunk replicas placed</p>
       <p class="dim" style="margin:0 0 0.6rem">${j.caretaker
         ? (j.careSaved === undefined ? "This node is repairing lost pieces now. Keep the care link."
           : j.careSaved === false
@@ -86,17 +86,29 @@ go.onclick = async () => {
           : "This node is repairing lost pieces. Keep -care-published enabled on restart to resume care from the saved link.")
         : "⚠ no caretaker running — redundancy will decay. Give the care link below to another node to run -care. This daemon does not care for its own publishes by default: caring announces its identity next to the file, which links you to it."}</p>
       <h2>silt link — share to grant reading</h2>
-      <div class="linkbox" onclick="copy(this)">${j.link}</div>
+      <div class="linkbox" onclick="copy(this)">${siltRender.esc(j.link)}</div>
       <h2>care link — grants repair &amp; audit, cannot decrypt</h2>
-      <div class="linkbox" onclick="copy(this)">${j.careLink}</div>
+      <div class="linkbox" onclick="copy(this)">${siltRender.esc(j.careLink)}</div>
+      <p class="note" id="copynote" role="status"></p>
       <p class="note">Click a link to copy. Lose the silt link and the file is
       noise forever — the network cannot help you; that is the point of it.</p>`;
   } catch (e) {
-    msg.innerHTML = `<p class="bad">✗ ${e.message}</p>`;
+    msg.innerHTML = `<p class="bad">✗ ${siltRender.esc(e.message)}</p>`;
   }
   busy = false; updateButton();
 };
-function copy(el) { navigator.clipboard.writeText(el.textContent); el.style.borderColor = "var(--ok)"; }
+async function copy(el) {
+  const note = document.getElementById("copynote");
+  try {
+    await navigator.clipboard.writeText(el.textContent);
+    el.style.borderColor = "var(--ok)";
+    if (note) note.textContent = "Copied.";
+  } catch (e) {
+    const r = document.createRange(); r.selectNodeContents(el);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    if (note) note.textContent = "Your browser blocked the copy. The link is selected: copy it from the keyboard.";
+  }
+}
 </script>
 </body>
 </html>

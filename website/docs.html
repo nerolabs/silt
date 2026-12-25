@@ -105,7 +105,6 @@ siltcare:v1:<span class="o">&lt;root&gt;</span>:<span class="g">&lt;layout-key&g
   <table>
     <tr><th class="mono">endpoint</th><th>does</th></tr>
     <tr><td class="mono">GET /lookup?root=…</td><td>Resolve a root to its registry entry, or 404.</td></tr>
-    <tr><td class="mono">GET /all</td><td>Every registered entry.</td></tr>
     <tr><td class="mono">POST /publish</td><td>Propose an entry; commits only with quorum. Answers 402 if the entry's publish fee isn't covered by credit.</td></tr>
   </table>
   <p>The registry reference clients use is <span class="mono">&lt;host-ID&gt;@https://host:port</span> —
@@ -120,7 +119,7 @@ siltcare:v1:<span class="o">&lt;root&gt;</span>:<span class="g">&lt;layout-key&g
   history can't be edited in the middle without forging everything after it. A
   block commits only when an intersecting quorum of the network's validators has
   signed it:</p>
-  <pre class="code">before the hand-off:  every launch anchor but a third of them (3 of 4, 4 of 5)
+  <pre class="code">before the hand-off:  all but a third of the validators (3 of 4, 4 of 5), and most of the launch anchors
 after the hand-off:   more than &frac23; of the frozen epoch's committed bonded weight</pre>
   <p>A vote is a hybrid signature (Ed25519 and ML-DSA-44, both required) over the
   block hash, the vote's phase and round, and the network's chain ID. The block

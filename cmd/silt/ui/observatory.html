@@ -136,7 +136,7 @@ async function observe() {
 
   // Per-daemon table
   document.querySelector("#daemons tbody").innerHTML = results.map(r => r.dead
-    ? `<tr><td class="mono">${r.u}</td><td colspan=5 class="bad">unreachable</td></tr>`
+    ? `<tr><td class="mono">${siltRender.esc(r.u)}</td><td colspan=5 class="bad">unreachable</td></tr>`
     : `<tr><td class="mono">${r.status.id.slice(0,16)}…</td>
         <td>${roleCell(r.status)}</td>
         <td>${r.status.capTotal ? fmtB(r.status.capUsed)+" / "+fmtB(r.status.capTotal) : "∞"}</td>

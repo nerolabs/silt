@@ -31,6 +31,12 @@
 
   <h2>Upcoming</h2>
   <ul>
+    <li><b>A file's index is protected like its data.</b> The manifest, the list of a file's pieces, is
+      now erasure-coded: any 10 of every 16 of its pieces rebuild it. Before, it was only copied.</li>
+    <li><b>A failed block no longer loses what it carried.</b> Publishes and bond renewals stay queued
+      until a block that carries them commits.</li>
+    <li><b>Settings survive a restart.</b> The daily serving limit keeps its count, and
+      <code>-care-published</code> resumes care of the files a node published.</li>
     <li><b>Post-quantum.</b> Every signature in the current block format is hybrid Ed25519 +
       ML-DSA-44, and both halves must verify. Connections use TLS 1.3 with the hybrid X25519 +
       ML-KEM-768 key exchange, and each side then proves its hybrid key over the session. Files stay

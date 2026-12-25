@@ -16,6 +16,12 @@
   if (typeof module === "object" && module.exports) module.exports = api;
   root.siltRender = api;
 })(typeof self !== "undefined" ? self : this, function () {
+  // esc makes a string safe to place in markup. A filename, a label and an error message are all
+  // text someone else can choose.
+  function esc(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
   function fmtB(b) {
     b = Number(b) || 0;
     return b >= 1 << 30 ? (b / (1 << 30)).toFixed(2) + " GB"
@@ -288,7 +294,7 @@
     el.hidden = !line;
   }
 
-  return { fmtB, fmtDur, withheld, statusCards, prereleaseBanner, otherValidatorWarning, publishingNotice, networkLine, showNetwork, observatoryTotals, servedCell, libraryGetCell,
+  return { esc, fmtB, fmtDur, withheld, statusCards, prereleaseBanner, otherValidatorWarning, publishingNotice, networkLine, showNetwork, observatoryTotals, servedCell, libraryGetCell,
     solvencyCell, economyObjects, marginCard, selfFundingCard, washCard, gossipCell,
     tierShareCell, edgeShareCell, WITHHELD_HINT, LINK_WITHHELD_HINT };
 });

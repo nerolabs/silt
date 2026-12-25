@@ -28,6 +28,7 @@
   </div>
   <div id="msg"></div>
 </main>
+<script src="render.js"></script>
 <script>
 const go = document.getElementById("go"), msg = document.getElementById("msg");
 fetch("/api/status").then(r => r.json()).then(s => {
@@ -52,9 +53,10 @@ go.onclick = async () => {
     const a = document.createElement("a");
     a.href = url; a.download = (link.split(":")[2] || "file").slice(0, 16) + ".bin";
     a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
     msg.innerHTML = `<p class="ok">✓ ${blob.size} bytes retrieved, verified, decrypted — downloading</p>`;
   } catch (e) {
-    msg.innerHTML = `<p class="bad">✗ ${e.message}</p>`;
+    msg.innerHTML = `<p class="bad">✗ ${siltRender.esc(e.message)}</p>`;
   }
   go.disabled = false;
 };

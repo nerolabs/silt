@@ -61,7 +61,7 @@ async function refresh() {
         ? `<span class="ok">registered</span>`
         : `<span class="warn">not registered here</span>`;
       return `<tr>
-        <td>${f.label ? f.label.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") : '<span class="dim">unnamed</span>'}</td>
+        <td>${f.label ? siltRender.esc(f.label) : '<span class="dim">unnamed</span>'}</td>
         <td class="mono">${f.root.slice(0,24)}…</td>
         <td>${lib.listingKnown && f.onChain ? fmtB(f.fileSize) : "—"}</td>
         <td>${status}</td>
@@ -95,7 +95,7 @@ document.getElementById("add").onclick = async () => {
   const r = await fetch("/api/library/add", { method: "POST", body: fd });
   const j = await r.json();
   const msg = document.getElementById("msg");
-  if (!r.ok) { msg.innerHTML = `<p class="bad">✗ ${j.error}</p>`; return; }
+  if (!r.ok) { msg.innerHTML = `<p class="bad">✗ ${siltRender.esc(j.error)}</p>`; return; }
   msg.innerHTML = "";
   document.getElementById("link").value = ""; document.getElementById("label").value = "";
   refresh();
@@ -103,7 +103,14 @@ document.getElementById("add").onclick = async () => {
 
 async function remove(root) {
   const fd = new FormData(); fd.append("root", root);
-  await fetch("/api/library/remove", { method: "POST", body: fd });
+  const msg = document.getElementById("msg");
+  try {
+    const r = await fetch("/api/library/remove", { method: "POST", body: fd });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+    msg.innerHTML = "";
+  } catch (e) {
+    msg.innerHTML = `<p class="bad">✗ Not removed: ${siltRender.esc(e.message)}</p>`;
+  }
   refresh();
 }
 

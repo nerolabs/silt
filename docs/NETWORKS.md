@@ -33,7 +33,7 @@ The genesis cannot be edited. Changing a network's rules means creating a new ne
   1 GiB of disk. A bigger bond (`-bond`) needs more memory to seal: about 1.5 GB plus twice the
   bond (a 1 GiB bond needs a 4 GB machine; on a 2 GB machine it never finishes sealing).
 - An untrusted network refuses to start with fewer than two anchors, so no single machine can
-  commit blocks alone. Until the hand-off, a block needs every anchor but a third of them
+  commit blocks alone. With only the anchors running, a block needs all but a third of them
   (rounded down): 2 of 2, 3 of 3, 3 of 4, 4 of 5. So a network keeps running with one anchor
   down only from four anchors up; with two or three, every anchor must be up.
 - Until the hand-off, the founders' anchors decide what enters the chain; a network hands off when its founders let it. silt makes that visible on chain; it can't force it. The hand-off happens at an epoch boundary once the network meets its maturity bar
@@ -152,7 +152,7 @@ Publish a file and fetch it back:
 
 ```
 silt swarm add photo.jpg -peers ID_A@HOST:4001 -registry ID_A@https://HOST:4100
-silt swarm get <link> -o photo.jpg -peers ID_A@HOST:4001 -registry ID_A@https://HOST:4100
+silt swarm get <link> -o photo-copy.jpg -peers ID_A@HOST:4001 -registry ID_A@https://HOST:4100
 ```
 
 Every `silt swarm` command prints the network it reached. A link names its network in a last
