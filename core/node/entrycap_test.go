@@ -40,8 +40,8 @@ func foldOn(t *testing.T, strict bool, budget int64, pending []ports.Entry) (fol
 
 // TestTheProposerFoldsWithinTheEntryCeiling: on a strict network the proposer never folds more entry
 // bytes than the genesis ceiling, whatever its own budget, so it never builds a block the network
-// refuses; the entries left over wait for the next block, and an entry larger than the ceiling,
-// which no block can carry, is dropped. Controls: one endorsed-size entry always folds, and a
+// refuses; every entry a block can carry stays queued until one commits it, and an entry larger than
+// the ceiling, which no block can carry, is dropped. Controls: one endorsed-size entry always folds, and a
 // network without strict payloads keeps the operator's budget.
 func TestTheProposerFoldsWithinTheEntryCeiling(t *testing.T) {
 	var pending []ports.Entry
@@ -53,7 +53,7 @@ func TestTheProposerFoldsWithinTheEntryCeiling(t *testing.T) {
 	for _, e := range folded {
 		sum += chain.EntryBytes(e)
 	}
-	if sum > chain.DefaultEntryBytesCap || len(folded) != 3 || kept != 2 {
+	if sum > chain.DefaultEntryBytesCap || len(folded) != 3 || kept != 5 {
 		t.Fatalf("a strict proposer must fold within the %d-byte ceiling: folded %d entries (%d bytes), kept %d", chain.DefaultEntryBytesCap, len(folded), sum, kept)
 	}
 	if one, _ := foldOn(t, true, 64<<10, pending[:1]); len(one) != 1 {
