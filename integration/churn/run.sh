@@ -41,7 +41,8 @@ FILE_BYTES=${FILE_BYTES:-20000000}
 #  holders leave every stripe a live replica after any few kills (coverage stays
 #  correctly fine and no repair is forced — the small-swarm coverage cliff).
 REPLICATION=${REPLICATION:-1}
-STEP_WAIT=${STEP_WAIT:-120}       # per-kill wait for a repair sweep (2 * 60s cadence + margin)
+STEP_WAIT=${STEP_WAIT:-120}       # wait for the forced repair of phase 3b (2 * 60s cadence + margin)
+KILL_WAIT=${KILL_WAIT:-600}       # limit on the caretaker finishing its answer to one kill
 STEADY_WAIT=${STEADY_WAIT:-75}    # let the caretaker's first sweep pass before baseline
 SETTLE=${SETTLE:-25}              # after 'stripe repaired', let the re-seed land
 
@@ -50,6 +51,9 @@ objcount() { docker exec "$1" sh -c 'find /data/objects -type f 2>/dev/null | wc
 # Repair events are logged at -log info to <store>/debug.log (NOT stdout), same
 # as the NAT harness reads relay splices from there.
 care_count() { docker exec "$CARE_CID" sh -c "grep -c \"$1\" /data/debug.log 2>/dev/null || true" | tr -d ' \r\n'; }
+# Stripes the caretaker saw over the slack in its newest sweep, finished or not.
+# It repairs them only when the next sweep agrees, so these are owed a repair.
+care_pending() { docker exec "$CARE_CID" sh -c "awk '/stripe repair pending confirmation/{p++} /repair pass complete/{last=p; p=0} END{print last+p+0}' /data/debug.log 2>/dev/null" | tr -d ' \r\n'; }
 care_last()  { docker exec "$CARE_CID" sh -c "grep \"$1\" /data/debug.log 2>/dev/null | tail -1" | tr -d '\r'; }
 cleanup() { [ "${KEEP:-0}" = 1 ] || dc down -v >/dev/null 2>&1 || true; }
 trap cleanup EXIT
@@ -257,22 +261,35 @@ for w in $(awk -v n="$WAVES" 'BEGIN{for(i=1;i<=n;i++)print i}'); do
     killed=$((killed + 1))
     prerepair=$(alive_total)
     echo "  killed holder ${victim:0:12} (held $vobj objects; #$killed killed, ${#ALIVE[@]} left); live-swarm objects now $prerepair"
-    echo "    waiting up to ${STEP_WAIT}s for a repair sweep…"
-    waited=0
-    while [ "$waited" -lt "$STEP_WAIT" ]; do
-      now=$(care_count 'stripe repaired')
-      if [ "${now:-0}" -gt "${before:-0}" ]; then forced=1; break; fi
+    # Wait for the caretaker to finish answering this kill before the next one.
+    # A repair takes two sweeps that agree, then a pass over every stripe. A kill
+    # that lands inside that pass takes pieces the repair is about to read, and
+    # the file is lost to the test's timing rather than to a repair defect. The
+    # first pass to finish may have started before the kill, so two must finish.
+    echo "    waiting up to ${KILL_WAIT}s for the caretaker to finish answering this kill…"
+    passes=$(care_count 'repair pass complete')
+    waited=0; answered=0
+    while [ "$waited" -lt "$KILL_WAIT" ]; do
+      done_passes=$(( $(care_count 'repair pass complete') - ${passes:-0} ))
+      if [ "$done_passes" -ge 2 ] && [ "$(care_pending)" = 0 ]; then answered=1; break; fi
       sleep 5; waited=$((waited + 5))
     done
-    [ "$forced" = 1 ] && break
+    now=$(care_count 'stripe repaired')
+    [ "${now:-0}" -gt "${before:-0}" ] && forced=1
+    if [ "$answered" != 1 ]; then
+      echo "FAIL: ${KILL_WAIT}s after a kill the caretaker had not finished answering it (passes=$done_passes pending=$(care_pending) repaired=${now:-0})."
+      finding_dump
+      pass=0; break 2
+    fi
     watching=$(care_count 'within repair slack')
     belowk=$(care_count 'repair below k')
     # If we killed so hard that a stripe dropped below k reachable shards before a
     # sweep could catch the repairable window, killing more only digs deeper. Stop.
     if [ "${belowk:-0}" -gt "${bk_before:-0}" ]; then
-      echo "    ⚠ 'repair below k' — killed past the k-of-n floor before a repair sweep landed (over-killed)."
-      overkilled=1; break
+      echo "    ⚠ 'repair below k' — this kill took a stripe past the k-of-n floor (over-killed)."
+      overkilled=1; forced=0; break
     fi
+    [ "$forced" = 1 ] && break
     echo "    still covered (watching=${watching:-0} belowk=${belowk:-0}) — killing another"
   done
 
