@@ -131,3 +131,27 @@ func objectiveAcceptAll(t *testing.T) *chain.Chain {
 	}
 	return c
 }
+
+// Claims on one root cannot fill the queue, even when the byte budget keeps every one of them out of
+// the block.
+func TestClaimsOnARootTheBudgetLeftOutDoNotPileUp(t *testing.T) {
+	designee, _, _, _ := renewalNet(t)
+	designee.chain = objectiveAcceptAll(t)
+	designee.cfg.MaxBondRegBytesPerBlock = 1 // room for the first registration and no other
+	head, _ := designee.chain.Head()
+	own, shared := ports.HashBytes([]byte("own")), ports.HashBytes([]byte("shared"))
+	var regs []chain.BondReg
+	for i, root := range []ports.Hash{own, shared, shared, shared} {
+		reg := chain.NewBondReg(identity.FromSeed(int64(62000+i)).Signer(), root, 2<<20, []byte("stub"), head, 0)
+		designee.queuePendingBondReg(reg)
+		regs = append(regs, reg)
+	}
+	b := &chain.Block{Prev: head, Height: 1}
+	designee.foldPeerBondRegs(b)
+	if len(b.BondRegs) != 1 {
+		t.Fatalf("premise: the block carries %d registrations, want 1", len(b.BondRegs))
+	}
+	if len(designee.pendingBondRegs) != 2 || designee.pendingBondRegs[1].R.ValidatorID() != regs[1].ValidatorID() {
+		t.Fatalf("%d registrations queued, want the embedded one and the first claim on the shared root", len(designee.pendingBondRegs))
+	}
+}

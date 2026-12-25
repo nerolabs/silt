@@ -1400,22 +1400,12 @@ func (n *Node) foldPeerBondRegs(b *chain.Block) {
 		for _, r := range b.BondRegs {
 			rootOwner[r.Root] = r.ValidatorID()
 		}
-		var waiting map[ports.Hash]ports.NodeID
-		var surplus []chain.BondReg
 		for _, pr := range fresh {
 			if len(b.BondRegs) >= chain.RegCap {
 				break
 			}
 			vid := pr.R.ValidatorID()
 			if owner, taken := rootOwner[pr.R.Root]; taken && owner != vid {
-				if waiting == nil {
-					waiting = map[ports.Hash]ports.NodeID{}
-				}
-				if _, held := waiting[pr.R.Root]; held {
-					surplus = append(surplus, pr.R) // one waits per root, so a root cannot fill the queue
-				} else {
-					waiting[pr.R.Root] = vid
-				}
 				continue
 			}
 			sz := int64(len(bondRegEncode(pr.R)))
@@ -1442,8 +1432,25 @@ func (n *Node) foldPeerBondRegs(b *chain.Block) {
 		// nobody who could propose it. Seen with one validator of four stopped: each designee in
 		// turn spent the only pending renewal on an attempt made a moment before its certificate
 		// completed, then had nothing to carry, and no block committed for over four minutes.
-		n.pendingBondRegs = fresh
-		n.dropBondRegs(surplus)
+		//
+		// Of the ones left out, one waits per plot root. That holds for the whole queue, whatever
+		// kept them out, so claims on one root cannot fill it.
+		embedded := make(map[string]bool, len(b.BondRegs))
+		for _, r := range b.BondRegs {
+			embedded[string(r.Validator)+string(r.Sig)] = true
+		}
+		waiting := make(map[ports.Hash]bool, len(fresh))
+		kept := fresh[:0]
+		for _, pr := range fresh {
+			if !embedded[string(pr.R.Validator)+string(pr.R.Sig)] {
+				if waiting[pr.R.Root] {
+					continue
+				}
+				waiting[pr.R.Root] = true
+			}
+			kept = append(kept, pr)
+		}
+		n.pendingBondRegs = kept
 	}
 }
 
