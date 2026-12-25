@@ -1,180 +1,21 @@
-# Nightly adverse-network gate (build-immutable #5): the netem tiers are the ONLY
-# standing exercise of jitter/loss/reordering — merge CI runs clean-network tests,
-# and the GCP fabric is cleaner than the adverse internet these suites inject. A
-# red night is a durability FINDING with an exact local reproducer, caught before
-# any field run meets it. Scheduled (not merge-gating): minutes-long, and loss
-# injection is too jittery for a merge gate.
-#
-# HISTORY — this workflow was red 19 of its first 21 lifetime runs, starting the
-# night after it landed, and nobody triaged it. Two defects, both now fixed:
-# integration/adversarial/run.sh mounted the host module cache READ-ONLY over the
-# container's writable /go/pkg/mod (so a partial cache made the e2e package
-# unbuildable), and run.sh rendered EVERY non-zero exit as "a property did NOT
-# hold" — so thirteen nights of a package that failed to COMPILE, with zero drills
-# run, read as a durability finding. It also shipped inside a seven-item omnibus
-# commit and was never once observed green; scripts/check_scheduled_workflow_proof.py
-# now refuses that. Do not weaken an arm to make it pass — a drill tuned down until
-# it goes green is exactly the failure this repair is about.
+# THROWAWAY measurement branch. Never merge.
 name: nightly-netem
 on:
-  schedule:
-    - cron: "17 9 * * *"   # 09:17 UTC daily
   workflow_dispatch: {}
-
+permissions:
+  contents: read
 jobs:
-  adversarial-netem:
-    # Build-immutable #5 names jitter, latency, packet loss AND reordering as the
-    # everyday case. Only jitter used to run: loss was opt-in and never set, and
-    # reorder was never exercised at all. One job per arm, so a red names its own
-    # impairment and the arms do not serialise into one 45-minute job.
-    name: ${{ matrix.arm }} — full P0 gate under netem (docker)
+  churn:
+    name: churn ${{ matrix.n }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false   # one arm's finding must not hide the others' results
-      matrix:
-        include:
-          - arm: clean
-            # The control. A red here is a plain product/harness break, not a
-            # durability finding, and it is what tells the other arms apart from
-            # "the suite was broken tonight".
-            netem: ""
-          - arm: jitter
-            netem: "delay 80ms 20ms distribution normal"
-          - arm: loss
-            netem: "delay 120ms 40ms distribution normal loss 2%"
-          - arm: reorder
-            # `reorder` requires a delay — tc rejects it outright otherwise, which
-            # the harness renders as a HARNESS ERROR (exit 3), never a clean pass.
-            netem: "delay 20ms reorder 25% 50%"
-          - arm: composed
-            # ALL FOUR AT ONCE. Every arm above drives ONE condition, so the
-            # INTERACTION had never been exercised anywhere below the field — which
-            # is how a composition failure reached a field run undetected.
-            #
-            # ⚠ THIS ARM CLOSES A COVERAGE GAP AND BUYS NO EARLY WARNING OF THAT
-            # FAILURE, and the difference matters. Driven 2026-09-19 against the full
-            # P0 gate: 7 of 7 drills PASS, the bond-standing drill carrying the same
-            # ~1.5 MB registration that stopped the chain in the field finishing in
-            # 27 s. The field mechanism is the DELIVERED RATE falling below the
-            # deadline's assumed floor, and loopback's capacity is never the
-            # constraint — so the four conditions degrade timing here without ever
-            # starving the wire. Read a red on this arm as an interaction bug in the
-            # drills, never as the field wedge reproducing.
-            netem: "delay 80ms 20ms distribution normal loss 1% reorder 25% 50%"
-
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Full P0 gate (substrate + adversarial) under [${{ matrix.netem || 'CLEAN' }}]
-        # A failing drill keeps every daemon's output and node log (integration/adversarial/run.sh).
-        env:
-          SILT_E2E_LOG_DIR: ${{ runner.temp }}/e2e-logs
-        run: SUITE=all NETEM="${{ matrix.netem }}" ./integration/adversarial/run.sh
-      - name: Keep the failing drills' daemon logs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: netem-p0-${{ matrix.arm }}-daemon-logs
-          path: ${{ runner.temp }}/e2e-logs
-          retention-days: 14
-          if-no-files-found: ignore
-
-  privacy-netem:
-    # The unlinkability and seizure drills, in their own jobs: under loss a UI read
-    # takes ~45 s and the matching game makes 56 of them, which does not fit beside
-    # the P0 gate inside one 45-minute job. Impairment changes which announcements
-    # land and when, and that is what the matching game reads.
-    name: ${{ matrix.arm }} — privacy drills under netem (docker)
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arm: clean
-            netem: ""
-          - arm: jitter
-            netem: "delay 80ms 20ms distribution normal"
-          - arm: loss
-            netem: "delay 120ms 40ms distribution normal loss 2%"
-          - arm: reorder
-            netem: "delay 20ms reorder 25% 50%"
-          - arm: composed
-            netem: "delay 80ms 20ms distribution normal loss 1% reorder 25% 50%"
+        n: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Privacy drills under [${{ matrix.netem || 'CLEAN' }}]
-        # A failing drill keeps every daemon's output and node log (integration/adversarial/run.sh).
-        env:
-          SILT_E2E_LOG_DIR: ${{ runner.temp }}/e2e-logs
-        run: SUITE=privacy NETEM="${{ matrix.netem }}" ./integration/adversarial/run.sh
-      - name: Keep the failing drills' daemon logs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: netem-privacy-${{ matrix.arm }}-daemon-logs
-          path: ${{ runner.temp }}/e2e-logs
-          retention-days: 14
-          if-no-files-found: ignore
-
-  flakynet:
-    name: Flaky-network consensus bootstrap (docker + netem)
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Clean control (must PASS)
-        run: NETEM="" ./integration/flakynet/run.sh
-      - name: GCP-shaped impairment (jitter; findings are reproducers, exit 0)
-        run: ./integration/flakynet/run.sh
-
-  # The durability GATE. The `durability` suite below is exploratory: it stresses past the claim
-  # (one copy per piece, 16→6 holders) and exits 0 on a finding, writing it to the job summary.
-  # This job runs the same harness with STRICT=1, which tests exactly what the README claims at
-  # the shipped defaults (3 copies, 6 of 16 holders gone for good, a running caretaker): every
-  # fresh fetch must return the published bytes and no stripe may fall below k, or it is red.
-  durability-strict:
-    name: durability (strict, shipped defaults) — integration gate (docker)
-    runs-on: ubuntu-latest
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: STRICT=1 integration/durability/run.sh
-        run: STRICT=1 ./integration/durability/run.sh
-
-  # Every other integration suite under integration/*/run.sh, ONE JOB PER SUITE, on a clean
-  # network. On 2026-11-27 a clean-clone run of integration/run-all.sh found four suites red that no
-  # check had run since September: two broke the day before on a changed client default, and
-  # retention failed inside the sweep but passed alone. A suite nobody runs is not a gate; one job
-  # per suite gives each its own machine, so a red names its suite and cannot come from a
-  # neighbour's load. (adversarial is the jobs above; flakynet is the GCP-parameter durability rig.)
-  suite:
-    name: ${{ matrix.suite }} — integration suite (docker)
-    runs-on: ubuntu-latest
-    timeout-minutes: 75
-    strategy:
-      fail-fast: false   # one suite's finding must not hide the others'
-      matrix:
-        suite: [consensus, bond, redteam, sybil, retention, takedown, privacy, client, nat, audit,
-                economy, churn, floor, chaos, soak, durability, retrieval, upgrade]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0   # the upgrade suite builds from an earlier tag
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: integration/${{ matrix.suite }}/run.sh
-        run: ./integration/${{ matrix.suite }}/run.sh
+      - run: ./integration/churn/run.sh
