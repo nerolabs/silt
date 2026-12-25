@@ -54,6 +54,12 @@ func TestLibraryListingKnowledge(t *testing.T) {
 				if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil {
 					t.Fatal(err)
 				}
+				if !operator {
+					if len(doc.Library) != 0 || !doc.LinksWithheld || doc.OpaqueToYou != 0 || strings.Contains(w.Body.String(), "sample") {
+						t.Fatalf("a reader without the token learned about the library: %s", w.Body)
+					}
+					continue
+				}
 				if len(doc.Library) != 1 || doc.ListingKnown != tc.known || doc.Library[0].OnChain != tc.registered || doc.LinksWithheld == operator || (doc.Library[0].Link != "") != operator {
 					t.Fatalf("unexpected library state for operator=%t", operator)
 				}

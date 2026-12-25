@@ -823,24 +823,18 @@ func privacyWithheldEconomySelf(full economySelf) economySelf {
 	}
 }
 
-// libraryView is the composition point for GET /api/library. The link is a permanent
-// retrieve-and-decrypt capability (core/link), so it takes the HEADER predicate: with the
-// privacy flag on, a reader that did not present the token in the Authorization header
-// gets every row rebuilt from the allow-list below — root, label, added, onChain,
-// fileSize — with linksWithheld on the document. A row's Link is a string that can never
-// legitimately be empty (link.Parse("") fails), so omitempty on it is a true absence.
+// libraryView is the composition point for GET /api/library. A link is a permanent
+// retrieve-and-decrypt capability (core/link), and a label is the operator's own note about a file,
+// so the rows go only to a reader that presented the token in the Authorization header. That is so
+// whatever -privacy says: that flag governs the node's counters, not the operator's files. Any
+// other reader learns whether this node keeps links and how many files the network lists.
 func (s *uiServer) libraryView(doc libraryDoc, auth readerAuth) libraryDoc {
-	if !(auth.privacy && !auth.tokenHeader) {
+	if auth.tokenHeader {
 		return doc
 	}
-	out := libraryDoc{ListingKnown: doc.ListingKnown, NetworkFiles: doc.NetworkFiles, OpaqueToYou: doc.OpaqueToYou, LinksWithheld: true, KeepsLinks: doc.KeepsLinks}
-	out.Library = make([]libraryRow, 0, len(doc.Library))
-	for _, r := range doc.Library {
-		out.Library = append(out.Library, libraryRow{
-			Root: r.Root, Label: r.Label, Added: r.Added, OnChain: r.OnChain, FileSize: r.FileSize,
-		})
-	}
-	return out
+	// OpaqueToYou stays zero: against NetworkFiles it would count the saved links.
+	return libraryDoc{Library: []libraryRow{}, ListingKnown: doc.ListingKnown, NetworkFiles: doc.NetworkFiles,
+		LinksWithheld: true, KeepsLinks: doc.KeepsLinks}
 }
 
 // faucetInfo is the wire form of credit.FaucetStats. Configured false means the
@@ -2059,7 +2053,7 @@ func parseByteRange(spec string, size int64) (off, n int64, err error) {
 // each annotated with what the network/chain currently knows about that
 // root — so the library distinguishes "yours and available" from "yours
 // but the network seems to have lost it".
-// libraryRow is one saved link on GET /api/library. Link is the full silt:v1: handle —
+// libraryRow is one saved link on GET /api/library, served only to the token's holder. Link is the full silt:v1: handle —
 // the retrieve-and-decrypt capability — and is absent with libraryDoc.LinksWithheld when
 // the privacy clause fires (libraryView).
 type libraryRow struct {

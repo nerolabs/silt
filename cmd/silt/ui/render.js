@@ -103,7 +103,7 @@
   // LINK_WITHHELD_HINT: the library page's recovery text. The link is a permanent
   // decryption capability, so it is served only to a tab whose token arrived in the
   // Authorization header (the header-only predicate).
-  const LINK_WITHHELD_HINT = "link withheld — this node runs -privacy=on; open the UI from the URL the daemon printed (it carries your token), or run it with -privacy=off";
+  const LINK_WITHHELD_HINT = "your library is shown only to you — open the UI from the URL the daemon printed (it carries your token)";
 
   // libraryGetCell renders the action cell of one library row. Never emits a get button
   // whose data-link is undefined: on a document with linksWithheld the row has no link,

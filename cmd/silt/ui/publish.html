@@ -84,7 +84,7 @@ go.onclick = async () => {
           : j.careSaved === false
           ? "⚠ This node is repairing the file now, but could not save the care link. Care stops on restart. Save the care link below and restart with -care to resume."
           : "Your file is published, and this node replaces its pieces when they are lost. Keep -care-published on when you restart it, so that it carries on.")
-        : "Your file is published. It can be fetched for as long as 10 of every 16 of its pieces are held somewhere. Nobody is replacing lost pieces yet: to have that done, give the care link below to someone whose node will run -care with it. They can repair the file and can't read it. This node doesn't do it by itself, because that could let other nodes link the file to you. If you don't mind that, restart it with -care-published."}</p>
+        : "Your file is published. It can be fetched for as long as 10 of every 16 of its pieces are held somewhere. Nobody is replacing lost pieces yet: to have that done, give the care link below to someone whose node will run -care with it. They can repair the file and can't read it. This node doesn't do it by itself, because that could let other nodes link the file to you. If you don't mind that, restart it with -care and this file's care link; -care-published does the same for files you publish from then on."}</p>
       <h2>silt link — share to grant reading</h2>
       <div class="linkbox" onclick="copy(this)">${siltRender.esc(j.link)}</div>
       <h2>care link — grants repair &amp; audit, cannot decrypt</h2>

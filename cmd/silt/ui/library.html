@@ -76,7 +76,7 @@ async function refresh() {
           ${siltRender.libraryGetCell(f, lib)}
           <button class="rm" data-root="${f.root}" style="background:transparent;color:var(--dim);border:1px solid var(--border)">remove</button>
         </td></tr>`;
-    }).join("") || `<tr><td colspan=5 class="dim">no links yet — paste one above</td></tr>`;
+    }).join("") || (lib.linksWithheld ? "" : `<tr><td colspan=5 class="dim">no links yet — paste one above</td></tr>`);
     const note = document.getElementById("linknote");
     if (note) { note.textContent = lib.linksWithheld ? siltRender.LINK_WITHHELD_HINT : ""; note.hidden = !lib.linksWithheld; }
 

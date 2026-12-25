@@ -50,8 +50,7 @@
   delta of bytes-served between refreshes, summed across daemons.</p>
 </main>
 <script>
-const fmtB = b => b >= 1<<30 ? (b/(1<<30)).toFixed(2)+" GB" : b >= 1<<20 ? (b/(1<<20)).toFixed(1)+" MB"
-              : b >= 1024 ? (b/1024).toFixed(1)+" KB" : (b||0)+" B";
+const fmtB = siltRender.fmtB;
 let timer = null, lastServed = null, lastAt = 0;
 
 // A floor box keeps no chain; its column shows how far it has followed the chain by its own
