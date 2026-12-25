@@ -86,8 +86,8 @@ async function refresh() {
       : !lib.listingKnown
       ? "The registry listing is unavailable. You can still try a download with Get."
       :
-      `The network hosts ${lib.networkFiles} registered identifier(s); ` +
-      `${lib.opaqueToYou} of them you have no key for (opaque to you, by design).`;
+      `The network hosts ${lib.networkFiles} registered identifier(s)` +
+      (lib.linksWithheld ? "." : `; ${lib.opaqueToYou} of them you have no key for (opaque to you, by design).`);
 
     document.querySelectorAll(".get").forEach(b => { b.disabled = disconnected; b.onclick = () => get(b.dataset.link, b); });
     document.querySelectorAll(".rm").forEach(b => b.onclick = () => remove(b.dataset.root));
