@@ -59,7 +59,7 @@ care_pending() { docker exec "$CARE_CID" sh -c "awk '/stripe repair pending conf
 live_objects() {
   local id
   for id in "$SEED_CID" "$CARE_CID" "$FCARE_CID" "${ALIVE[@]}"; do
-    docker exec "$id" sh -c 'if [ -d /data/objects ]; then find /data/objects -type f; fi' || return 1
+    docker exec "$id" find /data/objects -type f || return 1
   done | tr -d '\r' | sed 's|.*/||' | sort -u
 }
 # Stripes with more than n-k=6 pieces on no live node, from the file's own stripe map: the ones
@@ -191,9 +191,12 @@ echo "  care: ${CARE:-<none>}"
 echo "  want: ${WANT:-<none>}"
 [ -n "$LINK" ] && [ -n "$CARE" ] && [ -n "$WANT" ] || { echo "FAIL: publish did not yield link+care+hash"; cat /tmp/churn_add.txt; exit 1; }
 # "STRIPE PIECE" lines for the published file.
-dc exec -T seed sh -c "silt add /tmp/f.bin -store /tmp/layout -mode convergent >/dev/null 2>&1 && silt info '$CARE' -store /tmp/layout -shards; rm -rf /tmp/layout" 2>/tmp/churn_layout_err.txt | tr -d '\r' \
-  | awk '/^stripe [0-9]+:/{s=$2+0; next} $NF ~ /^[0-9a-f]+$/ && length($NF)==64 && / (data|parity) /{print s, $NF}' > /tmp/churn_layout.txt
-[ "$(wc -l < /tmp/churn_layout.txt)" -ge 16 ] || { echo "FAIL: no stripe map for the published file"; cat /tmp/churn_layout_err.txt; exit 1; }
+dc exec -T seed sh -c "silt add /tmp/f.bin -store /tmp/layout -mode convergent >/dev/null 2>&1 && silt info '$CARE' -store /tmp/layout -shards" >/tmp/churn_info.txt 2>/tmp/churn_layout_err.txt \
+  || { echo "FAIL: could not read the published file's stripe map"; cat /tmp/churn_layout_err.txt; exit 1; }
+dc exec -T seed rm -rf /tmp/layout
+tr -d '\r' < /tmp/churn_info.txt | awk '/^stripe [0-9]+:/{s=$2+0; next} $NF ~ /^[0-9a-f]+$/ && length($NF)==64 && / (data|parity) /{print s, $NF}' > /tmp/churn_layout.txt
+want_pieces=$(sed -nE 's/^stripes: .*\(([0-9]+) data \+ ([0-9]+) parity.*/\1 \2/p' /tmp/churn_info.txt | awk '{print $1+$2}')
+[ -n "$want_pieces" ] && [ "$(wc -l < /tmp/churn_layout.txt | tr -d ' ')" = "$want_pieces" ] || { echo "FAIL: the stripe map lists $(wc -l < /tmp/churn_layout.txt | tr -d ' ') pieces, want ${want_pieces:-<unknown>}"; exit 1; }
 echo "  stripe map: $(cut -d' ' -f1 /tmp/churn_layout.txt | sort -u | wc -l | tr -d ' ') stripes, $(wc -l < /tmp/churn_layout.txt | tr -d ' ') pieces"
 
 echo "== phase 3: caretaker (holds the care link, runs the repair loop) =="
@@ -276,7 +279,7 @@ for w in $(awk -v n="$WAVES" 'BEGIN{for(i=1;i<=n;i++)print i}'); do
   prerepair=""
   while [ "${#ALIVE[@]}" -gt "$MIN_SURVIVORS" ]; do
     hv=$(heaviest_alive); victim="${hv% *}"; vobj="${hv##* }"
-    docker kill "$victim" >/dev/null 2>&1 || true
+    docker kill "$victim" >/dev/null || { echo "FAIL: could not kill holder ${victim:0:12}; its pieces would be counted as lost."; pass=0; break 2; }
     remove_alive "$victim"
     killed=$((killed + 1))
     prerepair=$(alive_total)
