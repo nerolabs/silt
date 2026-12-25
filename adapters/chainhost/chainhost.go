@@ -144,11 +144,6 @@ func (h *Host) PublishAsync(_ context.Context, e ports.Entry) error {
 			return
 		}
 		h.outcomes.Delete(e.Root)
-		if h.Node.Chain().Objective() && h.forward == nil && h.Node.EntryQueueFull(e) {
-			vErr = fmt.Errorf("%w: this validator's publish queue is full", ports.ErrEntryRetryLater)
-			done()
-			return
-		}
 		if h.Node.Chain().Objective() {
 			// Accepted: SUBMIT to the entry mempool.
 			// The entry enters this validator's own pending queue and is
@@ -162,6 +157,12 @@ func (h *Host) PublishAsync(_ context.Context, e ports.Entry) error {
 			if h.forward != nil {
 				forwarded = true // handed over below, off this node's loop and identity
 			} else {
+				// With no room here the entry still goes to the other proposers, but none of them
+				// has answered yet, so the client is told to send it again rather than that it is
+				// queued. Sending it again once it has committed answers as published.
+				if h.Node.EntryQueueFull(e) {
+					vErr = fmt.Errorf("%w: this validator's publish queue is full", ports.ErrEntryRetryLater)
+				}
 				h.Node.SubmitEntry(e, h.Broadcast)
 			}
 			done()

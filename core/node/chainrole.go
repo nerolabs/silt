@@ -1400,12 +1400,22 @@ func (n *Node) foldPeerBondRegs(b *chain.Block) {
 		for _, r := range b.BondRegs {
 			rootOwner[r.Root] = r.ValidatorID()
 		}
+		var waiting map[ports.Hash]ports.NodeID
+		var surplus []chain.BondReg
 		for _, pr := range fresh {
 			if len(b.BondRegs) >= chain.RegCap {
 				break
 			}
 			vid := pr.R.ValidatorID()
 			if owner, taken := rootOwner[pr.R.Root]; taken && owner != vid {
+				if waiting == nil {
+					waiting = map[ports.Hash]ports.NodeID{}
+				}
+				if _, held := waiting[pr.R.Root]; held {
+					surplus = append(surplus, pr.R) // one waits per root, so a root cannot fill the queue
+				} else {
+					waiting[pr.R.Root] = vid
+				}
 				continue
 			}
 			sz := int64(len(bondRegEncode(pr.R)))
@@ -1433,6 +1443,7 @@ func (n *Node) foldPeerBondRegs(b *chain.Block) {
 		// turn spent the only pending renewal on an attempt made a moment before its certificate
 		// completed, then had nothing to carry, and no block committed for over four minutes.
 		n.pendingBondRegs = fresh
+		n.dropBondRegs(surplus)
 	}
 }
 

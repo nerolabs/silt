@@ -55,7 +55,7 @@ func TestASharedRootWaitsForALaterBlock(t *testing.T) {
 	head, _ := designee.chain.Head()
 	shared, own := ports.HashBytes([]byte("shared")), ports.HashBytes([]byte("own"))
 	var regs []chain.BondReg
-	for i, root := range []ports.Hash{shared, shared, own} {
+	for i, root := range []ports.Hash{shared, shared, own, shared} {
 		reg := chain.NewBondReg(identity.FromSeed(int64(61000+i)).Signer(), root, 2<<20, []byte("stub"), head, 0)
 		if err := designee.chain.ValidateBondRegErr(reg); err != nil {
 			t.Fatalf("premise: registration %d must be valid alone: %v", i, err)
@@ -67,6 +67,9 @@ func TestASharedRootWaitsForALaterBlock(t *testing.T) {
 	designee.foldPeerBondRegs(b)
 	if len(b.BondRegs) != 2 || b.BondRegs[0].ValidatorID() != regs[0].ValidatorID() || b.BondRegs[1].ValidatorID() != regs[2].ValidatorID() {
 		t.Fatalf("the block carries %d registrations, want the first and the third", len(b.BondRegs))
+	}
+	if len(designee.pendingBondRegs) != 3 {
+		t.Fatalf("%d registrations queued, want 3: one more claim than may wait for the root", len(designee.pendingBondRegs))
 	}
 	designee.dropCommitted(b)
 	if len(designee.pendingBondRegs) != 1 || designee.pendingBondRegs[0].R.ValidatorID() != regs[1].ValidatorID() {
