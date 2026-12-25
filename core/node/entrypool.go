@@ -260,6 +260,28 @@ func (n *Node) queuePendingBondReg(reg chain.BondReg) bool {
 	return true
 }
 
+// dropBondRegs takes regs off the queue. Every append calls it with the block's registrations,
+// whoever proposed the block: a submitter sends its registration to every peer, so each holds a
+// copy, and a copy left behind once one of them commits it is work that makes the next designee
+// propose again at once. The signature identifies a registration, so a newer one from the same
+// validator stays.
+func (n *Node) dropBondRegs(regs []chain.BondReg) {
+	if len(regs) == 0 || len(n.pendingBondRegs) == 0 {
+		return
+	}
+	gone := make(map[string]bool, len(regs))
+	for i := range regs {
+		gone[string(regs[i].Validator)+string(regs[i].Sig)] = true
+	}
+	kept := n.pendingBondRegs[:0:0]
+	for _, pr := range n.pendingBondRegs {
+		if !gone[string(pr.R.Validator)+string(pr.R.Sig)] {
+			kept = append(kept, pr)
+		}
+	}
+	n.pendingBondRegs = kept
+}
+
 // holdForKeys keeps pe in the mempool while its token's signer keys are fetched, within
 // mempoolKeyWait of when its wait began and maxMempoolKeyWaiting held entries per fold (held counts
 // them). It starts the fetch and, when it lands, offers a proposal so the entry is folded again.
