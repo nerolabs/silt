@@ -202,14 +202,16 @@
     <h2 style="font-size:clamp(1.9rem,4.5vw,2.8rem);max-width:16ch">Try Silt on your computer</h2>
     <p class="dim" style="margin-top:1rem;max-width:58ch">Start a private test network with three validators and one storage node.
     They talk to each other on this computer only. Silt is experimental and unaudited.
-    There are no binary releases yet, so build from source. You’ll need Git, Bash and Go 1.27.5 or newer.</p>
+    There are no binary releases yet, so build from source. You’ll need Git, Bash and Go 1.27.5 or newer (an older Go from 1.21 on downloads it for you).</p>
     <pre class="code">git clone https://github.com/nerolabs/silt &amp;&amp; cd silt
 ./examples/try-a-local-network.sh</pre>
-    <p class="dim" style="margin-top:1rem">Open the <b>Web UI</b> address printed in your terminal.
-    If the dashboard says “Publishing is not open yet”, wait for that message to disappear. Choose <b>Publish</b> and select a small test file.
+    <p class="dim" style="margin-top:1rem">After about a minute, the script prints a
+    web address. Open it. Choose <b>Publish</b> and select a small test file.
     Click <b>silt link</b> to copy it, then paste it into
     <b>Fetch</b> to download a copy. Keep the terminal open until you’re done.
-    Press Ctrl-C to stop the network. The script prints the directory where it leaves the test data.</p>
+    Press Ctrl-C to stop the network. Each run starts a new, empty
+    network, so a link from one run doesn’t work on the next. The script tells you which directory holds
+    the test data, so you can delete it.</p>
     <p class="dim" style="margin-top:1rem">Prefer an automatic check? From the repository directory, run</p>
     <pre class="code">./examples/try-a-local-network.sh --check</pre>
     <p class="dim" style="margin-top:1rem">This starts a separate network, publishes a sample file,

@@ -38,6 +38,7 @@ import (
 	"github.com/nerolabs/silt/adapters/httpregistry"
 	"github.com/nerolabs/silt/adapters/identity"
 	"github.com/nerolabs/silt/adapters/lan"
+	"github.com/nerolabs/silt/adapters/linkbook"
 	"github.com/nerolabs/silt/adapters/logfile"
 	"github.com/nerolabs/silt/adapters/markstore"
 	"github.com/nerolabs/silt/adapters/memstore"
@@ -207,6 +208,7 @@ func cmdDaemon(args []string) error {
 	// exercise cannot drift apart.
 	outboundCap := fs.String("outbound-cap", fmt.Sprintf("%dM", tcpnet.DefaultOutboundCap>>20), "bound the in-flight OUTBOUND message working set: frames this node has marshalled and handed to a delivery goroutine that have not yet reached the peer's socket. Each of those goroutines RETAINS its whole frame while it waits on the per-peer write mutex and then on a socket whose send buffer is already full, so a node producing faster than a link drains otherwise grows without limit and OOMs itself — measured in the field under composed impairment as monotone RSS growth to ~1 GiB with no plateau, against an unshaped control that stayed flat. Over the cap a frame is DROPPED, not queued: this admission runs on the single serialized loop, which must never block, and the transport's loss semantics already hand recovery to the core's timeouts. A peer with nothing in flight is never refused, so the budget bites only a link that is already backed up; no single peer may hold more than 1/4 of it. 0 = unbounded (legacy). SIZING: bigger cap = more RAM a backed-up link can pin; smaller cap = frames dropped sooner on a slow peer. It is a memory budget, never a security parameter.")
 	serveFetched := fs.Bool("serve-fetched", false, "keep what this daemon's UI fetches and serve it back: the shards are hosted with storage proofs and ANNOUNCED under this node's durable identity at the root's placement keys. OFF by default because that announcement tells anyone who looks that this node fetched the root; off, a fetch keeps nothing and announces nothing")
+	library := fs.Bool("library", false, "let this daemon's UI save links in a personal library (links.json in the store directory, readable only by this user). OFF by default because a link is the key that opens its file, so a saved one lets whoever gets this machine's disk read the files; the links are shown only to a tab carrying the UI's token")
 	carePublished := fs.Bool("care-published", false, "the daemon also repairs content published through its own UI. OFF by default because caring announces this node's durable identity as the new root's caretaker seconds after it commits, which links the publish to this node; hand the care link to another node to run -care instead")
 	economy := fs.Bool("economy", false, "OPT IN to the S7 durability repair economy (default OFF — the economy is built and running in shadow; payout is opt-in until the delivery price lands, the roadmap): when on, a verified repair PAYS the new holder of a rebuilt shard from the object's own escrow, priced by the protocol formula c·shardBytes/(U/p) credits — the witnessed fetch price of the ONE shard that holder moves, which is the act the bounty pays for (F1, ; until 2026-09-12 the price was c·(k·shardBytes)/(U/p), the fetch cost of a reconstruction that on the remote-placement path the payee does not perform, and it over-paid the holder's own basis 10–60×; on the self-hold path, where the paramedic keeps the shard it rebuilt and IS the payee (selfHoldEligible), the new price under-pays it by a factor of k —) — × the rarest-shard multiplier (a shard below one credit of fetch, which now means any object under ~262 KB, pays ZERO and is counted in stats.BountyBaseZero) — a network-wide price, never an operator-set amount. Off, the serve auto-skim still fills escrows but no bounty disburses (the half-open state /api/status reports as bountyOn:false). Standing is never affected either way (Invariant A: credits fund durability, never consensus weight). The economy-ON config is what the confirming field runs + the red team exercise")
 	fs.Parse(args)
@@ -2236,8 +2238,15 @@ func cmdDaemon(args []string) error {
 		if err != nil {
 			return err
 		}
+		var links *linkbook.Book
+		if *library {
+			if links, err = linkbook.Open(filepath.Join(*storeDir, "links.json")); err != nil {
+				return err
+			}
+		}
 		ui := &uiServer{
-			loop: loop, nd: nd, reg: reg, capRep: capRep, floorBox: boxState,
+			links: links,
+			loop:  loop, nd: nd, reg: reg, capRep: capRep, floorBox: boxState,
 			selfPeer:  fmt.Sprintf("%s@%s", id, tr.Addr()),
 			validator: *validator, started: time.Now(),
 			peerCount:     func() int { return tr.PeerCount() },
@@ -2487,7 +2496,11 @@ func cmdDaemon(args []string) error {
 				nd.CheckReachability(helpers, func(reachable bool) {
 					switch {
 					case reachable:
-						fmt.Println("reachability: public — peers can dial this node directly")
+						if host, _, err := net.SplitHostPort(tr.Addr()); err == nil && net.ParseIP(host).IsLoopback() {
+							fmt.Println("reachability: local — nodes on this machine can dial this node; it is not on the internet")
+						} else {
+							fmt.Println("reachability: public — peers can dial this node directly")
+						}
 					case *relayVia != "":
 						fmt.Println("reachability: no peer could dial back — NATed; leaning on the -relay-via relay")
 						leanOnRelay(viaID, viaAddr, nil)

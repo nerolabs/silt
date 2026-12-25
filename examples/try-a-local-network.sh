@@ -40,7 +40,11 @@ W="${SILT_TRY_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/silt-try.XXXXXX")}"
 [ -n "$W" ] && mkdir -p "$W" || { echo "could not create a scratch directory"; exit 1; }
 PIDS=()
 cleanup() { for p in "${PIDS[@]:-}"; do kill "$p" 2>/dev/null; done; wait 2>/dev/null; }
-trap cleanup EXIT INT TERM
+goodbye() {
+  trap - EXIT INT TERM; cleanup; echo; echo "The network has stopped. Its test data is in $W; delete that directory when you're done with it."; exit 130
+}
+trap cleanup EXIT
+trap goodbye INT TERM
 
 await() { # await FILE REGEX SECONDS — wait for a line, print it
   local i
@@ -62,7 +66,9 @@ validator() { # validator NAME SEED ATTESTERS [extra flags…]
 }
 
 echo "starting the network in $W …"
-validator a 9101 "$IDB,$IDC" -serve-registry 127.0.0.1:0 -ui 127.0.0.1:0
+# The UI's node keeps a library and cares for what it publishes. Both are off by default on a real
+# network, where they show other nodes, or whoever holds the disk, what you published or can read.
+validator a 9101 "$IDB,$IDC" -serve-registry 127.0.0.1:0 -ui 127.0.0.1:0 -library -care-published
 PEERA=$(await "$W/a.out" '^peer:' 30 | awk '{print $2}') || exit 1
 validator b 9102 "$IDA,$IDC" -bootstrap "$PEERA"
 validator c 9103 "$IDA,$IDB" -bootstrap "$PEERA"
@@ -73,7 +79,7 @@ UI=$(await "$W/a.out" '^ui: http' 30 | awk '{print $2}') || exit 1
 for n in b c store; do await "$W/$n.out" '^peer:' 30 >/dev/null || exit 1; done
 # The UI accepts a file only once the validators can issue publish tokens. Before that a publish
 # is refused, so the address is printed only after validator a logs that publishing is open.
-echo "waiting for publishing to open (the validators seal their bonds first)…"
+echo "waiting for the validators to set up their storage; this usually takes about half a minute…"
 await "$W/a.out" '^publishing: open' 120 >/dev/null || exit 1
 
 if [ "$CHECK" = 1 ]; then
@@ -91,10 +97,14 @@ cat <<MSG
 
 silt is running on this machine: three validators and one storage node.
 
-  Web UI:     $UI
+  Open this in your browser:  $UI
+
+You don't need anything else. To use the command line instead:
+
   Publish:    $SILT swarm add FILE -peers $PEERA -registry $REG
   Fetch:      $SILT swarm get LINK -o OUT -peers $PEERA -registry $REG
 
+Each run starts a new, empty network, so a link from this one won't work on the next.
 Node logs are in $W. Press Ctrl-C to stop the network.
 MSG
 wait

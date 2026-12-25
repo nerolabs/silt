@@ -60,16 +60,19 @@ function roleCell(st) {
   if (st.floorBox) return '<span class="pill on">floor box</span>';
   return st.validator ? '<span class="pill on">validator</span>' : '<span class="pill">storage</span>';
 }
+// Every document here comes from another machine, and the list of machines from the address bar, so
+// nothing in it reaches the page as markup.
+const esc = siltRender.esc, num = v => Number(v) || 0;
 function chainCell(st) {
   const fb = st.floorBox;
   if (fb) {
     const cls = fb.lastVerdict === "ACCEPTED" || fb.lastVerdict === "WAITING" ? "ok"
               : fb.lastVerdict === "REFUSED" ? "bad" : "warn";
-    const why = fb.reason ? ` title="${fb.reason.replace(/"/g, "&quot;")}"` : "";
-    return `<span class="${cls}"${why}>following h${fb.following} · ${fb.lastVerdict || "starting"}</span>
-      <span class="dim">(${fb.accepted} accepted since h${fb.checkpoint})</span>`;
+    const why = fb.reason ? ` title="${esc(fb.reason)}"` : "";
+    return `<span class="${cls}"${why}>following h${num(fb.following)} · ${esc(fb.lastVerdict || "starting")}</span>
+      <span class="dim">(${num(fb.accepted)} accepted since h${num(fb.checkpoint)})</span>`;
   }
-  return st.chain ? "h" + st.chain.height : "—";
+  return st.chain ? "h" + num(st.chain.height) : "—";
 }
 
 // observatory.html?peers=URL,URL fills the list and starts observing, so a script that runs a
@@ -109,7 +112,7 @@ async function observe() {
   // stats block to this (untokened, cross-origin) reader, and a bare dereference here
   // used to abort the whole render for every daemon in the list.
   let capUsed = 0, capTotal = 0;
-  for (const r of live) { capUsed += r.status.capUsed || 0; capTotal += r.status.capTotal || 0; }
+  for (const r of live) { capUsed += num(r.status.capUsed); capTotal += num(r.status.capTotal); }
   const tot = siltRender.observatoryTotals(live);
   const served = tot.served, chunks = tot.chunks;
   const withheldNote = tot.withheldCount ? ` · ${tot.withheldCount} daemon(s) withhold their counters (-privacy=on)` : "";
@@ -136,11 +139,11 @@ async function observe() {
 
   // Per-daemon table
   document.querySelector("#daemons tbody").innerHTML = results.map(r => r.dead
-    ? `<tr><td class="mono">${siltRender.esc(r.u)}</td><td colspan=5 class="bad">unreachable</td></tr>`
-    : `<tr><td class="mono">${r.status.id.slice(0,16)}…</td>
+    ? `<tr><td class="mono">${esc(r.u)}</td><td colspan=5 class="bad">unreachable</td></tr>`
+    : `<tr><td class="mono">${esc(String(r.status.id).slice(0,16))}…</td>
         <td>${roleCell(r.status)}</td>
         <td>${r.status.capTotal ? fmtB(r.status.capUsed)+" / "+fmtB(r.status.capTotal) : "∞"}</td>
-        <td>${r.status.chunks}</td>
+        <td>${num(r.status.chunks)}</td>
         <td>${siltRender.servedCell(r.status)}</td>
         <td>${chainCell(r.status)}</td></tr>`).join("");
 
@@ -150,14 +153,14 @@ async function observe() {
   const spread = new Map(); // root → {shards, daemons}
   for (const r of live) for (const row of r.roots) {
     const s = spread.get(row.root) || { shards: 0, daemons: 0 };
-    s.shards += row.shards; s.daemons += 1;
+    s.shards += num(row.shards); s.daemons += 1;
     spread.set(row.root, s);
   }
   document.querySelector("#files tbody").innerHTML =
     [...reg.values()].map(e => {
       const s = spread.get(e.root) || { shards: 0, daemons: 0 };
       const cls = s.daemons >= 3 ? "ok" : s.daemons >= 1 ? "warn" : "bad";
-      return `<tr><td class="mono">${e.root}</td><td>${fmtB(e.fileSize)}</td>
+      return `<tr><td class="mono">${esc(e.root)}</td><td>${fmtB(e.fileSize)}</td>
         <td>${s.shards}</td><td class="${cls}">${s.daemons}</td></tr>`;
     }).join("") || `<tr><td colspan=4 class="dim">no files registered yet</td></tr>`;
 }

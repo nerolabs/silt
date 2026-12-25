@@ -78,7 +78,7 @@ type uiServer struct {
 	floorBox      *floorBoxState // nil unless this daemon runs -floor-box
 	started       time.Time
 	peerCount     func() int
-	links         *linkbook.Book                       // client mode only (nil on a plain daemon)
+	links         *linkbook.Book                       // nil on a daemon without -library
 	carePublished bool                                 // daemon repairs content published through its own UI
 	careList      *careList                            // with carePublished: where UI publishes' care links are saved (carelist.go)
 	serveFetched  bool                                 // UI fetches are retained, hosted and announced (consumer==provider)
@@ -833,7 +833,7 @@ func (s *uiServer) libraryView(doc libraryDoc, auth readerAuth) libraryDoc {
 	if !(auth.privacy && !auth.tokenHeader) {
 		return doc
 	}
-	out := libraryDoc{ListingKnown: doc.ListingKnown, NetworkFiles: doc.NetworkFiles, OpaqueToYou: doc.OpaqueToYou, LinksWithheld: true}
+	out := libraryDoc{ListingKnown: doc.ListingKnown, NetworkFiles: doc.NetworkFiles, OpaqueToYou: doc.OpaqueToYou, LinksWithheld: true, KeepsLinks: doc.KeepsLinks}
 	out.Library = make([]libraryRow, 0, len(doc.Library))
 	for _, r := range doc.Library {
 		out.Library = append(out.Library, libraryRow{
@@ -2081,6 +2081,8 @@ type libraryDoc struct {
 	NetworkFiles  int          `json:"networkFiles"`
 	OpaqueToYou   int          `json:"opaqueToYou"`
 	LinksWithheld bool         `json:"linksWithheld,omitempty"`
+	// KeepsLinks is false on a node that saves no links, so the page says so and offers no form.
+	KeepsLinks bool `json:"keepsLinks"`
 }
 
 func (s *uiServer) apiLibrary(w http.ResponseWriter, r *http.Request) {
@@ -2123,13 +2125,15 @@ func (s *uiServer) apiLibrary(w http.ResponseWriter, r *http.Request) {
 			opaque++
 		}
 	}
-	doc := s.libraryView(libraryDoc{Library: rows, ListingKnown: listingKnown, NetworkFiles: networkTotal, OpaqueToYou: opaque}, s.readerAuthFor(r))
+	doc := s.libraryView(libraryDoc{Library: rows, ListingKnown: listingKnown, NetworkFiles: networkTotal, OpaqueToYou: opaque, KeepsLinks: s.links != nil}, s.readerAuthFor(r))
 	writeJSON(w, &doc)
 }
 
+var errNoLibrary = errors.New("this node doesn't save links; restart it with -library to keep a library here")
+
 func (s *uiServer) apiLibraryAdd(w http.ResponseWriter, r *http.Request) {
 	if s.links == nil {
-		httpError(w, 400, fmt.Errorf("no link book (client mode only)"))
+		httpError(w, 400, errNoLibrary)
 		return
 	}
 	root, err := s.links.Add(r.FormValue("link"), r.FormValue("label"))
@@ -2142,7 +2146,7 @@ func (s *uiServer) apiLibraryAdd(w http.ResponseWriter, r *http.Request) {
 
 func (s *uiServer) apiLibraryRemove(w http.ResponseWriter, r *http.Request) {
 	if s.links == nil {
-		httpError(w, 400, fmt.Errorf("no link book"))
+		httpError(w, 400, errNoLibrary)
 		return
 	}
 	if err := s.links.Remove(r.FormValue("root")); err != nil {

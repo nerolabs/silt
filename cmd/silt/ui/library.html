@@ -27,7 +27,10 @@
     but a link is a key — without one, a file is noise you can see the shape
     of but never open. Paste links here as you receive them.</p>
 
-  <div class="row">
+  <p id="nolibrary" hidden>This node doesn't save links. A link is the key to its file, so a node keeps
+    them only when you ask it to: restart it with <span class="mono">-library</span>. You can still
+    download any file on the <a href="fetch.html">Fetch</a> page.</p>
+  <div class="row" id="addrow">
     <input type="text" id="link" placeholder="paste a silt:v1:… link">
     <input type="text" id="label" placeholder="a name for you (optional)" style="max-width:220px">
     <button id="add">add</button>
@@ -54,6 +57,10 @@ async function refresh() {
       s.capTotal > 0 ? "contributing " + fmtB(s.capUsed) + " / " + fmtB(s.capTotal)
                      : "consume-only";
     const lib = await (await fetch("/api/library")).json();
+    const none = lib.keepsLinks === false;
+    document.getElementById("nolibrary").hidden = !none;
+    document.getElementById("addrow").style.display = none ? "none" : "";
+    document.getElementById("lib").style.display = none ? "none" : "";
     document.querySelector("#lib tbody").innerHTML = (lib.library||[]).map(f => {
       const status = !lib.listingKnown
         ? '<span class="dim">registration unknown</span>'
