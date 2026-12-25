@@ -958,7 +958,10 @@ func (n *Node) handleChain(from ports.NodeID, msg ports.Message) bool {
 					n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: false, Data: []byte(verr.Error())})
 					return
 				}
-				n.queuePendingEntry(e)
+				if !n.queuePendingEntry(e) && !n.entryQueued(e.Root) {
+					n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: false, Data: []byte("publish queue full; retry later")})
+					return
+				}
 				n.reply(from, msg, ports.Message{Kind: ports.MsgSubmitEntryAck, OK: true})
 				n.maybeProposeAtRound() // a designee that already holds its round certificate proposes now
 			})
@@ -1347,6 +1350,92 @@ type viewAt struct {
 	NewView [][]byte
 }
 
+// foldPeerBondRegs adds queued peer registrations to a block under construction.
+//
+// Fold in peer-submitted renewals (H2 /): an attest-only validator can't
+// propose, so it SUBMITS its fresh BondReg (MsgSubmitBondReg) and whoever
+// proposes next records it — renewing that validator's TTL clock without
+// it ever proposing. Include only regs still valid for THIS head
+// (ValidateBondReg), so one stale or forged submission can't poison the
+// block. FIFO BY ARRIVAL — never sorted by validator ID: with the byte
+// budget admitting ~one plot-sized reg per block, ID order is a strict
+// PRIORITY that starves the highest-ID submitter for as long as lower-ID
+// traffic flows confirm run the field run: the 3rd maturer's first-time
+// reg sat queued for 22 minutes while lower-ID renewals won every slot —
+// the same starvation class FIFO closed for entries. Arrival order is deterministic for THIS proposer's
+// block, which is all block-byte determinism requires — the single (h, r)
+// designee builds it.
+func (n *Node) foldPeerBondRegs(b *chain.Block) {
+	if n.chain.Objective() && len(n.pendingBondRegs) > 0 {
+		fresh := n.pendingBondRegs[:0:0]
+		for _, pr := range n.pendingBondRegs {
+			// The IsSlashed re-check covers the race the arrival
+			// gate cannot: a reg queued while its owner's slash was still in
+			// flight. Dropping it here is proposer POLICY, not validity — an
+			// attester still accepts a block carrying such a reg, so a
+			// mixed-version swarm cannot fork on it.
+			if vid := pr.R.ValidatorID(); vid != n.id && !n.chain.IsSlashed(vid) && n.chain.BondRegSeatable(vid, pr.R.Size) && n.chain.ValidateBondReg(pr.R) {
+				fresh = append(fresh, pr)
+			}
+		}
+		// Layer 2b: cap the total BYTES of bond registrations embedded per block. A
+		// fresh multi-validator genesis where every founding validator submits its space-time
+		// proof otherwise piles into one block that grows with the founding set, which the
+		// quorum gather has to move and re-verify over a WAN. The founding set are
+		// anchors, so genesis commits SMALL on the anchor bootstrap while the deferred
+		// registrations drain over the next blocks. A BYTE budget (not a count) is the right
+		// lever: a full proof at the bond floor is ~120 KB, and small steady-state renewals
+		// pack more per block so an attest-only validator is never starved under a
+		// tight TTL (sim/bond_renewal). Embed in ARRIVAL order; account for the proposer's
+		// own reg (F6) already appended.
+		budget := n.cfg.MaxBondRegBytesPerBlock
+		used := int64(0)
+		for _, r := range b.BondRegs { // the proposer's own reg (F6), if any, spends budget first
+			used += int64(len(bondRegEncode(r)))
+		}
+		// Two rules hold for the block and not for a registration alone: one validator per plot
+		// root, and at most RegCap registrations. One that would break either waits for a later
+		// block, so it cannot take the others down with this one.
+		rootOwner := make(map[ports.Hash]ports.NodeID, len(b.BondRegs)+len(fresh))
+		for _, r := range b.BondRegs {
+			rootOwner[r.Root] = r.ValidatorID()
+		}
+		for _, pr := range fresh {
+			if len(b.BondRegs) >= chain.RegCap {
+				break
+			}
+			vid := pr.R.ValidatorID()
+			if owner, taken := rootOwner[pr.R.Root]; taken && owner != vid {
+				continue
+			}
+			sz := int64(len(bondRegEncode(pr.R)))
+			// Always embed at least one reg (never stall the queue on a single oversized
+			// proof); otherwise skip regs that would blow the budget — LATER, SMALLER
+			// regs may still fit, and a skipped reg keeps its FIFO seniority for the
+			// next block (fix B's durable queue).
+			if budget > 0 && len(b.BondRegs) > 0 && used+sz > budget {
+				continue
+			}
+			b.BondRegs = append(b.BondRegs, pr.R)
+			rootOwner[pr.R.Root] = vid
+			used += sz
+		}
+		// (B) Durable pending queue: every valid reg STAYS QUEUED, in arrival order. The ones the
+		// byte cap left out keep their seniority for the next block; the ones embedded leave when a
+		// block carrying them commits (dropCommitted, at each append). Regs no longer valid for this
+		// head are dropped here, and the submitter's next sweep resubmits.
+		//
+		// EMBEDDED IS NOT COMMITTED. A proposal can still fail below, on a new-view certificate that
+		// is not complete yet or on a gather short of quorum. Its submitter holds this node's
+		// receipt and does not send the same registration again while the head stands still
+		// (SubmitBondRenewal), so a registration taken off the queue by a failed attempt was held by
+		// nobody who could propose it. Seen with one validator of four stopped: each designee in
+		// turn spent the only pending renewal on an attempt made a moment before its certificate
+		// completed, then had nothing to carry, and no block committed for over four minutes.
+		n.pendingBondRegs = fresh
+	}
+}
+
 // proposeBlockAt is proposeBlock with an optional caller-supplied view (nil ⇒
 // derive from the round state, exactly as before).
 func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeID, quorum int, view *viewAt, done func(error)) {
@@ -1383,72 +1472,7 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 	}
 	// And peers' steps: a validator that does not propose yet submits its own (stackedsubmit.go).
 	n.foldPeerBondInits(b)
-	// Fold in peer-submitted renewals (H2 /): an attest-only validator can't
-	// propose, so it SUBMITS its fresh BondReg (MsgSubmitBondReg) and whoever
-	// proposes next records it — renewing that validator's TTL clock without
-	// it ever proposing. Include only regs still valid for THIS head
-	// (ValidateBondReg), so one stale or forged submission can't poison the
-	// block. FIFO BY ARRIVAL — never sorted by validator ID: with the byte
-	// budget admitting ~one plot-sized reg per block, ID order is a strict
-	// PRIORITY that starves the highest-ID submitter for as long as lower-ID
-	// traffic flows confirm run the field run: the 3rd maturer's first-time
-	// reg sat queued for 22 minutes while lower-ID renewals won every slot —
-	// the same starvation class FIFO closed for entries. Arrival order is deterministic for THIS proposer's
-	// block, which is all block-byte determinism requires — the single (h, r)
-	// designee builds it.
-	if n.chain.Objective() && len(n.pendingBondRegs) > 0 {
-		fresh := n.pendingBondRegs[:0:0]
-		for _, pr := range n.pendingBondRegs {
-			// The IsSlashed re-check covers the race the arrival
-			// gate cannot: a reg queued while its owner's slash was still in
-			// flight. Dropping it here is proposer POLICY, not validity — an
-			// attester still accepts a block carrying such a reg, so a
-			// mixed-version swarm cannot fork on it.
-			if vid := pr.R.ValidatorID(); vid != n.id && !n.chain.IsSlashed(vid) && n.chain.BondRegSeatable(vid, pr.R.Size) && n.chain.ValidateBondReg(pr.R) {
-				fresh = append(fresh, pr)
-			}
-		}
-		// Layer 2b: cap the total BYTES of bond registrations embedded per block. A
-		// fresh multi-validator genesis where every founding validator submits its space-time
-		// proof otherwise piles into one block that grows with the founding set, which the
-		// quorum gather has to move and re-verify over a WAN. The founding set are
-		// anchors, so genesis commits SMALL on the anchor bootstrap while the deferred
-		// registrations drain over the next blocks. A BYTE budget (not a count) is the right
-		// lever: a full proof at the bond floor is ~120 KB, and small steady-state renewals
-		// pack more per block so an attest-only validator is never starved under a
-		// tight TTL (sim/bond_renewal). Embed in ARRIVAL order; account for the proposer's
-		// own reg (F6) already appended.
-		budget := n.cfg.MaxBondRegBytesPerBlock
-		used := int64(0)
-		for _, r := range b.BondRegs { // the proposer's own reg (F6), if any, spends budget first
-			used += int64(len(bondRegEncode(r)))
-		}
-		for _, pr := range fresh {
-			sz := int64(len(bondRegEncode(pr.R)))
-			// Always embed at least one reg (never stall the queue on a single oversized
-			// proof); otherwise skip regs that would blow the budget — LATER, SMALLER
-			// regs may still fit, and a skipped reg keeps its FIFO seniority for the
-			// next block (fix B's durable queue).
-			if budget > 0 && len(b.BondRegs) > 0 && used+sz > budget {
-				continue
-			}
-			b.BondRegs = append(b.BondRegs, pr.R)
-			used += sz
-		}
-		// (B) Durable pending queue: every valid reg STAYS QUEUED, in arrival order. The ones the
-		// byte cap left out keep their seniority for the next block; the ones embedded leave when a
-		// block carrying them commits (dropCommitted, at each append). Regs no longer valid for this
-		// head are dropped here, and the submitter's next sweep resubmits.
-		//
-		// EMBEDDED IS NOT COMMITTED. A proposal can still fail below, on a new-view certificate that
-		// is not complete yet or on a gather short of quorum. Its submitter holds this node's
-		// receipt and does not send the same registration again while the head stands still
-		// (SubmitBondRenewal), so a registration taken off the queue by a failed attempt was held by
-		// nobody who could propose it. Seen with one validator of four stopped: each designee in
-		// turn spent the only pending renewal on an attempt made a moment before its certificate
-		// completed, then had nothing to carry, and no block committed for over four minutes.
-		n.pendingBondRegs = fresh
-	}
+	n.foldPeerBondRegs(b)
 	// fold mempool ENTRIES into this block too — the fix's core. Entries
 	// are content the single (h, r) designee carries (FIFO, re-validated,
 	// under the SEPARATE entry byte budget), so a publish never has to win

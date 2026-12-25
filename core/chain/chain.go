@@ -2980,6 +2980,11 @@ func (c *Chain) ValidateBondRegErr(r BondReg) error {
 	if !c.objective() {
 		return fmt.Errorf("bond reg refused: chain is not objective")
 	}
+	if c.cfg.StrictPayloads {
+		if err := strictAnswer(&r); err != nil {
+			return fmt.Errorf("%w: %v", ErrStrictPayload, err)
+		}
+	}
 	head, next := c.Head()
 	// pre-filter: refuse a submission the R-rule would refuse in the block
 	// it would ride (height next). Without this an honest proposer includes it,

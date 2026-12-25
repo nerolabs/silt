@@ -76,10 +76,8 @@ const maxMempool = 8192
 // queue-jump — Addition 2's fairness depends on it). Returns whether the
 // entry newly entered the queue.
 func (n *Node) queuePendingEntry(e ports.Entry) bool {
-	for i := range n.pendingEntries {
-		if n.pendingEntries[i].E.Root == e.Root {
-			return false
-		}
+	if n.entryQueued(e.Root) {
+		return false
 	}
 	if len(n.pendingEntries) >= maxMempool {
 		// Full: reject the new arrival (preserve FIFO seniority; client re-sends).
@@ -90,6 +88,25 @@ func (n *Node) queuePendingEntry(e ports.Entry) bool {
 	n.pendingEntries = append(n.pendingEntries, pendingEntry{E: e, At: height})
 	n.offerProposal()
 	return true
+}
+
+// EntryQueueFull reports whether this node proposes blocks but has no room to queue e. A
+// submission is answered from this: accepting an entry nobody holds would tell the client its
+// publish is on its way when it is not.
+func (n *Node) EntryQueueFull(e ports.Entry) bool {
+	if n.chain == nil || !n.chain.ProposerEligible(n.id) || len(n.pendingEntries) < maxMempool {
+		return false
+	}
+	return !n.entryQueued(e.Root)
+}
+
+func (n *Node) entryQueued(root ports.Hash) bool {
+	for i := range n.pendingEntries {
+		if n.pendingEntries[i].E.Root == root {
+			return true
+		}
+	}
+	return false
 }
 
 // SubmitEntry broadcasts a publish entry to peers so whichever eligible
@@ -245,6 +262,10 @@ type pendingBondReg struct {
 // block it cannot rebuild.
 func (n *Node) queuePendingBondReg(reg chain.BondReg) bool {
 	vid := reg.ValidatorID()
+	// The proposer writes this field when it builds a block. It is outside the registration's
+	// signature, so a submitted value is the sender's choice, and one a block's version does not
+	// allow would refuse the whole block.
+	reg.AnswerDigest = nil
 	d := chain.AnswerDigestOf(reg.Answer)
 	for i := range n.pendingBondRegs {
 		if n.pendingBondRegs[i].R.ValidatorID() == vid {

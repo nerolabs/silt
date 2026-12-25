@@ -144,6 +144,11 @@ func (h *Host) PublishAsync(_ context.Context, e ports.Entry) error {
 			return
 		}
 		h.outcomes.Delete(e.Root)
+		if h.Node.Chain().Objective() && h.forward == nil && h.Node.EntryQueueFull(e) {
+			vErr = fmt.Errorf("%w: this validator's publish queue is full", ports.ErrEntryRetryLater)
+			done()
+			return
+		}
 		if h.Node.Chain().Objective() {
 			// Accepted: SUBMIT to the entry mempool.
 			// The entry enters this validator's own pending queue and is

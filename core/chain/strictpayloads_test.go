@@ -352,3 +352,26 @@ func TestPinnedIssuerKeysDecideEveryTokenAlike(t *testing.T) {
 		t.Fatal("fewer signatures than the quorum must fail")
 	}
 }
+
+// A SUBMITTED REGISTRATION IS CHECKED AS ITS BLOCK WILL BE. Without this a queue holds a
+// registration that every block carrying it is refused for.
+func TestAStrictNetworkRefusesASubmittedAnswerItsBlocksRefuse(t *testing.T) {
+	c := New(Config{Quorum: 1, MinBond: 1 << 20, MatureValidators: 99, StrictPayloads: true}, func(ports.NodeID) int64 { return 0 })
+	c.SetBondVerifier(func([]byte, ports.Hash, int64, uint64, []byte) bool { return true })
+	k := key(91004)
+	head, _ := c.Head()
+	reg := func(answer []byte) BondReg {
+		return NewBondReg(k, ports.Hash{0x61}, 2<<20, answer, head, 0)
+	}
+	if err := c.ValidateBondRegErr(reg([]byte{0xa0})); errors.Is(err, ErrStrictPayload) {
+		t.Fatalf("a canonical answer was refused as a payload: %v", err)
+	}
+	for name, answer := range map[string][]byte{
+		"trailing bytes": {0xa0, 0xff},
+		"another key":    {0xa1, 0x01, 0x41, 0x07},
+	} {
+		if err := c.ValidateBondRegErr(reg(answer)); !errors.Is(err, ErrStrictPayload) {
+			t.Fatalf("%s: got %v, want a strict payload refusal", name, err)
+		}
+	}
+}
