@@ -251,6 +251,9 @@ type pendingBondReg struct {
 	D ports.Hash
 }
 
+// maxRootClaims bounds the registrations queued for one plot root.
+const maxRootClaims = 2
+
 // queuePendingBondReg records a peer-submitted (or refill-modeled) bond
 // registration for the next proposal to fold — one slot per validator. A
 // resubmission from an already-queued validator REPLACES its bytes IN PLACE
@@ -266,6 +269,19 @@ func (n *Node) queuePendingBondReg(reg chain.BondReg) bool {
 	// signature, so a submitted value is the sender's choice, and one a block's version does not
 	// allow would refuse the whole block.
 	reg.AnswerDigest = nil
+	// A block takes one validator per plot root, so of the claims on one root this node holds the
+	// first and one standby. More would crowd out registrations that can be used, and the fold
+	// would drop them after they had been acknowledged.
+	claims := 0
+	for i := range n.pendingBondRegs {
+		if n.pendingBondRegs[i].R.Root == reg.Root && n.pendingBondRegs[i].R.ValidatorID() != vid {
+			claims++
+		}
+	}
+	if claims >= maxRootClaims {
+		n.logf(ports.LogDebug, "bond-reg refused: its plot root already has a claim and a standby", "validator", vid)
+		return false
+	}
 	d := chain.AnswerDigestOf(reg.Answer)
 	for i := range n.pendingBondRegs {
 		if n.pendingBondRegs[i].R.ValidatorID() == vid {

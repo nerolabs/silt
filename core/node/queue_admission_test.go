@@ -155,3 +155,30 @@ func TestClaimsOnARootTheBudgetLeftOutDoNotPileUp(t *testing.T) {
 		t.Fatalf("%d registrations queued, want the embedded one and the first claim on the shared root", len(designee.pendingBondRegs))
 	}
 }
+
+// The bound on claims for one root holds as they arrive, before any proposal, and a refused claim
+// is not acknowledged as held.
+func TestARootHoldsTwoClaimsAtMostOnArrival(t *testing.T) {
+	designee, _, _, _ := renewalNet(t)
+	head, _ := designee.chain.Head()
+	reg := func(i int, root string) chain.BondReg {
+		return chain.NewBondReg(identity.FromSeed(int64(63000+i)).Signer(), ports.HashBytes([]byte(root)), 2<<20, []byte("stub"), head, 0)
+	}
+	for i, want := range []bool{true, true, false, false} {
+		if got := designee.queuePendingBondReg(reg(i, "shared")); got != want {
+			t.Fatalf("claim %d on the root: held = %t, want %t", i, got, want)
+		}
+	}
+	if !designee.queuePendingBondReg(reg(9, "other")) {
+		t.Fatal("an unrelated registration was refused")
+	}
+	if !designee.queuePendingBondReg(reg(0, "shared")) {
+		t.Fatal("a renewal by a validator already queued for the root was refused")
+	}
+	if designee.queuePendingBondReg(reg(9, "shared")) {
+		t.Fatal("a queued validator moved onto a root that already has its two claims")
+	}
+	if len(designee.pendingBondRegs) != 3 || designee.pendingBondRegs[2].R.Root != ports.HashBytes([]byte("other")) {
+		t.Fatalf("%d registrations queued, want 3 with the unrelated one unchanged", len(designee.pendingBondRegs))
+	}
+}
