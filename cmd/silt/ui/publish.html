@@ -5,6 +5,7 @@
 <title>Silt — publish</title>
 <link rel="stylesheet" href="style.css">
 <script src="app.js"></script>
+<script src="render.js"></script>
 </head>
 <body>
 <nav>
@@ -24,6 +25,7 @@
     to the file that will ever exist. The network keeps ciphertext; you keep
     the meaning.</p>
 
+  <p id="readiness" role="status">Checking publishing availability…</p>
   <div class="drop" id="drop">drop a file here, or click to choose
     <input type="file" id="file" style="display:none"></div>
   <div class="row">
@@ -39,16 +41,35 @@
 <script>
 const drop = document.getElementById("drop"), fileIn = document.getElementById("file"),
       go = document.getElementById("go"), msg = document.getElementById("msg");
-let file = null;
+let file = null, ready = false, busy = false;
+const notice = document.getElementById("readiness");
+function updateButton() { go.disabled = !file || !ready || busy; }
+async function checkPublishing() {
+  try {
+    const response = await fetch("/api/status", {cache: "no-store"});
+    if (!response.ok) throw new Error();
+    const status = await response.json();
+    notice.textContent = status.registryConfigured === false
+      ? "No registry configured. Start the local demo with ./examples/try-a-local-network.sh and open its Web UI, or restart with -registry."
+      : siltRender.publishingNotice(status);
+  } catch {
+    notice.textContent = "Could not check the network. Retrying…";
+  }
+  ready = !notice.textContent;
+  updateButton();
+  setTimeout(checkPublishing, 3000);
+}
+checkPublishing();
 drop.onclick = () => fileIn.click();
 drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
 drop.ondragleave = () => drop.classList.remove("over");
 drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); pick(e.dataTransfer.files[0]); };
 fileIn.onchange = () => pick(fileIn.files[0]);
-function pick(f) { if (!f) return; file = f; drop.textContent = f.name + " (" + f.size + " bytes)"; go.disabled = false; }
+function pick(f) { if (!f) return; file = f; drop.textContent = f.name + " (" + f.size + " bytes)"; updateButton(); }
 
 go.onclick = async () => {
-  go.disabled = true; msg.innerHTML = `<span class="dim">chunking, encrypting, scattering…</span>`;
+  if (go.disabled) return;
+  busy = true; updateButton(); msg.innerHTML = `<span class="dim">chunking, encrypting, scattering…</span>`;
   const fd = new FormData();
   fd.append("file", file);
   fd.append("mode", document.getElementById("mode").value);
@@ -59,7 +80,10 @@ go.onclick = async () => {
     msg.innerHTML = `
       <p class="ok" style="margin:0.6rem 0">✓ ${j.name} scattered — ${j.placed} chunk replicas placed</p>
       <p class="dim" style="margin:0 0 0.6rem">${j.caretaker
-        ? "🛡 this daemon is now caretaking it — repairing lost redundancy as nodes come and go."
+        ? (j.careSaved === undefined ? "This node is repairing lost pieces now. Keep the care link."
+          : j.careSaved === false
+          ? "⚠ This node is repairing the file now, but could not save the care link. Care stops on restart. Save the care link below and restart with -care to resume."
+          : "This node is repairing lost pieces. Keep -care-published enabled on restart to resume care from the saved link.")
         : "⚠ no caretaker running — redundancy will decay. Give the care link below to another node to run -care. This daemon does not care for its own publishes by default: caring announces its identity next to the file, which links you to it."}</p>
       <h2>silt link — share to grant reading</h2>
       <div class="linkbox" onclick="copy(this)">${j.link}</div>
@@ -70,7 +94,7 @@ go.onclick = async () => {
   } catch (e) {
     msg.innerHTML = `<p class="bad">✗ ${e.message}</p>`;
   }
-  go.disabled = false;
+  busy = false; updateButton();
 };
 function copy(el) { navigator.clipboard.writeText(el.textContent); el.style.borderColor = "var(--ok)"; }
 </script>

@@ -1,0 +1,62 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/nerolabs/silt/adapters/httpregistry"
+	"github.com/nerolabs/silt/adapters/linkbook"
+	"github.com/nerolabs/silt/core/link"
+	"github.com/nerolabs/silt/ports"
+)
+
+// Embedding a nil registry makes any per-root lookup during refresh fail the test.
+type libraryListing struct {
+	ports.Registry
+	entries []ports.Entry
+	err     error
+}
+
+func (l libraryListing) All(context.Context) ([]ports.Entry, error) { return l.entries, l.err }
+
+func TestLibraryListingKnowledge(t *testing.T) {
+	b, err := linkbook.Open(t.TempDir() + "/links.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := link.Handle{Root: ports.Hash{1}, Key: ports.Hash{2}}
+	if _, err = b.Add(h.String(), "sample"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name              string
+		reg               ports.Registry
+		known, registered bool
+	}{
+		{"disconnected", nil, false, false},
+		{"remote", libraryListing{err: httpregistry.ErrAllNotServed}, false, false},
+		{"empty", libraryListing{}, true, false},
+		{"listed", libraryListing{entries: []ports.Entry{{Root: h.Root, FileSize: 123}}}, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := uiServer{links: b, reg: tc.reg, privacy: true, token: "test"}
+			for _, operator := range []bool{false, true} {
+				r := httptest.NewRequest("GET", "/api/library", nil)
+				if operator {
+					r.Header.Set("Authorization", "Bearer test")
+				}
+				w := httptest.NewRecorder()
+				s.apiLibrary(w, r)
+				var doc libraryDoc
+				if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil {
+					t.Fatal(err)
+				}
+				if len(doc.Library) != 1 || doc.ListingKnown != tc.known || doc.Library[0].OnChain != tc.registered || doc.LinksWithheld == operator || (doc.Library[0].Link != "") != operator {
+					t.Fatalf("unexpected library state for operator=%t", operator)
+				}
+			}
+		})
+	}
+}

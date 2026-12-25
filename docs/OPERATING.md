@@ -30,7 +30,7 @@ silt daemon -store /var/lib/silt -capacity 50G \
   -listen 0.0.0.0:4001 -bootstrap ID@HOST:PORT
 ```
 
-- `-capacity` is how much disk you pledge. The node stores up to that much and no more.
+- `-capacity` is how much disk you pledge. It limits hosted chunk bytes. Allow extra space for metadata, chain state and any validator bond. Reducing the pledge keeps existing chunks and can leave the store over budget until enough space is freed.
 - `-listen` must be reachable from outside for the node to serve. Behind NAT, the node hole-punches
   where it can and falls back to a relay where it can't.
 - `silt id -store /var/lib/silt` prints the node's ID, which is what other operators use to name it.
@@ -234,10 +234,12 @@ A chain commits a block only when enough of its validators sign it. When too man
 stops committing. It does not fork. Nodes keep storing, serving and fetching what is already
 published; publishing and takedowns wait.
 
-- **Before the hand-off** (launch): a block needs a strict majority of the launch validators named
-  in the genesis. If more than half of them are down, the chain stops until enough return.
+- **Before the hand-off** (launch): with n launch anchors, a block needs at least
+  n − ⌊(n−1)/3⌋ qualified participants including the proposer. A strict majority of the
+  anchors must participate. With five anchors, that means four participants in total,
+  including at least three anchors.
 - **After the hand-off** (mature): a block needs more than two thirds of the bonded weight in the
-  current epoch's frozen validator set. If validators holding more than a third of that weight
+  current epoch's frozen validator set. If validators holding at least a third of that weight
   stop, the chain stops until they return.
 
 If they are not coming back (their bonds have lapsed), the chain cannot recover on its own. The

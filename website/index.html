@@ -21,7 +21,7 @@
   <a href='/network'>New network</a>
   <a href='/docs'>Docs</a>
   <a class='hide-sm' href='/roadmap'>Roadmap</a>
-  <a href="#download">Build</a>
+  <a href="#download">Try locally</a>
   <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
 </nav>
 
@@ -46,7 +46,7 @@
       to buy</b>. Meaning lives elsewhere, with whoever holds the keys.
     </p>
     <div class="cta-row settle settle-4">
-      <a href="#download" class="btn">Build from source</a>
+      <a href="#download" class="btn">Try Silt locally</a>
       <a class='btn ghost' href='/node'>Run a public node</a>
     </div>
     <div class="genesis settle settle-4" title="the founding block every fresh network carries">
@@ -199,23 +199,23 @@
       Anthropic's AI model, which writes most of the code and the tests. The source is
       Apache-2.0 on <a href="https://github.com/nerolabs/silt">GitHub</a>.</p>
     </div>
-    <h2 style="font-size:clamp(1.9rem,4.5vw,2.8rem);max-width:16ch">Run the client. It serves while it fetches.</h2>
-    <p class="dim" style="margin-top:1rem;max-width:58ch">One self-contained binary — no runtime, no install. The desktop client
-    consumes and contributes in the same process: downloading and helping carry
-    the network are the same act. It's Go with no cgo, so building it yourself
-    takes one command:</p>
-    <pre class="code"><span class="c"># clone and build for your machine…</span>
-git clone https://github.com/nerolabs/silt && cd silt
-<span class="o">go</span> build -o silt ./cmd/silt   &&   ./silt client</pre>
-    <p class="dim" style="margin-top:1.4rem">
-      There are no binary releases: silt is experimental, and you build it from source. You
-      need Go 1.27.5 or newer.</p>
-    <p class="dim" style="margin-top:1rem">
-      <b style="color:var(--bone);font-weight:500">▶ Want to see it work?</b>
-      <a href="https://github.com/nerolabs/silt/blob/main/examples/README.md">Build your own Silt test network on your own computer</a>
-      — one script runs a whole network on your machine, with validators, storage nodes,
-      floor boxes and simulated people publishing and fetching, and a web page to watch it.
-    </p>
+    <h2 style="font-size:clamp(1.9rem,4.5vw,2.8rem);max-width:16ch">Try Silt on your computer</h2>
+    <p class="dim" style="margin-top:1rem;max-width:58ch">Start a private test network with three validators and one storage node.
+    They talk to each other on this computer only. Silt is experimental and unaudited.
+    There are no binary releases yet, so build from source. You’ll need Git, Bash and Go 1.27.5 or newer.</p>
+    <pre class="code">git clone https://github.com/nerolabs/silt &amp;&amp; cd silt
+./examples/try-a-local-network.sh</pre>
+    <p class="dim" style="margin-top:1rem">Open the <b>Web UI</b> address printed in your terminal.
+    If the dashboard says “Publishing is not open yet”, wait for that message to disappear. Choose <b>Publish</b> and select a small test file.
+    Click <b>silt link</b> to copy it, then paste it into
+    <b>Fetch</b> to download a copy. Keep the terminal open until you’re done.
+    Press Ctrl-C to stop the network. The script prints the directory where it leaves the test data.</p>
+    <p class="dim" style="margin-top:1rem">Prefer an automatic check? From the repository directory, run</p>
+    <pre class="code">./examples/try-a-local-network.sh --check</pre>
+    <p class="dim" style="margin-top:1rem">This starts a separate network, publishes a sample file,
+    compares the download byte for byte and stops. Look for <b>CHECK PASSED</b>.</p>
+    <p class="dim" style="margin-top:1rem">The script builds Silt from this checkout by default.
+    <a href="https://github.com/nerolabs/silt/blob/main/examples/README.md">Explore more local examples</a>.</p>
   </div>
 </section>
 

@@ -30,6 +30,12 @@
 </main>
 <script>
 const go = document.getElementById("go"), msg = document.getElementById("msg");
+fetch("/api/status").then(r => r.json()).then(s => {
+  if (s.registryConfigured === false) {
+    go.disabled = true;
+    msg.textContent = "No registry configured. Restart with -registry or open the Web UI printed by ./examples/try-a-local-network.sh.";
+  }
+}).catch(() => { /* A status outage alone need not prevent retrieval. */ });
 go.onclick = async () => {
   const link = document.getElementById("link").value.trim();
   if (!link) return;
