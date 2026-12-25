@@ -54,6 +54,10 @@ care_count() { docker exec "$CARE_CID" sh -c "grep -c \"$1\" /data/debug.log 2>/
 # Stripes the caretaker saw over the slack in its newest sweep, finished or not.
 # It repairs them only when the next sweep agrees, so these are owed a repair.
 care_pending() { docker exec "$CARE_CID" sh -c "awk '/stripe repair pending confirmation/{p++} /repair pass complete/{last=p; p=0} END{print last+p+0}' /data/debug.log 2>/dev/null" | tr -d ' \r\n'; }
+# Stripes the newest finished pass found below k.
+care_below_k() { docker exec "$CARE_CID" sh -c "awk '/repair below k/{p++} /repair pass complete/{last=p; p=0} END{print last+0}' /data/debug.log 2>/dev/null" | tr -d ' \r\n'; }
+# Names of the distinct pieces held by the given nodes. A piece's file is named by its content.
+piece_names() { local id; for id in "$@"; do docker exec "$id" sh -c 'find /data/objects -type f 2>/dev/null' | tr -d '\r' | sed 's|.*/||'; done | sort -u; }
 care_last()  { docker exec "$CARE_CID" sh -c "grep \"$1\" /data/debug.log 2>/dev/null | tail -1" | tr -d '\r'; }
 cleanup() { [ "${KEEP:-0}" = 1 ] || dc down -v >/dev/null 2>&1 || true; }
 trap cleanup EXIT
@@ -166,6 +170,7 @@ else
   echo "FAIL: single-stripe file NOT bit-perfect after forced repair (got ${FGOT:-<none>} want $FWANT)"; pass=0
 fi
 
+piece_names "${HOLDER_IDS[@]}" > /tmp/churn_before.txt
 echo "== publish a ${FILE_BYTES}-byte file from an ephemeral client (keeps nothing) =="
 dc exec -T seed sh -c "head -c $FILE_BYTES /dev/urandom > /tmp/f.bin; sha256sum /tmp/f.bin | cut -d' ' -f1 > /tmp/f.sha; silt swarm add /tmp/f.bin -peers '$SEED_PEER' -registry '$SEED_REG' -replication $REPLICATION" >/tmp/churn_add.txt 2>&1
 LINK=$(grep -oE 'silt:v1:[A-Za-z0-9_:-]+' /tmp/churn_add.txt | head -1)
@@ -225,6 +230,8 @@ GOT=$(fetch_sha)
 echo "  got : ${GOT:-<none>}"
 [ "$GOT" = "$WANT" ] || { echo "FAIL: baseline fetch not bit-perfect"; cat /tmp/churn_get.txt; exit 1; }
 echo "  ✅ baseline bit-perfect"
+piece_names "${HOLDER_IDS[@]}" "$CARE_CID" | comm -13 /tmp/churn_before.txt - > /tmp/churn_file.txt
+echo "  distinct pieces of this file: $(wc -l < /tmp/churn_file.txt | tr -d ' ')"
 
 # The live holder set. We kill HEAVIEST-COVERAGE-FIRST: with 3x replication the
 # few nodes whose IDs sit closest to the most column keys hold almost everything,
@@ -283,10 +290,24 @@ for w in $(awk -v n="$WAVES" 'BEGIN{for(i=1;i<=n;i++)print i}'); do
     fi
     watching=$(care_count 'within repair slack')
     belowk=$(care_count 'repair below k')
-    # If we killed so hard that a stripe dropped below k reachable shards before a
-    # sweep could catch the repairable window, killing more only digs deeper. Stop.
-    if [ "${belowk:-0}" -gt "${bk_before:-0}" ]; then
-      echo "    ⚠ 'repair below k' — this kill took a stripe past the k-of-n floor (over-killed)."
+    if [ "$(care_count 'rebuilt shard hash mismatch')" -gt 0 ]; then
+      echo "FAIL: the caretaker rebuilt a shard whose bytes are not the committed ones."
+      finding_dump
+      pass=0; break 2
+    fi
+    # One kill can take a stripe past what the code survives. The caretaker saying so is not
+    # evidence of it: broken repair or retrieval reads the same. So count the pieces. A stripe is
+    # lost only when more than n-k=6 of its 16 are on no live node, and this pass has rebuilt the
+    # stripes it could, so L lost stripes need at least 7L missing pieces.
+    if [ "${belowk:-0}" -gt "${bk_before:-0}" ] && [ "$(fetch_sha)" != "$WANT" ]; then
+      lost_stripes=$(care_below_k); [ "${lost_stripes:-0}" -ge 1 ] || lost_stripes=1
+      missing=$(piece_names "${ALIVE[@]}" "$CARE_CID" | comm -23 /tmp/churn_file.txt - | wc -l | tr -d ' ')
+      if [ "$missing" -lt $((7 * lost_stripes)) ]; then
+        echo "FAIL: the file cannot be fetched, but only $missing of its pieces are gone; losing $lost_stripes stripe(s) takes at least $((7 * lost_stripes))."
+        finding_dump
+        pass=0; break 2
+      fi
+      echo "    ⚠ this kill took $lost_stripes stripe(s) past the k-of-n floor: $missing pieces are on no live node (over-killed)."
       overkilled=1; forced=0; break
     fi
     [ "$forced" = 1 ] && break
