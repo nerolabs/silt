@@ -833,6 +833,9 @@ type Node struct {
 	// proofsUnread are the pieces whose stored proof that load could not read. Which file each
 	// belongs to is unknown, so a node that honours takedowns withholds them (denylist.go).
 	proofsUnread map[ports.ChunkID]bool
+	// proofsUnlisted is set when that load could not list the stored proofs. proofsLoading then stays
+	// set, since the index never filled, and each piece's proof is read when it is needed.
+	proofsUnlisted bool
 	// ephemeral marks this node as a short-lived client (publish/fetch that
 	// keeps nothing): its outgoing messages are stamped so peers don't route
 	// to it. See ports.Message.Ephemeral.
@@ -1687,6 +1690,7 @@ const proofReloadBatch = 128
 func (n *Node) StartProofReload(done func()) {
 	n.proofsLoading = true
 	n.proofsUnread = nil
+	n.proofsUnlisted = false
 	// Defer even Keys (a full store listing) off the startup path onto the
 	// loop.
 	n.clock.AfterFunc(0, func() {
@@ -1715,6 +1719,7 @@ func (n *Node) StartProofReload(done func()) {
 		keys, err := n.proofs.Keys()
 		if err != nil {
 			n.logf(ports.LogWarn, "proof reload failed", "err", err)
+			n.proofsUnlisted = true
 			if done != nil {
 				done() // the index is as resident as it will get; sweepers must still run
 			}

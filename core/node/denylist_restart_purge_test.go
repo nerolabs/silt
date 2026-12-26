@@ -272,34 +272,81 @@ func TestAPieceWhoseProofCannotBeReadIsWithheld(t *testing.T) {
 		t.Fatal("a failed deletion ended the withholding of a piece that is still here")
 	}
 	nd.store, nd.proofs = kept, held
-	// The proof is read after all and names a file taken down: still withheld, not named as held
-	// under its column either, and within the purge's reach.
+	// The proof reads after all and names a file taken down: withheld, and the next sweep purges it.
 	nd.proofs = readable
-	if !nd.chunkDenied(ids[0]) || !nd.announceDenied(ids[0]) || nd.holdsKey(colKey(deniedRoot, 0)) {
+	if !nd.chunkDenied(ids[0]) || !nd.announceDenied(ids[0]) {
 		t.Fatal("a taken-down piece whose proof was read late is offered")
 	}
-	piece, _ := nd.store.Get(bg(), ids[0])
-	proof, _, _ := readable.Get(ids[0])
-	if nd.EnforceDenylist() != 1 {
-		t.Fatal("the purge missed a taken-down piece whose proof was read late")
+	nd.retryUnreadProofs()
+	if ok, _ := nd.store.Has(bg(), ids[0]); ok || len(nd.proofMeta) != 0 {
+		t.Fatal("the sweep left a taken-down piece whose proof was read late")
 	}
-	// A proof left behind by a deletion that took only the piece says nothing is held.
-	if err := readable.Put(ids[0], proof); err != nil {
-		t.Fatal(err)
-	}
-	nd.noteUnreadProof(ids[0])
-	if nd.chunkDenied(ids[0]); len(nd.proofMeta) != 0 {
-		t.Fatal("a proof whose piece is gone was indexed")
-	}
-	if err := nd.store.Put(bg(), piece); err != nil {
-		t.Fatal(err)
-	}
-	nd.noteUnreadProof(ids[0])
-	// The disk recovers, and the file turns out to be one this node may serve.
-	nd.proofs = readable
+}
+
+// Once its proof reads, a piece this node may serve is announced again. A proof whose piece is gone
+// is not indexed, or the node would name itself as holding it.
+func TestARecoveredProofIsIndexedOnlyWithItsPiece(t *testing.T) {
+	root := ports.Hash{0x77}
+	nd, sched, ids := restartedHolder(t, root, 2, 0)
+	readable := nd.proofs
+	nd.proofs = unreadableProofs{readable}
 	nd.SetDenylist(denylist.New())
 	nd.denylist.Add(ports.Hash{0x99})
-	if nd.chunkDenied(ids[0]) || nd.announceDenied(ids[0]) {
+	loaded := false
+	nd.StartProofReload(func() { loaded = true })
+	for i := 0; i < 4000 && !loaded; i++ {
+		sched.Step()
+	}
+	nd.retryUnreadProofs()
+	if !loaded || !nd.announceDenied(ids[0]) {
+		t.Fatal("setup: a proof that still can't be read should leave its piece withheld")
+	}
+	nd.proofs = readable
+	if err := nd.store.Delete(bg(), ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	nd.retryUnreadProofs()
+	if nd.announceDenied(ids[0]) || nd.proofMeta[ids[0]].Root != root {
 		t.Fatal("a piece whose proof was read after all is still withheld")
+	}
+	if _, ok := nd.proofMeta[ids[1]]; ok {
+		t.Fatal("a proof whose piece is gone was indexed")
+	}
+}
+
+// A request that arrives while the index loads must not index the piece itself: a takedown could then
+// purge it ahead of the load.
+func TestARequestDuringTheLoadChangesNothing(t *testing.T) {
+	nd, _, ids := restartedHolder(t, ports.Hash{0x77}, 1, 0)
+	nd.StartProofReload(nil)
+	if nd.chunkDenied(ids[0]) || len(nd.proofMeta) != 0 {
+		t.Fatal("asking for a piece changed the index while it loads")
+	}
+}
+
+type unlistableProofs struct{ ports.ProofStore }
+
+func (unlistableProofs) Keys() ([]ports.ChunkID, error) { return nil, errors.New("disk error") }
+
+// If the stored proofs can't be listed, no load follows, so each piece is judged by its own proof.
+func TestAFailedListingWithholdsOnlyWhatIsTakenDown(t *testing.T) {
+	deniedRoot := ports.Hash{0x77}
+	nd, sched, ids := restartedHolder(t, deniedRoot, 1, 1)
+	nd.proofs = unlistableProofs{nd.proofs}
+	nd.SetDenylist(denylist.New())
+	nd.denylist.Add(deniedRoot)
+	ended := false
+	nd.StartProofReload(func() { ended = true })
+	for i := 0; i < 4000 && !ended; i++ {
+		sched.Step()
+	}
+	held, _ := nd.store.List(bg())
+	if !ended || len(held) != 2 {
+		t.Fatalf("setup: ended %v with %d pieces held, want 2", ended, len(held))
+	}
+	for _, id := range held {
+		if got, want := nd.announceDenied(id), id == ids[0]; got != want {
+			t.Fatalf("piece %s withheld = %v, want %v", id, got, want)
+		}
 	}
 }
