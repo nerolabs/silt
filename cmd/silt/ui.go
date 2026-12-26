@@ -424,6 +424,13 @@ func (s *uiServer) guard(h http.Handler) http.Handler {
 				w.Header().Set("Access-Control-Allow-Private-Network", "true")
 			}
 		}
+		// A page elsewhere can also ask with no Origin, through an image tag or a link. The browser
+		// marks those too. Answering one would make this node fetch what that page chose, under
+		// its own identity.
+		if r.Header.Get("Origin") == "" && r.Header.Get("Sec-Fetch-Site") == "cross-site" && strings.HasPrefix(r.URL.Path, "/api/") {
+			httpError(w, http.StatusForbidden, fmt.Errorf("request from another site's page refused"))
+			return
+		}
 		// 3. CORS preflight: answer after the checks, before the token gate.
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

@@ -307,7 +307,14 @@
     el.hidden = !line;
   }
 
-  return { esc, fmtB, fmtDur, withheld, headHeight, statusCards, prereleaseBanner, otherValidatorWarning, publishingNotice, networkLine, showNetwork, observatoryTotals, servedCell, libraryGetCell,
+  // fetchError says in plain words why a link opened nothing, where the node's own words don't.
+  function fetchError(message) {
+    return String(message).includes("root not in registry")
+      ? "This network has no file with that link. If the link is from an earlier run of the local demo, the file went when that run stopped: each run starts a new, empty network."
+      : String(message);
+  }
+
+  return { esc, fetchError, fmtB, fmtDur, withheld, headHeight, statusCards, prereleaseBanner, otherValidatorWarning, publishingNotice, networkLine, showNetwork, observatoryTotals, servedCell, libraryGetCell,
     solvencyCell, economyObjects, marginCard, selfFundingCard, washCard, gossipCell,
     tierShareCell, edgeShareCell, WITHHELD_HINT, DETAIL_HINT, LINK_WITHHELD_HINT };
 });

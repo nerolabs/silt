@@ -134,7 +134,7 @@ are RSA, and the section below says exactly what that does and doesn't expose.
     formed, so against such an issuer blindness rests on those checks.
   - **Unforgeability is classical.** An adversary that can factor an issuer's RSA modulus, as a
     large quantum computer could, can compute the private key and mint tokens under it. On an open
-    network that lets it publish without paying for a token. On a closed network it can't publish:
+    network that lets it publish without an issuer's signature. On a closed network it can't publish:
     there every entry also needs endorsements from the genesis-named issuers, each a hybrid
     signature checked against the issuer's identity, so publishing still needs a forged ML-DSA
     signature. Every closed network minted with this release's defaults (strict payloads) is of
@@ -152,7 +152,7 @@ are RSA, and the section below says exactly what that does and doesn't expose.
 |---|---|---|
 | IPFS | Content-addressed sharing; files stay up while someone pins them | silt encrypts every file and erasure-codes it, so it survives losing 6 of every 16 pieces. Nodes earn credit for serving it. Credit for repairs and for passed storage audits is built, and off by default |
 | Filecoin | Paid storage deals, settled in its own cryptocurrency | silt has no tradeable token: storage is proven, not bought |
-| Storj | Paid cloud storage on community nodes, coordinated by central satellites | silt has no permanent coordinator (launch validators step aside once bonded storage outside them passes a bar its genesis sets, 16 TiB by default) and no payment rail |
+| Storj | Paid cloud storage on community nodes, coordinated by central satellites | silt is built to hand control from its launch validators to storage-bonded ones once enough storage is bonded outside them (16 TiB by default). Its founders can hold that back, and the chain shows it. It has no payment rail |
 | Sia | Encrypted, erasure-coded storage contracts, paid in its own cryptocurrency | silt has no tradeable token: nodes earn credit by serving, and nothing is bought |
 | Swarm | Storage and bandwidth incentivised with a token on Ethereum | silt has no tradeable token and no external chain |
 | Chia | A cryptocurrency secured by proof of space and time | silt uses a repeated proof of space to seat validators, but has no coin and is a storage network, not a currency |
@@ -318,8 +318,9 @@ silt ls [-store DIR]
 
 These commands work on this computer's own store. To use a network, see `silt swarm` below.
 
-Run a node. To be reachable from other machines, add `-listen 0.0.0.0:4001 -advertise HOST:4001`;
-without them a daemon listens on this computer only:
+Run a node. `silt client` offers 5 GB of storage and listens on every network interface unless
+you change `-capacity` and `-listen`. `silt daemon` listens on this computer only; to make it reachable
+from other machines, add `-listen 0.0.0.0:4001 -advertise HOST:4001`:
 
 ```sh
 # desktop app: serves and consumes, opens a browser UI

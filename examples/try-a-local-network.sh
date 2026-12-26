@@ -134,6 +134,8 @@ silt is running $WHERE: three validators and one storage node.
 
   Open this in your browser:  $UI
 
+  That address carries the web UI's access token, so don't paste it anywhere public.
+
 You don't need anything else. To use the command line instead:
 
   Publish:    $RUN swarm add FILE -peers $PEERA -registry $REG

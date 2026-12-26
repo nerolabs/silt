@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Silt — publish</title>
 <link rel="stylesheet" href="style.css">
 <script src="app.js"></script>
@@ -97,20 +98,44 @@ go.onclick = async () => {
         ? (j.careSaved === undefined ? "This node is repairing lost pieces now. Keep the care link."
           : j.careSaved === false
           ? "⚠ This node is repairing the file now, but could not save the care link. Care stops on restart. Save the care link below and restart with -care to resume."
-          : "Your file is published, and this node replaces its pieces when they are lost. Keep -care-published on when you restart it, so that it carries on.")
+          : "Your file is published, and this node replaces its pieces when they are lost. On a real network, keep -care-published on when you restart it, so that it carries on. In the local demo the file lasts until you stop it, because each run starts a new, empty network.")
         : "Your file is published. It can be fetched for as long as 10 of every 16 of its pieces are held somewhere. Nobody is replacing lost pieces yet: to have that done, give the care link below to someone whose node will run -care with it. They can repair the file and can't read it. This node doesn't do it by itself, because that could let other nodes link the file to you. If you don't mind that, run silt daemon with -care and this file's care link; -care-published does the same for files you publish from then on."}</p>
       <h2>silt link — share to grant reading</h2>
       <div class="linkbox" onclick="copy(this)">${siltRender.esc(j.link)}</div>
       <h2>care link — grants repair &amp; audit, cannot decrypt</h2>
       <div class="linkbox" onclick="copy(this)">${siltRender.esc(j.careLink)}</div>
       <p class="note" id="copynote" role="status"></p>
+      <p id="keep" hidden><button id="save">save to this node's library</button> <span id="savenote" class="dim" role="status"></span></p>
       <p class="note">Click a link to copy. Lose the silt link and the file is
       noise forever — the network cannot help you; that is the point of it.</p>`;
+    offerLibrary(j);
   } catch (e) {
     msg.innerHTML = `<p class="bad">✗ ${siltRender.esc(e.message)}</p>`;
   }
   busy = false; updateButton();
 };
+// A saved link is a key kept on this node's disk, so saving is offered and never done unasked. A node
+// started without -library keeps no links, and is not offered it.
+async function offerLibrary(j) {
+  try {
+    const lib = await (await fetch("/api/library")).json();
+    if (lib.keepsLinks !== true) return;
+  } catch { return; }
+  const save = document.getElementById("save"), note = document.getElementById("savenote");
+  document.getElementById("keep").hidden = false;
+  save.onclick = async () => {
+    save.disabled = true;
+    const fd = new FormData(); fd.append("link", j.link); fd.append("label", j.name);
+    try {
+      const r = await fetch("/api/library/add", { method: "POST", body: fd });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+      note.textContent = "Saved. Anyone who can read this node's disk can read the link.";
+    } catch (e) {
+      note.textContent = "Not saved: " + e.message;
+      save.disabled = false;
+    }
+  };
+}
 async function copy(el) {
   const note = document.getElementById("copynote");
   try {

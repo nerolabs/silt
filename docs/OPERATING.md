@@ -213,7 +213,8 @@ docker run -d --name silt --network host -v silt-data:/data silt \
   prints its address with the node's access token. Anyone who can read those logs can use that
   token, so treat them as private. The token is also in `/data/node/ui-token`.
 - **Don't give the UI a wider address.** Reading most of it needs no token. The UI turns away
-  requests not addressed to localhost, and web pages from anywhere but this computer. That doesn't
+  requests not addressed to localhost, and requests made by web pages from anywhere but this computer, in
+  any browser that marks them (current ones do). That doesn't
   stop a program that can reach the port.
 
 **Don't rely on `-writers` or `-serve-ip-rate` where callers can share an address.** Both act on the

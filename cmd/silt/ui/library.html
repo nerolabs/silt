@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Silt — library</title>
 <link rel="stylesheet" href="style.css">
 <script src="app.js"></script>
@@ -39,7 +40,7 @@
   <div id="msg"></div>
 
   <table id="lib" style="margin-top:1rem"><thead><tr>
-    <th>name</th><th>root</th><th title="as registered: padded, so a little larger than the file">size</th><th>status</th><th></th>
+    <th>name</th><th>root</th><th title="as registered: padded, so a little larger than the file">size (padded)</th><th>status</th><th></th>
   </tr></thead><tbody></tbody></table>
 
   <p class="note" id="opaque"></p>
@@ -77,7 +78,7 @@ async function refresh() {
           ${siltRender.libraryGetCell(f, lib)}
           <button class="rm" data-root="${f.root}" style="background:transparent;color:var(--dim);border:1px solid var(--border)">remove</button>
         </td></tr>`;
-    }).join("") || (lib.linksWithheld ? "" : `<tr><td colspan=5 class="dim">no links yet — paste one above</td></tr>`);
+    }).join("") || (lib.linksWithheld ? "" : `<tr><td colspan=5 class="dim">no links yet — paste one above. Publishing and fetching don't add a link here by themselves</td></tr>`);
     const note = document.getElementById("linknote");
     if (note) { note.textContent = lib.linksWithheld ? siltRender.LINK_WITHHELD_HINT : ""; note.hidden = !lib.linksWithheld; }
 
@@ -134,7 +135,7 @@ async function get(link, btn) {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     btn.textContent = "✓ got";
-  } catch (e) { btn.textContent = "✗ " + e.message; }
+  } catch (e) { btn.textContent = "✗ " + siltRender.fetchError(e.message); }
   setTimeout(() => { btn.disabled = false; btn.textContent = "get"; }, 2500);
 }
 
