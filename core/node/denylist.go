@@ -93,7 +93,7 @@ func (n *Node) chunkDenied(id ports.ChunkID) bool {
 	if m, ok := n.proofMeta[id]; ok {
 		return n.isDenied(m.Root)
 	}
-	if !n.proofsLoading {
+	if !n.proofsLoading && !n.proofsUnread[id] {
 		return false
 	}
 	p, ok, err := n.proofs.Get(id)
@@ -106,7 +106,7 @@ func (n *Node) chunkDenied(id ports.ChunkID) bool {
 // honoursTakedowns reports whether this node takes anything down: a list of its own, or takedowns
 // on its chain that it follows.
 func (n *Node) honoursTakedowns() bool {
-	return n.denylist.Len() > 0 || n.honorChainRevocations || len(n.honorCurators) > 0
+	return (n.denylist != nil && n.denylist.Len() > 0) || n.honorChainRevocations || len(n.honorCurators) > 0
 }
 
 // announceDenied is chunkDenied for the announce sweep, which goes over every piece held and so
@@ -116,7 +116,7 @@ func (n *Node) announceDenied(id ports.ChunkID) bool {
 	if m, ok := n.proofMeta[id]; ok {
 		return n.isDenied(m.Root)
 	}
-	return n.proofsLoading && n.honoursTakedowns()
+	return (n.proofsLoading || n.proofsUnread[id]) && n.honoursTakedowns()
 }
 
 // EnforceDenylist sweeps everything the node holds and physically drops
@@ -144,4 +144,11 @@ func (n *Node) EnforceDenylist() int {
 		}
 	}
 	return purged
+}
+
+func (n *Node) noteUnreadProof(id ports.ChunkID) {
+	if n.proofsUnread == nil {
+		n.proofsUnread = make(map[ports.ChunkID]bool)
+	}
+	n.proofsUnread[id] = true
 }

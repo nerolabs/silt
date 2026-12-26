@@ -98,3 +98,30 @@ func TestTheMetaIndexStaysTheProofFilesTruth(t *testing.T) {
 		t.Fatalf("after compaction the log stopped recording: %d proofs, want 56", len(m))
 	}
 }
+
+// A stored proof that can't be read is reported, not left out as though no proof were there.
+func TestAnUnreadableProofIsReported(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteMetaIndex(nil); err != nil {
+		t.Fatal(err)
+	}
+	id, p := proofFor(1)
+	s.log.Close()
+	s.log = nil // the proof is written and its record is not, as after a crash between them
+	if err := s.Put(id, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.path(id), []byte("not a proof"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ { // and again, since it must not enter the index
+		m, err := s.Metas()
+		if err != nil || !m[id].Unreadable {
+			t.Fatalf("load %d: the damaged proof came back as %+v (%v), want it reported unreadable", i, m[id], err)
+		}
+	}
+}
