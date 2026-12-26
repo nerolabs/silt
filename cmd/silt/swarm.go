@@ -70,7 +70,7 @@ func rankByCanonical(reachable, canon []ports.NodeID) []ports.NodeID {
 // issuersShortError is the publish refusal for a network that needs k issuer signatures and names
 // only n issuers. It wraps node.ErrTokenAcquire, which callers match on.
 func issuersShortError(k, n int) error {
-	return fmt.Errorf("%w: this network needs %d issuer signatures; only %d validators can issue so far (a fresh network opens to publishing once enough anchors have bonded; try again later)", node.ErrTokenAcquire, k, n)
+	return fmt.Errorf("%w: this network needs %d issuer signatures; only %d validators can issue so far (a fresh network opens to publishing once enough anchors have registered their publish keys; try again later)", node.ErrTokenAcquire, k, n)
 }
 
 func acquirePublishToken(nd *node.Node, validators []ports.NodeID, k int, mark func(string), cont func(*ports.PublishToken, error)) {
@@ -398,7 +398,7 @@ func swarmAdd(args []string) error {
 	allowPublisher := fs.Bool("allow-publisher", false, "record this node's durable Publisher identity on the entry (permanent linkage; off by default for privacy — prefer -token-quorum or an ungated publish)")
 	replication := fs.Int("replication", 0, "how many closest holders receive each chunk (0 = default). Parity across holders backstops copies, so even 1 is viable; a lower factor makes shard loss (and thus caretaker repair) reproducible on a small swarm")
 	saveToken := fs.String("save-token", "", "after acquiring a -token-quorum publish token, write it (CBOR) to this file so it can be RE-PRESENTED later with -use-token. A publish-token serial is single-use, so this is the seam that lets a harness drive the DOUBLE-SPEND rejection over the wire ")
-	chainIDHex := fs.String("chain-id", "", "this network's IDENTITY — the genesis block's hash, 64 hex chars, as the daemon prints it at start-up ('network: ... (genesis <hash>)'). A 'swarm add' client holds no chain, so it cannot DERIVE which network it is on; this is how an operator tells it. ON THIS BUILD the value is carried and nothing blinds under it yet — the prepaid publish-credit lane binds it under M3. A wrong value can then only DENY this client its own token; it widens nothing any validator accepts. Empty = not declared")
+	chainIDHex := fs.String("chain-id", "", "the network's identity: its genesis hash, 64 hex characters, as 'silt chain-status' prints it. Tokens are bound to it. Normally this client reads it from its peers; set it to require a particular network")
 	useToken := fs.String("use-token", "", "ADVERSARY / TEST-HARNESS: publish carrying a token previously saved by -save-token, instead of minting a fresh one. Presenting the same token a second time re-uses its already-committed serial, which the chain rejects (ErrTokenSpent, double-spend). Never mint-once/publish-twice on a real network")
 	pos := parseFlexible(fs, args)
 	if len(pos) != 1 || *peers == "" || *regURL == "" {

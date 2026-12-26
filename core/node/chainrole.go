@@ -1313,7 +1313,32 @@ func (n *Node) ValidateEntrySubmission(e ports.Entry) error {
 	if n.chain == nil {
 		return ErrNoChain
 	}
+	if err := n.unqueueable(e); err != nil {
+		return err
+	}
 	return n.tokenCheckOutcome(n.chain.ValidateEntry(e), e.Token)
+}
+
+// ErrEntryTooLarge refuses an entry no block of this network can carry.
+var ErrEntryTooLarge = errors.New("node: the entry is larger than this network allows")
+
+// unqueueable refuses an entry that could wait in the publish queue but never commit from it: one
+// larger than a block's entry ceiling, or one whose token already pays for another entry in the
+// queue. Without the second, one token attached to many roots could fill the queue.
+func (n *Node) unqueueable(e ports.Entry) error {
+	if limit, size := n.chain.EntryBytesCap(), chain.EntryBytes(e); limit > 0 && size > limit {
+		return fmt.Errorf("%w: %d bytes, and at most %d fit in a block", ErrEntryTooLarge, size, limit)
+	}
+	if e.Token == nil || n.chain.TokenQuorum() == 0 { // no token needed: a serial bars nothing
+		return nil
+	}
+	for i := range n.pendingEntries {
+		q := &n.pendingEntries[i].E
+		if q.Root != e.Root && q.Token != nil && bytes.Equal(q.Token.Serial, e.Token.Serial) {
+			return fmt.Errorf("%w: another entry waiting to commit uses it", chain.ErrTokenSpent)
+		}
+	}
+	return nil
 }
 
 // ProposeRevocation runs consensus on a TAKEDOWN: an append-only block that records curators'

@@ -13,7 +13,8 @@ import (
 // to the next only while each answers ErrUnavailable; once one has accepted the
 // entry, the client waits on that registry's commit and never re-sends it
 // elsewhere. A refusal ends the publish, since every honest registry refuses the
-// same entry. Reads take the first registry that answers.
+// same entry. When all are unavailable and one says that will pass, the set asks them all again until
+// PublishCommitBudget runs out. Reads take the first registry that answers.
 //
 // Every validator's registry fronts the same chain, so which one a publisher uses
 // changes where its request lands, never what commits.
@@ -48,9 +49,13 @@ func NewSet(clients []*Client, first int) *Set {
 func (s *Set) OnAccepted(fn func(base string)) { s.accepted = fn }
 
 func (s *Set) Publish(ctx context.Context, e ports.Entry) error {
+	return whileBusy(ctx, func() error { return s.publishOnce(ctx, e) })
+}
+
+func (s *Set) publishOnce(ctx context.Context, e ports.Entry) error {
 	var errs []error
 	for _, c := range s.clients {
-		err := c.Publish(ctx, e)
+		err := c.publishOnce(ctx, e)
 		if err == nil || !errors.Is(err, ErrUnavailable) {
 			return err
 		}

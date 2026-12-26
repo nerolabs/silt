@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nerolabs/silt/adapters/httpregistry"
 	"github.com/nerolabs/silt/ports"
@@ -16,6 +20,7 @@ import (
 // unavailability and may retry or take elsewhere. A refusal with a reason stays 422, which every
 // honest registry would repeat. CONTROL: the refusal is not reported as unavailability.
 func TestAnEntryNotCheckedYetIsUnavailableNotRefused(t *testing.T) {
+	defer httpregistry.SetPublishPollKnobsForTest(5*time.Millisecond, 50*time.Millisecond, time.Second)()
 	for _, tc := range []struct {
 		name        string
 		refuse      error
@@ -40,5 +45,39 @@ func TestAnEntryNotCheckedYetIsUnavailableNotRefused(t *testing.T) {
 				t.Fatalf("want status %s (unavailable %v); got %v", tc.status, tc.unavailable, err)
 			}
 		})
+	}
+}
+
+// TestABusyRegistryIsAskedAgain: a registry that says it can't take the entry yet is asked again with
+// the same entry, alone or in a set, and the publish then succeeds. CONTROL: a registry that is down
+// without saying so (no Retry-After) is asked once.
+func TestABusyRegistryIsAskedAgain(t *testing.T) {
+	defer httpregistry.SetPublishPollKnobsForTest(5*time.Millisecond, 5*time.Second, time.Second)()
+	serve := func(retryAfter bool) (*httpregistry.Client, *atomic.Int32) {
+		var posts atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if posts.Add(1) < 3 {
+				if retryAfter {
+					w.Header().Set("Retry-After", "10")
+				}
+				http.Error(w, "queue full", http.StatusServiceUnavailable)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		return httpregistry.NewClient(srv.URL), &posts
+	}
+	e := ports.Entry{Root: ports.HashBytes([]byte("busy")), FileSize: 1}
+	one, posts := serve(true)
+	if err := one.Publish(context.Background(), e); err != nil || posts.Load() != 3 {
+		t.Fatalf("one busy registry: %v after %d posts; want success on the third", err, posts.Load())
+	}
+	a, _ := serve(true)
+	b, _ := serve(true)
+	if err := httpregistry.NewSet([]*httpregistry.Client{a, b}, 0).Publish(context.Background(), e); err != nil {
+		t.Fatalf("a set of busy registries: %v", err)
+	}
+	down, posts := serve(false)
+	if err := down.Publish(context.Background(), e); !errors.Is(err, httpregistry.ErrUnavailable) || posts.Load() != 1 {
+		t.Fatalf("a registry that is down: %v after %d posts; want one attempt", err, posts.Load())
 	}
 }

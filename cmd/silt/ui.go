@@ -387,6 +387,13 @@ func (s *uiServer) guard(h http.Handler) http.Handler {
 				httpError(w, http.StatusServiceUnavailable, errNodeBusy)
 			}
 		}()
+		// The page's address carries the token, so no request it makes may pass that address on, and
+		// no API answer stays in the browser's cache. /api/fetch is a file the user opened: a player
+		// seeks in it, so the browser may keep it.
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/fetch" {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		// 1. Host allow-list: the browser echoes the host it was pointed at,
 		// So a DNS-rebinding page (evil.com → 127.0.0.1) arrives with
 		// a non-local Host and is refused here.
@@ -1007,7 +1014,7 @@ func parsePrivacyFlag(v string) (withheld bool, err error) {
 	case "off":
 		return false, nil
 	}
-	return false, fmt.Errorf("-privacy %q refused: accepted values are on (withhold node-wide serve counters and library link keys from unauthenticated readers; the default) and off (publish them to any reader the guard admits, labelled pre-release)", v)
+	return false, fmt.Errorf("-privacy %q refused: use on (the default: what this node has served and earned is shown only with the UI's token) or off (any reader on this computer sees it)", v)
 }
 
 // validTokenHeader is validToken restricted to the Authorization header: no query

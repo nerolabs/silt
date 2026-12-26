@@ -64,8 +64,7 @@ func entryDecode(raw []byte) (ports.Entry, error) {
 // A2). Past the cap a new arrival is REJECTED rather than admitted, which preserves
 // the FIFO seniority the research pinned ("waiting cannot lose seniority") — dropping
 // the oldest would let a flood evict entries that were first in line. Safe to reject:
-// the client path is fire-and-forget + poll-for-finality, so a rejected submission is
-// re-sent by the client's retry loop (and the pool has usually drained by then). Far
+// a full queue is answered as one, and the client's retry loop sends the entry again. Far
 // above any honest in-flight publish count. The bond pool is already
 // validator-bounded (one slot per validator, replace-in-place); the cap is
 // defense-in-depth against a forged-ID path.
