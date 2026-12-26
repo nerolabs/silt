@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build the container image and use it the way a newcomer would:
-#   1. every UI file enters the build, and stray local files beside the source don't;
+#   1. every UI file enters the build, and stray files that aren't Go source don't;
 #   2. the demo publishes and fetches a file inside the container;
-#   3. the demo's UI opens through a published port at the printed address: the page and everything
+#   3. on the README's other port, the demo's UI opens at exactly the printed address: the page and everything
 #      it loads, a publish with the printed token (refused without it), and a fetch of that link;
 #   4. the printed command line works from outside, and stopping the container stops the demo;
 #   5. a node runs as an ordinary user, stops when asked, keeps its identity on its volume, and is
@@ -43,15 +43,16 @@ docker build -t "$IMAGE" .
 
 docker run --rm "$IMAGE" try --check 2>&1 | redact || fail "the demo's own check failed in the container"
 
-docker run -d --name "$DEMO" -p 127.0.0.1:18080:8080 "$IMAGE" >/dev/null
+grep -q 'SILT_TRY_UI:-0.0.0.0:8080' packaging/container-entrypoint.sh || fail "the demo's default port is not the README's 8080"
+docker run -d --name "$DEMO" -e SILT_TRY_UI=0.0.0.0:18080 -p 127.0.0.1:18080:18080 "$IMAGE" >/dev/null
 for _ in $(seq 1 150); do logs "$DEMO" >"$T/demo.log"; grep -q 'Press Ctrl-C' "$T/demo.log" && break; sleep 1; done
 URL=$(sed -n 's/.*Open this in your browser: *//p' "$T/demo.log")
-case "$URL" in "http://127.0.0.1:8080/?token="?*) ;; *) fail "unexpected UI address: '$URL'";; esac
+case "$URL" in "http://127.0.0.1:18080/?token="?*) ;; *) fail "unexpected UI address: '$URL'";; esac
 TOKEN="${URL#*token=}"
 UI=http://127.0.0.1:18080
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 
-curl -sf "$UI/${URL#http://127.0.0.1:8080/}" >"$T/index.html" || fail "the printed address does not open through the published port"
+curl -sf "$URL" >"$T/index.html" || fail "the printed address does not open through the published port"
 cmp "$T/index.html" cmd/silt/ui/index.html || fail "the printed address opens a different page"
 for f in $(git ls-files cmd/silt/ui); do
   curl -sL "$UI/${f##*/}" >"$T/asset"
