@@ -27,6 +27,7 @@ package node
 // half. This file holds the deletion.
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/diskproofs"
@@ -215,5 +216,42 @@ func TestAConsumeOnlyNodeClaimsNoPiece(t *testing.T) {
 	nd.SetFreeload(true)
 	if nd.holdsKey(ports.Hash(ids[0])) {
 		t.Fatal("a node that refuses to serve named itself as a provider")
+	}
+}
+
+// A node with no list of its own announces what it holds while the index loads, as any node does.
+func TestANodeWithoutADenylistAnnouncesWhileTheIndexLoads(t *testing.T) {
+	nd, _, ids := restartedHolder(t, ports.Hash{0x77}, 1, 0)
+	nd.StartProofReload(nil)
+	if nd.announceDenied(ids[0]) {
+		t.Fatal("a node that takes nothing down withheld a piece")
+	}
+}
+
+type unreadableProofs struct{ ports.ProofStore }
+
+func (unreadableProofs) Get(ports.ChunkID) (ports.StorageProof, bool, error) {
+	return ports.StorageProof{}, false, errors.New("disk error")
+}
+
+// A proof the load can't read leaves its piece's file unknown. The purge can't find the piece, so it
+// is still in the store, and a node that takes files down must not offer it.
+func TestAPieceWhoseProofCannotBeReadIsWithheld(t *testing.T) {
+	deniedRoot := ports.Hash{0x77}
+	nd, sched, ids := restartedHolder(t, deniedRoot, 1, 0)
+	nd.proofs = unreadableProofs{nd.proofs}
+	dl := denylist.New()
+	dl.Add(deniedRoot)
+	nd.SetDenylist(dl)
+	loaded := false
+	nd.StartProofReload(func() { loaded = true })
+	for i := 0; i < 4000 && !loaded; i++ {
+		sched.Step()
+	}
+	if !loaded || nd.proofsLoading {
+		t.Fatal("setup: the load did not finish")
+	}
+	if !nd.chunkDenied(ids[0]) || !nd.announceDenied(ids[0]) {
+		t.Fatal("a piece whose file is unknown is offered by a node that takes files down")
 	}
 }

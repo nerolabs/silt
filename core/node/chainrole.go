@@ -272,6 +272,8 @@ func (n *Node) fetchIssuersAndQuorum(v ports.NodeID, done func([]ports.NodeID, i
 		switch {
 		case err != nil:
 			done(nil, 0, nil, err)
+		case resp.OK && (len(resp.Data)%idLen != 0 || (resp.IssuerKeys != nil && len(resp.IssuerKeys) != len(resp.Data)/idLen)):
+			done(nil, 0, nil, errMalformedIssuers)
 		case resp.OK && len(resp.Data) == 0:
 			// A chain-holder answered: its chain ranks no issuers. The quorum it states is still its
 			// answer — on a network that requires no token, it is the whole answer. On a network that
@@ -281,8 +283,6 @@ func (n *Node) fetchIssuersAndQuorum(v ports.NodeID, done func([]ports.NodeID, i
 				keys = [][]byte{}
 			}
 			done(nil, int(resp.Height), keys, errEmptyIssuerSet)
-		case resp.OK && (len(resp.Data)%idLen != 0 || (resp.IssuerKeys != nil && len(resp.IssuerKeys) != len(resp.Data)/idLen)):
-			done(nil, 0, nil, errMalformedIssuers)
 		case !resp.OK:
 			done(nil, 0, nil, errNoCanonicalIssuers)
 		default:
@@ -428,7 +428,7 @@ func (n *Node) agreedIssuersAttempt(vs []ports.NodeID, attempt int, done func([]
 					settle(a)
 					return
 				}
-			} else if err != nil {
+			} else if err != nil && !errors.Is(lastErr, errMalformedIssuers) {
 				lastErr = err
 			}
 			if pending > 0 {

@@ -345,8 +345,8 @@ func (n *Node) judgeRepairClaim(from ports.NodeID, msg ports.Message, signed rep
 		}
 
 		// RETRIEVABILITY leg — challenge the named holder under an identity-bound
-		// seed. `reachable` counts survivors alive PLUS the freshly-placed target,
-		// feeding the rarest-shard bounty multiplier.
+		// seed. `reachable` counts the survivors in hand. The bounty is priced on those, the
+		// freshly placed target, and the rest of the stripe still served (countServed).
 		n.challengeHolderRetrievability(m, ch, claim, func(retrOK bool) {
 			n.logf(ports.LogDebug, "repair claim holder challenge",
 				"root", claim.Root, "holder", claim.Holder, "ok", retrOK)
@@ -367,8 +367,18 @@ func (n *Node) judgeRepairClaim(from ports.NodeID, msg ports.Message, signed rep
 						claim.Stripe, claim.ShardPos))
 					return
 				}
-				n.settleRepairVerdict(from, claim, p, shardBytes, reachable+1, decision)
 				n.reply(from, msg, ports.Message{Kind: ports.MsgRepairVote, OK: true})
+				var unvisited []shardRef
+				for _, r := range survivorRefs {
+					if survivors[r.pos] == nil {
+						unvisited = append(unvisited, r)
+					}
+				}
+				// The padding of a short stripe is never stored and never lost.
+				alive := reachable + 1 + (p.K - realData)
+				n.countServed(m.Root(), unvisited, func(more int) {
+					n.settleRepairVerdict(from, claim, p, shardBytes, alive+more, decision)
+				})
 			})
 		})
 	})
@@ -867,6 +877,31 @@ func (n *Node) priorLoss(claim repairproof.RepairClaim, claimant ports.NodeID, d
 		}
 		n.noneServes(claim, others, done)
 	})
+}
+
+// countServed reports how many of refs some node still holds. A judge fetches only the k survivors it
+// needs to check a repair, so without asking about the rest it would price every repair as one of a
+// stripe about to be lost.
+func (n *Node) countServed(root ports.Hash, refs []shardRef, done func(int)) {
+	if !n.cfg.RepairEconomy {
+		done(0) // nothing is paid, so nothing is priced
+		return
+	}
+	served := 0
+	var next func(i int)
+	next = func(i int) {
+		if i == len(refs) {
+			done(served)
+			return
+		}
+		n.probeShard(refs[i].id, colKey(root, refs[i].pos), true, func(ok bool, _ map[uint64]bool, _ map[ports.NodeID]bool) {
+			if ok {
+				served++
+			}
+			next(i + 1)
+		})
+	}
+	next(0)
 }
 
 // noneServes asks each of peers, in order, whether it holds the claimed shard, and reports true

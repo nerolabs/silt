@@ -103,6 +103,9 @@ func (h *Host) Publish(ctx context.Context, e ports.Entry) error {
 			return fmt.Errorf("%w (%w)", err, ctx.Err())
 		case <-time.After(publishRetryEvery):
 		}
+		if time.Now().After(until) {
+			return err // woken late
+		}
 	}
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
