@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/fxamacker/cbor/v2"
@@ -1462,7 +1463,7 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 	// none stays to be folded again at this head. A takedown the caller asked for is checked by
 	// nothing before the block is, so there it is the likelier fault: the queue stays, and if the
 	// fault is in the queue, the next block made of queued work alone finds it.
-	takedown := len(b.Revocations) > 0
+	takedown := len(b.Revocations) > 0 || len(b.TakedownAuths) > 0
 	refused := func() {
 		if !takedown {
 			n.dropCommitted(b)
@@ -1556,7 +1557,7 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 			// to every anchor. Dropped, it can be queued again if the culprit bonds again.
 			if !n.chain.SlashAdmissible(e) {
 				delete(n.slashQueued, e.CulpritID())
-				n.logf(ports.LogInfo, "dropping queued equivocation proof this chain now refuses: its culprit is no longer a qualified validator", "culprit", e.CulpritID(), "height", e.A.Height)
+				n.logf(ports.LogInfo, "dropping queued slash proof this chain now refuses", "culprit", e.CulpritID())
 				continue
 			}
 			if chain.SlashesEncodedSize([]chain.Equivocation{e}) > chain.SlashesBytesCap {
@@ -2329,7 +2330,13 @@ func (n *Node) eraFloor() chain.EraFloor {
 // caller has verified e.
 func (n *Node) queueSlash(e chain.Equivocation) {
 	cid := e.CulpritID()
-	if n.chain == nil || n.chain.IsSlashed(cid) || n.slashQueued[cid] {
+	if n.chain == nil || n.chain.IsSlashed(cid) {
+		return
+	}
+	// One proof per culprit, unless the chain has stopped admitting the one held: then a proof it
+	// does admit takes its place.
+	held := slices.IndexFunc(n.pendingSlashes, func(p chain.Equivocation) bool { return p.CulpritID() == cid })
+	if n.slashQueued[cid] && (held < 0 || n.chain.SlashAdmissible(n.pendingSlashes[held])) {
 		return
 	}
 	if n.chain.StrictPayloads() {
@@ -2358,7 +2365,11 @@ func (n *Node) queueSlash(e chain.Equivocation) {
 		n.logf(ports.LogInfo, "slash proof this chain would refuse: not recorded", "culprit", cid)
 		return
 	}
-	n.pendingSlashes = append(n.pendingSlashes, e)
+	if held >= 0 {
+		n.pendingSlashes[held] = e
+	} else {
+		n.pendingSlashes = append(n.pendingSlashes, e)
+	}
 	n.slashQueued[cid] = true
 }
 

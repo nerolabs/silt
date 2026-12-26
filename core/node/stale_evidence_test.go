@@ -67,13 +67,13 @@ func TestEvidenceAgainstALapsedBondDoesNotStopItsHolder(t *testing.T) {
 		}
 	}
 	gen := nodes[0].chain.Blocks(0)[0]
-	fork := func(name string) chain.Block {
+	fork := func(culprit *identity.Identity, name string) chain.Block {
 		b := chain.Block{Version: chain.BlockVersionWitnessable, Height: 1, Prev: gen.Hash(), Entries: []ports.Entry{mkEntry(name)}}
 		chain.Sign(&b, ids[0].Signer())
 		b.Atts = append(b.Atts, chain.AttestAt(&b, culprit.Signer(), 0, chain.PhasePrepare, nodes[0].chainID()))
 		return b
 	}
-	e := chain.Equivocation{Culprit: pubOf(culprit), A: fork("A"), B: fork("B")}
+	e := chain.Equivocation{Culprit: pubOf(culprit), A: fork(culprit, "A"), B: fork(culprit, "B")}
 	for _, nd := range nodes[1:] {
 		raw, _ := encSlash(e)
 		nd.handleSubmitSlash(identity.FromSeed(4242).NodeID(), ports.Message{Kind: ports.MsgSubmitSlash, Data: raw})
@@ -88,10 +88,27 @@ func TestEvidenceAgainstALapsedBondDoesNotStopItsHolder(t *testing.T) {
 		t.Fatal("premise: the culprit's bond has not lapsed")
 	}
 	holder := nodes[1]
+	// A second culprit is an anchor, which stays qualified: evidence against it must still commit.
+	// The holder starts with a form of it a strict chain refuses, which the good one replaces.
+	anchor := ids[3]
+	good := chain.Equivocation{Culprit: pubOf(anchor), A: fork(anchor, "C"), B: fork(anchor, "D")}
+	if holder.chain.SlashAdmissible(good) {
+		t.Fatal("premise: a strict chain admits evidence that carries whole blocks")
+	}
+	holder.pendingSlashes = append(holder.pendingSlashes, good)
+	holder.slashQueued[anchor.NodeID()] = true
+	raw, _ := encSlash(good)
+	holder.handleSubmitSlash(identity.FromSeed(4242).NodeID(), ports.Message{Kind: ports.MsgSubmitSlash, Data: raw})
+	if len(holder.pendingSlashes) != 2 || !holder.chain.SlashAdmissible(holder.pendingSlashes[1]) {
+		t.Fatal("evidence the chain admits did not replace evidence it refuses")
+	}
 	if err := step(holder, "h6"); err != nil {
 		t.Fatalf("a validator holding evidence against a lapsed bond could not propose: %v", err)
 	}
-	if len(holder.pendingSlashes) != 0 || holder.slashQueued[culprit.NodeID()] {
-		t.Fatal("the refused evidence stayed queued, or bars the same culprit from being reported again")
+	if !holder.chain.IsSlashed(anchor.NodeID()) {
+		t.Fatal("evidence the chain still admits was dropped with the stale one")
+	}
+	if n := len(holder.pendingSlashes); n > 1 || (n == 1 && holder.pendingSlashes[0].CulpritID() != anchor.NodeID()) || holder.slashQueued[culprit.NodeID()] {
+		t.Fatal("the refused evidence stayed queued, or still bars the same culprit from being reported again")
 	}
 }
