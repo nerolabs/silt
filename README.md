@@ -19,7 +19,7 @@ silt.
 >   makes you a hosting provider; see the [operator guide](docs/OPERATING.md) before you run one
 >   in public.
 > - Claude, Anthropic's AI model, writes most of the code and the tests. AE Laboratories
->   maintains silt and makes its decisions; no individual is named as maintainer.
+>   maintains silt, and Andrew Edmond leads it.
 
 ## Try it
 
@@ -373,6 +373,25 @@ Run `silt help` for the commands, and `silt COMMAND -h` for all of a command's o
 and how to join one in a single step. As on every proof-of-stake chain, a node that
 keeps the chain needs a recent checkpoint from sources you trust to join an older network;
 `silt chain-status` prints one on any node that keeps the chain.
+
+## Help steer silt
+
+Andrew Edmond, who leads silt, is an encryption enthusiast and not an expert in everything it is built
+from. Claude writes most of the code. No human security audit has been done. silt needs people who
+know these fields better:
+
+- **Consensus:** the fork-choice rule, the hand-off from the launch validators, and the storage bond.
+  Start with [ADVERSARY.md](ADVERSARY.md) and `core/chain`.
+- **Applied cryptography:** the blind tokens, the hybrid signatures and the sealed plots. Start with
+  [Cryptography](#cryptography), `core/blindtoken` and `core/bond`.
+- **Peer-to-peer networks:** finding peers, NAT, and attacks on routing. Start with `core/dht` and
+  `adapters/tcpnet`.
+
+We are looking for a small core group to steer the project, not only for patches. The work is unpaid.
+[Who steers silt](GOVERNANCE.md#who-steers-silt) says how people join and what they can do. To
+start, review something and [open an issue](https://github.com/nerolabs/silt/issues) with what you
+found, or write to Andrew at **andrew@silthq.com**. Report anything that could be exploited
+[privately](SECURITY.md) instead.
 
 ## Canon
 
