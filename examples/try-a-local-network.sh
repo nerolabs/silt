@@ -80,8 +80,12 @@ validator c 9103 "$IDA,$IDB" -bootstrap "$PEERA"
 PIDS+=($!)
 REG=$(await "$W/a.out" '^registry:' 30 | sed -E 's/.*serving ([^ ]+).*/\1/') || exit 1
 UI=$(await "$W/a.out" '^ui: http' 30 | awk '{print $2}') || exit 1
-# The UI answers only to a localhost name, whatever address it listens on.
-[ -z "${SILT_TRY_UI:-}" ] || UI="http://localhost:${SILT_TRY_UI##*:}/${UI#http://*/}"
+# In a container the UI listens on every address, and is opened through a port published on the
+# host's localhost, which is also the only name it answers to.
+if [ -n "${SILT_TRY_CONTAINER:-}" ]; then
+  bound="${UI#http://}"; bound="${bound%%/*}"
+  UI="http://localhost:${bound##*:}/${UI#http://*/}"
+fi
 for n in b c store; do await "$W/$n.out" '^peer:' 30 >/dev/null || exit 1; done
 # The UI accepts a file only once the validators can issue publish tokens. Before that a publish
 # is refused, so the address is printed only after validator a logs that publishing is open.
@@ -103,9 +107,9 @@ RUN="$SILT"; WHERE="on this machine"; FILES=""
 if [ -n "${SILT_TRY_CONTAINER:-}" ]; then
   RUN="docker exec $SILT_TRY_CONTAINER silt"; WHERE="in this container"
   FILES="
-  Those commands read and write files inside the container. Copy one in first with:
-    docker cp FILE $SILT_TRY_CONTAINER:/tmp/FILE
-  then use /tmp/FILE and /tmp/OUT in the commands above.
+  Those commands read and write files inside the container. Use /tmp/FILE and /tmp/OUT in them.
+    Copy a file in:    docker exec -i $SILT_TRY_CONTAINER sh -c 'cat > /tmp/FILE' < FILE
+    Copy a file out:   docker cp $SILT_TRY_CONTAINER:/tmp/OUT OUT
 "
 fi
 cat <<MSG

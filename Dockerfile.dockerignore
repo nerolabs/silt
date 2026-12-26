@@ -1,15 +1,20 @@
-# Only what the build needs. Everything else in a working copy (local notes, stores, keys,
-# built binaries) stays out of the build context.
+# Only the files the build needs, by kind, so a working copy's local data (stores, keys, tokens,
+# notes, built binaries) stays out of the build context wherever it sits in the tree.
+# packaging/check-container.sh plants decoys and fails if one gets in.
 *
 !go.mod
 !go.sum
 !LICENSE
 !NOTICE
-!adapters
-!cmd
-!core
-!internal
-!ports
-!sim
-!packaging
+!adapters/**/*.go
+!cmd/**/*.go
+!core/**/*.go
+!internal/**/*.go
+!ports/**/*.go
+!sim/**/*.go
+!cmd/silt/ui/*.html
+!cmd/silt/ui/*.js
+!cmd/silt/ui/*.css
+!core/genesis/manifesto.txt
+!packaging/container-entrypoint.sh
 !examples/try-a-local-network.sh
