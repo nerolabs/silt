@@ -56,7 +56,7 @@ await() { # await FILE REGEX SECONDS — wait for a line, print it
     if grep -qE "$2" "$1" 2>/dev/null; then grep -E "$2" "$1" | head -1; return 0; fi
     sleep 0.2
   done
-  echo "timed out waiting for /$2/ in $1:" >&2; tail -20 "$1" >&2; return 1
+  echo "timed out waiting for /$2/ in $1:" >&2; tail -20 "$1" | sed -E 's/token=[^[:space:]]+/token=REDACTED/' >&2; return 1
 }
 
 IDA=$("$SILT" id -id-seed 9101); IDB=$("$SILT" id -id-seed 9102); IDC=$("$SILT" id -id-seed 9103)

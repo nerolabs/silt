@@ -1,6 +1,7 @@
-# Only the files the build needs, by kind, so a working copy's local data (stores, keys, tokens,
-# notes, built binaries) stays out of the build context wherever it sits in the tree.
-# packaging/check-container.sh plants decoys and fails if one gets in.
+# Only the files the build needs, so a working copy's stores, keys, tokens, notes and built binaries
+# stay out of the build context. Go files are admitted by extension, tracked or not. The UI's files
+# are listed one by one because the binary embeds and serves whatever is in that directory: a new
+# UI file needs a line here. packaging/check-container.sh checks both.
 *
 !go.mod
 !go.sum
@@ -12,9 +13,15 @@
 !internal/**/*.go
 !ports/**/*.go
 !sim/**/*.go
-!cmd/silt/ui/*.html
-!cmd/silt/ui/*.js
-!cmd/silt/ui/*.css
+!cmd/silt/ui/app.js
+!cmd/silt/ui/economy.html
+!cmd/silt/ui/fetch.html
+!cmd/silt/ui/index.html
+!cmd/silt/ui/library.html
+!cmd/silt/ui/observatory.html
+!cmd/silt/ui/publish.html
+!cmd/silt/ui/render.js
+!cmd/silt/ui/style.css
 !core/genesis/manifesto.txt
 !packaging/container-entrypoint.sh
 !examples/try-a-local-network.sh

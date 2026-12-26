@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the container image and use it the way a newcomer would:
-#   1. nothing outside the repository's tracked files enters the build;
+#   1. every UI file enters the build, and stray local files beside the source don't;
 #   2. the demo publishes and fetches a file inside the container;
 #   3. the demo's UI opens through a published port at the printed address: the page and everything
 #      it loads, a publish with the printed token (refused without it), and a fetch of that link;
@@ -12,31 +12,35 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 IMAGE="${IMAGE:-silt-check}"
 DEMO="silt-check-demo-$$"; NODE="silt-check-node-$$"; VOL="silt-check-data-$$"; VOL2="silt-check-data2-$$"
 T="$(mktemp -d)"
-DECOYS=(cmd/silt/ui/decoy-identity.pem cmd/silt/ui/decoy-ui-token core/.silt-decoy/identity.pem packaging/decoy-notes.md)
 # The logs carry the UI's access token; never print it.
 logs() { docker logs "$1" 2>&1; }
 redact() { sed -E 's/token=[^[:space:]"&]+/token=REDACTED/g'; }
 fail() { echo "FAIL: $*" | redact >&2; for c in "$DEMO" "$NODE"; do logs "$c" | redact | tail -30 >&2 || true; done; exit 1; }
 cleanup() {
-  docker rm -f "$DEMO" "$NODE" >/dev/null 2>&1 || true
+  docker rm -fv "$DEMO" "$NODE" >/dev/null 2>&1 || true
   docker volume rm "$VOL" "$VOL2" >/dev/null 2>&1 || true
-  rm -f "${DECOYS[@]}"; rmdir core/.silt-decoy 2>/dev/null || true
   rm -rf "$T"
 }
 trap cleanup EXIT
 
-mkdir -p core/.silt-decoy
-for d in "${DECOYS[@]}"; do echo decoy >"$d"; done
-docker build --target build -t "$IMAGE-build" .
+# The stray files go in a copy, never in the caller's working tree.
+mkdir "$T/copy"
+git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$T/copy"
+for stray in identity.pem ui-token cmd/silt/ui/identity.pem cmd/silt/ui/ui-token cmd/silt/ui/notes.html \
+  cmd/silt/ui/config.js core/.silt-daemon/identity.pem packaging/notes.md; do
+  mkdir -p "$T/copy/$(dirname "$stray")"; echo stray >"$T/copy/$stray"
+done
+docker build --target build -t "$IMAGE-build" "$T/copy"
 docker run --rm "$IMAGE-build" sh -c 'cd /src && find . -type f' | sed 's#^\./##' | sort >"$T/in-build"
 git ls-files | sort >"$T/tracked"
 [ "$(wc -l <"$T/in-build")" -gt 100 ] || fail "the build stage holds too few files to judge"
 EXTRA=$(comm -23 "$T/in-build" "$T/tracked")
 [ -z "$EXTRA" ] || fail "untracked files entered the build: $EXTRA"
+MISSING=$(comm -13 "$T/in-build" <(git ls-files cmd/silt/ui | sort))
+[ -z "$MISSING" ] || fail "Dockerfile.dockerignore leaves out UI files: $MISSING"
 docker build -t "$IMAGE" .
-rm -f "${DECOYS[@]}"
 
-docker run --rm "$IMAGE" try --check || fail "the demo's own check failed in the container"
+docker run --rm "$IMAGE" try --check 2>&1 | redact || fail "the demo's own check failed in the container"
 
 docker run -d --name "$DEMO" -p 127.0.0.1:18080:8080 "$IMAGE" >/dev/null
 for _ in $(seq 1 150); do logs "$DEMO" >"$T/demo.log"; grep -q 'Press Ctrl-C' "$T/demo.log" && break; sleep 1; done
@@ -47,16 +51,17 @@ UI=http://localhost:18080
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 
 curl -sf "$UI/${URL#http://localhost:8080/}" >"$T/index.html" || fail "the printed address does not open through the published port"
-ASSETS=$(grep -oE '(src|href)="[^"/:]+\.(js|css|html)"' "$T/index.html" | cut -d'"' -f2 | sort -u)
-for want in app.js publish.html; do grep -qx "$want" <<<"$ASSETS" || fail "the first page no longer loads or links $want"; done
-for a in $ASSETS; do [ "$(code "$UI/$a")" = 200 ] || fail "the UI does not serve $a"; done
-cmp <(curl -s "$UI/app.js") cmd/silt/ui/app.js || fail "the UI serves a different app.js"
+cmp "$T/index.html" cmd/silt/ui/index.html || fail "the printed address opens a different page"
+for f in $(git ls-files cmd/silt/ui); do
+  curl -sL "$UI/${f##*/}" >"$T/asset"
+  cmp "$T/asset" "$f" || fail "the UI does not serve ${f##*/} as it is in the repository"
+done
 [ "$(code -H 'Host: 192.0.2.7:8080' "$UI/api/status")" = 403 ] || fail "the UI answered a request not addressed to localhost"
 
 head -c 100000 /dev/urandom >"$T/in.bin"
 [ "$(code -F "file=@$T/in.bin" "$UI/api/publish")" = 401 ] || fail "the UI took a publish without the token"
 curl -sf -H "Authorization: Bearer $TOKEN" -F "file=@$T/in.bin" "$UI/api/publish" >"$T/publish.json" || fail "the UI refused a publish with the token"
-LINK=$(grep -oE 'silt:v1:[^"[:space:]]+' "$T/publish.json" | head -1) || fail "the UI's publish returned no link"
+LINK=$(python3 -c 'import json,sys; l=json.load(open(sys.argv[1]))["link"]; assert l.startswith("silt:v1:"); print(l)' "$T/publish.json") || fail "the UI's publish returned no link"
 curl -sf -G --data-urlencode "link=$LINK" "$UI/api/fetch" >"$T/ui.bin" || fail "the UI could not fetch the link it returned"
 cmp "$T/in.bin" "$T/ui.bin" || fail "the UI fetched a different file"
 
@@ -76,12 +81,14 @@ logs "$DEMO" | grep 'The network has stopped' >/dev/null || fail "stopping the c
 
 node_id() { # node_id VOLUME — run a node on it, stop it, leave its ID in $ID
   docker run -d --name "$NODE" -v "$1:/data" "$IMAGE" daemon -store /data/node -listen 0.0.0.0:4001 -capacity 100M >/dev/null
-  for _ in $(seq 1 60); do logs "$NODE" >"$T/node.log"; grep -q '^peer:' "$T/node.log" && break; sleep 1; done
+  for _ in $(seq 1 60); do logs "$NODE" >"$T/node.log"; grep -q '^serving' "$T/node.log" && break; sleep 1; done
   ID=$(sed -nE 's/^peer: *([0-9a-f]{64})@.*/\1/p' "$T/node.log" | head -1)
   [ -n "$ID" ] || fail "the node did not start"
   [ "$(docker exec "$NODE" id -u)" = 10001 ] || fail "the node does not run as user 10001"
   docker stop -t 20 "$NODE" >/dev/null
-  [ "$(exit_code "$NODE")" != 137 ] || fail "the node had to be killed: it did not stop when asked"
+  # A daemon has no shutdown step: the signal ends it. As a container's first process, Go reports
+  # that as 2; under an init it is 143. 137 would mean Docker had to kill it.
+  case "$(exit_code "$NODE")" in 2|143) ;; *) fail "the node exited $(exit_code "$NODE") when asked to stop";; esac
   docker rm "$NODE" >/dev/null
 }
 node_id "$VOL"; FIRST=$ID
