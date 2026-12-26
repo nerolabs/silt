@@ -1,6 +1,4 @@
-// Command silt is the CLI. In v1 it runs against a local
-// content-addressed disk store — but it only speaks through the ports,
-// so pointing it at a real network later changes wiring, not logic.
+// Command silt runs a node, the desktop app and the command-line tools.
 package main
 
 import (
@@ -21,41 +19,45 @@ import (
 	"github.com/nerolabs/silt/ports"
 )
 
-const usage = `silt — content-addressed, erasure-coded file store (v1: local sim)
+const usage = `silt — a peer-to-peer storage network for encrypted, erasure-coded files
 
-Usage:
-  silt add <file>  [-store DIR] [-mode convergent|private] [-chunk-size N] [-k K] [-n N]
-  silt get <link>  -o <out>    [-store DIR]
+Run a node or the desktop app:
+  silt daemon -join -bootstrap ID@HOST:PORT [-expect-network TAG] [-listen ADDR] [-store DIR] [-capacity 5G]
+                                           (join a network: its rules come from its first block)
+  silt client [-bootstrap ID@HOST:PORT,...] [-registry REF] [-store DIR] [-capacity 5G] [-ui ADDR]
+                                           (the desktop app: publish, fetch and share in a browser)
+  silt id     [-store DIR] [-listen ADDR]  (print this node's ID without starting it)
+
+Use a network from the command line (REF is a registry: ID@https://HOST:PORT):
+  silt swarm add <file>             -peers ID@HOST:PORT[,...] -registry REF
+  silt swarm get <link> -o <out>    -peers ID@HOST:PORT[,...] -registry REF
+  silt swarm holders <link>         -peers ID@HOST:PORT[,...] -registry REF   (who holds each piece)
+  silt swarm announcers <link|root> -peers ID@HOST:PORT[,...] -registry REF   (who announces the file)
+  silt swarm receipt <root-hash>    -peers ID@HOST:PORT[,...]   (pay the node that served you)
+
+Read a chain (nothing is changed):
+  silt chain-status     [-store DIR] [-at HEIGHT]
+  silt takedown-receipt -root HEX [-curator ID] [-store DIR] [-from N]
+  silt takedown-verify  -receipt B64 [-store DIR]
+  silt genesis          [-text]            (the manifesto every network's first block carries)
+  silt advisory         keygen | sign | show   (sign a minimum-version notice for a network you maintain)
+
+Work on this computer alone:
+  silt add <file>           [-store DIR] [-mode private|convergent] [-chunk-size N] [-k K] [-n N]
+  silt get <link> -o <out>  [-store DIR]
   silt info <link-or-care-link> [-store DIR]
-  silt ls          [-store DIR]
-  silt sim run scatter [-nodes N] [-seed S] [-size B] [-loss P] [-kill K]
-  silt sim run churn   [-nodes N] [-seed S] [-kill-frac F] [-waves W] [-caretakers C]
-  silt sim run economy [-nodes N] [-seed S] [-freeloaders F] [-fee C]
-  silt sim run audit   [-nodes N] [-seed S] [-liars L]
-  silt sim run capacity | consensus | bondstanding | takedown  [-nodes N] [-seed S]
-  silt net demo        [-nodes N] [-size B]   (real TCP sockets)
+  silt ls                   [-store DIR]
+  silt net demo             [-nodes N] [-size B]   (a small network over real TCP sockets)
+  silt sim run scatter | churn | economy | audit | capacity | consensus | bondstanding | takedown
+                            [-nodes N] [-seed S]   (simulated networks)
 
-  silt id           [-id-seed N | -store DIR] [-listen ADDR]   (print a node's ID without launching it)
-  silt chain-status [-store DIR]                               (read-only: head height + hash of a validator's chain)
-  silt takedown-receipt -root HEX [-curator ID] [-store DIR] [-from N] (read-only: the proof of a root's on-chain takedown, from a replica's own blocks)
-  silt takedown-verify -receipt B64 [-store DIR]              (read-only: check a published takedown receipt against this replica)
+'silt <command> -h' lists every option of a command. For validators and for
+creating a network, see docs/OPERATING.md.
 
-  silt daemon [-listen ADDR] [-store DIR] [-capacity 2G] [-bootstrap ID@ADDR,...]
-                [-dns-seed DOMAIN] [-serve-registry ADDR | -registry REF] [-care CARELINK,...]
-                [-validator -min-rep N -quorum Q -attesters ID[,...] -bond 8M]
-  silt swarm add <file>     -peers ID@ADDR[,...] -registry REF
-  silt swarm get <link>     -o <out> -peers ID@ADDR[,...] -registry REF
-  silt swarm holders <link> -peers ID@ADDR[,...] -registry REF   (per-column shard holders)
-  silt swarm announcers <link|root> -peers ID@ADDR[,...] -registry REF   (every node announcing an object)
-
-  silt client [-store DIR] [-capacity 5G] [-bootstrap ID@ADDR,...]
-                [-registry REF] [-ui ADDR]   (desktop app: serves + consumes, opens a browser UI)
-  silt genesis [-text]                     (the founding block every fresh network carries)
-
-'add' prints the file's silt link — root (public name) plus key
-(private capability); the care link it also prints grants repair
-rights without decryption. Files are erasure-coded (default k=10,
-n=16): any k shards of each stripe reconstruct it.
+'add' prints the file's silt link: its root, which is a public name, and its
+key, which lets the holder read it. It also prints a care link, which lets the
+holder repair the file but not read it. By default any 10 of the 16 pieces of
+each stripe rebuild it.
 `
 
 func main() {
@@ -200,7 +202,7 @@ func cmdGet(args []string) error {
 		if _, cerr := link.ParseCare(pos[0]); cerr == nil {
 			return fmt.Errorf("that's a care link — repair/audit only, it cannot decrypt content.\n"+
 				"  inspect its structure:   silt info %s\n"+
-				"  repair it as a caretaker: silt daemon -care %s\n"+
+				"  repair it as a caretaker: silt daemon -care %s -registry REF -bootstrap ID@HOST:PORT\n"+
 				"  to fetch the bytes you need the full silt:v1:ROOT:KEY link", pos[0], pos[0])
 		}
 		return err

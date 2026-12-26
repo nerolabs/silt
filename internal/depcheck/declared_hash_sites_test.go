@@ -27,7 +27,7 @@ import (
 func TestEveryHashCallSiteIsAudited(t *testing.T) {
 	audited := map[string]int{
 		"adapters/chainstore/chainstore.go": 4,
-		"cmd/silt/chainstatus.go":           2,
+		"cmd/silt/chainstatus.go":           3,
 		"cmd/silt/daemon.go":                3,
 		"cmd/silt/genesis.go":               1,
 		// applyFullNodeCheckpoint reads the network's ID from this node's own genesis block.
