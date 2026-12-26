@@ -73,6 +73,9 @@ func (h *Host) onLoop(fn func(done func())) error {
 	}
 }
 
+// publishRetryEvery is how long Publish waits before it asks again.
+const publishRetryEvery = 500 * time.Millisecond
+
 func (h *Host) Publish(ctx context.Context, e ports.Entry) error {
 	// publish is SUBMIT-then-poll-for-finality, never propose-then-gather.
 	// The old ProposeEntry client raced the drain designee for the same (h,
@@ -81,12 +84,25 @@ func (h *Host) Publish(ctx context.Context, e ports.Entry) error {
 	// entry rides whichever designee block commits. B7/S3 hold exactly as
 	// before: this returns nil only once the entry is READ BACK from the
 	// committed chain.
-	if err := h.PublishAsync(ctx, e); err != nil {
-		return err
-	}
 	timeout := h.Timeout
 	if timeout == 0 {
 		timeout = 30 * time.Second
+	}
+	// "Can't take it yet" (a full queue, a signer's key not fetched) is worth asking again. An HTTP
+	// client does so itself; a publish made in this process, from the node's own page, does it here.
+	for until := time.Now().Add(timeout); ; {
+		err := h.PublishAsync(ctx, e)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, ports.ErrEntryRetryLater) || time.Now().After(until) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w (%w)", err, ctx.Err())
+		case <-time.After(publishRetryEvery):
+		}
 	}
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {

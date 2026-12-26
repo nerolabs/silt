@@ -514,19 +514,15 @@ func (n *Node) fetchSurvivors(root ports.Hash, k int, refs []shardRef, done func
 		borrowed = append(borrowed, r.id)
 	}
 	enough := func(fetched int) bool { return k > 0 && fetched >= k }
-	n.fetchStripeByColumn(root, refs, enough, dialSoleCandidate, func(_ []ports.ChunkID, _ map[uint64]int) {
-		survivors := make(map[int][]byte, len(refs))
-		for _, r := range refs {
-			c, err := n.store.Get(bg(), r.id)
-			if err != nil {
-				continue
-			}
-			// Trust a survivor only as far as its bytes hash to the id the manifest
-			// committed — a survivor whose bytes don't match isn't a survivor.
-			if ports.HashBytes(c.Data) == r.id {
-				survivors[r.pos] = c.Data
-			}
+	survivors := make(map[int][]byte, len(refs))
+	arrived := func(r shardRef, data []byte) {
+		// Trust a survivor only as far as its bytes hash to the id the manifest
+		// committed — a survivor whose bytes don't match isn't a survivor.
+		if ports.HashBytes(data) == r.id {
+			survivors[r.pos] = data
 		}
+	}
+	n.fetchStripeByColumn(root, refs, enough, dialSoleCandidate, arrived, func(_ []ports.ChunkID, _ map[uint64]int) {
 		for _, id := range borrowed {
 			if _, still := n.judgeBorrows[id]; !still {
 				continue // placed here for keeping while the judgment ran: no longer a borrow

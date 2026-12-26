@@ -223,7 +223,7 @@ func swarmHolders(args []string) error {
 		return lerr
 	}
 	defer e.close()
-	reg, err := openRegistry(*regURL)
+	reg, err := openRegistries(*regURL)
 	if err != nil {
 		return err
 	}
@@ -291,7 +291,7 @@ func swarmAnnouncers(args []string) error {
 		}
 	}
 	defer e.close()
-	reg, err := openRegistry(*regURL)
+	reg, err := openRegistries(*regURL)
 	if err != nil {
 		return err
 	}
@@ -474,6 +474,9 @@ func swarmAdd(args []string) error {
 	warnBountyPrice(*chunkSize, fileSizeOrUnknown(f), os.Stderr)
 	var placed int
 	unconfirmed := false // the pieces are stored, and the registry did not confirm the entry
+	var staged ports.Entry
+	var distErr error
+	scattered := false
 	err = nil
 	if rerr := run(func(done func()) {
 		publish := func(tok *ports.PublishToken) {
@@ -511,13 +514,7 @@ func swarmAdd(args []string) error {
 			distribute := func(entry ports.Entry) {
 				e.nd.Distribute(entry, mf, false, func(p int, derr error) {
 					legs.mark("place")
-					// Publish only on a confirmed scatter; a failed one leaves the
-					// registry untouched so no dangling entry survives.
-					placed, err = pipeline.RegisterAfterDistribute(context.Background(), reg, entry, p, derr)
-					unconfirmed = derr == nil && err != nil
-					if derr == nil && err == nil {
-						legs.mark("commit")
-					}
+					placed, staged, distErr, scattered = p, entry, derr, true
 					done()
 				})
 			}
@@ -673,6 +670,16 @@ func swarmAdd(args []string) error {
 	}); rerr != nil {
 		return rerr
 	}
+	if err == nil && scattered {
+		// Publish only on a confirmed scatter; a failed one leaves the registry untouched so no
+		// dangling entry survives. It runs outside the operation above, whose ceiling could end it
+		// while the entry was still on its way, and with it the only copy of the link.
+		placed, err = pipeline.RegisterAfterDistribute(context.Background(), reg, staged, placed, distErr)
+		unconfirmed = distErr == nil && err != nil
+		if err == nil {
+			legs.mark("commit")
+		}
+	}
 	if e.networkOK {
 		h.Network = link.NetworkTag(e.network.ID) // the link names the network it was published on
 	}
@@ -718,7 +725,7 @@ func swarmGet(args []string) error {
 		return lerr
 	}
 	defer e.close()
-	reg, err := openRegistry(*regURL)
+	reg, err := openRegistries(*regURL)
 	if err != nil {
 		return err
 	}

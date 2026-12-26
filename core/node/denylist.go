@@ -86,8 +86,22 @@ func (n *Node) isDenied(root ports.Hash) bool {
 func (n *Node) WouldDeny(root ports.Hash) bool { return n.isDenied(root) }
 
 // chunkDenied reports whether a held chunk belongs to a denied root
-// (known via the storage proof the chunk arrived with).
+// (known via the storage proof the chunk arrived with). While a restart is still loading the
+// resident index, a piece missing from it is looked up in the proof store: the purge of taken-down
+// pieces waits for that load, and until it runs this answer is all that withholds them.
 func (n *Node) chunkDenied(id ports.ChunkID) bool {
+	if m, ok := n.proofMeta[id]; ok {
+		return n.isDenied(m.Root)
+	}
+	if !n.proofsLoading {
+		return false
+	}
+	p, ok, err := n.proofs.Get(id)
+	return err == nil && ok && n.isDenied(p.Root)
+}
+
+// knownDenied is chunkDenied from the resident index alone, for a sweep over every piece held.
+func (n *Node) knownDenied(id ports.ChunkID) bool {
 	m, ok := n.proofMeta[id]
 	return ok && n.isDenied(m.Root)
 }

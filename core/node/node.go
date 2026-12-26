@@ -828,6 +828,8 @@ type Node struct {
 	// and using DHT routing. Exists so the economy scenario can watch
 	// leeches go broke.
 	freeload bool
+	// proofsLoading is set from StartProofReload until proofMeta holds every stored proof.
+	proofsLoading bool
 	// ephemeral marks this node as a short-lived client (publish/fetch that
 	// keeps nothing): its outgoing messages are stamped so peers don't route
 	// to it. See ports.Message.Ephemeral.
@@ -1677,6 +1679,7 @@ const proofReloadBatch = 128
 // operator denylist purge is exactly that shape, and it silently purged nothing on
 // every restart until it was moved behind this callback.
 func (n *Node) StartProofReload(done func()) {
+	n.proofsLoading = true
 	// Defer even Keys (a full store listing) off the startup path onto the
 	// loop.
 	n.clock.AfterFunc(0, func() {
@@ -1688,6 +1691,7 @@ func (n *Node) StartProofReload(done func()) {
 				for id, m := range metas {
 					n.proofMeta[id] = proofMeta{Root: m.Root, Index: m.Index, Total: m.Total, Column: m.Column}
 				}
+				n.proofsLoading = false
 				n.logf(ports.LogInfo, "reloaded storage proofs (index)", "count", len(metas))
 				if done != nil {
 					done()
@@ -1730,6 +1734,7 @@ func (n *Node) reloadProofBatch(keys []ports.ChunkID, from, loaded int, done fun
 		n.clock.AfterFunc(0, func() { n.reloadProofBatch(keys, end, loaded, done) })
 		return
 	}
+	n.proofsLoading = false
 	if loaded > 0 {
 		n.logf(ports.LogInfo, "reloaded storage proofs (lazy)", "count", loaded)
 	}
@@ -2517,8 +2522,8 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 		if n.liar {
 			_, ok = n.proofMeta[msg.ChunkID] // "of course I have it"
 		}
-		if n.chunkDenied(msg.ChunkID) {
-			ok = false // taken down: no longer available here
+		if n.freeload || n.chunkDenied(msg.ChunkID) {
+			ok = false // it would refuse the fetch: a consume-only node, or a piece taken down
 		}
 		n.reply(from, msg, ports.Message{Kind: ports.MsgHasChunkReply, Found: ok})
 	case ports.MsgChallenge:

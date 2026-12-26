@@ -124,6 +124,6 @@ func (s *uiServer) careForPublished(ch link.CareHandle) bool {
 			saved = false
 		}
 	}
-	s.tryLoop(func() { s.nd.Care(s.reg, ch) }) // the publish is done: a busy loop must not cost the user its link
+	s.loop.Post("care", func() { s.nd.Care(s.reg, ch) }) // not waited for: a busy node starts it when it can, and the user has the link
 	return saved
 }

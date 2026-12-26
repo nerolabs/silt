@@ -131,13 +131,16 @@ echo "  all ${#HOLDER_IDS[@]} holders bootstrapped"
 # Holders stay RUNNING (rm precise files, no docker kill) so there is no dial-storm
 # and the loss is exact. This runs BEFORE the main publish, so the only objects on
 # the holders are this stripe's shards — the 3 we remove are provably its shards.
-FSTRIPE_BYTES=${FSTRIPE_BYTES:-2600000}  # just under 10 × 256 KiB ⇒ exactly one stripe, with ten data pieces
+FSTRIPE_BYTES=${FSTRIPE_BYTES:-2500000}  # with padding and frame headers, ten 256 KiB data pieces ⇒ exactly one stripe
 echo "== phase 3b: deterministic forced-repair proof (single stripe, rm 3 of 16 shards) =="
 dc exec -T seed sh -c "head -c $FSTRIPE_BYTES /dev/urandom > /tmp/fs.bin; sha256sum /tmp/fs.bin | cut -d' ' -f1 > /tmp/fs.sha; silt swarm add /tmp/fs.bin -peers '$SEED_PEER' -registry '$SEED_REG' -replication 1" >/tmp/churn_fadd.txt 2>&1
 FLINK=$(grep -oE 'silt:v1:[A-Za-z0-9_:-]+' /tmp/churn_fadd.txt | head -1)
 FCARE=$(grep -oE 'siltcare:[A-Za-z0-9_:-]+' /tmp/churn_fadd.txt | head -1)
 FWANT=$(dc exec -T seed cat /tmp/fs.sha | tr -d '\r\n ')
 [ -n "$FLINK" ] && [ -n "$FCARE" ] && [ -n "$FWANT" ] || { echo "FAIL: forced-repair publish did not yield link+care+hash"; cat /tmp/churn_fadd.txt; exit 1; }
+# The size alone decides the stripes, so a local copy of the same bytes has the same number.
+fstripes=$(dc exec -T seed sh -c "silt add /tmp/fs.bin -store /tmp/flayout -mode convergent 2>/tmp/flayout.err >/dev/null && silt info \$(grep -oE 'siltcare:[A-Za-z0-9_:-]+' /tmp/flayout.err | head -1) -store /tmp/flayout -shards; rm -rf /tmp/flayout" | tr -d '\r' | grep -cE '^stripe [0-9]+:')
+[ "$fstripes" = 1 ] || { echo "FAIL: the forced-repair file has ${fstripes:-no} stripes, want 1: three lost pieces would not be three of one stripe"; exit 1; }
 export FCARE_LINK="$FCARE"
 dc up -d fcaretaker >/dev/null 2>&1
 FCARE_CID=$(dc ps -q fcaretaker)

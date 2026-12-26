@@ -34,5 +34,8 @@ const (
 		"re-opens each held credit for a second spend. Rotate the publish key AND clear creditspent.log " +
 		"together, in one stop: delete <store-dir>/issuer/issuer.key and the file named above, then " +
 		"restart. If the network's genesis names this node's publish key (-token-issuer-keys), a new " +
-		"key is refused: keep both files and restore them from one backup instead."
+		"key is refused. Restore both files from a copy made after the daemon last stopped. An older copy " +
+		"has forgotten the credits redeemed since, and would let each be spent a second time: with " +
+		"only an older copy, restore both and leave this daemon off for six weeks after the failure, " +
+		"when every credit signed before it has expired."
 )

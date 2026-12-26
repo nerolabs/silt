@@ -292,7 +292,7 @@ func (s *uiServer) addressCapSnapshot() addressCapInfo {
 var errNodeBusy = errors.New("this node is busy; try again in a moment")
 
 // uiLoopWait is how long a request waits for its turn on the event loop.
-const uiLoopWait = 30 * time.Second
+var uiLoopWait = 30 * time.Second // a variable for tests
 
 // onLoop runs fn on the node's event loop, which owns the chain and the node's state, and waits
 // for it. If fn never got its turn it is cancelled, so it cannot write to a caller that has gone,
@@ -2273,11 +2273,13 @@ func (s *uiServer) learnNetwork(e *ephemeral, run func(fn func(done func())) err
 		return nil
 	}
 	if err := run(func(done func()) {
-		e.nd.FetchNetworkIdentity(s.registryValidators, func(pn node.PeerNetwork, err error) {
-			if err == nil {
-				e.network, e.networkOK = pn, true
-			}
-			done()
+		locatePeers(e.nd, s.registryValidators, func() { // known only by ID, as in silt swarm add
+			e.nd.FetchNetworkIdentity(s.registryValidators, func(pn node.PeerNetwork, err error) {
+				if err == nil {
+					e.network, e.networkOK = pn, true
+				}
+				done()
+			})
 		})
 	}); err != nil {
 		return err
@@ -2293,10 +2295,11 @@ func (s *uiServer) learnNetwork(e *ephemeral, run func(fn func(done func())) err
 // canonical signers from it; one that does not asks the validators behind its registry.
 func (s *uiServer) publishToken(e *ephemeral, run func(fn func(done func())) error) (*ports.PublishToken, error) {
 	k := 0
-	follower := false
+	follower, holdsChain := false, false
 	var signers []ports.NodeID
 	s.onLoop(func() {
 		if ch := s.nd.Chain(); ch != nil {
+			holdsChain = true
 			k, follower = ch.TokenQuorum(), s.nd.ChainFollower()
 			if k > 0 && !follower {
 				signers = ch.CanonicalIssuers(canonicalIssuers)
@@ -2309,15 +2312,23 @@ func (s *uiServer) publishToken(e *ephemeral, run func(fn func(done func())) err
 	// the ones its publish client can reach. A node with no chain asks for the quorum too.
 	if (k == 0 || follower) && len(s.registryValidators) > 0 {
 		own := k
+		var ferr error
 		if err := run(func(done func()) {
-			e.nd.FetchPublishRequirementsFromAny(s.registryValidators, func(canon []ports.NodeID, q int, ferr error) {
-				if ferr == nil {
-					k, signers = q, canon
-				}
-				done()
+			locatePeers(e.nd, s.registryValidators, func() {
+				e.nd.FetchPublishRequirementsFromAny(s.registryValidators, func(canon []ports.NodeID, q int, err error) {
+					if ferr = err; err == nil {
+						k, signers = q, canon
+					}
+					done()
+				})
 			})
 		}); err != nil {
 			return nil, err
+		}
+		// Unanswered, the requirement is unknown, not zero, unless this node's own chain says it. A
+		// registry host that answers "I hold no chain" did answer: its network asks for no token.
+		if ferr != nil && !holdsChain && !node.IsNoChainAnswer(ferr) {
+			return nil, fmt.Errorf("could not learn this network's publish requirements from the registry's validators (%w); try again", ferr)
 		}
 		if follower {
 			k = own // this node's own committed quorum, never a peer's claim
