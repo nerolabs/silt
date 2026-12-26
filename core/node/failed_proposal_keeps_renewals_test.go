@@ -160,3 +160,72 @@ func TestARegistrationTheBlockRefusesIsNotFoldedAgain(t *testing.T) {
 		t.Fatalf("%d registrations stayed queued behind a block this node refuses, to be refused again every turn", n)
 	}
 }
+
+// A TAKEDOWN THIS NODE'S RULES REFUSE LEAVES THE QUEUE ALONE.
+//
+// The renewal and the entry had nothing to do with it, the renewal's owner holds this node's receipt
+// and does not send it again while the head stands still, and -revoke asks again every two seconds.
+func TestARefusedTakedownKeepsQueuedWork(t *testing.T) {
+	designee, peers, all, sched := renewalNet(t)
+	peers[0].SubmitBondRenewal(all)
+	sched.RunUntil(sched.Now().Add(5 * ports.Second))
+	designee.pendingEntries = []pendingEntry{{E: mkEntry("unrelated")}}
+	if len(designee.pendingBondRegs) != 1 {
+		t.Fatalf("premise: the designee holds %d renewals, want 1", len(designee.pendingBondRegs))
+	}
+	err := errNoAnswer
+	designee.ProposeRevocation([]ports.Hash{ports.HashBytes([]byte("never published"))}, nil, all, all, 0, func(e error) { err = e })
+	if !errors.Is(err, chain.ErrRevokeUnknownRoot) {
+		t.Fatalf("premise: the takedown answered %v, want a refusal by its proposer's own rules", err)
+	}
+	if len(designee.pendingBondRegs) != 1 || len(designee.pendingEntries) != 1 {
+		t.Fatalf("a refused takedown left %d renewals and %d entries queued, want 1 and 1", len(designee.pendingBondRegs), len(designee.pendingEntries))
+	}
+}
+
+// WORK A NODE LEARNS WAS COMMITTED BY SYNCING LEAVES ITS QUEUE.
+//
+// The node missed the broadcast. Its copies would otherwise make it propose committed work again.
+func TestWorkCommittedWhileANodeWasAwayLeavesItsQueue(t *testing.T) {
+	t.Run("replaying the whole chain", func(t *testing.T) {
+		testSyncedWorkLeavesTheQueue(t, func(away, from *Node) { away.SyncChain([]ports.NodeID{from.ID()}, func(int, error) {}) })
+	})
+	t.Run("appending only the missing blocks", func(t *testing.T) {
+		testSyncedWorkLeavesTheQueue(t, func(away, from *Node) {
+			if _, ext, err := away.appendExtension(from.chain.Blocks(0)); !ext || err != nil {
+				t.Fatalf("premise: the blocks did not extend the node's chain: ext=%v err=%v", ext, err)
+			}
+		})
+	})
+}
+
+func testSyncedWorkLeavesTheQueue(t *testing.T, sync func(away, from *Node)) {
+	t.Helper()
+	designee, peers, all, sched := renewalNet(t)
+	peers[0].SubmitBondRenewal(all)
+	sched.RunUntil(sched.Now().Add(5 * ports.Second))
+	away := peers[2]
+	entry := mkEntry("published-while-away")
+	designee.pendingEntries = []pendingEntry{{E: entry}}
+	away.pendingEntries = []pendingEntry{{E: entry}}
+	var others []ports.NodeID
+	for _, id := range all {
+		if id != away.ID() {
+			others = append(others, id)
+		}
+	}
+	if err := proposeNow(designee, others, sched); err != nil {
+		t.Fatalf("premise: the block did not commit: %v", err)
+	}
+	if away.chain.Len() != 1 || len(away.pendingBondRegs) != 1 || len(away.pendingEntries) != 1 {
+		t.Fatalf("premise: the absent node holds %d blocks, %d renewals and %d entries, want 1 of each", away.chain.Len(), len(away.pendingBondRegs), len(away.pendingEntries))
+	}
+	sync(away, designee)
+	sched.RunUntil(sched.Now().Add(5 * ports.Second))
+	if away.chain.Len() != designee.chain.Len() {
+		t.Fatalf("premise: the node synced to %d blocks, want %d", away.chain.Len(), designee.chain.Len())
+	}
+	if len(away.pendingBondRegs) != 0 || len(away.pendingEntries) != 0 {
+		t.Fatalf("after syncing the block that carried them, %d renewals and %d entries stayed queued", len(away.pendingBondRegs), len(away.pendingEntries))
+	}
+}
