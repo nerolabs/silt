@@ -94,11 +94,18 @@ function bases() {
   return [...new Set([location.origin, ...extra.map(u => u.replace(/\/+$/, ""))])];
 }
 
+// A busy node answers with an error, in JSON too. That is no answer, not an empty one.
+async function answer(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + ": " + r.status);
+  return r.json();
+}
+
 // Every file this daemon holds, page by page.
 async function allRoots(u) {
   const rows = [];
   for (;;) {
-    const doc = await (await fetch(`${u}/api/roots?limit=500&offset=${rows.length}`)).json();
+    const doc = await answer(`${u}/api/roots?limit=500&offset=${rows.length}`);
     if (Array.isArray(doc)) return doc; // an older daemon answers with the whole list at once
     const page = (doc && doc.rows) || [];
     rows.push(...page);
@@ -119,12 +126,12 @@ async function observeOnce() {
   const results = await Promise.all(urls.map(async u => {
     try {
       const [status, roots, registry] = await Promise.all([
-        (await fetch(u + "/api/status")).json(),
+        answer(u + "/api/status"),
         allRoots(u),
-        (await fetch(u + "/api/registry")).json(),
+        answer(u + "/api/registry").catch(() => []), // this daemon may keep no registry
       ]);
-      if (!status || !status.network) throw new Error("no status"); // a busy node answers with an error
-      return { u, status, roots, registry: registry||[] };
+      if (!status || !status.network) throw new Error("no status");
+      return { u, status, roots, registry: Array.isArray(registry) ? registry : [] };
     } catch { return { u, dead: true }; }
   }));
   const live = results.filter(r => !r.dead);
