@@ -68,6 +68,32 @@ func TestCrossOriginRejected(t *testing.T) {
 	}
 }
 
+// An image tag or a link on another site's page sends no Origin, but the browser marks it. It must not
+// reach the API, or that page could make this node fetch a file under its own identity.
+func TestCrossSiteRequestWithoutOriginRejected(t *testing.T) {
+	for _, tc := range []struct {
+		site, path string
+		want       int
+	}{
+		{"cross-site", "/api/fetch?link=x", http.StatusForbidden},
+		{"cross-site", "/", http.StatusOK}, // a link to the dashboard itself still opens it
+		{"same-origin", "/api/fetch?link=x", http.StatusOK},
+		{"none", "/api/fetch?link=x", http.StatusOK}, // typed into the address bar
+		{"", "/api/fetch?link=x", http.StatusOK},     // curl, or a browser too old to say
+	} {
+		h, reached := guarded("secret")
+		r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8081"+tc.path, nil)
+		if tc.site != "" {
+			r.Header.Set("Sec-Fetch-Site", tc.site)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.want || *reached != (tc.want == http.StatusOK) {
+			t.Errorf("Sec-Fetch-Site %q on %s: code=%d reached=%v, want %d", tc.site, tc.path, w.Code, *reached, tc.want)
+		}
+	}
+}
+
 func TestLocalOriginReflectedForObservatory(t *testing.T) {
 	h, reached := guarded("secret")
 	// A sibling local daemon's observatory page reads this one cross-origin.

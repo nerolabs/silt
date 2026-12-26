@@ -50,6 +50,8 @@
       <a href="#download" class="btn">Try Silt locally</a>
       <a class='btn ghost' href='/node'>Run a public node</a>
     </div>
+    <p class="dim settle settle-4" style="margin-top:0.9rem;font-size:0.92rem;max-width:52ch">No public network that we know of
+      takes your files yet. You can try silt on your own computer, or start a network.</p>
     <div class="genesis settle settle-4" title="the founding file every fresh network carries">
       <b>// genesis</b> — every Silt network is born carrying one file: this charter.<br>
       root&nbsp;&nbsp; f175832cfc9c3166dfcc4bf64071a54c2c3a620753ed4c11cfc265e96f9bc032<br>
@@ -81,7 +83,7 @@
       <div class="layer">
         <div><div class="k">Encrypted at every level</div><h3>Ciphertext describing ciphertext</h3></div>
         <p>Chunks are encrypted. The manifest that reassembles them is itself
-        encrypted. The public name is thirty-two bytes that reveal nothing. To
+        encrypted. The public name is thirty-two bytes that reveal nothing. The registry also shows roughly how big the file is. To
         open a file you need a <b>link</b> — a key that travels between people, never through the network.</p>
       </div>
       <div class="layer">
@@ -104,8 +106,8 @@
         <p>Every signature a node makes with its identity is hybrid, Ed25519 and ML-DSA-44, and both must
         verify. Connections use the hybrid X25519 + ML-KEM-768 key exchange, and files
         are AES-256-GCM. The one classical part is the blind tokens, which are
-        RSA: a quantum computer could forge them and publish without paying on an open
-        network, but it could not link a publishing token to its publisher, and on a closed network every
+        RSA: a quantum computer could forge them and publish on an open
+        network without the issuers' agreement, but it could not link a publishing token to its publisher, and on a closed network every
         entry also needs the issuers' hybrid endorsements. <a href='/docs#crypto'>What is post-quantum, exactly →</a></p>
       </div>
       <div class="layer">
@@ -149,8 +151,8 @@
     </div>
     <ul class="rules">
       <li><span><b>Pledge what you mean.</b> <span class="dim">Start a node with a fixed budget — <span class="mono">silt daemon -capacity 2G</span>. Every node keeps an estimate of the network's total size.</span></span></li>
-      <li><span><b>Serve, don't hoard.</b> <span class="dim">Serving earns <b>credit</b>: an accounting unit each node keeps, earned by serving bytes and spent to publish. Paying for repairs with it is built, and off by default. It is not a currency — it can't be bought, sold or taken out of silt. A validator's seat comes from its storage bond, not from credit.</span></span></li>
-      <li><span><b>Prove you hold it.</b> <span class="dim">A validator's storage bond is challenged with a fresh nonce, again and again. Drop the data and it can't renew its proof on chain, and its seat lapses.</span></span></li>
+      <li><span><b>Serve, don't hoard.</b> <span class="dim">Serving earns <b>credit</b>: an accounting unit each node keeps for the bytes it has served. You don’t need to have earned any to publish. Paying for repairs with it is built, and off by default. It is not a currency — it can't be bought, sold or taken out of silt. A validator's seat comes from its storage bond, not from credit.</span></span></li>
+      <li><span><b>Prove you hold it.</b> <span class="dim">A validator proves its storage bond on chain, again and again. Drop the data and it has to rebuild the whole bond in time for the next proof, or lose its seat when the last one expires.</span></span></li>
       <li><span><b>Never trust, always verify.</b> <span class="dim">Every shard is hash-checked on receipt; every block is checked by every node that keeps the chain. Lying wastes a round-trip, never corrupts data.</span></span></li>
     </ul>
   </div>
@@ -205,16 +207,18 @@
     <p class="dim" style="margin-top:1rem;max-width:58ch">Start a private test network with three validators and one storage node.
     They talk to each other on this computer only. Silt is experimental and unaudited.
     There are no binary releases yet, so you build it from source. You’ll need Git, Bash and Go 1.27.5 or newer (an older Go from 1.21 on downloads it for you).</p>
-    <pre class="code">git clone https://github.com/nerolabs/silt &amp;&amp; cd silt
+    <pre class="code">git clone https://github.com/nerolabs/silt
+cd silt
 ./examples/try-a-local-network.sh</pre>
     <p class="dim" style="margin-top:1rem">Without Go, build and run the same network in Docker:</p>
     <pre class="code">docker build -t silt https://github.com/nerolabs/silt.git
 docker run --rm -it -p 127.0.0.1:8080:8080 silt</pre>
     <p class="dim" style="margin-top:1rem">Keep the <span class="mono">127.0.0.1:</span> in that command: it keeps the web
-    UI off your local network. <a href="https://github.com/nerolabs/silt#try-it">More about the Docker way</a>.</p>
+    UI off your local network. Docker Engine before version 28 can still let a machine on the same network
+    segment reach it. If port 8080 is taken, see <a href="https://github.com/nerolabs/silt#try-it">more about the Docker way</a>.</p>
     <p class="dim" style="margin-top:1rem">After about a minute, either way prints a
-    web address. Open it. Choose <b>Publish</b> and select a small test file.
-    Click <b>silt link</b> to copy it, then paste it into
+    web address. Open it, and don't share it: it carries your access token. Choose <b>Publish</b> and select a small test file.
+    Click the box under <b>silt link</b> to copy it, then paste it into
     <b>Fetch</b> to download a copy. Keep the terminal open until you’re done.
     Press Ctrl-C to stop the network. Each run starts a new, empty
     network, so a link from one run doesn’t work on the next. The script tells you which directory holds

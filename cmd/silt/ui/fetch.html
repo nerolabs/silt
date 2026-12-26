@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Silt — fetch</title>
 <link rel="stylesheet" href="style.css">
 <script src="app.js"></script>
@@ -56,9 +57,9 @@ go.onclick = async () => {
     a.href = url; a.download = (link.split(":")[2] || "file").slice(0, 16) + ".bin";
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
-    msg.innerHTML = `<p class="ok">✓ ${blob.size} bytes retrieved, verified, decrypted — downloading</p>`;
+    msg.innerHTML = `<p class="ok">✓ ${blob.size} bytes retrieved, verified, decrypted — downloading as ${siltRender.esc(a.download)}. The network keeps no file names, so rename it to open it.</p>`;
   } catch (e) {
-    msg.innerHTML = `<p class="bad">✗ ${siltRender.esc(e.message)}</p>`;
+    msg.innerHTML = `<p class="bad">✗ ${siltRender.esc(siltRender.fetchError(e.message))}</p>`;
   }
   go.disabled = false;
 };
