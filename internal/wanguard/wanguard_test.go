@@ -92,6 +92,7 @@ var ledger = map[siteKey]string{
 	// slow-loris / resource exhaustion (S6 keep-registries-cheap). Bodies are
 	// small (manifest + token); this is DoS defense, not a client-durability path.
 	"adapters/httpregistry/httpregistry.go|serve|http.Server.ReadHeaderTimeout": "server-DoS-bound — slow-loris / exhaustion defense for a cheap registry (S6); small request bodies",
+	"cmd/silt/ui.go|serve|http.Server.ReadHeaderTimeout":                        "server-DoS-bound — the local web UI: a client that opens connections and never sends a request can't hold them; headers only, so an upload is not timed",
 
 	// --- relay (data plane) ---------------------------------------------------
 	// opTimeout (10s) bounds a single control connect/accept exchange; the

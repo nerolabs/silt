@@ -7,10 +7,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"math"
 	mathrand "math/rand/v2"
 	"net"
 	"net/http"
 	_ "net/http/pprof" // registers /debug/pprof/* on http.DefaultServeMux (gated by -debug-addr)
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -82,34 +84,34 @@ func cmdDaemon(args []string) error {
 	storeDir := fs.String("store", ".silt-daemon", "chunk store directory")
 	bootstrap := fs.String("bootstrap", "", "comma-separated peer list: ID@HOST:PORT")
 	persistentPeers := fs.String("persistent-peers", "", "comma-separated ID@HOST:PORT of a STATIC consensus/anchor peer set — address-configured up front and NEVER evicted by churn (Tendermint persistent_peers). At genesis there is no chain, so a proposer cannot DISCOVER its attesters' addresses (silt's routing table holds bare NodeIDs; addresses live in the transport layer, learned only from inbound frames/gossip) — configure the validator set here so proposer-initiated quorum can form on a fresh multi-region net (Layer 2; the durable-WAN policy §8). These are AddPeer'd at boot AND exempt from reachability eviction (§2)")
-	registryURL := fs.String("registry", "", "registry ref: ID@https://host:port (key-pinned — copy the daemon's 'registry:' line verbatim; a bare http:// or unkeyed https:// is refused)")
+	registryURL := fs.String("registry", "", "where to publish and look up files: ID@https://HOST:PORT, the 'registry:' line of the daemon that serves it. Several, separated by commas, share the load. The ID pins the server's key, so an https:// address without one is refused; http:// is accepted only for this computer")
 	serveRegistry := fs.String("serve-registry", "", "host the registry at this address (persisted in the store dir)")
 	writerIDsFlag := fs.String("writer-ids", "", "with -writers: comma-separated node IDs that alone may send the kinds only an operator's fixed nodes send — bond and issuer-key registration, consensus, bond audits, repair claims and votes, the credit lanes — so a compromised writer host can still publish but cannot act as a validator or move credit. List every node you run")
 	serveRate := fs.String("serve-rate", "", "most bytes per second this node serves one peer (e.g. 2M); with -writers, non-writers only. Empty: no limit")
 	serveIPRate := fs.String("serve-ip-rate", "", "most bytes per second this node serves all the peers connecting directly from one address (one IPv4 address or one IPv6 /64), so fresh identities from one machine share one rate; with -writers, non-writers only. Empty: twice -serve-rate when that is set, else no limit. 0: no limit")
 	serveDaily := fs.String("serve-daily", "", "most bytes per UTC day this node serves in all — pieces, chain sync and witnesses (e.g. 200G); with -writers, non-writers only, so the operator's own fetchers are never cut off. Past it, fetches are answered 'not found' and chain-sync and witness requests are declined. Empty: no ceiling")
-	writersFlag := fs.String("writers", "", "comma-separated addresses or CIDRs (e.g. 203.0.113.7,10.0.0.0/8) that may WRITE to this node: store a piece, get a publish token, register a bond or issuer key, submit an entry, POST to its registry. Everyone else can still join, look up, fetch, sync the chain and serve what they hold — they cannot write. Empty (the default) lets every peer write. For a network that lets anyone read but only its operator publish")
+	writersFlag := fs.String("writers", "", "comma-separated addresses or CIDRs (e.g. 203.0.113.7,10.0.0.0/8) that may WRITE to this node: store a piece, get a publish token, register a bond or issuer key, submit an entry, POST to its registry. Where the network's genesis names its token issuers, anyone may still register a bond, because a bond gives no way to publish there. Everyone else can still join, look up, fetch, sync the chain and serve what they hold — they cannot write. Empty (the default) lets every peer write. For a network that lets anyone read but only its operator publish")
 	registryRate := fs.Float64("registry-rate", 20, "requests per second the registry serves to one client IP, with a burst of twice that. Raise it when many publishers share an address (a carrier or office NAT), or for a load test whose few machines stand in for many publishers")
 	idSeed := fs.Int64("id-seed", 0, "derive the identity from a seed (default: persistent keyfile) — for scripted demos")
 	care := fs.String("care", "", "comma-separated care links (siltcare:...) to repair — no decryption possible or needed")
 	repairInterval := fs.Duration("repair-interval", 60*time.Second, "how often a caretaker sweeps each -care'd root for lost shards (probe → reconstruct past the slack). A liveness cadence, not a security parameter — the repair-bounty legs stay structural at any setting. Lower it on a small/local swarm so repair (and the e2e proof) fires in seconds")
 	capacity := fs.String("capacity", "5G", "storage pledge, e.g. 2G, 500M (matches the client's default so the node contributes measurable, countable storage; \"\" = unlimited but doesn't count toward network storage)")
 	freeload := fs.Bool("freeload", false, "role separation: serve the registry/relay/routing role but REFUSE to store or serve content — for public-infrastructure operators who run a rendezvous registry without being conscripted into hosting arbitrary content. The node still carries DHT routing; it just holds and serves no chunks")
-	serveContent := fs.Bool("serve-content", true, "hold and serve content shards (the edge tier's core contribution, bounded by -capacity). ON by default — this is what an ordinary node does. The explicit form exists so a tier profile composes positively (`-serve-content -archive=false -validator=false` is the transient edge box) rather than as a double negative. `-serve-content=false` is the same refusal as -freeload; passing both with opposite senses is refused rather than silently resolved")
-	acceptReceipts := fs.Bool("accept-delivery-receipts", false, "PoD neutral lane: BANK delivery receipts from fetchers this node served, and settle the conserved delivery credit — the fetcher's retrieval fee less the durability skim, which routes to the delivered object's repair escrow. Requires the token-issuer role (implied by -validator), because a receipt is verified against the issuer key that signed its retrieval token; the bilateral issuer==server shape is what the research's per-node settlement answer covers. Delivery credit is BALANCE ONLY and can never become consensus standing (the γ→1/N firewall) — a receipt is mintable with zero object bytes by design, and conservation, not possession, is what makes forging it unprofitable. Off by default")
-	deliveryIdle := fs.Duration("delivery-idle-window", deliveryIdleDefault, "Paid delivery sessions: close a session idle for this long since its LAST settlement, measured on this node's injected clock (wall time in production; a forward clock STEP reaps every live session at once — ; a chain stall does NOT, the settle path reads no chain), and book its unsettled face remainder ONCE as a DEPOSIT returned to the fetcher when the anchor leaves the guard window (1′; nothing is burned). The window is a LIVENESS choice and the default is DERIVED, not chosen: the stamp is coarsened to window/4, so a window guarantees only 3/4 of itself since a real settlement, and 24m is the value whose guarantee (18m) dominates both the 430 s worst stall the liveness model admits ((21)) and the 1040 s stall the field produced. The 430 s figure is a CONSERVATIVE ENVELOPE adopted because a project decision instructs a window above the bound, not a mechanism the reaper is racing — the chain-stall path it was originally sized on is refuted. Below the derived floor the daemon refuses. A session is one durable fetcher's prepayment at this server (one demand-domain anchor = 50,000 credits = 12.21 GiB of delivery), spans objects, settles incrementally on cumulative-count receipts, and is topped up with fresh anchors")
-	acceptRelayPayments := fs.Bool("accept-relay-payments", false, "PoD relay lane: ACCEPT sender-funded PayWord payment chains for forwarding content-blind bytes as a relay/gateway, ANCHORED (2026-09-04) to prepayment credentials this node blind-signs under its own per-epoch demand key and sells for the retrieval fee — a fetcher's durable identity buys k ≤ k_max anchors (k_max = 1 since the 2026-09-06 re-price; one anchor funds a whole 24.4 GiB session) here, a fresh ephemeral spends them at session open, and settlement pays min(paid increments, Σ face) into this node's operator BALANCE, burning the unconsumed remainder (settled ≤ Σ face, on this ledger). BUILT, NOT LIVE: an anchor verifies only under a chain-committed key (an era-4/v5 IssuerKeyReg — this node must be a bonded validator with the demand-key schedule, which this flag now turns on), so until this node COMMITS that key every session open is REFUSED with a named reason and nothing is paid. Era-4 activation is not the blocker it once was: -era4-activation-height defaults to 1, so v5 is live from height 1 and the missing piece is the commitment, not the era. What holds throughout: a fetcher commits a chain root once under a FRESH EPHEMERAL identity (M0 guard (i): the credential is blind, so the burn cannot be linked to the session) and reveals one preimage per forwarded increment; this node verifies each with one SHA-256 under a per-session walk budget; a fresh identity and chain are required PER SESSION (M0 guard (ii)); nothing here ever touches standing (the γ→1/N firewall). UNFIT FOR THE EDGE TIER, and off by default at EVERY tier ((1)): settlement is all-or-nothing at session CLOSE, and sweepRelaySeen drops a session at admitEpoch+2 UNSETTLED, so an over-running session forfeits 100 % of the credit it earned while the fetcher's face was already spent at open (driven: 8 increments forwarded, paid 0). A session lives 9-16 blocks = 413-734 s at the measured T_b, so clearing one 24.41 GiB face inside it needs 286-508 Mbit/s SUSTAINED on a single session; at a 100 Mbit/s uplink a session moves 4.81 of 24.41 GiB and is paid NOTHING. Enable this only if your uplink clears that ratio -- a pony or horse that turns it on is doing the work and collecting zero. The all-or-nothing settlement is tracked as design debt (a periodic relay sweep, or incremental settlement); until it lands this lane is horse-and-above by construction. Built, sim-proven, never exercised on a real network")
-	archive := fs.Bool("archive", false, "ARCHIVAL tier: retain every block's heavy space-time bond proof to genesis instead of shedding it below the rolling retention horizon, so this node can serve the deep history a pruning swarm has already dropped (what a node stranded past the prune horizon needs — 's true-loss residual, ErrNeedCheckpoint). RETENTION ONLY, never validity: an archival node validates by exactly the same rules as a pruning one, so the tiers cannot fork against each other. Costs O(all history) resident payload — build-immutable #8 forbids it on the 1 vCPU / 2 GB box, which is the whole reason the tier model exists. Off by default")
+	serveContent := fs.Bool("serve-content", true, "hold and serve content shards (the edge tier's core contribution, bounded by -capacity). ON by default — this is what an ordinary node does. The explicit form exists so a tier profile composes positively ('-serve-content -archive=false -validator=false' is the transient edge box) rather than as a double negative. '-serve-content=false' is the same refusal as -freeload; passing both with opposite senses is refused rather than silently resolved")
+	acceptReceipts := fs.Bool("accept-delivery-receipts", false, "keep the receipts fetchers sign for what this node served them, and settle them for credit. Needs the token-issuer role, which -validator includes. A receipt names the fetcher's key. Credits never give standing. Off by default")
+	deliveryIdle := fs.Duration("delivery-idle-window", deliveryIdleDefault, "close a paid delivery session this long after its last settlement, and return what is unspent to the fetcher later. A value too short to outlast an ordinary stall is refused")
+	acceptRelayPayments := fs.Bool("accept-relay-payments", false, "accept prepaid credits for relaying. Needs a validator that has committed its credit key on the chain; until then every paid session is refused. A session pays only if it completes: one that outlasts its key (about 9 to 16 blocks) pays nothing, so turn this on only with an uplink of several hundred Mbit/s. Not yet used on a real network. Off by default")
+	archive := fs.Bool("archive", false, "keep every block of the chain to the first, for nodes that fell far behind and need old ones. Old bond proofs and prepare certificates are dropped even here. It judges blocks by the same rules as any validator, and uses more disk as the chain grows")
 	registryOnly := fs.Bool("registry-only", false, "the LEANEST public-registry role: serve a file-backed registry over HTTPS and construct NO storage node at all — no DHT, chunk store, chain, or caretaker. Unlike -freeload (a full routing node that refuses to host content), this builds nothing but the registry server, so a public-infrastructure operator runs a rendezvous registry at minimal cost. Needs -serve-registry <addr>")
 	// Empty default is deliberate: no built-in seed domain (neutral infra,
 	// community-run) — see the discovery package doc (Part A).
 	dnsSeed := fs.String("dns-seed", "", "domain whose TXT records list bootstrap peers")
 	mdns := fs.Bool("mdns", true, "announce and discover peers on the local network (LAN multicast); needs a non-loopback -listen")
-	denylistPath := fs.String("denylist", "", "operator takedown list: a file of denied root hashes to refuse to store/serve (you choose which lists to honor)")
+	denylistPath := fs.String("denylist", "", "a file of root hashes this node deletes and refuses to store or serve, one per line in hex; a blank line or one starting with # is skipped, and any other line that is not a root hash stops the node from starting")
 	honorCuratorsFlag := fs.String("honor-curators", "", "comma-separated curator IDs whose on-chain takedowns this node honours (drops and refuses the roots they list); \"self\" names this node. Anyone can be a curator, and each takedown names its curator and pays a fee, so following one is a choice of whose judgment to trust. Default: none — following the chain imposes no one's takedowns. The operator-local -denylist is always honoured")
 	honorRevocations := fs.Bool("honor-chain-revocations", false, "honour takedowns committed before curators existed (older chain eras only, which name no curator); on a current chain use -honor-curators")
 	revokeRoot := fs.String("revoke", "", "as a validator, list this root hash for takedown on chain once it is committed, signed by the curator key (-curator-key, default this node) and paid with a publish token where publishing needs one; honoured only by nodes that follow that curator (-honor-curators)")
-	curatorKey := fs.String("curator-key", "", "identity file (PEM, as `silt id` mints) whose key signs -revoke takedowns as their curator; default this node's own identity")
+	curatorKey := fs.String("curator-key", "", "identity file (PEM, as 'silt id' mints) whose key signs -revoke takedowns as their curator; default this node's own identity")
 	validator := fs.Bool("validator", false, "keep a chain replica and take part in consensus")
 	floorBox := fs.Bool("floor-box", false, "FLOOR BOX: validate by PROOF instead of by replica — keep no chain, no registry and no state tree, and judge a block against witnesses pulled from nodes that do hold one (-witness-from). This is the posture VISION calls settled for the smallest box: a semi-stateless witness-validating full validator, the same security as a tree-holding node with a narrower self-sufficiency. Its liveness rests on at least ONE reachable honest witness provider from an open, un-permissioned tier — any archival or pruning node may serve — and never on a particular one; its SAFETY rests on nothing above it, because every witness is checked against a root the box already holds, so a provider that lies, omits or vanishes produces a STALL and never an acceptance. WHAT IT DOES TODAY, stated narrowly: anchored on this release's checkpoint for the network or the operator's newer -ws-checkpoint (required on a network the release does not know), it judges the block above its pin and reports the verdict — ACCEPTED or REFUSED exactly as a tree-holding node would decide it, or a STALL where it cannot see — and follows the chain from its own verdicts: each block it accepts becomes its pin, and it never moves on a block it did not accept. It does NOT attest. Refused together with -validator: this node keeps a replica or it does not")
 	floorBoxInterval := fs.Duration("floor-box-interval", 10*time.Second, "FLOOR BOX: how often to re-anchor and audit the block above the anchor. A liveness cadence, not a security parameter — the box's verdict is the same at any setting, because nothing it reads is trusted on a clock. Lower it on a fast local swarm so a verdict appears in seconds")
@@ -118,25 +120,25 @@ func cmdDaemon(args []string) error {
 	grantCapacity := fs.Int64("grant-capacity", 0, "Faucet rate limit — bucket capacity in starter grants. Unset: an untrusted (objective) validator defaults to 64 (DerivedGrantCapacity), every other node is unlimited; set this and -grant-per-hour both to 0 for an unlimited faucet. Set together with -grant-per-hour: a fresh identity's 500,000 starter grant is then applied at its first SPEND (publish, token purchase, escrow funding) only if the bucket admits; otherwise it stays grant-pending and is retried at its next spend (never permanently denied). Metered per node, on the node's own monotonic clock — never on the chain epoch. A soft, disclosed deterrent on the RATE of fresh grants (dN/dt), not a bound on the total: a patient farm recovers every deferred grant. Start-up refuses a capacity whose worst-case guard occupancy exceeds a quarter of the paid-serial cap")
 	grantPerHour := fs.Int64("grant-per-hour", 0, "Faucet rate limit — sustained refill, in starter grants per hour, accrued continuously. Unset: an untrusted (objective) validator defaults to 64 an hour (DerivedGrantPerHour; its derivation is beside the constant), every other node is unlimited. The rate is a SECURITY PARAMETER bounded by build-immutable #4 on both sides; an operator who sets it owns the posture, and the start-up line prints what the value implies")
 	grantDenyFloor := fs.Int64("grant-deny-floor", grantDenyFloorOneFee, "What an identity receives when the faucet bucket is EMPTY: -1 (default) = an ADVANCE of ONE publish fee (settled 2026-09-06: the honest onboarding floor stays structurally non-zero while a farm's per-identity yield is cut tenfold); 0 = nothing, it stays grant-pending and retries at its next spend (deny); N > 0 = an advance of N credits. An advance is never a settlement — the identity stays grant-pending and is topped up to the full grant when a token later admits it; a settled floor would cap an honest identity below the affordability cliff forever. Only meaningful with -grant-capacity/-grant-per-hour set")
-	privacyFlag := fs.String("privacy", privacyModeName(privacyDefaultWithheld), "on|off. on: node-wide serve counters (stats, durability.balance, /api/economy/self revenue) and library link keys are withheld from readers that do not present the API token; the operator's own tokened reads are unchanged. off: publish them to any reader the guard admits — the node is then labelled as publishing PRE-RELEASE information on every response and on the dashboard. Any other value refuses to start")
-	debugAddr := fs.String("debug-addr", "", "serve Go pprof (heap/goroutine/profile) at this address (e.g. 127.0.0.1:6060) — diagnostic only, off by default. Used to attribute the MATURING consensus-node memory footprint (`go tool pprof http://addr/debug/pprof/heap`). Also dumps a heap profile to <store>/heap-<pid>.pprof on SIGUSR1 for cloud nodes without a reachable port.")
+	privacyFlag := fs.String("privacy", privacyModeName(privacyDefaultWithheld), "on or off. on: a reader without the UI's token doesn't see how much this node has served and earned. off: any reader on this computer does, and the page says so. A file's link is never shown without the token, whatever this is")
+	debugAddr := fs.String("debug-addr", "", "serve Go pprof (heap/goroutine/profile) at this address (e.g. 127.0.0.1:6060) — diagnostic only, off by default. Used to attribute the MATURING consensus-node memory footprint ('go tool pprof http://addr/debug/pprof/heap'). Also dumps a heap profile to <store>/heap-<pid>.pprof on SIGUSR1 for cloud nodes without a reachable port.")
 	attesters := fs.String("attesters", "", "comma-separated validator IDs to gather attestations from")
-	anchorList := fs.String("anchors", "", "launch-window training wheels (AT LEAST TWO on an objective launch — one anchor commits alone with zero attestations and those blocks read as final, so the daemon refuses it): comma-separated anchor validator IDs whose sign-off an immature-network commit also requires (empty = no training wheels)")
-	anchorQuorum := fs.Int("anchor-quorum", 0, "LEGACY (non-objective) only: anchor attestations an immature-network commit needs (0 = off). In OBJECTIVE mode this is IGNORED — the launch gate is a DERIVED strict anchor majority ⌊A/2⌋+1, so config cannot disable quorum intersection")
+	anchorList := fs.String("anchors", "", "GENESIS CONFIG: comma-separated IDs of the validators the network launches with. Until the hand-off a block needs their majority too. An open network needs at least 2; at 4 it survives one of them stopping")
+	anchorQuorum := fs.Int("anchor-quorum", 0, "GENESIS CONFIG: ignored on an open network, where the anchor majority is derived. Leave it at 0")
 	matureWindow := fs.Uint64("mature-window", 0, "GENESIS CONFIG: how many consecutive blocks the network must stay mature (both -mature-validators and -mature-bonded met at every block) before the launch anchors shed; a block below either bar restarts the count. Unset: an untrusted (objective) validator defaults to four bond re-proof cycles (4 × -bond-ttl), so every bond is re-proved four times while the network holds; 0 = shed at the first mature block")
 	matureBonded := fs.String("mature-bonded", "", "GENESIS CONFIG: the total non-anchor bonded storage the network must also hold before the launch anchors shed (e.g. 16T). The Nakamoto coefficient (-mature-validators) measures how spread the bonded weight is but cannot tell one operator with many keys from many operators; this floor prices that, because shedding and then capturing a commit quorum costs more than two-thirds of it in sealed, re-proved storage. Unset: an untrusted (objective) validator defaults to 16 TiB (DerivedMatureBondedBytes); 0 = no floor")
-	matureValidators := fs.Int("mature-validators", 0, "required NAKAMOTO COEFFICIENT (M0 H4): the anchor requirement sheds once this many operators are needed to reach ⅓ of the bonded weight, counting operators as bonds ÷ -operator-margin and as distinct declared domains, whichever is fewer. Both are estimates: one operator that bonds enough storage and declares many domains counts as many operators, so the shed is safe only while an adversary's bonded budget stays below the bound in docs/VISION.md (0 = never require anchors)")
+	matureValidators := fs.Int("mature-validators", 0, "GENESIS CONFIG: how many separate operators it must take to reach a third of the bonded storage before the anchors step aside. Operators are estimated, from bonds divided by -operator-margin and from declared domains, whichever is fewer; one operator with enough storage can count as several. Unset, an open network uses 4")
 	lambdaHFloor := fs.Float64("lambda-h-floor", 0, "honest-arrival floor λ_H (the maturity-before-capture conditional theorem): the minimum operator/domain-distinct bonded-arrival RATE (distinct arrivals per block-height, measured over -lambda-h-window) the launch was verified against. Below this floor — while the network is still YOUNG (pre-maturity latch) — the deployment has LEFT the theorem's hypothesis H (T_mature→∞, maturity-precedes-capture no longer proven) and a LOUD λ_H FLOOR-EXIT marker is surfaced to the log. OBSERVABILITY ONLY: it changes no validity predicate, no consensus rule, no security parameter — it reads the committed C2 metric and narrates. 0 = disabled (default; existing deployments and sims unaffected). Set it to the floor you verified your adversary budget W_A / shed threshold M_req against (P2: M_req > W_A/(2·w_min))")
 	lambdaHWindow := fs.Uint64("lambda-h-window", 20, "trailing window (block-heights) the honest-arrival rate λ_H is averaged over for the -lambda-h-floor alarm. λ_H = Δ(min-Nakamoto-coefficient)/Δheight over this many committed heights — the realized net operator/domain-distinct arrival rate. Widen it to smooth per-block churn (TTL lapses can transiently drop the coefficient), narrow it to react faster. Observability only")
-	operatorMargin := fs.Int("operator-margin", 1, "operator margin M (M0 C2 / D-C2): the maturity shed discounts the bond-distinct Nakamoto coefficient by M (⌊k̂/M⌋) — since on-chain data carries no operator label, one operator may split a stake across ~M keys, so a splitter must clear mature-validators×M distinct bonds to shed the wheels. LEFT UNSET it defaults to a conservative M>1 for an untrusted objective swarm (safe-by-default, like -min-bond-floor); an explicit 1 = no split margin (single-operator/trusted). M stays a heuristic — unverifiable on-chain")
-	quorum := fs.Int("quorum", 3, "proposer-side GATHER TARGET (DERIVED when unset on an untrusted objective launch: the Byzantine bar over the launch set, e.g. 2 at four anchors — the shipped 3 asked every peer to attest and tolerated f=0): the attestations (excluding the proposer) this node collects before committing a block it proposes. In objective mode with -byzantine-quorum (the untrusted default) it is NOT a validity floor — ValidateCommit demands the DERIVED Byzantine bar (bftThreshold over the validator set; the >⅔ frozen-weight rule in a mature epoch) and the gather rises to at least that ((20)). Before the hand-off it is capped at the attesters the launch set can supply; after the hand-off it no longer applies: the frozen-weight rule is the bar, so the frozen set keeps its fault tolerance and a set that shrinks below it still commits. With -byzantine-quorum=false or in legacy mode it is also the commit floor. Lower only for a trusted/one-box swarm")
-	byzantineQuorum := fs.Bool("byzantine-quorum", false, "size the commit quorum at the Byzantine threshold (M0 H4): the support set becomes a supermajority n−f of the qualified bonded set, so two quorums always share an honest validator (safety as the set grows). LEFT UNSET it defaults ON for an untrusted objective validator; an explicit =false opts out (trusted swarm). With it on, the local -quorum is no longer a validity term: the bar is the derived one, which may sit BELOW -quorum (3 → 2 at four anchors; 0 in a mature epoch, where weight is the bar), and -quorum stays the proposer-side gather target")
-	objective := fs.Bool("objective", true, "DEFAULT-ON for an untrusted validator: consensus by OBJECTIVE on-chain bond (F6), so eligibility and quorum are a function of verifiable on-chain bond registrations — identical on every replica — and honest replicas can't diverge under a partition (the M0 consensus denial). Bootstrap a multi-validator quorum with -anchors (the launch set); validators register their real bonds live as they propose. Auto-off for a trusted swarm (-min-rep 0). -objective=false is accepted only with -min-rep 0: the reputation mode it once selected is removed")
-	minBond := fs.String("min-bond", "1M", "objective mode: the minimum bonded size a validator must prove on-chain to qualify (its -bond must clear this)")
-	minRep := fs.Int64("min-rep", 100, "reputation a proposer/attester must have EARNED (bonds+audits) to write — safe default; 0 = a trusted network, which runs exactly one validator: it self-commits with -quorum 0 and no -attesters (both are refused), and the genesis it mints names it (-sole-proposer). Every node on the network refuses a block anyone else proposes, and the validator reports one. Other nodes follow it with -join, or with -sole-proposer set to its node ID")
-	soleProposer := fs.String("sole-proposer", "", "a trusted network's (-min-rep 0) one validator, by node ID: the genesis commits it and every node refuses a block anyone else proposes. A trusted validator names itself when this is unset; a follower or floor box sets it (or uses -join). Refused on an objective network")
-	bondSize := fs.String("bond", "64M", "storage bond a validator seals to earn consensus standing, proven to peers over time (persisted to disk; a restart reloads it) — a bigger bond earns more standing")
-	minBondFloor := fs.String("min-bond-floor", "0", "anti-release floor (M0 F1/F2): a bond smaller than this earns NO standing, because it could be released and re-sealed just-in-time. Size it against the anti-release COMPUTE window (re-seal time × plot throughput) — NOT the transport -request-timeout: at ~270 MB/s and a ~2s compute window that is ~540 MiB, so a real open deployment sets e.g. 1G. Build-immutable #3/#4: raising -request-timeout for durability must NOT move this floor. 0 = off (safe only for a trusted/demo swarm)")
+	operatorMargin := fs.Int("operator-margin", 1, "GENESIS CONFIG: how many bonds one operator is assumed to split its storage across when -mature-validators counts operators. Unset, an open network uses 2")
+	quorum := fs.Int("quorum", 3, "GENESIS CONFIG: how many attestations, besides the proposer's own, a proposer gathers before it commits a block. Unset, an open network derives it from its anchors (2 at four anchors). There the network's own rule decides whether a block is valid, not this number. A trusted network's one validator uses 0")
+	byzantineQuorum := fs.Bool("byzantine-quorum", false, "GENESIS CONFIG: a block needs n - (n-1)/3 (rounded down) of the n validators, so any two quorums share an honest one and a committed block is final. On by default on an open network; =false is for a trusted network")
+	objective := fs.Bool("objective", true, "GENESIS CONFIG: who may validate is decided by bonds proved on the chain, the same on every node. On by default; a trusted network (-min-rep 0) turns it off. =false is accepted only with -min-rep 0")
+	minBond := fs.String("min-bond", "1M", "GENESIS CONFIG: the smallest bond that counts on the chain. On an open network -min-bond-floor is higher and decides")
+	minRep := fs.Int64("min-rep", 100, "leave it unset for an open network. 0 = a trusted network, which runs exactly one validator: it commits alone with -quorum 0 and no -attesters, and its genesis names it (-sole-proposer). Other nodes follow it with -join. Any value above 0 means the same as unset: standing comes from bonds on the chain")
+	soleProposer := fs.String("sole-proposer", "", "GENESIS CONFIG: a trusted network's (-min-rep 0) one validator, by node ID; every node refuses a block anyone else proposes. That validator names itself when this is unset; other nodes set it, or use -join. Refused on an open network")
+	bondSize := fs.String("bond", "64M", "how much storage this validator seals as its bond; a bigger bond carries more weight. Kept on disk and reused after a restart. Unset on a network with a bond floor, it is the floor (256 MiB on a new open network); a smaller value is refused there")
+	minBondFloor := fs.String("min-bond-floor", "0", "GENESIS CONFIG: a bond smaller than this earns no standing, because it could be dropped and sealed again just in time for a check. Unset, an open network uses 256 MiB. 0 = no floor, for a trusted or test network")
 	bondAudit := fs.Duration("bond-audit", 60*time.Second, "how often a validator challenges its peers' bonds and refreshes its own standing")
 	loopBudget := fs.Bool("loop-budget", false, "emit the per-window event-loop goroutine-budget decomposition at INFO instead of DEBUG — for a load/diagnostic run that needs the per-handler CPU breakdown without the full -log debug firehose (which, logged synchronously on the loop, would itself skew the measurement). Slow-task, queue-wait, and hang lines are always-on regardless.")
 	bootstrapRetry := fs.Duration("bootstrap-retry", 15*time.Second, "how often an ISOLATED node (empty routing table) re-runs the Kademlia join against its -bootstrap seeds. silt's join is otherwise one-shot, so a node that started before its bootstrap target was listening would stay stranded forever. 0 disables (single-shot join only)")
@@ -145,14 +147,14 @@ func cmdDaemon(args []string) error {
 	requestBackoff := fs.Duration("request-backoff", 250*time.Millisecond, "base delay between RPC retries; doubles each attempt (250ms → 500ms → 1s …). A decaying retry rides out an unknown-duration impairment instead of guessing one big timeout")
 	holderDialTimeout := fs.Duration("holder-dial-timeout", 2*time.Second, "tighter per-attempt deadline for speculative holder-fetch dials (chunk fetch / has-chunk), which are NOT retried: stored content lives on arbitrary holders that are often gone under churn, so a fetch from a dead holder must fail fast (the fetch loop retries at a higher level and skips known-dead holders). Kept below -request-timeout so a generous consensus timeout doesn't deepen the dead-holder dial-storm")
 	auditInterval := fs.Duration("audit", 0, "run the PoR AUDIT sweep this often over every -care'd root: challenge each shard's holders and grade their answers against the per-shard root the object commits in its sealed layout — NO ground-truth fetch — settling rent for the honest and SLASHING a liar that kept its storage proof but dropped the bytes. Requires -care (supplies the root + layout key) and a -registry. 0 = off (repair-only caretaker)")
-	maxBondRegBytes := fs.Int64("max-bondreg-bytes-per-block", defaultMaxBondRegBytesPerBlock, "byte budget for bond registrations embedded in ONE block. A fresh multi-validator OBJECTIVE genesis otherwise piles every founding validator's space-time proof (~120 KB at the bond floor) into one block that grows with the founding set and has to gather to quorum over a real WAN. The founding set are anchors (training wheels), so genesis commits SMALL on anchor attestations and the registrations DRAIN over the next blocks — each validator still gains real bonded weight and reaches maturity. A BYTE budget (not a count) fits ~17 full ~120 KB proofs OR more small steady-state renewals, so an attest-only validator is never starved under a tight TTL. Default ~2 MiB stays within the size that gathers cross-region; a non-positive value is REFUSED at start-up (see below) (legacy). The structural close is a succinct proof  BOUND TO CONSENSUS: this budget is an input to the derivation of chain.SlashesBytesCap, a validity rule every validator enforces, so the daemon REFUSES to start when 2*(bondreg budget + entry budget + overhead) exceeds that cap -- past the boundary a REAL double-signer's evidence no longer fits and the equivocator keeps its seat. 0 (unbounded) is therefore refused too: an unbounded body defeats the invariant at any cap.")
+	maxBondRegBytes := fs.Int64("max-bondreg-bytes-per-block", defaultMaxBondRegBytesPerBlock, "at most this many bytes of bond registrations in a block this node proposes; the rest wait for the next. Must be above 0. Together with -max-entry-bytes-per-block it must leave room for evidence against a validator that signs twice, or the daemon refuses to start")
 	proposeDelay := fs.Duration("propose-delay", time.Second, "how long after publish entries reach this validator's mempool, or after a commit leaves entries waiting, the round's designee proposes, instead of waiting for the next sync sweep. Entries arriving inside the delay share one block. 0 = propose on the sync sweep only, which commits at most one entry budget per sweep")
-	maxEntryBytes := fs.Int64("max-entry-bytes-per-block", defaultMaxEntryBytesPerBlock, "byte budget for mempool publish ENTRIES folded into ONE block — SEPARATE from -max-bondreg-bytes-per-block by design: bond regs can fill the whole reg cap, so a shared budget would leave the tens-of-bytes entry no room (the publish starvation one layer down), and the dual — an entry flood must never crowd out consensus-critical renewals. Each stream is guaranteed its own slice; their SUM must stay WAN-gatherable (L2b). At least one entry always folds. a non-positive value is REFUSED at start-up (see below) BOUND TO CONSENSUS: this budget is an input to the derivation of chain.SlashesBytesCap, a validity rule every validator enforces, so the daemon REFUSES to start when 2*(bondreg budget + entry budget + overhead) exceeds that cap -- past the boundary a REAL double-signer's evidence no longer fits and the equivocator keeps its seat. 0 (unbounded) is therefore refused too: an unbounded body defeats the invariant at any cap.")
-	bondLabelK := fs.Int("bond-label-k", 64, "labeling-consistency opens per bond challenge (M0 Sybil G2): each recomputes one block's label from its DRSample parents, so a prover holding arbitrary/reused/wrong-size bytes (not a real plot for its identity+size) fails. Soundness error ≤ (1-ε)^k against an ε-short prover. A per-network knob — prover and verifier must MATCH (as must the compiled bond-VDF delay, which has no flag), so set it uniformly across the swarm. Lower it only to shrink on-chain proof size, at a soundness cost. 0 = default (64)")
-	bondAnswerLatency := fs.Duration("bond-answer-latency", 1500*time.Millisecond, "SOFT partial-storage timing signal on a live bond challenge. A validator that deleted part of its plot must RECOMPUTE the missing blocks on demand, and past the DRSample knee that is a sequential cost that shows up as reply latency. This is NOT a standing gate (build-immutable #3: reply-latency is transport+compute, and gating security on the sum reads network jitter/loss as a cheat —): a valid answer earns standing however slow it arrives. Instead the node tracks the windowed-MINIMUM of each peer's reply latencies (the low quantile, which filters one-sided network noise) and raises a DISCLOSED suspicion only when that floor is SUSTAINED above this deadline — a partial-storage prover is consistently slow, an honest bad-path node only randomly slow. Set generously above the honest answer time; 0 = off. The hard structural close is tight-PoS (H-track).")
+	maxEntryBytes := fs.Int64("max-entry-bytes-per-block", defaultMaxEntryBytesPerBlock, "at most this many bytes of published entries in a block this node proposes, counted apart from bond registrations so that neither crowds out the other. At least one entry always fits. Must be above 0, with the same limit as -max-bondreg-bytes-per-block")
+	bondLabelK := fs.Int("bond-label-k", 64, "GENESIS CONFIG: how many places in a bond's plot each check opens. More makes a short plot easier to catch and proofs larger. 0 = the default, 64")
+	bondAnswerLatency := fs.Duration("bond-answer-latency", 1500*time.Millisecond, "flag a peer whose quickest answers to bond checks stay slower than this, which suggests it rebuilds its plot instead of keeping it. It only warns: a correct answer counts however slow it is. 0 = off")
 	signedProviders := fs.Bool("signed-providers", true, "self-certifying DHT provider records (M0 H5): a node signs its 'I hold this' announcements with its identity key and re-verifies records served back on lookup, so a node holding the k-closest slots to a key cannot fabricate provider records for identities that never announced. Default ON; =false drops to the legacy unsigned path (trusted/demo swarm only)")
 	signedProviderTTL := fs.Duration("signed-provider-ttl", 30*time.Minute, "freshness window stamped on signed provider records (M0 H5): a re-served record older than this is treated as expired, so an eclipsing node can't replay an ancient claim forever")
-	dhtDomainCap := fs.Int("dht-domain-cap", 2, "failure-domain diversity cap for DHT eclipse resistance: at most this many peers sharing one -domain are kept per routing bucket, and provider records are announced to / resolved from a domain-spread set — so an adversary owning the NodeIDs closest to a key but sitting in one domain (a ~$4 /24 key-surround) can't suppress discovery. Only bites when peers set distinct -domain labels; an UNDECLARED peer is exempt (a known hole: a free label cannot price an eclipse;  keys the cap on the OBSERVED address instead — in SHADOW mode by default, see -dht-address-cap). 0 = off (no diversity constraint)")
+	dhtDomainCap := fs.Int("dht-domain-cap", 2, "at most this many peers with the same -domain in one routing bucket, so one operator's nodes can't surround a file's address. Peers that declare no domain are exempt; -dht-address-cap uses the address a peer connects from instead. 0 = off")
 	dhtAddressCap := fs.String("dht-address-cap", defaultAddressCapMode, "DHT eclipse cap keyed on the OBSERVED contacted-at address (the geth / Bitcoin Core form): per routing bucket at most -dht-domain-cap peers whose completed TLS conversation came from ONE IPv4 /24 (-dht-address-width) or IPv6 /32; a peer reached through a relay is keyed on the RELAY's /24 as class RELAYED (at most -dht-relay-cap per relay per bucket); ALL non-direct entries (relayed, reply-learned-but-never-contacted, unclassified) are bounded at K minus -dht-address-reserve; a reply-learned id is charged to the replier's /24 until it answers; loopback / link-local exempt, RFC1918 and CGNAT classified; -bootstrap seeds and -persistent-peers exempt; at most 10 entries per /24 across the table. Groups are salted per process — never persisted, gossiped, committed or logged. off = no rule; shadow (default) = evaluate the rule and COUNT every would-be refusal on /api/status (addressCap.wouldRefuse over the R∈{4,6,8}×cap_relay∈{2,4} grid, relayFanIn, groupCensus) while refusing NOTHING; on = refuse. Enabling on is a deliberate act after a shadow run. This prices the endhost adversary in /24s; an AS-level adversary holding many prefixes (Erebus) is NOT priced by it")
 	// -bbootstrap exists ONLY in a binary built with `-tags bbootstrap`.
 	// In a default build registerBBootstrapFlag declares no flag at all
@@ -164,11 +166,11 @@ func cmdDaemon(args []string) error {
 	dhtRelayCap := fs.Int("dht-relay-cap", 2, "cap_relay for -dht-address-cap: at most this many RELAYED peers per relay /24 per routing bucket (shadow hypothesis 2; raising it above -dht-domain-cap lowers a self-run-relay adversary's cost by one /24 per step and is the project's priced trade after the shadow run)")
 	dhtAddressReserve := fs.Int("dht-address-reserve", 4, "R, the DIRECT reserve per routing bucket for -dht-address-cap — a SECURITY parameter (Evolving tier): non-direct entries are bounded at K − R, so owning a bucket costs ⌈R / -dht-domain-cap⌉ paid /24s plus K − R free slots. Must be ≥ K/2 (refused otherwise: below it honest relays hand the adversary a bucket majority for free). Shadow hypothesis 4; the printed floor at startup is the value in force")
 	domain := fs.String("domain", "", "this node's failure-domain label (AS / rack / geo — e.g. \"as64500\" or \"us-east-1b\"). Two uses: DHT eclipse-resistance (H5-B, with -dht-domain-cap) AND, for a validator, it is COMMITTED in the bond so the C2 concentration metric counts ADDRESS-DIVERSE participants (A axis / D-C2) — a stake split across many keys in ONE domain cannot fake decentralization; shedding the launch anchors requires distinct domains, not just distinct keys. A WEAK signal (declared, transport-cross-checked, not proven); it prices concentration higher, it does not close the honest-whale residual. Empty = unset (independent for the C2 metric; exempt from the DHT cap — see -dht-domain-cap).")
-	bondTTL := fs.Uint64("bond-ttl", 0, "objective re-challenge cadence: objective standing LAPSES this many committed blocks after a validator's latest on-chain bond registration unless it renews with a fresh space-time proof — so a validator that registers once then releases its plot cannot keep voting. LEFT UNSET it defaults ON for an untrusted objective validator (derived cadence); an explicit 0 disables it (standing never expires; safe only for a trusted/demo swarm)")
-	epochBlocks := fs.Uint64("epoch-blocks", 0, "mature-phase validator-set epoch: after the young→mature handoff, the finality quorum, validator qualification, and the weight quorum are read from a SNAPSHOT of the committed bonded set frozen at the last epoch boundary (a finalized block), rotated every this-many blocks — never recomputed live from the churning bond ledger, which would let two conflicting commits finalize against two different sets. The handoff itself waits for the first boundary after the maturity latch, so the anchor→bond handoff is rooted at a finalized base. CONSENSUS-CRITICAL: set it identically across the swarm (like -min-bond). LEFT UNSET it defaults ON for an untrusted objective validator (derived cadence, well under the bond TTL); an explicit 0 disables epochs (live recompute; safe only for a trusted/demo swarm)")
-	era3Activation := fs.Uint64("era3-activation-height", 1, "GENESIS CONFIG: the height at or above which era-3 (v4, the committed state root) is the required block format. Committed into the genesis block (chain.ConsensusParams cbor key 13), so a node that sets it differently computes a DIFFERENT genesis hash and cannot join — divergence is impossible to join with rather than fatal at some later block. 1 (default) starts a NEW network at the highest era from its first block, which is the settled launch posture: there is then no readiness tally and no latch, so the boundary is a genesis constant rather than a value the network votes itself into. 0 = no pre-latch override: era-3 activates only when era-3-aware bonded WEIGHT crosses the >2/3 super-quorum over a frozen epoch, which never fires without -epoch-blocks. TO JOIN AN EXISTING CHAIN, set what its genesis commits — the refusal at start-up names the field and the two values")
-	era4Activation := fs.Uint64("era4-activation-height", 1, "GENESIS CONFIG: the height at or above which era-4 (v5, witnessable transitions) is the required block format. Committed at chain.ConsensusParams cbor key 14, same joining rule as -era3-activation-height, and it MUST be >= it (a v5 block commits a superset of the v4 leaves, so era-4 cannot activate below the era-3 boundary; a misconfigured pair is refused at start-up). 1 (default) = the settled launch posture: every block above the genesis is era-4, so the sub-era-4 interval where a consensus attestation carries NO chain id is EMPTY. That is not only convenience — the era-4 attestation form binds the chain id, and emptying the interval below the boundary is what leaves no height at which a signature harvested from another silt network could be replayed as evidence here. 0 = no pre-latch override (the >2/3 readiness tally, needs -epoch-blocks)")
-	tokenIssuerKeys := fs.String("token-issuer-keys", "", "GENESIS CONFIG: each -token-issuers node's publish key, as ID:HEX pairs separated by commas (print a node's with `silt id -store DIR -publish-key`). A strict network with -token-issuers requires one per issuer: every token signature is then checked against these keys from the genesis, never against a key fetched from a peer")
+	bondTTL := fs.Uint64("bond-ttl", 0, "GENESIS CONFIG: a validator's standing lapses this many blocks after its last proof on the chain, unless it proves its storage again. Unset, an open network uses 32. 0 = never, for a trusted or test network")
+	epochBlocks := fs.Uint64("epoch-blocks", 0, "GENESIS CONFIG: after the hand-off the set of validators and their weights are fixed for this many blocks at a time. Unset, an open network uses 8. 0 = no epochs, for a trusted or test network")
+	era3Activation := fs.Uint64("era3-activation-height", 1, "GENESIS CONFIG: must be 1, the default; any other value is refused")
+	era4Activation := fs.Uint64("era4-activation-height", 1, "GENESIS CONFIG: must be 1, the default; any other value is refused")
+	tokenIssuerKeys := fs.String("token-issuer-keys", "", "GENESIS CONFIG: each -token-issuers node's publish key, as ID:HEX pairs separated by commas (print a node's with 'silt id -store DIR -publish-key'). A strict network with -token-issuers requires one per issuer: every token signature is then checked against these keys from the genesis, never against a key fetched from a peer")
 	strictPayloads := fs.Bool("strict-payloads", true, "GENESIS CONFIG: every block field a stranger can fill must be verified structure with a cap (compact slash evidence against a qualified culprit, canonical attestation lists, strict proof encodings, a block-size ceiling). On for every new network; a network whose genesis predates it passes -strict-payloads=false. Open bonding (-token-issuers or -max-bonded) requires it")
 	publishKeyRotation := fs.Uint64("publish-key-rotation-blocks", chain.DefaultPublishKeyRotationBlocks, "GENESIS CONFIG (strict payloads, no -token-issuers): the fewest blocks between two publish-key registrations by one validator. A network that pins no issuer keys checks publish tokens only against keys its validators commit on chain; this bounds how often each may replace its key. Default about a day")
 	publishKeyOverlap := fs.Uint64("publish-key-overlap-blocks", 0, "GENESIS CONFIG (strict payloads, no -token-issuers): how many blocks a replaced publish key still counts for token signatures. A token's validity depends on the height of the block that includes it, so a publisher whose signer rotated must publish within this window or collect fresh signatures. 0 = one epoch (-epoch-blocks), or 64 blocks with epochs off")
@@ -180,22 +182,22 @@ func cmdDaemon(args []string) error {
 	expectNetwork := fs.String("expect-network", "", "with -join: the network's tag (12 hex characters, as every surface shows it beside the name) or full genesis hash; refuse to join any other")
 	networkName := fs.String("network-name", "", "GENESIS CONFIG: this network's canonical text NAME, committed into the genesis block (chain.ConsensusParams cbor key 18) and reported at start-up beside the genesis hash. It reaches NO validity verdict — nothing in the block-validation path reads it. It exists so a node reports the network it is actually serving by a name read FROM THE CHAIN, instead of reading this flag back to you. THE HASH IS THE IDENTITY AND THE NAME IS A LABEL: name collisions are not preventable and are not meant to be, two networks may both choose \"silt mainnet\", and neither can choose the other's genesis hash — so the name is never displayed without the hash. Empty (default) = an unnamed network, reported as such. Changing it on a chain this node has already joined is REFUSED at start-up")
 	requireTokens := fs.Int("require-tokens", 0, "GENESIS CONFIG (publisher privacy): every published entry carries a publish token blind-signed by this many validators, instead of a Publisher identity, and on a closed-publishing network as many issuer endorsements. Committed in the genesis, so every node's validity reads the same number; -join adopts it, and a node restarted with a different value refuses to start. Unset: a closed-publishing network derives it from its token issuers, an untrusted (objective) swarm from its launch anchors (at least one honest signer, never fewer than two), and every other network requires none. 0 = off (a trusted or demo swarm). Validators issue tokens; publishers acquire them automatically")
-	allowPublisher := fs.Bool("allow-publisher", false, "permit entries that carry a durable Publisher identity (records a PERMANENT Publisher→root link on the append-only chain; off by default for privacy/M0 — only for explicitly trusted deployments)")
-	blockPeers := fs.String("block-peers", "", "TEST-HARNESS / FIEL: comma-separated peer IDs to PARTITION away from — this node drops all messages to/from them, simulating a severed link (partition→heal). HEAL by restarting without the flag (the persisted chain reloads and reconciles). Empty = no partition; a real deployment never sets it")
+	allowPublisher := fs.Bool("allow-publisher", false, "GENESIS CONFIG: accept entries that name who published them. That record is permanent. Off by default")
+	blockPeers := fs.String("block-peers", "", "TEST-HARNESS: comma-separated peer IDs to PARTITION away from — this node drops all messages to/from them, simulating a severed link (partition→heal). HEAL by restarting without the flag (the persisted chain reloads and reconciles). Empty = no partition; a real deployment never sets it")
 	forgeBlock := fs.String("forge-block", "", "ADVERSARY / TEST-HARNESS ONLY: propose a block with a FORGED (corrupted) proposer signature to this peer ID, to prove an honest validator rejects it before attesting (forged-block→reject). Never honest")
 	lowbondPropose := fs.String("lowbond-propose", "", "ADVERSARY / TEST-HARNESS ONLY: as an under-bonded validator, propose a well-formed block to this peer ID, to prove an honest validator refuses a proposer without a qualifying bond (low-bond→reject). Never honest")
 	equivocate := fs.String("equivocate", "", "ADVERSARY / TEST-HARNESS ONLY: run this validator as a Byzantine EQUIVOCATOR (proving accountability over the real wire). OBJECTIVE mode (3-of-4): the value is a trigger; this validator participates honestly then SERVES a conflicting signed block at a height it prepared, so an honest peer slashes the double-sign on sync (slash-on-detection — a fork can't be committed under a BFT quorum). LEGACY mode: given \"idX,idYZ\" it commit-places block X on idX and a heavier fork (Y,Z) on idYZ. NEVER use on a real network; a correct node refuses to equivocate")
-	maintainersFlag := fs.String("maintainers", "", "GENESIS CONFIG: the hybrid (ML-DSA-44 + Ed25519) public keys (hex, comma-separated) that may declare a version-floor advisory, committed into the genesis block with -maintainer-threshold. An advisory takes effect only when -maintainer-threshold of these keys sign it; no single key can. Empty (default) = no advisory is ever admitted. Make keys with `silt advisory keygen`")
+	maintainersFlag := fs.String("maintainers", "", "GENESIS CONFIG: the hybrid (ML-DSA-44 + Ed25519) public keys (hex, comma-separated) that may declare a version-floor advisory, committed into the genesis block with -maintainer-threshold. An advisory takes effect only when -maintainer-threshold of these keys sign it; no single key can. Empty (default) = no advisory is ever admitted. Make keys with 'silt advisory keygen'")
 	maintainerThreshold := fs.Int("maintainer-threshold", 0, "GENESIS CONFIG: how many -maintainers must sign a version-floor advisory. At least 2 and at most the number of keys when -maintainers is set")
 	advertiseRelease := fs.Uint("advertise-release", 0, "TEST-HARNESS ONLY: stamp this release number on every message instead of this build's, so a current binary can present as an older release against a version floor. Never set by an operator")
 	forgeRepairClaim := fs.Bool("forge-repair-claim", false, "ADVERSARY / TEST-HARNESS ONLY: every repair claim this caretaker emits names a shard id the object does not commit at the claimed leaf — a signed lie, to prove a judge reports it and the chain evicts this node's bond. Never honest")
 	liar := fs.Bool("liar", false, "ADVERSARY / TEST-HARNESS ONLY: run this storage node as a PoR LIAR — it keeps its storage proof but silently drops the shard bytes (\"keep the receipt, ditch the goods\"). It still answers a MsgChallenge, but holds nothing to open against the committed shard root, so an -audit auditor CATCHES it and slashes its standing. Never honest")
 	goodPropose := fs.String("goodpropose", "", "TEST-HARNESS ONLY: POSITIVE CONTROL for -forge-block/-lowbond-propose. As a properly-bonded proposer, send a WELL-FORMED block to this peer ID and prove the honest target ACCEPTS it — so a target that refuses EVERY proposal (a broken/wedged node) cannot make the forged/low-bond REJECT tests false-pass ('reject the good one too' would otherwise look identical to 'reject the bad one', audit). Retries until its bond earns standing. Logs 'goodpropose proposal ACCEPTED by <id>' on accept, 'goodpropose proposal UNEXPECTEDLY REJECTED by <id>' after giving up")
-	wsCheckpoint := fs.String("ws-checkpoint", "", "weak-subjectivity checkpoint HEIGHT:HASH (M0 F-1): a recent trusted committed block this node REFUSES to reorg at or before, regardless of fork weight — the long-range-attack defense that makes the objective maturity latch safe for a fresh/long-offline node. Obtain it out-of-band (`silt chain-status` and the daemon both print `checkpoint: HEIGHT:HASH` for the committed head; cross-check several independent nodes). It must be recent — within the 30-day weak-subjectivity period; an older one, or none on a network older than that, is refused at sync with this remedy. Empty = trust the genesis (fine at launch and on a network younger than the period)")
+	wsCheckpoint := fs.String("ws-checkpoint", "", "weak-subjectivity checkpoint HEIGHT:HASH (M0 F-1): a recent trusted committed block this node REFUSES to reorg at or before, regardless of fork weight — the long-range-attack defense that makes the objective maturity latch safe for a fresh/long-offline node. Obtain it out-of-band ('silt chain-status' and the daemon both print 'checkpoint: HEIGHT:HASH' for the committed head; cross-check several independent nodes). It must be recent — within the 30-day weak-subjectivity period; an older one, or none on a network older than that, is refused at sync with this remedy. Empty = trust the genesis (fine at launch and on a network younger than the period)")
 	acceptChainLoss := fs.Bool("accept-chain-loss", false, "START even if replaying chain.cbor would DISCARD finalized history — a torn file (power loss / OOM-kill mid-write, now prevented by the fsync'd atomic write) or a block that fails structural verification. Default OFF: the daemon REFUSES TO START and names the loss, because a validator that silently restarts from genesis (or a stale prefix) re-enters consensus holding its frozen-epoch seat with a history it does not have, and below the swarm's prune horizon the suffix can never be re-synced without a fresh -ws-checkpoint. Set it ONLY after reading the refusal: the node keeps the longest valid prefix and re-syncs the rest from peers")
 	livenessRecoveryHeight := fs.Uint64("liveness-recovery-height", 0, "OPERATOR-DIRECTED liveness-floor recovery (weak-subjectivity trust class, like -ws-checkpoint): an epoch-boundary height at which mature-epoch validation re-bases the finality quorum and validator qualification against the LIVE qualified bonded set instead of the frozen epoch snapshot — for ONE boundary only, after which the normal rotation governs. Use it ONLY when members holding > 1/3 of the frozen epoch's weight have genuinely left (bonds lapsed, not returning) and the chain is stalled at an epoch boundary (chain-status names the state): that loss is outside the BFT liveness model, so the stall is deliberate safety and recovery REQUIRES a human judgment the protocol cannot make. CONFIRM OUT-OF-BAND that the loss is a real outage — not a partition or an attack (a wrongly-invoked recovery can fork; that risk is the accepted weak-subjectivity residual) — and COORDINATE: every honest operator must set the SAME height, or replicas diverge. Must be a multiple of the epoch cadence (-epoch-blocks). 0 = off (default): a bled boundary stalls, which is the verified-correct behavior. A FLOOR BOX (a root-only witness-validating client) does NOT follow this recovery at all: at that boundary it is a COLD AUDITOR — it stalls unconditionally, and the stall is TERMINAL, because it would need a verified state root for H+1 and its only source is the height it just declined to reproduce. A floor box recovers ONLY by an operator supplying a fresh -ws-checkpoint H+1:HASH, on which it discards its derived state and cold-starts; if that pin cannot be reached the box treats it as a CRITICAL AND IRRECOVERABLE FAILURE and does not degrade to indeterminate-and-keep-going (D0; the design notes E2a)")
 	debug := fs.Bool("debug", false, "shorthand for -log debug (the full firehose)")
-	logLevel := fs.String("log", "", "write events at or above this level to <store>/debug.log (error|warn|info|debug); info narrates the normal path (placements, commits, repairs) to validate behavior in the field without the debug firehose")
+	logLevel := fs.String("log", "", "write events at or above this level to <store>/debug.log: error, warn, info or debug. A validator, and a node that honours listed takedowns, writes info by default; other nodes write nothing")
 	relayServe := fs.String("relay", "", "offer relay service at this address (e.g. 0.0.0.0:4002): content-blind ciphertext forwarding for NATed peers, capped; pointless unless this node is publicly reachable")
 	relayVia := fs.String("relay-via", "", "RELAYID@HOST:PORT of a relay to lean on if this node turns out to be NATed — peers then reach us through it")
 	advertise := fs.String("advertise", "", "publicly dialable HOST:PORT to stamp on outgoing messages — set this on a public box that listens on a wildcard address (a wildcard bind is never advertised on its own)")
@@ -210,8 +212,11 @@ func cmdDaemon(args []string) error {
 	serveFetched := fs.Bool("serve-fetched", false, "keep what this daemon's UI fetches and serve it back: the shards are hosted with storage proofs and ANNOUNCED under this node's durable identity at the root's placement keys. OFF by default because that announcement tells anyone who looks that this node fetched the root; off, a fetch keeps nothing and announces nothing")
 	library := fs.Bool("library", false, "let this daemon's UI save links in a personal library (links.json in the store directory, readable only by this user). OFF by default because a link is the key that opens its file, so a saved one lets whoever gets this machine's disk read the files; the library is shown only to a tab carrying the UI's token, whatever -privacy says")
 	carePublished := fs.Bool("care-published", false, "the daemon also repairs content published through its own UI. OFF by default because caring announces this node's durable identity as the new root's caretaker seconds after it commits, which links the publish to this node; hand the care link to another node to run -care instead")
-	economy := fs.Bool("economy", false, "OPT IN to the S7 durability repair economy (default OFF — the economy is built and running in shadow; payout is opt-in until the delivery price lands, the roadmap): when on, a verified repair PAYS the new holder of a rebuilt shard from the object's own escrow, priced by the protocol formula c·shardBytes/(U/p) credits — the witnessed fetch price of the ONE shard that holder moves, which is the act the bounty pays for (F1, ; until 2026-09-12 the price was c·(k·shardBytes)/(U/p), the fetch cost of a reconstruction that on the remote-placement path the payee does not perform, and it over-paid the holder's own basis 10–60×; on the self-hold path, where the paramedic keeps the shard it rebuilt and IS the payee (selfHoldEligible), the new price under-pays it by a factor of k —) — × the rarest-shard multiplier (a shard below one credit of fetch, which now means any object under ~262 KB, pays ZERO and is counted in stats.BountyBaseZero) — a network-wide price, never an operator-set amount. Off, the serve auto-skim still fills escrows but no bounty disburses (the half-open state /api/status reports as bountyOn:false). Standing is never affected either way (Invariant A: credits fund durability, never consensus weight). The economy-ON config is what the confirming field runs + the red team exercise")
+	economy := fs.Bool("economy", false, "pay for repairs: a node that takes in a rebuilt piece is paid from the file's own reserve, at a price the protocol sets. The node keeps a copy of the chain to judge claims. Off by default. Credits never give standing")
 	fs.Parse(args)
+	if err := noStrayArgs(fs); err != nil {
+		return err
+	}
 	var joinedID ports.Hash
 	var joinedDisplay string
 	var joinedParams *chain.ConsensusParams
@@ -536,7 +541,13 @@ func cmdDaemon(args []string) error {
 	if *economy && *floorBox {
 		return errors.New("-economy and -floor-box are incompatible: a repair judge pays only a claimant the chain shows bonded, so it keeps a chain replica, and a floor box keeps none")
 	}
-	follow := *economy && !*validator
+	// SO DOES A NODE THAT HONOURS ON-CHAIN TAKEDOWNS: the listings are on the chain, so without a
+	// replica the flag would name curators and never act on one.
+	honoursChain := *honorCuratorsFlag != "" || *honorRevocations
+	if honoursChain && *floorBox {
+		return errors.New("-honor-curators and -honor-chain-revocations need the chain the takedowns are listed on, and a floor box keeps none: use -denylist on a floor box")
+	}
+	follow := (*economy || honoursChain) && !*validator
 	// SOURCE GATE, canon rule 8 first arm: the publish default must stay at or above the
 	// chunk size that pays a non-zero repair bounty, or the publish warning's threshold
 	// falls to 0 and the whole disclosure — ZERO arm included — goes permanently silent.
@@ -604,9 +615,13 @@ func cmdDaemon(args []string) error {
 			epochSet = true
 		}
 	})
-	explicitFloor, ferr := parseSize(*minBondFloor)
-	if ferr != nil {
-		explicitFloor = 0
+	// 0 is "no floor"; anything else that is not a size is refused, never read as no floor.
+	var explicitFloor int64
+	if *minBondFloor != "0" {
+		var ferr error
+		if explicitFloor, ferr = parseSize(*minBondFloor); ferr != nil {
+			return fmt.Errorf("-min-bond-floor: %w, or 0 for no floor", ferr)
+		}
 	}
 	// objectivePath mirrors the decision made later for the chain config (see
 	// useObjective): objective fork-choice is the default for an untrusted
@@ -649,8 +664,13 @@ func cmdDaemon(args []string) error {
 	// derivation rather than a literal that drifts when the seal rate is re-measured.
 	// An EXPLICIT sub-floor -bond still refuses, which is the case that means what it
 	// says: an operator asked for a bond that earns no standing.
-	if bsz, err := parseSize(*bondSize); err == nil {
-		if eff, bondDefaulted := effectiveBondSize(bondSet, bsz, objectivePath, effFloor); bondDefaulted {
+	bondBytes, err := parseBond(*bondSize)
+	if err != nil {
+		return fmt.Errorf("-bond: %w", err)
+	}
+	{
+		if eff, bondDefaulted := effectiveBondSize(bondSet, bondBytes, objectivePath, effFloor); bondDefaulted {
+			bondBytes = eff
 			*bondSize = fmt.Sprintf("%d", eff)
 			fmt.Printf("bond: -bond defaulted to %d MiB for this untrusted (objective) swarm — the shipped default is below the anti-release floor armed above, and a bond under that floor earns NO standing. Override with -bond (an explicit bond below the floor is refused, not silently raised).\n", eff>>20)
 		}
@@ -741,7 +761,7 @@ func cmdDaemon(args []string) error {
 		cfg.MinBondBytes = effFloor
 		// Only a node that bonds can earn standing: a storage-only node (a -join joiner, say, which
 		// adopts the network's floor) registers no bond, so its -bond is not judged.
-		if bsz, _ := parseSize(*bondSize); bsz < effFloor && *lowbondPropose == "" && (*validator || *floorBox) {
+		if bondBytes < effFloor && *lowbondPropose == "" && (*validator || *floorBox) {
 			// Fail closed rather than let the operator run a validator that
 			// silently earns nothing — mirrors the -bond/-min-bond check below.
 			// -lowbond-propose is the one exception: that adversary exists to be
@@ -891,7 +911,9 @@ func cmdDaemon(args []string) error {
 	// -log/-debug: dlog adds the daemon's own milestones (discovery,
 	// bootstrap to the same artifact the node and transport narrate
 	// to.
-	level, logOn, err := resolveLogLevel(*logLevel, *debug, *validator)
+	// A node that honours listed takedowns logs by default too: the log is where each removal's
+	// receipt is recorded, and an operator must be able to show it.
+	level, logOn, err := resolveLogLevel(*logLevel, *debug, *validator || honoursChain)
 	if err != nil {
 		return err
 	}
@@ -922,9 +944,11 @@ func cmdDaemon(args []string) error {
 		// or audit. Without it a disk full of chunks pins one full proof each in
 		// RAM and OOM-crash-loops the daemon (the field-corroborated fix).
 		var ps ports.ProofStore = pf
-		if budget, berr := parseSize(*proofCacheSize); berr != nil {
-			return berr
-		} else if budget > 0 {
+		if *proofCacheSize == "0" {
+			fmt.Println("proof-cache: OFF — every proof read stays in memory")
+		} else if budget, berr := parseSize(*proofCacheSize); berr != nil {
+			return fmt.Errorf("-proof-cache: %w", berr)
+		} else {
 			ps = proofcache.Open(pf, budget)
 			fmt.Printf("proof-cache: %s hot-proof RAM budget (rest page from disk to serve/audit)\n", *proofCacheSize)
 		}
@@ -1304,7 +1328,7 @@ func cmdDaemon(args []string) error {
 			// in invariant_b_test.go (S6).
 			if !coldStartScaffoldOK(useObjective, len(anchorSet), *matureValidators, *wsCheckpoint) {
 				if follow {
-					return errors.New("consensus: refusing to start — -economy keeps a NON-VOTING chain replica so this node can read who is bonded when it judges repair claims, and a replica must be built under the network's own consensus flags. Pass the validators' -anchors, -min-bond, -min-bond-floor, -mature-validators and -quorum (or -min-rep 0 with -join, or with -sole-proposer naming its validator, to follow a trusted network's chain), with -attesters naming validators to sync from")
+					return errors.New("consensus: refusing to start — -economy, -honor-curators and -honor-chain-revocations each keep a NON-VOTING chain replica, to read who is bonded or which takedowns are listed, and a replica must be built under the network's own consensus flags. Join the network with -join -bootstrap ID@HOST:PORT, or pass the validators' -anchors, -min-bond, -min-bond-floor, -mature-validators and -quorum (or -min-rep 0 with -join, or with -sole-proposer naming its validator, to follow a trusted network's chain), with -attesters naming validators to sync from")
 				}
 				return fmt.Errorf("consensus: refusing to start — an untrusted objective validator with no cold-start scaffolding would treat itself as mature from genesis (no anchor co-sign), letting a young or Sybil quorum self-certify and capture. Launch a fresh network with -anchors ID,... and -mature-validators N (the training-wheels launch set), OR join an already-mature network with -ws-checkpoint HEIGHT:HASH; alternatively -min-rep 0 for a trusted swarm (a launch set needs at least 2 anchors: at 1 the Byzantine threshold is 0, the anchor majority is self-satisfied by the proposer, and finality engages at 0 — the sole anchor commits alone and those blocks read as final)")
 			}
@@ -1653,7 +1677,7 @@ func cmdDaemon(args []string) error {
 		}
 		if follow {
 			nd.FollowChain(ch)
-			fmt.Println("chain: FOLLOWING — a non-voting replica for judging repair claims (no proposals, no attestations)")
+			fmt.Println("chain: FOLLOWING — a non-voting replica, to judge repair claims or honour listed takedowns (no proposals, no attestations)")
 		} else {
 			nd.EnableChain(ch, ident.Signer())
 		}
@@ -1695,17 +1719,7 @@ func cmdDaemon(args []string) error {
 			fmt.Fprintln(os.Stderr, "epoch records:", err)
 			os.Exit(1)
 		}
-	}
-	if *validator {
-		// Durable never-sign-twice watermark: the mark is fsync'd
-		// BEFORE any consensus signature is released, so a crash/restart cannot
-		// make this validator contradict a signature it already shipped — which
-		// would be a permanent honest self-slash (F2). A load failure is
-		// refuse-to-start: running without the mark re-opens that window.
-		if err := nd.SetSignMarkStore(markstore.New(filepath.Join(*storeDir, "signmark.json"))); err != nil {
-			fmt.Fprintln(os.Stderr, "sign-mark:", err)
-			os.Exit(1)
-		}
+		// Every node with a replica honours the takedowns its operator chose, voting or not.
 		if *honorRevocations {
 			nd.SetHonorChainRevocations(true) // per-operator opt-in (F5); default OFF
 			fmt.Println("takedowns: honoring pre-curator on-chain revocations (per-operator subscription, F5)")
@@ -1719,12 +1733,23 @@ func cmdDaemon(args []string) error {
 			nd.SetHonorCurators(curators)
 			fmt.Printf("takedowns: honouring the on-chain takedowns of %d curator(s): %s\n", len(curators), strings.TrimSpace(*honorCuratorsFlag))
 		}
+	}
+	if *validator {
+		// Durable never-sign-twice watermark: the mark is fsync'd
+		// BEFORE any consensus signature is released, so a crash/restart cannot
+		// make this validator contradict a signature it already shipped — which
+		// would be a permanent honest self-slash (F2). A load failure is
+		// refuse-to-start: running without the mark re-opens that window.
+		if err := nd.SetSignMarkStore(markstore.New(filepath.Join(*storeDir, "signmark.json"))); err != nil {
+			fmt.Fprintln(os.Stderr, "sign-mark:", err)
+			os.Exit(1)
+		}
 		// Only an objective chain carries BondInits, so only there does a stacked bond's size face
 		// the strict-payload bound; a legacy (reputation) network never initializes one on chain.
-		if sz, perr := parseSize(*bondSize); perr == nil && sz > 0 && useObjective && *strictPayloads && (sz%(1<<20) != 0 || sz > 1<<40) {
+		if sz := bondBytes; sz > 0 && useObjective && *strictPayloads && (sz%(1<<20) != 0 || sz > 1<<40) {
 			return fmt.Errorf("-bond %s: on a strict-payloads network a stacked bond is a whole number of MiB, at most 1 TiB", *bondSize)
 		}
-		if sz, perr := parseSize(*bondSize); perr == nil && sz > 0 {
+		if sz := bondBytes; sz > 0 {
 			// A stacked (v6) plot: every layer on disk under <store>/plot/stack-<id>/, memory-mapped
 			// while the next is sealed; the chain walks its initialization through this node's
 			// proposals (core/node/stackedbond.go).
@@ -1747,7 +1772,7 @@ func cmdDaemon(args []string) error {
 		// (via proposeBlock) this validator registers its own bond live as it
 		// proposes. Must follow EnableBond so a bond exists to register.
 		if useObjective {
-			if bsz, _ := parseSize(*bondSize); bsz < minBondBytes {
+			if bondBytes < minBondBytes {
 				if *lowbondPropose == "" {
 					return fmt.Errorf("objective consensus requires -bond (%s) to clear -min-bond (%s)", *bondSize, *minBond)
 				}
@@ -2082,7 +2107,7 @@ func cmdDaemon(args []string) error {
 				// anchors), so the alarm is gated on !EverMature; the λ_H LINE
 				// above always prints.
 				if !ch.EverMature() && lambdaH.belowFloor(*lambdaHFloor) {
-					fmt.Printf("  ⚠ λ_H FLOO: honest-arrival rate %.3f/height is BELOW the declared floor %.3f/height while the network is still young — the launch has LEFT the CT-1 hypothesis (T_mature→∞; maturity-precedes-capture is no longer proven). Do NOT treat the maturity race as verified. Investigate stalled/reversed honest bonded arrivals out-of-band.\n",
+					fmt.Printf("  ⚠ -lambda-h-floor: honest-arrival rate %.3f/height is BELOW the declared floor %.3f/height while the network is still young — the launch has LEFT the CT-1 hypothesis (T_mature→∞; maturity-precedes-capture is no longer proven). Do NOT treat the maturity race as verified. Investigate stalled/reversed honest bonded arrivals out-of-band.\n",
 						lambdaH.rate(), *lambdaHFloor)
 				}
 			}
@@ -2180,7 +2205,7 @@ func cmdDaemon(args []string) error {
 		reg = freg
 		fmt.Printf("registry: serving %s@https://%s (persisted in %s)\n", id, bound, *storeDir)
 	case *registryURL != "":
-		reg, err = openRegistry(*registryURL)
+		reg, err = openRegistries(*registryURL)
 		if err != nil {
 			return err
 		}
@@ -2202,7 +2227,7 @@ func cmdDaemon(args []string) error {
 		dl := denylist.New()
 		if err := denylist.LoadInto(dl, f); err != nil {
 			f.Close()
-			return err
+			return fmt.Errorf("-denylist %s: %w", *denylistPath, err)
 		}
 		f.Close()
 		nd.SetDenylist(dl)
@@ -2262,13 +2287,10 @@ func cmdDaemon(args []string) error {
 		if writers != nil {
 			ui.writesRefused = tr.WritesRefused
 		}
-		for _, ref := range strings.Split(*registryURL, ",") {
-			if at := strings.Index(strings.TrimSpace(ref), "@"); at > 0 {
-				if rid, err := ports.ParseHash(strings.TrimSpace(ref)[:at]); err == nil {
-					ui.registryValidators = append(ui.registryValidators, rid)
-				}
-			}
+		if ch == nil && joinedID != (ports.Hash{}) {
+			ui.setNetwork(joinedDisplay, joinedID) // it keeps no chain to read its network from
 		}
+		ui.registryValidators = registryIDs(*registryURL)
 		if _, ok := reg.(*chainhost.Host); ok {
 			// A UI publish on this validator is handed to every validator — this one included —
 			// from the publish client's throwaway identity, never from this node's.
@@ -2478,6 +2500,77 @@ func cmdDaemon(args []string) error {
 		nd.SetLiar(true) // ADVERSARY HARNESS: keep the proof tags, drop the bytes
 		fmt.Println("ADVERSARY: running as a PoR LIAR (keeps proof tags, drops shard bytes) — never honest")
 	}
+	// checkReachable runs when the node first has peers to ask: at the join, or, when every peer was
+	// down then, when the retry reaches one. A node behind NAT that skipped it would never look for
+	// a relay, and nobody could reach it until its next restart.
+	reachabilityAsked := false
+	checkReachable := func() {
+		if reachabilityAsked {
+			return
+		}
+		reachabilityAsked = nd.Table().Size() > 0
+		// Reachability (AutoNAT): ask a couple of known peers to dial us
+		// back. A public node advertises its direct address; a NATed one
+		// leans on the -relay-via relay, if given.
+		if helpers := nd.Table().Closest(nd.ID(), 3); len(helpers) > 0 {
+			nd.CheckReachability(helpers, func(reachable bool) {
+				switch {
+				case reachable:
+					if host, _, err := net.SplitHostPort(tr.Addr()); err == nil && net.ParseIP(host).IsLoopback() {
+						fmt.Println("reachability: local — nodes on this machine can dial this node; it is not on the internet")
+					} else {
+						fmt.Println("reachability: public — peers can dial this node directly")
+					}
+				case *relayVia != "":
+					fmt.Println("reachability: no peer could dial back — NATed; leaning on the -relay-via relay")
+					leanOnRelay(viaID, viaAddr, nil)
+				default:
+					// No relay configured — but the swarm gossips
+					// relay capability, so one may already be (or soon
+					// become) known. Adopt the first that shows up.
+					fmt.Println("reachability: no peer could dial back — this node looks NATed; watching the swarm for a gossiped relay (-relay-via RELAYID@HOST:PORT skips the wait)")
+					dlog("natted, watching for gossiped relay")
+					// De-herd: pick among the gossiped relays per node
+					// (min over H(self ‖ relayID), so a swarm spreads across its
+					// relays instead of every NATed pony adopting the lowest-ID
+					// relay for life), fail over past a relay that refuses
+					// registration, and commit to the one that registers
+					// (leanOnRelay then reconnects it with backoff for the node's
+					// lifetime, exactly as an explicit -relay-via would).
+					go func() {
+						refused := map[ports.NodeID]bool{}
+						for {
+							r, ok := pickRelay(id, tr.KnownRelays(), refused)
+							if !ok {
+								if len(refused) > 0 && len(tr.KnownRelays()) > 0 {
+									refused = map[ports.NodeID]bool{} // every known relay refused: retry them all
+								}
+								time.Sleep(5 * time.Second)
+								continue
+							}
+							fmt.Printf("relay: discovered %s@%s via gossip — leaning on it\n", r.ID, r.Addr)
+							dlog("gossiped relay adopted", "relay", r.ID, "addr", r.Addr)
+							result := make(chan error, 1)
+							leanOnRelay(r.ID, r.Addr, func(err error) { result <- err })
+							if err := <-result; err != nil {
+								refused[r.ID] = true
+								fmt.Printf("relay: %s refused registration (%v) — picking another\n", r.ID, err)
+								dlog("gossiped relay refused; re-picking", "relay", r.ID, "err", err)
+								continue
+							}
+							return
+						}
+					}()
+				}
+			})
+		} else if *relayVia != "" {
+			// Nobody to ask (a lone node bootstrapping into an empty
+			// swarm): assume the conservative answer and take the relay.
+			fmt.Println("reachability: no peers to check with — assuming NATed; leaning on the -relay-via relay")
+			reachabilityAsked = true // the answer is taken; a later peer must not start a second lean
+			leanOnRelay(viaID, viaAddr, nil)
+		}
+	}
 	loop.Post("bootstrap", func() {
 		// Self-heal if the join races a not-yet-listening bootstrap target: while
 		// the table stays empty, re-run the Kademlia join against the seeds so the
@@ -2485,70 +2578,12 @@ func cmdDaemon(args []string) error {
 		nd.StartBootstrapRetry(func(size int) {
 			fmt.Printf("re-bootstrapped: recovered from an empty routing table (%d table entries)\n", size)
 			dlog("re-bootstrapped from empty table", "table", size)
+			checkReachable()
 		})
 		nd.Bootstrap(seeds, func() {
 			fmt.Printf("bootstrapped (%d table entries)\n", nd.Table().Size())
 			dlog("bootstrapped", "table", nd.Table().Size())
-			// Reachability (AutoNAT): ask a couple of known peers to dial us
-			// back. A public node advertises its direct address; a NATed one
-			// leans on the -relay-via relay, if given.
-			if helpers := nd.Table().Closest(nd.ID(), 3); len(helpers) > 0 {
-				nd.CheckReachability(helpers, func(reachable bool) {
-					switch {
-					case reachable:
-						if host, _, err := net.SplitHostPort(tr.Addr()); err == nil && net.ParseIP(host).IsLoopback() {
-							fmt.Println("reachability: local — nodes on this machine can dial this node; it is not on the internet")
-						} else {
-							fmt.Println("reachability: public — peers can dial this node directly")
-						}
-					case *relayVia != "":
-						fmt.Println("reachability: no peer could dial back — NATed; leaning on the -relay-via relay")
-						leanOnRelay(viaID, viaAddr, nil)
-					default:
-						// No relay configured — but the swarm gossips
-						// relay capability, so one may already be (or soon
-						// become) known. Adopt the first that shows up.
-						fmt.Println("reachability: no peer could dial back — this node looks NATed; watching the swarm for a gossiped relay (-relay-via RELAYID@HOST:PORT skips the wait)")
-						dlog("natted, watching for gossiped relay")
-						// De-herd: pick among the gossiped relays per node
-						// (min over H(self ‖ relayID), so a swarm spreads across its
-						// relays instead of every NATed pony adopting the lowest-ID
-						// relay for life), fail over past a relay that refuses
-						// registration, and commit to the one that registers
-						// (leanOnRelay then reconnects it with backoff for the node's
-						// lifetime, exactly as an explicit -relay-via would).
-						go func() {
-							refused := map[ports.NodeID]bool{}
-							for {
-								r, ok := pickRelay(id, tr.KnownRelays(), refused)
-								if !ok {
-									if len(refused) > 0 && len(tr.KnownRelays()) > 0 {
-										refused = map[ports.NodeID]bool{} // every known relay refused: retry them all
-									}
-									time.Sleep(5 * time.Second)
-									continue
-								}
-								fmt.Printf("relay: discovered %s@%s via gossip — leaning on it\n", r.ID, r.Addr)
-								dlog("gossiped relay adopted", "relay", r.ID, "addr", r.Addr)
-								result := make(chan error, 1)
-								leanOnRelay(r.ID, r.Addr, func(err error) { result <- err })
-								if err := <-result; err != nil {
-									refused[r.ID] = true
-									fmt.Printf("relay: %s refused registration (%v) — picking another\n", r.ID, err)
-									dlog("gossiped relay refused; re-picking", "relay", r.ID, "err", err)
-									continue
-								}
-								return
-							}
-						}()
-					}
-				})
-			} else if *relayVia != "" {
-				// Nobody to ask (a lone node bootstrapping into an empty
-				// swarm): assume the conservative answer and take the relay.
-				fmt.Println("reachability: no peers to check with — assuming NATed; leaning on the -relay-via relay")
-				leanOnRelay(viaID, viaAddr, nil)
-			}
+			checkReachable()
 			// Start challenging peers' storage bonds (and refreshing our own
 			// standing): consensus writes are gated on earned, held storage.
 			// This comes BEFORE chain sync on purpose — a restarted node re-earns
@@ -2952,14 +2987,6 @@ func startupBind(err error) error {
 	return err
 }
 
-func openRegistry(ref string) (ports.Registry, error) {
-	c, err := openRegistryClient(ref)
-	if err != nil {
-		return nil, err
-	}
-	return c, nil
-}
-
 // openRegistries opens a comma-separated list of registry refs. One ref is that
 // registry. Several are a set that starts at a random one, so publishers spread
 // over every listed registry and a publish moves past any that is down.
@@ -2990,6 +3017,11 @@ func openRegistryClient(ref string) (*httpregistry.Client, error) {
 		if err != nil {
 			return nil, fmt.Errorf("registry ref %q: %w", ref, err)
 		}
+		// The proof of identity is part of the TLS handshake, so over plain HTTP the ID would be
+		// checked against nothing.
+		if u, err := url.Parse(ref[at+1:]); err != nil || u.Scheme != "https" || u.Hostname() == "" {
+			return nil, fmt.Errorf("registry %q: after the ID comes https://host:port, as on the daemon's 'registry:' line", ref)
+		}
 		return httpregistry.NewPinnedClient(ref[at+1:], hostID), nil
 	}
 	// A bare https:// URL can't be verified without the host's identity to
@@ -2997,11 +3029,33 @@ func openRegistryClient(ref string) (*httpregistry.Client, error) {
 	if strings.HasPrefix(ref, "https://") {
 		return nil, fmt.Errorf("registry %q is HTTPS but has no pinned identity; a key-pinned registry needs the ID@https://host:port form the daemon prints on start — copy its 'registry:' line verbatim", ref)
 	}
+	u, err := url.Parse(ref)
+	if err != nil {
+		return nil, fmt.Errorf("registry %q: %w", ref, err)
+	}
+	if u.Scheme != "http" {
+		return nil, fmt.Errorf("registry %q: want ID@https://host:port, the form the daemon prints on its 'registry:' line", ref)
+	}
+	// Plain HTTP proves nothing about who answers, so it stays on this computer.
+	if h := u.Hostname(); h != "localhost" {
+		if ip := net.ParseIP(h); ip == nil || !ip.IsLoopback() {
+			return nil, fmt.Errorf("registry %q is plain HTTP on another computer, so nothing proves who answers: use the ID@https://host:port form the daemon prints on its 'registry:' line", ref)
+		}
+	}
 	return httpregistry.NewClient(ref), nil
+}
+
+// parseBond reads -bond: a size, or 0 for no bond.
+func parseBond(s string) (int64, error) {
+	if strings.TrimSpace(s) == "0" {
+		return 0, nil
+	}
+	return parseSize(s)
 }
 
 // parseSize reads human sizes: 2G, 500M, 64K, or plain bytes.
 func parseSize(s string) (int64, error) {
+	typed := s
 	s = strings.TrimSpace(strings.ToUpper(s))
 	mult := int64(1)
 	switch {
@@ -3014,9 +3068,10 @@ func parseSize(s string) (int64, error) {
 	case strings.HasSuffix(s, "K"):
 		mult, s = 1<<10, strings.TrimSuffix(s, "K")
 	}
-	var n int64
-	if _, err := fmt.Sscanf(s, "%d", &n); err != nil || n <= 0 {
-		return 0, fmt.Errorf("bad size %q (want e.g. 2G, 500M)", s)
+	// The whole of it must be a number: "50GB" read as far as it parses would pledge 50 bytes.
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n <= 0 || n > math.MaxInt64/mult {
+		return 0, fmt.Errorf("bad size %q (want a whole number with K, M, G or T, such as 500M or 2G)", typed)
 	}
 	return n * mult, nil
 }
@@ -3552,7 +3607,7 @@ func faucetConfigure(l *credit.Ledger, capacity, perHour, denyFloor int64) error
 	if denyFloor > 0 {
 		mode = fmt.Sprintf("advance %d credits now, top up to the full grant when a token accrues", denyFloor)
 	}
-	fmt.Printf("faucet: rate-limited — capacity %d grants, %d/hour accrued continuously, empty bucket = %s; worst-case guard occupancy per bucket-fill %d of %d (%.1f%%; a flow bound, not a stock bound). This value is operator-set: the rate is a security parameter with no verified interval yet; watch faucet.grantsDenied (distinct identities refused) on /api/status — grantsPending counts registrations, not denials — and re-derive on two consecutive hours of denials under honest load, never on one datapoint\n",
+	fmt.Printf("faucet: rate-limited — capacity %d grants, %d/hour accrued continuously, empty bucket = %s; worst-case guard occupancy per bucket-fill %d of %d (%.1f%%; a flow bound, not a stock bound). The rate is a security parameter with no verified safe range yet; watch faucet.grantsDenied (distinct identities refused) on /api/status — grantsPending counts registrations, not denials — and re-derive on two consecutive hours of denials under honest load, never on one datapoint\n",
 		capacity, perHour, mode, occupancy, credit.MaxPaidSerial, 100*float64(occupancy)/float64(credit.MaxPaidSerial))
 	return nil
 }
@@ -3679,6 +3734,22 @@ func parseCheckpoint(s string) (uint64, ports.Hash, error) {
 // Four MiB leaves room for an ordinary block's payload proofs and the whole-set pre-images the
 // state-root recompute folds, well inside the 2 GiB the declared floor spec allows.
 const floorBoxWitnessBudgetBytes = 4 << 20
+
+// registryIDs returns the node IDs in a -registry value: the validators a publish asks for the
+// network's token quorum and signers.
+func registryIDs(refs string) []ports.NodeID {
+	var ids []ports.NodeID
+	for _, ref := range strings.Split(refs, ",") {
+		id, _, ok := strings.Cut(strings.TrimSpace(ref), "@")
+		if !ok {
+			continue
+		}
+		if rid, err := ports.ParseHash(id); err == nil {
+			ids = append(ids, rid)
+		}
+	}
+	return ids
+}
 
 // parseCurators reads -honor-curators: comma-separated curator IDs (hex), where "self" names this
 // node.
@@ -3894,7 +3965,7 @@ func publishingLine(r node.PublishingReadiness) string {
 	if r.Open {
 		return fmt.Sprintf("publishing: open — %d validator(s) can issue publish tokens; a publish needs %d issuer signature(s)", r.Issuers, r.Needed)
 	}
-	return fmt.Sprintf("publishing: not open yet — this network needs %d issuer signature(s); only %d validator(s) can issue so far. It opens once %d validators can issue (anchors bonded and, where keys are committed on chain, their publish keys committed)", r.Needed, r.Issuers, r.Needed)
+	return fmt.Sprintf("publishing: not open yet — this network needs %d issuer signature(s); only %d validator(s) can issue so far. It opens once %d validators can issue. An anchor can before it bonds; where publish keys are kept on the chain, its key must be there first", r.Needed, r.Issuers, r.Needed)
 }
 
 // handOffHeldLine is the on-chain answer to "why hasn't this network handed off?" while its genesis
@@ -3946,7 +4017,7 @@ var errReputationModeRemoved = errors.New("consensus: REFUSING TO START — repu
 // errTrustedHasPeers refuses a trusted validator configured to share its network.
 var errTrustedHasPeers = errors.New("consensus: REFUSING TO START — a trusted network (-min-rep 0) runs exactly one validator, " +
 	"so a trusted validator takes no -quorum and no -attesters. Two trusted validators fork the chain or stop it for good. " +
-	"For one validator, pass -quorum 0 and drop -attesters (other nodes follow it with -bootstrap). " +
+	"For one validator, pass -quorum 0 and drop -attesters (other nodes follow it with -join -bootstrap ID@HOST:PORT). " +
 	"For more than one validator, run the default objective mode: drop -min-rep 0 and launch with -anchors")
 
 // trustedRunsOneValidator refuses a trusted (non-objective) validator whose flags name a quorum or

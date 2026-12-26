@@ -67,3 +67,38 @@ func (n *Node) fetchManifest(entry ports.Entry, done func(error)) {
 		})
 	})
 }
+
+// fetchManifestToKeep is fetchManifest for a caretaker, which hosts the manifest. A user's fetch of
+// the same file sends every piece it wants to scratch, where neither HealManifest nor LoadLayout
+// looks, so the pieces this node did not hold are claimed here too, and moved to the hosted store
+// before the claim ends.
+func (n *Node) fetchManifestToKeep(entry ports.Entry, done func(error)) {
+	var absent []ports.ChunkID
+	for _, id := range manifestPieces(entry) {
+		if ok, _ := n.store.Has(bg(), id); !ok {
+			absent = append(absent, id)
+		}
+	}
+	n.wantWorking(absent)
+	n.fetchManifest(entry, func(err error) {
+		var refused error
+		for _, id := range absent {
+			if c, gerr := (workingStore{n}).Get(bg(), id); gerr == nil {
+				if perr := n.store.Put(bg(), c); perr != nil {
+					refused = perr
+				}
+			}
+		}
+		n.releasePulled(absent, true)
+		if err == nil && refused != nil {
+			// A full pledge kept some pieces out. The rest may still rebuild the manifest.
+			held := func(id ports.ChunkID) bool { ok, _ := n.store.Has(bg(), id); return ok }
+			if l, perr := pipeline.ParseManifestLayout(entry); perr != nil {
+				err = perr
+			} else if ok, _, _, _ := pipeline.ManifestRecoverable(l, held); !ok {
+				err = fmt.Errorf("could not keep the manifest: %w", refused)
+			}
+		}
+		done(err)
+	})
+}

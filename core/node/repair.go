@@ -10,6 +10,8 @@
 package node
 
 import (
+	"slices"
+
 	"github.com/nerolabs/silt/core/dht"
 	"github.com/nerolabs/silt/core/erasure"
 	"github.com/nerolabs/silt/core/link"
@@ -40,7 +42,13 @@ const repairProbeConcurrency = 32
 // that ARE near, its copies are invisible to provider walks.
 func (n *Node) Care(reg ports.Registry, ch link.CareHandle) {
 	n.reg = reg
-	n.care = append(n.care, ch)
+	// Once per file: a second handle would sweep the file twice in one tick, and the two sweeps
+	// that confirm a loss must be separated in time.
+	// Two handles for one file with different keys are both kept. Only one can open the layout, this
+	// node cannot tell which until it has it, and the wrong one's sweep ends there, before any probe.
+	if !slices.Contains(n.care, ch) {
+		n.care = append(n.care, ch)
+	}
 	if !n.repairRunning {
 		n.repairRunning = true
 		n.clock.AfterFunc(n.cfg.RepairInterval, n.repairTick)
@@ -50,14 +58,20 @@ func (n *Node) Care(reg ports.Registry, ch link.CareHandle) {
 		if err != nil || !ok {
 			return
 		}
-		n.fetchManifest(entry, func(ferr error) {
+		n.fetchManifestToKeep(entry, func(ferr error) {
 			if ferr == nil {
 				// Hold the WHOLE coded manifest, rebuilding any piece the swarm lost, so this
 				// caretaker can re-seed every piece (healManifest) and not just the ones it found.
 				if _, herr := pipeline.HealManifest(bg(), n.store, entry); herr != nil {
 					n.logf(ports.LogWarn, "caretaker could not rebuild the manifest's lost pieces", "root", ch.Root, "err", herr)
 				}
-				n.announceAll(manifestPieces(entry), func() {})
+				var kept []ports.ChunkID
+				for _, id := range manifestPieces(entry) {
+					if ok, _ := n.store.Has(bg(), id); ok {
+						kept = append(kept, id)
+					}
+				}
+				n.announceAll(kept, func() {})
 				n.reconcileWorkingSet(entry, ch)
 			}
 		})
@@ -106,6 +120,11 @@ func (n *Node) reconcileWorkingSet(entry ports.Entry, ch link.CareHandle) {
 // daemon restarting with a disk full of chunks is invisible until it
 // re-announces. Call after bootstrap; done receives the chunk count.
 func (n *Node) AnnounceHeld(done func(int)) {
+	if n.freeload {
+		done(0) // it refuses to serve, so a record would only send readers to a refusal
+		return
+	}
+	n.retryUnreadProofs()
 	ids, err := n.store.List(bg())
 	if err != nil {
 		done(0)
@@ -119,7 +138,7 @@ func (n *Node) AnnounceHeld(done func(int)) {
 	var keys []ports.Hash
 	held := 0
 	for _, id := range ids {
-		if n.chunkDenied(id) {
+		if n.announceDenied(id) {
 			continue // don't advertise taken-down content
 		}
 		key := ports.Hash(id)
@@ -351,7 +370,7 @@ func (n *Node) repairRootEntry(entry ports.Entry, ch link.CareHandle, done func(
 	// (Re)acquire the manifest each sweep: mostly local cache hits, but
 	// a caretaker that missed its warm-start fetch keeps trying rather
 	// than sitting out the crisis.
-	n.fetchManifest(entry, func(ferr error) {
+	n.fetchManifestToKeep(entry, func(ferr error) {
 		if ferr != nil {
 			// Observability: this silent return is the churn stall — a
 			// caretaker that never reassembles the manifest never reaches the
@@ -760,14 +779,9 @@ func (n *Node) repairStripeFetch(m *manifest.Layout, p erasure.Params, stripeRef
 	// nil budget: repair wants EVERY surviving column, because usedDomains is a
 	// census the re-seed reads and a partial one would place a rebuilt shard into a
 	// domain the walk simply never looked at.
-	n.fetchStripeByColumn(root, stripeRefs, nil, gateSoleCandidate, func(unfetched []ports.ChunkID, usedDomains map[uint64]int) {
-		// Build the stripe from whatever actually arrived.
-		shards := make([][]byte, p.N)
-		for _, r := range stripeRefs {
-			if c, err := n.store.Get(bg(), r.id); err == nil {
-				shards[r.pos] = c.Data
-			}
-		}
+	shards := make([][]byte, p.N) // built from whatever actually arrives
+	arrived := func(r shardRef, data []byte) { shards[r.pos] = data }
+	n.fetchStripeByColumn(root, stripeRefs, nil, gateSoleCandidate, arrived, func(unfetched []ports.ChunkID, usedDomains map[uint64]int) {
 		cleanup := func() {
 			for _, r := range stripeRefs {
 				if !heldBefore[r.id] { // keep what we host; drop only fetched copies
@@ -793,7 +807,7 @@ func (n *Node) repairStripeFetch(m *manifest.Layout, p erasure.Params, stripeRef
 			}
 		}
 		n.Stats.Repairs++
-		n.logf(ports.LogInfo, "stripe repaired", "root", root, "missing", len(unfetched))
+		n.logf(ports.LogInfo, "stripe rebuilt", "root", root, "missing", len(unfetched))
 		missing := make(map[ports.ChunkID]bool, len(unfetched))
 		for _, id := range unfetched {
 			missing[id] = true
@@ -845,9 +859,16 @@ func (n *Node) repairStripeFetch(m *manifest.Layout, p erasure.Params, stripeRef
 			})
 		}
 
+		// "stripe repaired" means the rebuilt pieces are on nodes again, not only reconstructed.
+		reseeded := 0
 		var place func(i int)
 		place = func(i int) {
 			if i == len(toPlace) {
+				if reseeded == len(toPlace) {
+					n.logf(ports.LogInfo, "stripe repaired", "root", root, "placed", reseeded)
+				} else {
+					n.logf(ports.LogWarn, "stripe rebuilt but not all placed", "root", root, "placed", reseeded, "of", len(toPlace))
+				}
 				spread(0)
 				return
 			}
@@ -901,6 +922,7 @@ func (n *Node) repairStripeFetch(m *manifest.Layout, p erasure.Params, stripeRef
 					// name the holder and claim the bounty, verified by the quorum.
 					if placed > 0 || holder != (ports.NodeID{}) {
 						n.Stats.ShardsRebuilt++
+						reseeded++
 						n.emitRepairClaim(root, r, holder, auditable)
 					}
 					place(i + 1)

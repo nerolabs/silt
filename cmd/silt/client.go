@@ -60,12 +60,15 @@ func cmdClient(args []string) error {
 	dnsSeed := fs.String("dns-seed", "", "domain whose TXT records list bootstrap peers")
 	registryURL := fs.String("registry", "", "registry ref for browsing/publishing (ID@https://host:port)")
 	uiAddr := fs.String("ui", "127.0.0.1:8090", "local web UI address")
-	privacyFlag := fs.String("privacy", privacyModeName(privacyDefaultWithheld), "on|off. on: node-wide serve counters and the library's link keys are withheld from readers that do not present the API token (a hosted resolver on an -allow-web-origin origin must send it in the Authorization header). off: publish them to any admitted reader, labelled pre-release. Any other value refuses to start")
+	privacyFlag := fs.String("privacy", privacyModeName(privacyDefaultWithheld), "on or off. on: a reader without the UI's token doesn't see how much this node has served and earned. off: any reader on this computer does, and the page says so. A file's link is never shown without the token, whatever this is")
 	allowWebOrigin := fs.String("allow-web-origin", "", "comma-separated web origins (e.g. https://app.example.com) allowed to draw content from this node's local API — off by default; lets a hosted resolver surface render from your local Silt node")
 	open := fs.Bool("open", true, "open the library in your browser on start")
 	debug := fs.Bool("debug", false, "shorthand for -log debug (the full firehose)")
 	logLevel := fs.String("log", "", "write events at or above this level to <store>/debug.log (error|warn|info|debug); info narrates the normal path without the debug firehose")
 	fs.Parse(args)
+	if err := noStrayArgs(fs); err != nil {
+		return err
+	}
 
 	if err := os.MkdirAll(*storeDir, 0o755); err != nil {
 		return err
@@ -90,7 +93,8 @@ func cmdClient(args []string) error {
 		return err
 	}
 	store = disk
-	if *capacity != "0" && *capacity != "" {
+	consumeOnly := *capacity == "0" || *capacity == ""
+	if !consumeOnly {
 		pledge, err := parseSize(*capacity)
 		if err != nil {
 			return err
@@ -101,10 +105,12 @@ func cmdClient(args []string) error {
 		}
 		fmt.Printf("contributing: %s of disk to the network\n", *capacity)
 	} else {
-		fmt.Println("consume-only: not contributing storage (consider dropping -capacity 0)")
+		fmt.Println("consume-only: this client stores and serves nothing for others (drop -capacity 0 to contribute)")
 	}
 
 	nd := node.New(id, clientNodeConfig(), walltime.New(loop), tr, store)
+	// Without the pledge there is no limit on the store, so consume-only has to refuse.
+	nd.SetFreeload(consumeOnly)
 	scratch, err := openScratch(*storeDir)
 	if err != nil {
 		return err
@@ -131,7 +137,7 @@ func cmdClient(args []string) error {
 
 	var reg ports.Registry
 	if *registryURL != "" {
-		if reg, err = openRegistry(*registryURL); err != nil {
+		if reg, err = openRegistries(*registryURL); err != nil {
 			return err
 		}
 	}
@@ -202,6 +208,8 @@ func cmdClient(args []string) error {
 		token:      token,
 		privacy:    privacyOn,
 		webOrigins: parseWebOrigins(*allowWebOrigin),
+
+		registryValidators: registryIDs(*registryURL),
 	}
 	bound, err := ui.serve(*uiAddr)
 	if err != nil {

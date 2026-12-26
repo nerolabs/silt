@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -64,7 +65,7 @@ This build is release %d.
 `
 
 func cmdAdvisory(args []string) error {
-	if len(args) == 0 {
+	if len(args) == 0 || isHelp(args[0]) {
 		fmt.Printf(advisoryUsage, release.Number)
 		return nil
 	}
@@ -85,6 +86,9 @@ func advisoryKeygen(args []string) error {
 	fs := flag.NewFlagSet("advisory keygen", flag.ContinueOnError)
 	out := fs.String("out", "", "write the maintainer key here (mode 0600); it must not exist")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := noStrayArgs(fs); err != nil {
 		return err
 	}
 	if *out == "" {
@@ -150,6 +154,9 @@ func advisorySign(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := noStrayArgs(fs); err != nil {
+		return err
+	}
 	if *keyPath == "" || *chainHex == "" || *file == "" {
 		return errors.New("advisory sign: -key, -chain-id and -file are required")
 	}
@@ -184,6 +191,9 @@ func advisorySign(args []string) error {
 		if terr != nil {
 			return terr
 		}
+		if uint64(*floor) > math.MaxUint32 {
+			return fmt.Errorf("-floor %d is not a release number: the largest is %d", *floor, uint32(math.MaxUint32))
+		}
 		s.Advisory = advisory.Advisory{Seq: *seq, Floor: uint32(*floor), Tier: t, GraceBlocks: *grace, Note: *note}
 	} else {
 		return rerr
@@ -217,6 +227,9 @@ func advisoryShow(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := noStrayArgs(fs); err != nil {
+		return err
+	}
 	raw, err := os.ReadFile(*file)
 	if err != nil {
 		return err
@@ -243,6 +256,9 @@ func advisorySubmit(args []string) error {
 	api := fs.String("api", "", "a validator daemon's -ui address, e.g. http://127.0.0.1:8081")
 	token := fs.String("token", "", "that daemon's API token (<store>/ui-token)")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := noStrayArgs(fs); err != nil {
 		return err
 	}
 	if *file == "" || *api == "" || *token == "" {

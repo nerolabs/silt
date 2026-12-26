@@ -35,6 +35,21 @@ func TestAuditCatchesLiars(t *testing.T) {
 	t.Logf("\n%s\n%s", strings.Join(res.Timeline, "\n"), res)
 }
 
+// Whatever the seed, a liar never passes an audit and an honest host never fails one, and every
+// liar the sweep challenged is caught. A liar that held no piece of the file is not challenged.
+func TestNoLiarPassesAnAuditAtAnySeed(t *testing.T) {
+	o := DefaultAuditOpts()
+	for seed := int64(1); seed <= 20; seed++ {
+		res, err := Audit(seed, o)
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		if res.LiarsPassed != 0 || res.HonestFailed != 0 || res.LiarsCaught == 0 || res.LiarsCaught+res.LiarsMissed != o.Liars {
+			t.Fatalf("seed %d: %s", seed, res)
+		}
+	}
+}
+
 func TestAuditIsDeterministic(t *testing.T) {
 	o := DefaultAuditOpts()
 	o.Nodes = 20

@@ -255,6 +255,9 @@ var (
 	// recovery lever on the lossy one, so it must fire INSIDE the poll
 	// window, not once per outer attempt.
 	publishResubmitEvery = 30 * time.Second
+	// How long to wait before offering the entry again when every registry answered that it could not
+	// take it yet (errBusy). The servers' Retry-After names the same time.
+	publishBusyWait = 10 * time.Second
 )
 
 // PublishCommitBudget is how long a publish waits for its entry to COMMIT before
@@ -262,8 +265,7 @@ var (
 // that wraps a publish in a cap of its own must size that cap ABOVE this one:
 // a client window below the chain's in-spec height cost manufactures failure
 // verdicts for healthy commits, and it also swallows the specific diagnosis this
-// budget produces ("accepted but not committed … the consensus gather did not
-// finish") in favour of whatever generic message the outer cap carries.
+// budget produces ("accepted but not committed") in favour of whatever generic message the outer cap carries.
 func PublishCommitBudget() time.Duration { return publishPollTimeout }
 
 func serve(addr string, reg ports.Registry, tlsCfg *tls.Config, opts ...ServeOption) (boundAddr string, shutdown func(), err error) {
@@ -539,7 +541,29 @@ func dialProved(ctx context.Context, network, addr string, cfg *tls.Config, expe
 	return conn, nil
 }
 
+// Publish sends e and waits until the network has committed it. A registry that can't take the entry
+// yet is asked again until PublishCommitBudget runs out.
 func (c *Client) Publish(ctx context.Context, e ports.Entry) error {
+	return whileBusy(ctx, func() error { return c.publishOnce(ctx, e) })
+}
+
+// whileBusy repeats once while it answers errBusy, within the publish budget.
+func whileBusy(ctx context.Context, once func() error) error {
+	deadline := time.Now().Add(publishPollTimeout)
+	for {
+		err := once()
+		if !errors.Is(err, errBusy) || time.Now().Add(publishBusyWait).After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w (%w)", err, ctx.Err())
+		case <-time.After(publishBusyWait):
+		}
+	}
+}
+
+func (c *Client) publishOnce(ctx context.Context, e ports.Entry) error {
 	body, err := json.Marshal(toJSON(e))
 	if err != nil {
 		return err
@@ -585,7 +609,7 @@ func (c *Client) Publish(ctx context.Context, e ports.Entry) error {
 				}
 			}
 			if time.Now().After(deadline) {
-				return fmt.Errorf("httpregistry publish: accepted but not committed within %s (root %s) — the consensus gather did not finish; see the validators' -log debug", publishPollTimeout, e.Root)
+				return fmt.Errorf("httpregistry publish: accepted but not committed within %s (root %s) — no block has carried it yet, and one still may; see the validators' -log debug", publishPollTimeout, e.Root)
 			}
 			if time.Now().After(nextResubmit) {
 				// Same body, same entry, same token serial: a dedup no-op for any
@@ -622,6 +646,9 @@ func (c *Client) Publish(ctx context.Context, e ports.Entry) error {
 		if bytes.Contains(msg, []byte("HTTP request to an HTTPS server")) {
 			return fmt.Errorf("httpregistry publish: this registry is key-pinned HTTPS — use the ID@https://host:port ref the daemon prints, not http://")
 		}
+		if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("Retry-After") != "" {
+			return fmt.Errorf("httpregistry publish: %w: %w: %s: %s", ErrUnavailable, errBusy, resp.Status, msg)
+		}
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 			return fmt.Errorf("httpregistry publish: %w: %s: %s", ErrUnavailable, resp.Status, msg)
 		}
@@ -634,6 +661,10 @@ func (c *Client) Publish(ctx context.Context, e ports.Entry) error {
 // another registry. A refusal with a reason is not unavailability, because every
 // honest registry would give the same answer.
 var ErrUnavailable = errors.New("registry unavailable")
+
+// errBusy marks the unavailability a registry says will pass: its publish queue is full, or it is
+// still fetching a key it needs to check the entry.
+var errBusy = errors.New("the registry can't take it yet")
 
 func mustRead(r io.Reader) []byte {
 	b, _ := io.ReadAll(io.LimitReader(r, 4096))

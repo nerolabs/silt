@@ -92,17 +92,36 @@ function bases() {
   return [location.origin, ...extra];
 }
 
+// Every file this daemon holds, page by page.
+async function allRoots(u) {
+  const rows = [];
+  for (;;) {
+    const doc = await (await fetch(`${u}/api/roots?limit=500&offset=${rows.length}`)).json();
+    if (Array.isArray(doc)) return doc; // an older daemon answers with the whole list at once
+    const page = (doc && doc.rows) || [];
+    rows.push(...page);
+    if (!page.length || rows.length >= doc.total) return rows;
+  }
+}
+
+// One round at a time: a slow daemon delays the next round instead of stacking up behind it.
+let observing = false;
 async function observe() {
+  if (observing) return;
+  observing = true;
+  try { await observeOnce(); } finally { observing = false; }
+}
+
+async function observeOnce() {
   const urls = bases();
   const results = await Promise.all(urls.map(async u => {
     try {
       const [status, roots, registry] = await Promise.all([
         (await fetch(u + "/api/status")).json(),
-        (await fetch(u + "/api/roots")).json(),
+        allRoots(u),
         (await fetch(u + "/api/registry")).json(),
       ]);
-      // /api/roots answers {rows: [...]}; an older daemon answered the bare list.
-      return { u, status, roots: (roots && roots.rows) || (Array.isArray(roots) ? roots : []), registry: registry||[] };
+      return { u, status, roots, registry: registry||[] };
     } catch { return { u, dead: true }; }
   }));
   const live = results.filter(r => !r.dead);

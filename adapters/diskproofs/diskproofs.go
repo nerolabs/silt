@@ -169,7 +169,10 @@ func (s *Store) getLocked(id ports.ChunkID) (ports.StorageProof, bool, error) {
 		return ports.StorageProof{}, false, err
 	}
 	p, ok := decode(b)
-	return p, ok, nil
+	if !ok {
+		return ports.StorageProof{}, false, fmt.Errorf("diskproofs: the stored proof of %s is damaged", id)
+	}
+	return p, true, nil
 }
 
 // Keys walks the two-level tree and returns every stored chunk id, so a restart

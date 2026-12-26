@@ -1,6 +1,7 @@
 package node
 
 import (
+	"errors"
 	"strconv"
 	"testing"
 
@@ -180,5 +181,51 @@ func TestARootHoldsTwoClaimsAtMostOnArrival(t *testing.T) {
 	}
 	if len(designee.pendingBondRegs) != 3 || designee.pendingBondRegs[2].R.Root != ports.HashBytes([]byte("other")) {
 		t.Fatalf("%d registrations queued, want 3 with the unrelated one unchanged", len(designee.pendingBondRegs))
+	}
+}
+
+// AN ENTRY THAT COULD NEVER COMMIT IS REFUSED WHEN IT ARRIVES. A block has a ceiling on entry bytes,
+// so an entry over it is told so, not queued and dropped later. One just under it is not refused.
+func TestAnEntryTooLargeForABlockIsRefused(t *testing.T) {
+	designee, _, _, _ := renewalNet(t)
+	designee.chain = chain.New(chain.Config{Quorum: 1, MinBond: 1, StrictPayloads: true}, func(ports.NodeID) int64 { return 0 })
+	limit := designee.chain.EntryBytesCap()
+	withChunks := func(n int) ports.Entry {
+		e := mkEntry("large")
+		e.ManifestChunks = make([]ports.ChunkID, n)
+		return e
+	}
+	n := 1
+	for chain.EntryBytes(withChunks(n+1)) <= limit {
+		n++
+	}
+	if err := designee.ValidateEntrySubmission(withChunks(n + 1)); !errors.Is(err, ErrEntryTooLarge) {
+		t.Fatalf("an entry over the block's ceiling was answered %v", err)
+	}
+	if err := designee.ValidateEntrySubmission(withChunks(n)); errors.Is(err, ErrEntryTooLarge) {
+		t.Fatalf("an entry that fits was refused: %v", err)
+	}
+}
+
+// ONE TOKEN HOLDS ONE PLACE IN THE QUEUE. A token pays for one entry, so a second root carrying it
+// is refused while the first waits. The first may be sent again, and other tokens are unaffected.
+func TestOneTokenHoldsOnePlaceInThePublishQueue(t *testing.T) {
+	r := newTokenRig(t)
+	nd := r.server
+	first := r.entry(t, "first", nd.ID())
+	if err := nd.ValidateEntrySubmission(first); err != nil {
+		t.Fatalf("CONTROL: a valid entry was refused: %v", err)
+	}
+	nd.pendingEntries = append(nd.pendingEntries, pendingEntry{E: first})
+	reuse := mkEntry("second")
+	reuse.Token = first.Token
+	if err := nd.ValidateEntrySubmission(reuse); !errors.Is(err, chain.ErrTokenSpent) {
+		t.Fatalf("a second root on a waiting entry's token was answered %v", err)
+	}
+	if err := nd.ValidateEntrySubmission(first); err != nil {
+		t.Fatalf("the waiting entry, sent again, was refused: %v", err)
+	}
+	if err := nd.ValidateEntrySubmission(r.entry(t, "other", nd.ID())); err != nil {
+		t.Fatalf("an entry with its own token was refused: %v", err)
 	}
 }
