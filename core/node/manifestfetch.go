@@ -81,14 +81,24 @@ func (n *Node) fetchManifestToKeep(entry ports.Entry, done func(error)) {
 	}
 	n.wantWorking(absent)
 	n.fetchManifest(entry, func(err error) {
+		var refused error
 		for _, id := range absent {
 			if c, gerr := (workingStore{n}).Get(bg(), id); gerr == nil {
 				if perr := n.store.Put(bg(), c); perr != nil {
-					n.logf(ports.LogWarn, "caretaker could not keep a manifest piece", "root", entry.Root, "err", perr)
+					refused = perr
 				}
 			}
 		}
 		n.releasePulled(absent, true)
+		if err == nil && refused != nil {
+			// A full pledge kept some pieces out. The rest may still rebuild the manifest.
+			held := func(id ports.ChunkID) bool { ok, _ := n.store.Has(bg(), id); return ok }
+			if l, perr := pipeline.ParseManifestLayout(entry); perr != nil {
+				err = perr
+			} else if ok, _, _, _ := pipeline.ManifestRecoverable(l, held); !ok {
+				err = fmt.Errorf("could not keep the manifest: %w", refused)
+			}
+		}
 		done(err)
 	})
 }

@@ -197,6 +197,9 @@ func TestATakenDownPieceIsRefusedWhileTheIndexLoads(t *testing.T) {
 		t.Fatal("setup: the index is already loaded")
 	}
 	for _, id := range deniedIDs {
+		if !nd.announceDenied(id) {
+			t.Fatalf("piece %s of a taken-down file is announced before the index has loaded", id)
+		}
 		if !nd.chunkDenied(id) || nd.holdsKey(ports.Hash(id)) {
 			t.Fatalf("piece %s of a taken-down file is still offered before the index has loaded", id)
 		}

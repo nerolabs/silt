@@ -97,13 +97,26 @@ func (n *Node) chunkDenied(id ports.ChunkID) bool {
 		return false
 	}
 	p, ok, err := n.proofs.Get(id)
-	return err == nil && ok && n.isDenied(p.Root)
+	if err != nil {
+		return n.honoursTakedowns() // which file it belongs to is unknown, so it is withheld
+	}
+	return ok && n.isDenied(p.Root)
 }
 
-// knownDenied is chunkDenied from the resident index alone, for a sweep over every piece held.
-func (n *Node) knownDenied(id ports.ChunkID) bool {
-	m, ok := n.proofMeta[id]
-	return ok && n.isDenied(m.Root)
+// honoursTakedowns reports whether this node takes anything down: a list of its own, or takedowns
+// on its chain that it follows.
+func (n *Node) honoursTakedowns() bool {
+	return n.denylist.Len() > 0 || n.honorChainRevocations || len(n.honorCurators) > 0
+}
+
+// announceDenied is chunkDenied for the announce sweep, which goes over every piece held and so
+// cannot read each proof from disk. While the index loads, a node that honours takedowns leaves out
+// every piece it can't place yet. The daemon announces again when the load ends.
+func (n *Node) announceDenied(id ports.ChunkID) bool {
+	if m, ok := n.proofMeta[id]; ok {
+		return n.isDenied(m.Root)
+	}
+	return n.proofsLoading && n.honoursTakedowns()
 }
 
 // EnforceDenylist sweeps everything the node holds and physically drops

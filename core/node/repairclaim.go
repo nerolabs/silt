@@ -172,10 +172,13 @@ func (n *Node) handleRepairClaim(from ports.NodeID, msg ports.Message) {
 		}
 		// (Re)acquire the manifest — mostly a local cache hit for a caretaker — then
 		// judge on the LAYOUT alone (the content keys stay sealed, M11).
-		n.fetchManifest(entry, func(ferr error) {
+		n.fetchManifestToKeep(entry, func(ferr error) {
 			if ferr != nil {
 				deny("manifest unreachable (transient)")
 				return
+			}
+			if opens, ok := n.careHandleThatOpens(entry); ok {
+				ch = opens
 			}
 			n.judgeRepairClaim(from, msg, signed, ch, entry, 0)
 		})
@@ -523,6 +526,15 @@ func (n *Node) fetchSurvivors(root ports.Hash, k int, refs []shardRef, done func
 		}
 	}
 	n.fetchStripeByColumn(root, refs, enough, dialSoleCandidate, arrived, func(_ []ports.ChunkID, _ map[uint64]int) {
+		// The walk stops at k. The positions past it that this node already has cost nothing to
+		// read, and each one counted lowers the bounty a stripe short of pieces would be paid.
+		for _, r := range refs {
+			if survivors[r.pos] == nil {
+				if c, err := (workingStore{n}).Get(bg(), r.id); err == nil {
+					arrived(r, c.Data)
+				}
+			}
+		}
 		for _, id := range borrowed {
 			if _, still := n.judgeBorrows[id]; !still {
 				continue // placed here for keeping while the judgment ran: no longer a borrow
@@ -699,6 +711,20 @@ func (n *Node) emitRepairClaim(root ports.Hash, r shardRef, holder ports.NodeID,
 func (n *Node) careHandleFor(root ports.Hash) (link.CareHandle, bool) {
 	for _, ch := range n.care {
 		if ch.Root == root {
+			return ch, true
+		}
+	}
+	return link.CareHandle{}, false
+}
+
+// careHandleThatOpens returns the care link whose key opens entry's layout. A node can hold two
+// links for one file, one of them wrong (Care). The manifest must be in the store.
+func (n *Node) careHandleThatOpens(entry ports.Entry) (link.CareHandle, bool) {
+	for _, ch := range n.care {
+		if ch.Root != entry.Root {
+			continue
+		}
+		if _, err := pipeline.LoadLayout(bg(), n.store, entry, ch); err == nil {
 			return ch, true
 		}
 	}

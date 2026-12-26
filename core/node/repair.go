@@ -65,7 +65,13 @@ func (n *Node) Care(reg ports.Registry, ch link.CareHandle) {
 				if _, herr := pipeline.HealManifest(bg(), n.store, entry); herr != nil {
 					n.logf(ports.LogWarn, "caretaker could not rebuild the manifest's lost pieces", "root", ch.Root, "err", herr)
 				}
-				n.announceAll(manifestPieces(entry), func() {})
+				var kept []ports.ChunkID
+				for _, id := range manifestPieces(entry) {
+					if ok, _ := n.store.Has(bg(), id); ok {
+						kept = append(kept, id)
+					}
+				}
+				n.announceAll(kept, func() {})
 				n.reconcileWorkingSet(entry, ch)
 			}
 		})
@@ -131,7 +137,7 @@ func (n *Node) AnnounceHeld(done func(int)) {
 	var keys []ports.Hash
 	held := 0
 	for _, id := range ids {
-		if n.knownDenied(id) {
+		if n.announceDenied(id) {
 			continue // don't advertise taken-down content
 		}
 		key := ports.Hash(id)

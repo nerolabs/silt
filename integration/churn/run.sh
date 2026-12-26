@@ -133,14 +133,16 @@ echo "  all ${#HOLDER_IDS[@]} holders bootstrapped"
 # the holders are this stripe's shards — the 3 we remove are provably its shards.
 FSTRIPE_BYTES=${FSTRIPE_BYTES:-2500000}  # with padding and frame headers, ten 256 KiB data pieces ⇒ exactly one stripe
 echo "== phase 3b: deterministic forced-repair proof (single stripe, rm 3 of 16 shards) =="
-dc exec -T seed sh -c "head -c $FSTRIPE_BYTES /dev/urandom > /tmp/fs.bin; sha256sum /tmp/fs.bin | cut -d' ' -f1 > /tmp/fs.sha; silt swarm add /tmp/fs.bin -peers '$SEED_PEER' -registry '$SEED_REG' -replication 1" >/tmp/churn_fadd.txt 2>&1
+dc exec -T seed sh -c "head -c $FSTRIPE_BYTES /dev/urandom > /tmp/fs.bin; sha256sum /tmp/fs.bin | cut -d' ' -f1 > /tmp/fs.sha; silt swarm add /tmp/fs.bin -peers '$SEED_PEER' -registry '$SEED_REG' -mode convergent -replication 1" >/tmp/churn_fadd.txt 2>&1
 FLINK=$(grep -oE 'silt:v1:[A-Za-z0-9_:-]+' /tmp/churn_fadd.txt | head -1)
 FCARE=$(grep -oE 'siltcare:[A-Za-z0-9_:-]+' /tmp/churn_fadd.txt | head -1)
 FWANT=$(dc exec -T seed cat /tmp/fs.sha | tr -d '\r\n ')
 [ -n "$FLINK" ] && [ -n "$FCARE" ] && [ -n "$FWANT" ] || { echo "FAIL: forced-repair publish did not yield link+care+hash"; cat /tmp/churn_fadd.txt; exit 1; }
-# The size alone decides the stripes, so a local copy of the same bytes has the same number.
-fstripes=$(dc exec -T seed sh -c "silt add /tmp/fs.bin -store /tmp/flayout -mode convergent 2>/tmp/flayout.err >/dev/null && silt info \$(grep -oE 'siltcare:[A-Za-z0-9_:-]+' /tmp/flayout.err | head -1) -store /tmp/flayout -shards; rm -rf /tmp/flayout" | tr -d '\r' | grep -cE '^stripe [0-9]+:')
-[ "$fstripes" = 1 ] || { echo "FAIL: the forced-repair file has ${fstripes:-no} stripes, want 1: three lost pieces would not be three of one stripe"; exit 1; }
+# Convergent mode, so a local copy of the same bytes has the same pieces: the stripe's 16 IDs.
+dc exec -T seed sh -c "silt add /tmp/fs.bin -store /tmp/flayout -mode convergent >/dev/null 2>&1 && silt info '$FCARE' -store /tmp/flayout -shards; rm -rf /tmp/flayout" | tr -d '\r' > /tmp/churn_finfo.txt
+awk '/^stripe [0-9]+:/{s=$2+0; next} $NF ~ /^[0-9a-f]+$/ && length($NF)==64 && / (data|parity) /{print s, $NF}' /tmp/churn_finfo.txt > /tmp/churn_flayout.txt
+[ "$(cut -d' ' -f1 /tmp/churn_flayout.txt | sort -u | wc -l | tr -d ' ')" = 1 ] && [ "$(wc -l < /tmp/churn_flayout.txt | tr -d ' ')" = 16 ] \
+  || { echo "FAIL: the forced-repair file is not one stripe of 16 pieces"; cat /tmp/churn_finfo.txt; exit 1; }
 export FCARE_LINK="$FCARE"
 dc up -d fcaretaker >/dev/null 2>&1
 FCARE_CID=$(dc ps -q fcaretaker)
@@ -152,19 +154,15 @@ sleep "$STEADY_WAIT"
 fpre=$(fcare_count 'stripe repaired')
 echo "  positive control — fcaretaker 'stripe repaired' on the INTACT stripe: ${fpre:-0} (want 0)"
 [ "${fpre:-0}" = 0 ] || { echo "FAIL: fcaretaker reconstructed an INTACT single stripe (false positive)"; pass=0; }
-# Remove EXACTLY 3 distinct DATA/PARITY shard files (replication 1 ⇒ 3 distinct
-# shards of the one stripe). Filter to shard-sized objects (> 32 KiB): a full shard
-# is ~64 KiB, but the file's small MANIFEST object is only a KB or two — remove it by
-# accident and the caretaker logs "manifest not yet reassembled" and can never repair
-# (it needs the manifest to know the stripe). So target only the big shard objects.
+# Remove three of the stripe's pieces, named by ID, from every holder that has them.
 removed=0
-for id in "${HOLDER_IDS[@]}"; do
-  [ "$removed" -ge 3 ] && break
-  while IFS= read -r f; do
-    [ "$removed" -ge 3 ] && break
-    [ -z "$f" ] && continue
-    docker exec "$id" sh -c "rm -f '$f'" && removed=$((removed + 1))
-  done < <(docker exec "$id" sh -c 'find /data/objects -type f -size +32k 2>/dev/null')
+for piece in $(head -3 /tmp/churn_flayout.txt | cut -d' ' -f2); do
+  found=0
+  for id in "${HOLDER_IDS[@]}"; do
+    f=$(docker exec "$id" sh -c "find /data/objects -type f -name '*$piece*' 2>/dev/null" | head -1)
+    [ -n "$f" ] && docker exec "$id" rm -f "$f" && found=1
+  done
+  removed=$((removed + found))
 done
 echo "  removed $removed shard file(s) from the single stripe (want 3; > RepairSlack=2, ≤ n-k=6)"
 [ "$removed" -eq 3 ] || { echo "FAIL: could not remove exactly 3 shards (removed=$removed) — forced-repair precondition unmet"; pass=0; }

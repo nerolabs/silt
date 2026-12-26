@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"io"
+	"os"
 	"strings"
 	"testing"
 )
@@ -68,6 +69,7 @@ func TestABondIsReadOrRefused(t *testing.T) {
 			t.Errorf("parseBond(%q) = %d, want a refusal", in, got)
 		}
 	}
+	t.Setenv("TMPDIR", os.TempDir()) // the daemon sets it when it is unset, for the whole process
 	if err := cmdDaemon([]string{"-store", t.TempDir(), "-listen", "127.0.0.1:0", "-mdns=false", "-validator", "-min-rep", "0", "-quorum", "0", "-bond", "50GB"}); err == nil || !strings.Contains(err.Error(), "-bond") {
 		t.Errorf("a daemon with -bond 50GB answered %v, want it refused", err)
 	}
