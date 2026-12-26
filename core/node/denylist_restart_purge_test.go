@@ -324,29 +324,37 @@ func TestARequestDuringTheLoadChangesNothing(t *testing.T) {
 	}
 }
 
-type unlistableProofs struct{ ports.ProofStore }
+type unlistableProofs struct {
+	ports.ProofStore
+	failures int
+}
 
-func (unlistableProofs) Keys() ([]ports.ChunkID, error) { return nil, errors.New("disk error") }
+func (u *unlistableProofs) Keys() ([]ports.ChunkID, error) {
+	if u.failures > 0 {
+		u.failures--
+		return nil, errors.New("disk error")
+	}
+	return u.ProofStore.Keys()
+}
 
-// If the stored proofs can't be listed, no load follows, so each piece is judged by its own proof.
-func TestAFailedListingWithholdsOnlyWhatIsTakenDown(t *testing.T) {
+// A listing that fails is tried again. Otherwise the index never fills, and a node that takes files
+// down withholds every piece it could not place.
+func TestAFailedListingIsTriedAgain(t *testing.T) {
 	deniedRoot := ports.Hash{0x77}
 	nd, sched, ids := restartedHolder(t, deniedRoot, 1, 1)
-	nd.proofs = unlistableProofs{nd.proofs}
+	nd.proofs = &unlistableProofs{nd.proofs, 2}
 	nd.SetDenylist(denylist.New())
 	nd.denylist.Add(deniedRoot)
-	ended := false
-	nd.StartProofReload(func() { ended = true })
-	for i := 0; i < 4000 && !ended; i++ {
+	calls := 0
+	nd.StartProofReload(func() { calls++; nd.EnforceDenylist() })
+	for i := 0; i < 4000 && nd.proofsLoading; i++ {
 		sched.Step()
 	}
-	held, _ := nd.store.List(bg())
-	if !ended || len(held) != 2 {
-		t.Fatalf("setup: ended %v with %d pieces held, want 2", ended, len(held))
+	if nd.proofsLoading || calls != 2 {
+		t.Fatalf("loading %v after %d calls, want the load over, reported at the failure and at the end", nd.proofsLoading, calls)
 	}
-	for _, id := range held {
-		if got, want := nd.announceDenied(id), id == ids[0]; got != want {
-			t.Fatalf("piece %s withheld = %v, want %v", id, got, want)
-		}
+	held, _ := nd.store.List(bg())
+	if len(held) != 1 || held[0] == ids[0] || nd.announceDenied(held[0]) {
+		t.Fatal("want the taken-down piece purged and the other one announced")
 	}
 }

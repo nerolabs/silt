@@ -145,13 +145,7 @@ func (n *Node) announceDenied(id ports.ChunkID) bool {
 	if m, ok := n.proofMeta[id]; ok {
 		return n.isDenied(m.Root)
 	}
-	if !n.honoursTakedowns() {
-		return false
-	}
-	if n.proofsUnlisted {
-		return n.chunkDenied(id) // no load is coming to place it, so its proof is read here
-	}
-	return n.proofsLoading || n.proofsUnread[id]
+	return (n.proofsLoading || n.proofsUnread[id]) && n.honoursTakedowns()
 }
 
 // EnforceDenylist sweeps everything the node holds and physically drops

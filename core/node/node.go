@@ -833,9 +833,6 @@ type Node struct {
 	// proofsUnread are the pieces whose stored proof that load could not read. Which file each
 	// belongs to is unknown, so a node that honours takedowns withholds them (denylist.go).
 	proofsUnread map[ports.ChunkID]bool
-	// proofsUnlisted is set when that load could not list the stored proofs. proofsLoading then stays
-	// set, since the index never filled, and each piece's proof is read when it is needed.
-	proofsUnlisted bool
 	// ephemeral marks this node as a short-lived client (publish/fetch that
 	// keeps nothing): its outgoing messages are stamped so peers don't route
 	// to it. See ports.Message.Ephemeral.
@@ -1687,10 +1684,17 @@ const proofReloadBatch = 128
 // safe to make async — but a ONE-SHOT sweep has no next sweep to correct it. The
 // operator denylist purge is exactly that shape, and it silently purged nothing on
 // every restart until it was moved behind this callback.
-func (n *Node) StartProofReload(done func()) {
+//
+// If the stored proofs can't be listed, done fires then, so that nothing waiting on it is held up,
+// and once more when a later try has filled the index.
+func (n *Node) StartProofReload(done func()) { n.startProofReload(done, true) }
+
+// proofRelistEvery is how long a load that could not list the stored proofs waits to try again.
+const proofRelistEvery = 60 * ports.Second
+
+func (n *Node) startProofReload(done func(), first bool) {
 	n.proofsLoading = true
 	n.proofsUnread = nil
-	n.proofsUnlisted = false
 	// Defer even Keys (a full store listing) off the startup path onto the
 	// loop.
 	n.clock.AfterFunc(0, func() {
@@ -1719,10 +1723,10 @@ func (n *Node) StartProofReload(done func()) {
 		keys, err := n.proofs.Keys()
 		if err != nil {
 			n.logf(ports.LogWarn, "proof reload failed", "err", err)
-			n.proofsUnlisted = true
-			if done != nil {
-				done() // the index is as resident as it will get; sweepers must still run
+			if first && done != nil {
+				done() // the index is as resident as it is for now; sweepers must still run
 			}
+			n.clock.AfterFunc(proofRelistEvery, func() { n.startProofReload(done, false) })
 			return
 		}
 		n.reloadProofBatch(keys, 0, 0, done)
