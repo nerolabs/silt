@@ -82,6 +82,7 @@ logs "$DEMO" | grep 'The network has stopped' >/dev/null || fail "stopping the c
 node_id() { # node_id VOLUME — run a node on it, stop it, leave its ID in $ID
   docker run -d --name "$NODE" -v "$1:/data" "$IMAGE" daemon -store /data/node -listen 0.0.0.0:4001 -capacity 100M >/dev/null
   for _ in $(seq 1 60); do logs "$NODE" >"$T/node.log"; grep -q '^serving' "$T/node.log" && break; sleep 1; done
+  grep -q '^serving' "$T/node.log" || fail "the node did not become ready"
   ID=$(sed -nE 's/^peer: *([0-9a-f]{64})@.*/\1/p' "$T/node.log" | head -1)
   [ -n "$ID" ] || fail "the node did not start"
   [ "$(docker exec "$NODE" id -u)" = 10001 ] || fail "the node does not run as user 10001"

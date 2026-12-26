@@ -182,11 +182,12 @@ docker run -d --name silt --network host -v silt-data:/data silt \
   -store /data/node -capacity 2G -listen 0.0.0.0:4001 -advertise PUBLIC_IP:4001
 ```
 
-- **`-advertise` tells other nodes where to reach yours.** A node listening on `0.0.0.0` gives them
-  no direct address without it. Use the IP address and port they can reach from outside, and open
+- **`-advertise` tells other nodes where to reach yours.** A node listening on `0.0.0.0` puts no
+  direct address in the messages it sends unless you set it. (It still announces itself on your
+  local network; `-mdns=false` turns that off.) Use the IP address and port they can reach from outside, and open
   that port in your firewall or router. A peer dials back only the IP you connect from. Without a
-  public address, leave `-advertise` out: your node still fetches, and it looks for a relay so that
-  others can reach it.
+  public address, leave `-advertise` out: your node still fetches, and if no peer can dial it back
+  it looks for a relay. `-relay-via` names one.
 - **Without `--network host`,** publish the port, and advertise the number published outside:
   `-p 5001:4001` goes with `-advertise PUBLIC_IP:5001`.
 - **Keep the volume.** `/data` holds the node's identity and the pieces it stores, and a validator's
@@ -203,7 +204,7 @@ docker run -d --name silt --network host -v silt-data:/data silt \
 **Don't rely on `-writers` or `-serve-ip-rate` where callers can share an address.** Both act on the
 address a connection comes from. Docker Desktop, a proxy or a NAT in front of the node can make
 many callers look like one gateway. A `-writers` list then refuses the writers you meant to allow,
-and unrelated callers share one rate. Never add that gateway to `-writers`: everyone behind it could
+and unrelated callers can share one rate. Never add that gateway to `-writers`: everyone behind it could
 then write to your node, and none of the serving limits would apply to them.
 
 The process runs as user 10001, not root. A directory mounted in place of the volume must be
