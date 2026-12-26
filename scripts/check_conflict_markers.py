@@ -14,8 +14,7 @@ THE RULE:
       the two headers, because a bare row of `=` is legal Markdown (a setext heading
       underline) and a real conflict always carries all three
 
-  Excluded: `.git/` (packed objects and MERGE_MSG legitimately contain markers),
-  `website/` (generated from the Markdown sources, which are themselves linted), and
+  Excluded: `.git/` (packed objects and MERGE_MSG legitimately contain markers), and
   every NESTED CHECKOUT — a worktree or a clone dropped under the root is a different
   branch's tree, and its markers are not this branch's problem. See
   `repo_walk.is_other_checkout` for the rule and why it is not a path.
@@ -39,7 +38,7 @@ _EQ = "=" * 7
 HEAD_RE = re.compile(rf"^(?:{re.escape(_LT)}|{re.escape(_GT)})(?: |$)")
 SEP_RE = re.compile(rf"^{re.escape(_EQ)}$")
 
-SKIP_DIRS = {".git", "website"}
+SKIP_DIRS = {".git"}
 
 
 def text_lines(path: Path):

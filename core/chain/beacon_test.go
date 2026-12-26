@@ -59,7 +59,7 @@ func (f *beaconFixture) apply(in beaconInputs, d beaconDelta) BeaconState {
 	return d.state
 }
 
-// TestWithholdingGivesAtMostTwoChoicesPerAdversarialSlot is the council's Test 3: at one height,
+// TestWithholdingGivesAtMostTwoChoicesPerAdversarialSlot checks that at one height,
 // enumerate every block any governing member could make (the round-0 designee and every later
 // round's designee, i.e. every member as a competing proposer, each with every combination of
 // beacon fields) and collect the beacon values the accepted ones commit. There must be at most two:
@@ -91,7 +91,7 @@ func TestWithholdingGivesAtMostTwoChoicesPerAdversarialSlot(t *testing.T) {
 	if len(outcomes) != 2 {
 		t.Fatalf("one height admits %d beacon values, want exactly 2 (the designee's reveal, and no change)", len(outcomes))
 	}
-	// CONTROL: if any proposer's reveal counted (the rule Must 2 replaced), the same enumeration
+	// CONTROL: if any proposer's reveal counted (the rule this one replaced), the same enumeration
 	// would reach one value per member.
 	loose := map[ports.Hash]bool{st.R: true}
 	for _, p := range f.ids {
@@ -275,7 +275,7 @@ func TestOnionRules(t *testing.T) {
 	}
 }
 
-// TestTheInitChallengeIsUnknowableAtCommit is the council's Test 2: an adversary that controls
+// TestTheInitChallengeIsUnknowableAtCommit checks that an adversary that controls
 // every governing member but one honest identity, and holds less than a third of the weight, can
 // not close the challenge draw without that identity's reveal, so it cannot know the value at
 // commit time. CONTROL: with the honest identity removed from the set, the adversary closes the
@@ -414,10 +414,10 @@ func TestAnObjectiveStackedChainWithoutFinalityRefusesItsGenesis(t *testing.T) {
 	}
 }
 
-// TestTheRound0DesigneeIsChosenByWeightNotSeats (MFL Council confirmation read, 5 Dec 2026): an
+// TestTheRound0DesigneeIsChosenByWeightNotSeats: an
 // adversary holding most governing seats at a minimum bond but under a third of the weight is the
 // round-0 designee in proportion to its WEIGHT. CONTROL: a seat-uniform choice (the per-height
-// ranking alone, the rule the council's Must replaced) hands it the designee slot in proportion to
+// ranking alone, the rule this one replaced) hands it the designee slot in proportion to
 // its SEATS, far more often.
 func TestTheRound0DesigneeIsChosenByWeightNotSeats(t *testing.T) {
 	gov := map[ports.NodeID]int64{}
@@ -494,7 +494,7 @@ func TestAnAnchorsWaitingLayerIsVouchedForOnlyWhileAnchorsGovern(t *testing.T) {
 	}
 }
 
-// TestTheTimestampNeverDecreases (MFL Council Q1 condition (ii)): a block's timestamp may equal its
+// TestTheTimestampNeverDecreases: a block's timestamp may equal its
 // parent's but never be earlier; a proposer whose clock lags stamps the parent's time.
 func TestTheTimestampNeverDecreases(t *testing.T) {
 	f := newBeaconFixture(1, 1, 1)
@@ -529,7 +529,7 @@ func TestTheTimestampNeverDecreases(t *testing.T) {
 	}
 }
 
-// TestADrawOpensAtMostOncePerWindow (quantized draws, MFL Council 5 Dec 2026): every Commit made
+// TestADrawOpensAtMostOncePerWindow: every Commit made
 // before a window boundary shares the draw that opens at it; once that draw closes, the next one
 // cannot open, and no work-free block is admitted, until the following boundary. CONTROL: at the
 // following boundary it opens.
@@ -655,7 +655,7 @@ func TestEveryInitGetsItsOwnChallengeFromASharedDraw(t *testing.T) {
 	}
 }
 
-// TestANetworkFoundedOnSingleLayerBondsIsRefused (MFL Council Q6, 5 Dec 2026: single-layer v5 bonds
+// TestANetworkFoundedOnSingleLayerBondsIsRefused (single-layer v5 bonds
 // are removed from the launch era): a committed genesis for an objective network must have stacked
 // bonds from height 1. Stacked off (0) and deferred (> 1, a single-layer window) are both refused.
 // CONTROLS: stacked from height 1 is accepted, and so is a trusted network (MinBond 0), which has

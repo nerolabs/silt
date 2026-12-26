@@ -2,34 +2,23 @@
 #
 #  flat network 10.50.0.0/24 (all four validators can route to each other)
 #
-#  valA (10.50.0.11) registry ─┐ GROUP 1 (TALLER): commits [g,a1,a2]
-#  valB (10.50.0.12) attester ─┘ — NOT partitioned; a healed C reconnects here
-#
-#  valC (10.50.0.13) registry ─┐ GROUP 2 (SHORTER): commits [g,c1]
-#  valD (10.50.0.14) attester ─┘ — carry -block-peers valA,valB → severed link
+#  valA (10.50.0.11) registry ─┐
+#  valB (10.50.0.12)           ├ MAJORITY: three of the four anchors, commits
+#  valC (10.50.0.13) registry ─┘
+#  valD (10.50.0.14)             MINORITY: carries -block-peers for the other three, so it
+#                                is severed and commits nothing
 #
 # All four share the SAME -anchors launch set, so every replica starts from an
 # identical genesis config and every replica applies the same validity and
 # fork-choice rules. run.sh derives each NodeID from its -id-seed up front (via
 # `silt id`), so -anchors / -attesters / -block-peers are fillable before launch.
 #
-# CORRECTED 2026-09-12. This header used to name the keystone under test as an
-# objective on-chain-bond fork choice, and to say the set converges on whichever
-# fork carries the most bond. (The retired wording is NOT quoted here: it is a
-# banned literal and quoting it would trip the gate that bans it. See
-# core/chain/canon_text_test.go for the set.) Fork choice ranks on HEIGHT
-# then head hash and reads
-# NOTHING else (core/chain heavier),
-# so there is no bond or weight term for a group to win on. The claim also
-# survived here because it is a .yml comment: the repair that retired this
-# wording from run.sh and README.md, and the gate written to police it, drew
-# their file-type scope from the same list, so neither could see this file.
+# Fork choice ranks on height, then head hash, and reads nothing else (core/chain heavier).
+# No bond or weight term decides which history wins.
 #
-# The M0 keystone under test, stated in terms the rules can produce: under the
-# partition the two groups each commit their OWN fork and do NOT diverge onto a
-# shared-but-conflicting head; when C heals (restart WITHOUT -block-peers) it
-# reloads its persisted [g,c1] and CONVERGES on group 1's longer history. The
-# ground truth is chain-status head-hash equality, which is posture-independent.
+# What run.sh checks: under the partition the majority commits and valD does not. When valD
+# restarts WITHOUT -block-peers it reloads its own store and catches up to the majority's
+# history. The ground truth is equality of the head hash that chain-status prints.
 
 networks:
   swarm:
@@ -38,10 +27,8 @@ networks:
       config: [{ subnet: 10.50.0.0/24 }]
 
 # Named volumes so each validator's /data (chain.cbor, plot, proofs) PERSISTS
-# across a container recreate. This is load-bearing for the heal: valC is
-# recreated WITHOUT -block-peers (the heal override), and it must reload its
-# persisted [g,c1] from the SAME store to reconcile against the heavier fork —
-# a fresh empty store would just catch up, not reload-and-reconcile.
+# across a container recreate. The heal depends on it: valD is recreated WITHOUT
+# -block-peers (the heal override) and must reload its state from the SAME store.
 volumes:
   dataA:
   dataB:
@@ -49,7 +36,7 @@ volumes:
   dataD:
 
 services:
-  # GROUP 1 — heavier fork. valA hosts a chain-backed registry; valB attests it.
+  # MAJORITY. valA hosts a chain-backed registry.
   valA:
     image: silt-consensus
     command:

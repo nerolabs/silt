@@ -10,9 +10,9 @@
 #  - a Publisher-identity publish is REFUSED (durable linkage rejected)(control)
 #  - a tokened publish (blind sigs from -token-quorum validators) COMMITS
 #  carrying NO durable Publisher — proven on the committed chain.cbor
-#  - a DOUBLE-SPEND of a token is rejected... see the FINDING below.
+#  - a DOUBLE-SPEND of a token is REFUSED, and a fresh token still commits
 #
-# Usage:./run.sh # build, test, tear down; exit 0 = PASS
+# Usage: ./run.sh # build, test, tear down; exit 0 = PASS
 #  KEEP=1 ./run.sh # leave the topology up afterward to poke at
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -46,9 +46,9 @@ trap 'cleanup; rm -f "$SIM_BIN"' EXIT
 
 # ─────────────────────────────────────────────────────────────────────────────
 # CLAIM (a): the economy observatory — per-byte earning, freeloaders go broke.
-# This runs IN-PROCESS (simnet) against the real core/credit ledger; there is no
-# wire seam that exposes per-byte credit accounting on the daemon (see FINDING 2
-# in README). We still assert against its REAL stdout so a regression is caught.
+# This runs IN-PROCESS (simnet) against the real core/credit ledger. The daemon keeps
+# the same ledger and shows its balance at GET /api/economy/self; earning over TCP is
+# covered by the e2e tests, not here. We still assert against its REAL stdout so a regression is caught.
 # ─────────────────────────────────────────────────────────────────────────────
 echo ""
 echo "== CLAIM (a): silt sim run economy (per-byte earning; freeloaders broke) =="
@@ -257,9 +257,7 @@ if [ "$pass" = 1 ]; then
   echo "RESULT: PASS ✅  economy observatory + blind-credit publisher-unlinkability validated,"
   echo "  and the token DOUBLE-SPEND rejection is now driven over the real wire:"
   echo "  a re-presented serial is refused (ErrTokenSpent) while a fresh token still commits."
-  echo "  tier note: per-byte earning / freeloaders-broke stays SIM-TIER"
-  echo "    (in-process 'silt sim run economy' — the daemon still does not wire the credit-gated"
-  echo "    registry, so per-byte balance is not yet wire-exposed)."
+  echo "  note: claim (a), earning per byte served, ran in the in-process simulator, not over the wire."
 else
   echo "RESULT: FAIL ❌"
 fi

@@ -98,7 +98,7 @@ fail() { echo "  FAIL: $*"; PASS=0; }
 EQUIV_OK=0      # the slash of the double-signer is committed on isl-a
 PROPOSE_OK=0    # h3 refused both crafted proposals and committed neither
 
-# THE WHOLE RUN'S SLASH SET (item 9's distinctive clause). "The equivocator was
+# THE WHOLE RUN'S SLASH SET. "The equivocator was
 # slashed" is one assertion per attack, and every attack in this suite can pass
 # it while an honest seat is being slashed beside it — the complement is a claim
 # about the SET, so the set has to be collected across every seat that ever held
@@ -141,7 +141,7 @@ collect_slash_set() { # collect_slash_set <svc>...
     printf '%s' "$out" | grep -oE 'slashed-id:[[:space:]]+[0-9a-f]{64}' \
       | grep -oE '[0-9a-f]{64}' | while read -r id; do printf '%s %s\n' "$svc" "$id"; done >> "$SLASH_SEEN"
     # The NARRATED set from the same seat: every identity this daemon ever
-    # decided to slash, committed or not. This is the surface item 9's clause
+    # decided to slash, committed or not. This is the surface the whole-run check
     # can always be asserted over — a node that slashes an honest peer has
     # violated it whether or not the proof ever reached a block.
     dc logs "$svc" 2>&1 | grep -oE 'chain: slashed equivocator [0-9a-f]{64}' \
@@ -458,7 +458,7 @@ collect_slash_set h1 h2 h3 goodprop forger lowbond
 #
 #   NARRATED  — every identity any seat DECIDED to slash, from its own journal.
 #               Scenario 1 guarantees this set is non-empty, so the complement
-#               over it can never pass vacuously. This is item 9's clause at the
+#               over it can never pass vacuously. This is the same check at the
 #               tier this suite operates at: a node that slashes an honest peer
 #               has violated it whether or not the proof reached a block.
 #   COMMITTED — the identities the HISTORY carries, read from committed state.
@@ -481,7 +481,7 @@ if [ "$SLASH_READS" -eq 0 ]; then
 elif [ "$NARRATED_IDS" -eq 0 ]; then
   fail "NO seat narrated a slash anywhere in this run, yet scenario 1 reported one — the complement would pass over an empty set and prove nothing. Either the drill did not drive or the journals were not readable"
 elif [ -n "$(unexpected "$EQUIVOCATORS" "$SLASH_NARRATED")" ]; then
-  fail "a node OTHER THAN the equivocator was slashed —$(unexpected "$EQUIVOCATORS" "$SLASH_NARRATED"). Only proven equivocation may slash, and no honest node may ever be slashed (item 9): every safety violation must be attributable to the node that caused it"
+  fail "a node OTHER THAN the equivocator was slashed —$(unexpected "$EQUIVOCATORS" "$SLASH_NARRATED"). Only proven equivocation may slash, and no honest node may ever be slashed: every safety violation must be attributable to the node that caused it"
 else
   echo "  COMPLEMENT (narrated): PASS — across $SLASH_READS seat(s), exactly one identity was slashed and it is the equivocator's"
   awk '{printf "    %s slashed %s\n", $1, $2}' "$SLASH_NARRATED" | sort -u

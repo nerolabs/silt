@@ -1,6 +1,6 @@
 package chain
 
-// THE INIT-CHALLENGE BEACON (post-quantum build; MFL Council review of 5 Dec 2026).
+// THE INIT-CHALLENGE BEACON.
 //
 // A stacked-plot layer's challenge must be unknowable when its root is committed and unsteerable
 // by the prover or by a proposer colluding with it. It was the output of an RSA-2048 VDF, which one
@@ -10,7 +10,7 @@ package chain
 //   - ONIONS. Every proposer commits once to a tip c = H^M(s) and reveals successive preimages.
 //     A reveal is unique (the next preimage) and costs one hash to check. s is derived from the
 //     identity's own seed (core/node), so an onion is lost or leaked only with the identity.
-//   - ONLY THE ROUND-0 DESIGNEE COUNTS (Must 2). The designee of height h is the first identity of
+//   - ONLY THE ROUND-0 DESIGNEE COUNTS. The designee of height h is the first identity of
 //     the governing set ranked by H(R ‖ h ‖ id): a ranking re-drawn every height, so grinding
 //     identities buys no adjacent positions. A block by the round-0 designee must carry its next
 //     reveal, and R becomes H(R ‖ reveal); every other block (a later round's, a competing one, a
@@ -22,7 +22,7 @@ package chain
 //     it: against an adversary below a third, that draw holds at least one honest reveal made
 //     after the root was committed, so the challenge was unknowable then.
 //
-// The council's arithmetic for k and the attempt price is in deploy/pq/SEQUENTIAL-WORK.md §3.4.
+// How far withholding can steer a draw is measured by internal/beacontail.
 // The beacon rests on BFT finality: one committed block per height, never reorged. An untrusted
 // network always has it (the daemon defaults -byzantine-quorum on, and every committed block is
 // then super-quorum final). A trusted configuration that opts out can reorg a committed block,
@@ -93,8 +93,8 @@ type BeaconState struct {
 }
 
 // DefaultDrawWindowSeconds is T when the genesis does not set it: 12 hours. It is sized so the
-// beacon's worst-case work-free blocks fit the archival headroom at n = 37 (SEQUENTIAL-WORK.md,
-// "Quantized draws"): 3,650 windows in five years × 74 blocks × 161 KiB ≈ 41.5 GiB.
+// beacon's worst-case work-free blocks fit the archival headroom at n = 37:
+// 3,650 windows in five years × 74 blocks × 161 KiB ≈ 41.5 GiB.
 const DefaultDrawWindowSeconds = 12 * 60 * 60
 
 // beaconWorkFreeCap is B, the work-free blocks one window admits: max(64, 2n) over the governing
@@ -206,9 +206,8 @@ func beaconRank(r ports.Hash, h uint64, id ports.NodeID) ports.Hash {
 
 // designeeOrder is the designee rotation of height h. The round-0 designee, the one whose reveal
 // counts, is chosen BY WEIGHT: H(R ‖ h) modulo the governing set's total weight, over cumulative
-// weight intervals in ID order (MFL Council confirmation read, 5 Dec 2026). So the chance that a
-// height's designee is adversarial is the adversary's share of the governing WEIGHT, below a third,
-// which is what the draw threshold assumes; under a seat-uniform choice it would be the adversary's
+// weight intervals in ID order. So for a fresh R the chance that a
+// height's designee is adversarial is the adversary's share of the governing WEIGHT; under a seat-uniform choice it would be the adversary's
 // share of SEATS, which minimum bonds make cheap. Later rounds' designees follow in the
 // per-height ranking H(R ‖ h ‖ id), so grinding identities into adjacent IDs buys nothing either.
 func designeeOrder(r ports.Hash, h uint64, governing map[ports.NodeID]int64) []ports.NodeID {
@@ -490,7 +489,7 @@ func emptyOfWork(b *Block) bool {
 // admitted, at most B per window: the round-0 designee's carries its reveal, and any later
 // round's carries nothing but lets the height pass a designee that never proposes. A draw opens
 // at most once per window, so however many identities commit, the work-free blocks a window adds
-// are at most B (SEQUENTIAL-WORK.md, "Archive DoS").
+// are at most B.
 func emptyBlockRefused(b *Block, beaconActive bool, in beaconInputs) bool {
 	if !emptyOfWork(b) {
 		return false

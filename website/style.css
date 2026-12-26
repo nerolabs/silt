@@ -75,6 +75,13 @@ nav a { color: var(--drab); font-size: 0.92rem; }
 nav a:hover { color: var(--bone); }
 nav .ghost { border: 1px solid var(--stratum); border-radius: 2px; padding: 0.4rem 0.9rem; }
 @media (max-width: 720px) { nav .hide-sm { display: none; } }
+/* On a phone the links take a second row, under the name and the GitHub button. */
+@media (max-width: 600px) {
+  body > nav { flex-wrap: wrap; gap: 0.5rem 1.2rem; }
+  body > nav::after { content: ""; order: 1; flex-basis: 100%; }
+  body > nav a:not(.wordmark) { order: 2; white-space: nowrap; }
+  body > nav a.ghost:not(.wordmark) { order: 0; }
+}
 
 section { padding: clamp(4rem, 9vw, 8rem) var(--edge); position: relative; }
 .wrap { max-width: 1120px; margin: 0 auto; }

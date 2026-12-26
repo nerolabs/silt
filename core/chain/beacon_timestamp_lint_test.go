@@ -12,7 +12,7 @@ import (
 )
 
 // timestampReaders is every function in core allowed to touch Block.Timestamp or
-// BeaconState.LastTimestamp, with why (MFL Council, 5 Dec 2026, Q1 condition (i)): validity reads
+// BeaconState.LastTimestamp, with why: validity reads
 // the timestamp only to open draws and to keep it from decreasing. TTLs, the bond-answer latency
 // trigger, finality and everything else must not read it, because it is a proposer's clock that
 // honest attesters bound only to within a skew.
@@ -73,7 +73,7 @@ func TestOnlyDrawOpeningReadsTheTimestamp(t *testing.T) {
 	if len(bad) > 0 {
 		sort.Strings(bad)
 		t.Fatalf("SOURCE GATE: the block timestamp is read outside draw opening:\n  %s\nValidity may read it only to open draws "+
-			"and keep it non-decreasing; add a reader to timestampReaders only with the council's say-so", strings.Join(bad, "\n  "))
+			"and keep it non-decreasing; add a reader to timestampReaders only after a security review", strings.Join(bad, "\n  "))
 	}
 	for key := range timestampReaders {
 		if !found[key] {

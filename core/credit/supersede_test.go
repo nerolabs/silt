@@ -1,7 +1,7 @@
 package credit
 
 //ON THE ANCHORED SESSION LANE: a server that is NOT PAID must never end better
-//off than one that is. Research, item 4.
+//off than one that is.
 //
 // THE LEVER THESE GATES CLOSE. RecordServeToObject self-credits — the unfunded
 // self-mint the conservation rule bans as a standalone subsidy — and only

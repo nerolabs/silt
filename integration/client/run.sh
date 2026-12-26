@@ -12,7 +12,7 @@
 # The UI is reached from INSIDE the operator's own container — the realistic
 # model (a browser on the same machine), and the only way the guard's local-Host
 # rule is satisfied. The attacks then spoof Host / Origin / token to prove the
-# guard (#89) holds.
+# guard holds.
 #
 #  U1 publish: POST /api/publish (multipart + bearer token) scatters the
 #  file across the swarm and returns a link. POSITIVE CONTROL:
@@ -173,7 +173,7 @@ else
   fail "U3 the UI fetch was not a genuine over-the-wire round-trip (got=${GOT:-<none>} want=$WANT holders_with_data=$HWD — a bit-perfect fetch served by the ui node alone is not end-to-end)"
 fi
 
-# ── U4–U8: the guard (#89) — attack the local API surface ────────────────────
+# ── U4–U8: the guard — attack the local API surface ────────────────────
 echo ""
 echo "== U4 a drive-by publish with NO token → 401 =="
 C=$(code -F "file=@/tmp/up.bin" http://127.0.0.1:8081/api/publish)

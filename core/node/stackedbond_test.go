@@ -178,7 +178,7 @@ func (c *fnClock) AfterFunc(_ ports.Duration, f func()) func() {
 	return func() {}
 }
 
-// TestARetryResealsThePlotOffTheEventLoop (MFL Council, 5 Dec 2026, Must 1): a plot sealed for one
+// TestARetryResealsThePlotOffTheEventLoop: a plot sealed for one
 // initialization attempt cannot serve the next, so a node whose initialization must start again
 // reseals for the attempt the chain will record. The reseal runs off the loop; while it runs the
 // node advertises and answers for no plot (its layer files are being rewritten); when it finishes
@@ -234,8 +234,7 @@ type fixedProven map[ports.NodeID]int64
 
 func (f fixedProven) ProvenBondBytes(id ports.NodeID) int64 { return f[id] }
 
-// TestAnUnauditedCommitKeepsNoProposerMakingEmptyBlocks (MFL Council confirmation read, 5 Dec
-// 2026): a layer waiting for its draw is proposer work only if it is this node's own, or this node's
+// TestAnUnauditedCommitKeepsNoProposerMakingEmptyBlocks: a layer waiting for its draw is proposer work only if it is this node's own, or this node's
 // bond audit has proved the committing identity's plot at the committed size. A stranger's
 // throwaway commit, with no audited plot behind it, is not. CONTROL: the same stranger, audited at
 // the committed size, is work; audited below it, is not.

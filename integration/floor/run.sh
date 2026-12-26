@@ -47,10 +47,10 @@
 #
 # WHAT AN "ACCEPTED" VERDICT IS, so a green run is not read as more than it is:
 # the box ran the whole committed-state transition over witnesses and reached
-# the verdict a tree-holding node reaches for the same block. It counts as a
-# verdict; it is not participation — the box adopts nothing and advances no
-# head, and it is anchored on an operator checkpoint (it refuses to start
-# without one). It is not a consensus participant, and nothing here claims it is.
+# the verdict a tree-holding node reaches for the same block. It then moves its own
+# pin to that block. It starts from an operator checkpoint and refuses to start
+# without one. It holds no state tree, signs nothing and proposes nothing, so it is
+# not a consensus participant.
 #
 # The legs:
 #  1. SPEC BINDS (the vacuity guard) — read memory.max, memory.swap.max and
@@ -572,5 +572,5 @@ fi
 [ "$L6" = FAIL ] && echo "  leg 6 FAILED: ${L6_WHY}"
 [ "$L7" = FAIL ] && echo "  leg 7 FAILED: ${L7_WHY}"
 echo
-echo "RESULT: FAIL ❌  the resource half of the floor-box claim holds — kernel-enforced 2 GiB at ${PCT}% peak, pruned at depth, restarted from the pruned store — and the witness half is DRIVEN AND RED. It is no longer unwired: there is a process, it runs, and it does not reach the verdict the claim needs."
+echo "RESULT: FAIL ❌  the resource half of the floor-box claim holds — kernel-enforced 2 GiB at ${PCT}% peak, pruned at depth, restarted from the pruned store — and the witness half is DRIVEN AND RED. The witness box runs and does not reach the verdict the claim needs."
 exit 1

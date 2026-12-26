@@ -1,7 +1,7 @@
 # Overlay for holepunch.sh: nodeB runs as a CARETAKER of a root whose content
 # lives on nodeA. Its repair loop probes/fetches the shards from nodeA — real
 # daemon-to-daemon traffic through the relay — which is what triggers the
-# relay->direct hole-punch (#27). CARE_LINK is filled in after publishing.
+# relay->direct hole-punch. CARE_LINK is filled in after publishing.
 services:
   nodeB:
     command:

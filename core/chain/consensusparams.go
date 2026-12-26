@@ -349,8 +349,8 @@ var ErrSingleLayerBonds = errors.New("chain: an objective network's bonds are st
 
 // singleLayerGenesis reports whether a committed genesis founds an objective network (MinBond > 0)
 // on single-layer bonds: stacked bonds off (activation 0) or deferred (activation > 1, which
-// would open a single-layer window). The MFL Council removed that path from the launch era
-// (5 Dec 2026): every network this binary mints or joins is stacked from height 1. A genesis
+// would open a single-layer window). That path is
+// removed: every network this binary mints or joins is stacked from height 1. A genesis
 // without committed params (in-process fixtures) is not a network anyone can join, and is not
 // checked here.
 func singleLayerGenesis(p *ConsensusParams) bool { return SingleLayerGenesis(p) }
@@ -412,7 +412,7 @@ func (c *Chain) ConsensusParams(bondLabelSamples int) ConsensusParams {
 // off (EpochBlocks 0). After such a hand-off the count quorum is sized over the live qualified set,
 // heads not weight, and the anchors' cap cannot be expressed there without breaking quorum
 // intersection: with a capped pool of anchor heads one equivocating proposer can gather two disjoint
-// quorums (the council, 6 Dec 2026). So the combination is refused outright, where a network is
+// quorums. So the combination is refused outright, where a network is
 // minted and wherever a genesis is adopted. Epochs on, or no anchors (nothing to hand off from), is
 // fine.
 var ErrHandOffWithoutEpochs = errors.New("chain: an objective network with launch anchors must run epochs (-epoch-blocks > 0): " +

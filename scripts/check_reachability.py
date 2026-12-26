@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Reachability gate: is the lane's mechanism actually IN THE SHIPPED BINARY?
 
-WHY. Six mechanisms in one month were present in source, described as delivered and
-enforcing, and had ZERO non-test callers — so the linker
+WHY. In September 2026 six mechanisms were present in source, described as delivered and
+enforcing, and had ZERO non-test callers, so the linker
 dropped every one of them out of `./cmd/silt`:
 
   core/chain.(*Chain).CheckConsensusParams        a refuse-to-start that never ran
@@ -39,7 +39,7 @@ THE ONE CAVEAT, AND WHY THIS GATE REFUSES THIN SYMBOLS
 
   THE TWO PROXIES THIS REPLACED, AND THE MEASUREMENT THAT RETIRED EACH (2026-09-11)
     - "body >= 8 real lines AND contains a function literal". Driven by running the
-      retired rule itself against this file's nine freeze-manifest records: it REFUSES
+      retired rule itself against the nine consensus and start-up records of that date: it REFUSES
       SEVEN of the nine — core/chain.setD3Digests (cost 172), validateD3Digests (1010),
       (*Chain).CheckConsensusParams (278), core/genesis.Build (421),
       cmd/silt.printEraObservable (721), core/chain.StartupEraLines (906) and
@@ -55,8 +55,8 @@ THE ONE CAVEAT, AND WHY THIS GATE REFUSES THIN SYMBOLS
       what makes the parent cheap. Four more in this tree: (*Node).columnHoldersEntry
       (77), (*Node).auditLeaf (76), (*Node).EnableRelayAccept (42),
       cmd/silt.(*uiServer).guard (18).
-    - the `.funcN` witness on the PRESENT path. `(*Chain).stateRootLeavesV5` declares a
-      closure at core/chain/statehash.go:306, is PRESENT in the linked binary, and has
+    - the `.funcN` witness on the PRESENT path. `(*Chain).stateRootLeavesV5` declared a
+      closure then, was PRESENT in the linked binary, and had
       ZERO `.funcN` rows in its symbol table — the compiler inlined the closure into its
       own body (`can inline (*Chain).stateRootLeavesV5.func1`). The old witness reported
       that live mechanism as hollowed.
@@ -76,7 +76,7 @@ THE ONE CAVEAT, AND WHY THIS GATE REFUSES THIN SYMBOLS
     used closure — and the compiler still prints `cannot inline v5ValidateSlashes:
     function too complex: cost 263 exceeds budget 80`. THIS GATE REPORTS OK, EXIT 0. The
     retired `.funcN` rule goes RED on that same binary. So a green run of this gate is
-    NOT evidence that manifest item 10's byte ceiling is still enforced.
+    NOT evidence that the slashing-evidence byte ceiling is still enforced.
 
     Rows 2 and 4 are the SAME compiler event — a closure cheap enough to fold into its
     parent — read once as a true positive and once as a false positive. That is why the
@@ -116,20 +116,17 @@ WHAT AN ENTRY ASSERTS (scripts/reachability_lanes.txt)
 
 EVERY ENTRY CARRIES A WRITTEN REASON, AND EVERY REASON HAS A MECHANICAL COMPANION
   An unreasoned row is not a row. Each
-  entry must carry `claim` (the public claim in the release checklist this lane backs)
+  entry must carry `claim` (what the project says about this lane)
   and `substantial` (why this symbol is not a thin wrapper). Neither is decoration:
-  `claim` is checked by resolving `label` in the checklist, and `substantial` is checked
+  `claim` is checked by resolving `label` in the posture file, and `substantial` is checked
   against the compiler's inline verdict. A record missing either field FAILS.
 
 SCOPE — deliberately small. This gate covers LANES THE POSTURE FILE MAKES A PUBLIC
-CLAIM ABOUT. It is not a sweep of exported symbols: the floor-box keystone is inert by
-deliberate direction and would drown the signal. Adding a lane
-is adding a record.
+CLAIM ABOUT. It is not a sweep of exported symbols. Adding a lane is adding a record.
 
-REACHABILITY IS NECESSARY AND NEVER SUFFICIENT. A green run proves a symbol survived
-linking. It proves nothing about whether the mechanism is correct, or whether it computes
-what its record claims. DO NOT BOOK A FREEZE-MANIFEST ITEM AS BUILT ON THE STRENGTH OF A
-GREEN REACHABILITY RUN.
+REACHABILITY IS NECESSARY AND NEVER SUFFICIENT. A green run shows that each record's
+bullet agrees with the binary. It shows nothing about whether a mechanism is correct, or
+whether it computes what its record claims.
 
 Dependency-free (stdlib only). Needs a Go toolchain unless --binary is given.
 Run: python3 scripts/check_reachability.py
@@ -450,7 +447,7 @@ def report(errors, checked):
     print(f"FAIL — a lane's mechanism is not where the record says it is.\n\n"
           "  A mechanism with no non-test caller is DROPPED BY THE LINKER. It is not in\n"
           "  the shipped binary, so no operator can exercise it, however complete the\n"
-          "  source looks. Six shipped inert this month.\n", file=sys.stderr)
+          "  source looks. Six shipped that way in September 2026.\n", file=sys.stderr)
     for e in errors:
         print(f"  {e}", file=sys.stderr)
     print(f"\n{len(errors)} problem(s); {checked} lane entr(ies) reached the binary check.",

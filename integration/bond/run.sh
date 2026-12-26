@@ -20,7 +20,7 @@
 #  anchor" (-lowbond-propose over the wire; the reason is read from the
 #  honest anchor's own journal).
 #
-# Usage:./run.sh build, run all phases, tear down; exit 0 = PASS
+# Usage: ./run.sh build, run all phases, tear down; exit 0 = PASS or FINDING (read the RESULT line)
 #  BOND_SIZE=128M ./run.sh bigger bond (longer plot, more disk — the point)
 #  KEEP=1 ./run.sh leave the positive-phase topology up to poke at
 # ─────────────────────────────────────────────────────────────────────────────

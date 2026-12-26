@@ -1,6 +1,6 @@
 package chain
 
-// THE DECLARED ERA (freeze manifest item 19, second clause: "the daemon prints its declared max
+// THE DECLARED ERA ("the daemon prints its declared max
 // block era at start-up"). erastate.go answers what the CHAIN says; this file answers what the
 // BINARY is, and renders the two together.
 //

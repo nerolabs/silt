@@ -1,6 +1,6 @@
 // render.js — the PURE render functions behind the dashboard (index.html) and the
 // observatory (observatory.html). They take decoded /api/status documents and return
-// strings; they touch no DOM, so a Go test can run them under node against a fixture
+// strings; they touch no DOM (showNetwork alone writes one line), so a Go test can run them under node against a fixture
 // (cmd/silt/ui_privacy_test.go) and prove the pages never throw on a withheld document.
 //
 // WHY THIS FILE EXISTS. A node running -privacy=on
@@ -39,6 +39,13 @@
   // WITHHELD_HINT names the recovery: the operator's own tokened tab sees everything,
   // and the node's operator can publish to all readers with -privacy=off.
   const WITHHELD_HINT = "withheld — this node runs -privacy=on; open the UI from the URL the daemon printed (it carries your token), or run it with -privacy=off";
+
+  // DETAIL_HINT is for what only the token unlocks, whatever -privacy says: the per-file detail.
+  const DETAIL_HINT = "withheld — only the UI's token shows this, whatever -privacy is; open the UI from the URL the daemon printed";
+
+  // headHeight is the height of the newest block. The status document's chain.height counts
+  // blocks, genesis included, and genesis is height 0; silt chain-status prints this number.
+  function headHeight(s) { return Math.max(0, (Number(s && s.chain && s.chain.height) || 0) - 1); }
 
   // statusCards renders the dashboard's served card for one status document.
   function statusCards(s) {
@@ -156,8 +163,8 @@
   // PANEL 1/3 — the whole document may be token-gated. detailWithheld says which absence
   // this is: withheld from THIS reader, versus this node caretakes nothing.
   function economyObjects(self) {
-    if (!self) return { rows: [], note: "no document" };
-    if (self.detailWithheld) return { rows: [], note: WITHHELD_HINT, withheld: true };
+    if (!self) return { rows: [], note: "this node did not answer" };
+    if (self.detailWithheld) return { rows: [], note: DETAIL_HINT, withheld: true };
     const rows = self.objects || [];
     return { rows, note: rows.length ? "" : "this node caretakes no objects yet" };
   }
@@ -166,24 +173,27 @@
   // flag, so with no cost supplied the panel shows revenue and says so rather than
   // printing the balance as if it were a margin.
   function marginCard(self) {
-    if (!self || self.countersWithheld || !self.revenue) {
+    if (!self || (!self.countersWithheld && !self.revenue)) {
+      return { margin: "—", sub: "this node did not answer" };
+    }
+    if (self.countersWithheld) {
       return { margin: "withheld", sub: WITHHELD_HINT, withheld: true };
     }
     const m = self.margin || {};
     if (!m.costGiven) {
       return { margin: fmtB(self.revenue.servedBytes) + " served", withheld: false,
-        sub: "cost not supplied — add ?cost=N (credits) to see a margin. Your operating cost is off-ledger and this node never stores it" };
+        sub: "cost not supplied — add ?cost=N (credits) to this page's address to see a margin. Your operating cost is off-ledger and this node never stores it" };
     }
     return { margin: (Number(m.margin) || 0) + " credits", withheld: false,
-      sub: "exact GIVEN your cost number (" + (Number(m.cost) || 0) + "): revenue is local-exact, cost is yours" };
+      sub: "exact GIVEN your cost number (" + (Number(m.cost) || 0) + "): this node's credit balance less that cost" };
   }
 
-  // PANEL 3 — is durability self-funding. Reads the ROLLING window (/api/economy/flows),
+  // PANEL 3 — what the repair reserves took in, deposits included, less what they paid out. Reads the ROLLING window (/api/economy/flows),
   // not the lifetime totals: a node that was healthy for a year and is draining today has
   // a positive lifetime net and a negative window.
   function selfFundingCard(flows) {
-    if (!flows) return { net: "—", sub: "no document" };
-    if (flows.detailWithheld) return { net: "withheld", sub: WITHHELD_HINT, withheld: true };
+    if (!flows) return { net: "—", sub: "this node did not answer" };
+    if (flows.detailWithheld) return { net: "withheld", sub: DETAIL_HINT, withheld: true };
     if (flows.windowNotYetMeasured || !flows.pooled) {
       return { net: "not yet measured", withheld: false,
         sub: "a delta needs two samples, taken " + fmtDur(flows.sampleIntervalSec) + " apart. This is not a zero net" };
@@ -191,14 +201,17 @@
     const p = flows.pooled;
     return { net: (Number(p.net) || 0) + " credits", withheld: false, draining: !!p.draining,
       sub: (p.draining ? "DRAINING: " + p.consecutiveNegative + " consecutive negative samples — " : "") +
-        "skim in " + (Number(p.skimIn) || 0) + " vs bounty out " + (Number(p.bountyOut) || 0) + " over " + fmtDur(flows.windowSec) };
+        "credit in " + (Number(p.skimIn) || 0) + " vs bounty out " + (Number(p.bountyOut) || 0) + " over " + fmtDur(flows.windowSec) };
   }
 
   // PANEL 4 — the wash SELF-check. It exists so an HONEST operator can see their own
   // shape and show they are not the cluster. Authenticity is not-knowable (Douceur), so
   // the word is "suspected"; this is never a detection and never a slashing input.
   function washCard(self) {
-    if (!self || self.countersWithheld || !self.wash) {
+    if (!self || (!self.countersWithheld && !self.wash)) {
+      return { light: "—", sub: "this node did not answer" };
+    }
+    if (self.countersWithheld) {
       return { light: "withheld", sub: WITHHELD_HINT, withheld: true };
     }
     const w = self.wash;
@@ -232,7 +245,7 @@
     if (!sample) return { text: "—", sub: "no sample" };
     if (sample.tooSmall) {
       return { text: "sample too small", tooSmall: true,
-        sub: sample.size + " of " + sample.minSize + " nodes — a Gini over two values is those two values' ratio, so nothing is published" };
+        sub: sample.size + " of " + sample.minSize + " nodes — too few to publish without giving away one node's own figure" };
     }
     if (!gini) {
       return { text: "not published", sub: "this figure is absent on the wire, which is not a zero" };
@@ -244,7 +257,7 @@
       return { text: "no work reported", unknown: true, sub: gini.reason || "the sample reported no work at all" };
     }
     return { text: Number(gini.value || 0).toFixed(4), known: true,
-      sub: "gossip-estimated over " + sample.size + " nodes" + (sample.selfIncluded ? " (this node included)" : "") +
+      sub: "gossip-estimated over " + (gini.sampleSize || sample.size) + " nodes that reported" +
         (gini.epoch ? " · " + gini.epoch : "") };
   }
 
@@ -294,7 +307,7 @@
     el.hidden = !line;
   }
 
-  return { esc, fmtB, fmtDur, withheld, statusCards, prereleaseBanner, otherValidatorWarning, publishingNotice, networkLine, showNetwork, observatoryTotals, servedCell, libraryGetCell,
+  return { esc, fmtB, fmtDur, withheld, headHeight, statusCards, prereleaseBanner, otherValidatorWarning, publishingNotice, networkLine, showNetwork, observatoryTotals, servedCell, libraryGetCell,
     solvencyCell, economyObjects, marginCard, selfFundingCard, washCard, gossipCell,
-    tierShareCell, edgeShareCell, WITHHELD_HINT, LINK_WITHHELD_HINT };
+    tierShareCell, edgeShareCell, WITHHELD_HINT, DETAIL_HINT, LINK_WITHHELD_HINT };
 });

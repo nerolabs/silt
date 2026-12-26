@@ -21,15 +21,16 @@
 <main>
   <div id="banner" class="banner" hidden></div>
   <h1>This node's economy</h1>
+  <p id="networkid" class="netid" hidden></p>
   <p class="note">Every number below carries its <b>knowability tier</b>. <span class="mono">local-exact</span>
-    is read from this node's own ledger. <span class="mono">committed-global</span> is read from the chain every
-    node holds. <span class="mono">gossip-estimated</span> is a local peer sample and never renders without its
+    is read from this node's own ledger. <span class="mono">committed-global</span> is read from the
+    chain, which validators and followers keep. <span class="mono">gossip-estimated</span> is a local peer sample and never renders without its
     sample size. What this node cannot know is named as absent, never guessed.</p>
 
   <div class="grid">
-    <div class="card"><h2>Am I profitable <span class="pill">local-exact</span></h2>
+    <div class="card"><h2>Balance less my cost <span class="pill">local-exact</span></h2>
       <div class="big" id="margin">—</div><div class="sub" id="marginsub"></div></div>
-    <div class="card"><h2>Is durability self-funding <span class="pill">local-exact</span></h2>
+    <div class="card"><h2>Repair reserves: in less out <span class="pill">local-exact</span></h2>
       <div class="big" id="net">—</div><div class="sub" id="netsub"></div></div>
     <div class="card"><h2>Wash self-check <span class="pill">shape only</span></h2>
       <div class="big" id="wash">—</div><div class="sub" id="washsub"></div></div>
@@ -46,8 +47,9 @@
   <h2>My solvency — every object I caretake <span class="pill">local-exact</span></h2>
   <p class="dim" style="margin-bottom:0.6rem;font-size:0.85rem">
     A horizon reads <b>not yet measurable</b> until this object has funded a repair. That is not a promise of
-    permanence: silt funds a finite, renewable horizon and asks you to re-endow before it runs out (D-S7).</p>
-  <table id="objects"><thead><tr><th>root</th><th>reserve</th><th>skim in</th><th>bounty out</th>
+    permanence: a reserve pays for a limited time, and the horizon estimates how long from what repairs have cost so far.
+    Repairs are paid only on a node started with <span class="mono">-economy</span>.</p>
+  <table id="objects"><thead><tr><th>root</th><th>reserve</th><th>credit in</th><th>bounty out</th>
     <th>repairs</th><th>funded horizon</th><th>g</th></tr></thead><tbody></tbody></table>
   <p class="note" id="objnote"></p>
 
@@ -60,8 +62,9 @@
     <b>share</b> is a share of NODE COUNT and is <b>not</b> a share of the work: under the 10000:100:1 target the
     edge tier is ~99 % of the nodes whatever the work looks like. <b>serve</b> and <b>repair</b> are the shares of
     the reported WORK. A tier whose peers reported nothing reads <span class="mono">not reported</span> — never
-    0 %, which would say the tier does none of the work. On the shipped <span class="mono">-privacy</span> default
-    no node gossips its work counters, so those two columns are a named absence on a live network by design.</p>
+    0 %, which would say the tier does none of the work. By default
+    a node does not gossip its work counters, so these two columns count only peers run with
+    <span class="mono">-privacy=off</span>.</p>
   <table id="mix"><thead><tr><th>class</th><th>sampled</th><th>share of nodes</th><th>serve</th><th>repair</th>
     <th>reporting</th><th>vs 10000:100:1</th></tr></thead><tbody></tbody></table>
   <p class="note" id="mixnote"></p>
@@ -69,15 +72,19 @@
 <script>
 async function j(path) { try { return await (await fetch(path)).json(); } catch (e) { return null; } }
 
+// The operator's cost comes from this page's own address (?cost=N) and is never stored.
+const cost = new URLSearchParams(location.search).get("cost");
+
 async function refresh() {
   const [self, flows, g, conc, net, status] = await Promise.all([
-    j("/api/economy/self"), j("/api/economy/flows"), j("/api/economy/g"),
+    j("/api/economy/self" + (cost ? "?cost=" + encodeURIComponent(cost) : "")), j("/api/economy/flows"), j("/api/economy/g"),
     j("/api/economy/concentration"), j("/api/economy/network"), j("/api/status")]);
 
   if (status && status.id) document.getElementById("ident").textContent = status.id.slice(0, 16) + "…";
   const banner = document.getElementById("banner");
   const bannerText = siltRender.prereleaseBanner(status);
   banner.textContent = bannerText; banner.hidden = !bannerText;
+  siltRender.showNetwork(status);
 
   const m = siltRender.marginCard(self);
   document.getElementById("margin").textContent = m.margin;
@@ -107,7 +114,7 @@ async function refresh() {
   const c2 = conc && conc.c2;
   document.getElementById("c2").textContent = c2 ? "k̂ " + c2.nakamotoBonds : "—";
   document.getElementById("c2sub").textContent = c2
-    ? c2.participants + " bonds · top share " + Number(c2.topShare).toFixed(3) + " · Gini " + Number(c2.gini).toFixed(3)
+    ? c2.participants + " bonds outside the launch anchors · top share " + Number(c2.topShare).toFixed(3) + " · Gini " + Number(c2.gini).toFixed(3)
     : ((conc && conc.c2Absent) || "");
 
   const objs = siltRender.economyObjects(self);

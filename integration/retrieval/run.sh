@@ -4,13 +4,13 @@
 #
 # The most basic user promise: "can I get my content back?" — and the honest
 # worry is that as the swarm grows and short-lived publisher/fetcher identities
-# churn the DHT (#43/#60), a fresh client's cold provider lookup starts timing
+# churn the DHT, a fresh client's cold provider lookup starts timing
 # out and fetches fail. This test MEASURES that, on a real multi-holder swarm:
 #
 #  1. stand up a seed/registry + a pool of N holders on a flat network
 #  2. publish FILES files (each from its own ephemeral client), record link+sha
 #  3. optionally POLLUTE routing: POLLUTERS throwaway ephemeral publishes, each a
-#  fresh identity that announces then vanishes — the #43 churn pressure
+#  fresh identity that announces then vanishes — the churn pressure
 #  4. MEASURE: run FETCHES fetches, each from a FRESH ephemeral client doing a
 #  cold lookup of a random published link, and assert each is bit-perfect
 #  5. report the fetch SUCCESS RATE and gate it on FLOOR%
@@ -19,8 +19,8 @@
 # each measured fetch is a genuinely new fetcher — exactly a new user's path.
 #
 # Verdict:
-#  rate >= FLOOR -> PASS (retrieval holds at scale — the #43 mitigations work)
-#  rate < FLOOR -> FINDING (real discoverability degradation at scale, #43) —
+#  rate >= FLOOR -> PASS (retrieval holds at scale — the mitigations work)
+#  rate < FLOOR -> FINDING (real discoverability degradation at scale) —
 #  reported with the rate + a diagnostic, never faked green.
 # A publish that never returns a link, or the swarm failing to come up, is FAIL.
 #
@@ -39,7 +39,7 @@ HOLDERS=${HOLDERS:-24}             # storage pool size (the "scale")
 FILES=${FILES:-12}                 # distinct files published
 FILE_BYTES=${FILE_BYTES:-1000000}  # ~1 MB each
 FETCHES=${FETCHES:-60}             # measured cold fetches from fresh clients
-POLLUTERS=${POLLUTERS:-40}         # throwaway ephemeral publishes (routing churn, #43)
+POLLUTERS=${POLLUTERS:-40}         # throwaway ephemeral publishes (routing churn)
 FLOOR=${FLOOR:-90}                 # required bit-perfect success rate (%)
 FETCH_TIMEOUT=${FETCH_TIMEOUT:-30} # per-fetch cap: a hung fetch is a fail, never a stall
 
@@ -80,7 +80,7 @@ for id in "${HIDS[@]}"; do
   for _ in $(seq 1 60); do grep -qE 'bootstrapped \([1-9][0-9]* table entries\)' <<<"$(docker logs "$id" 2>&1)" && { bootok=$((bootok+1)); break; }; sleep 1; done
 done
 echo "  $bootok/$HOLDERS holders bootstrapped"
-# HARD scale gate: this suite measures cold-fetch success at SCALE (#43). If the
+# HARD scale gate: this suite measures cold-fetch success at SCALE. If the
 # swarm never reached scale, a high success rate against a shrunken swarm is
 # meaningless (and would mask the very degradation under test) — so a bring-up
 # shortfall is a FAIL, not a note. Require ≥90% of holders in the swarm.
@@ -111,7 +111,7 @@ done
 echo "  ✓"
 
 if [ "$POLLUTERS" -gt 0 ]; then
-  echo "== phase 4: pollute routing with $POLLUTERS throwaway ephemeral publishes (#43 churn) =="
+  echo "== phase 4: pollute routing with $POLLUTERS throwaway ephemeral publishes =="
   for i in $(seq 1 "$POLLUTERS"); do
     docker exec "$CLIENT" sh -c \
       "head -c 65536 /dev/urandom >/tmp/junk.bin; \
@@ -126,21 +126,21 @@ fi
 # ── phase 4.5: BASELINE positive control (the audit retrieval [low] confound) ──
 # Before measuring the churn-degraded rate, prove the ephemeral-client→seed→registry
 # fetch path itself still works. Without this, ANY phase-5 shortfall is hard-attributed
-# to '#43 ephemeral-identity routing pollution' — but a seed/registry that got
+# to 'ephemeral-identity routing pollution' — but a seed/registry that got
 # overloaded/flaky under the phase-4 polluter fan-out would drive the SAME failures for
-# a rendezvous-layer reason, pointing a a review at the wrong cause. One clean cold
+# a rendezvous-layer reason, pointing a reader at the wrong cause. One clean cold
 # fetch of a known-good link disambiguates: if the baseline itself fails, the rendezvous
-# layer is saturated → FAIL with that attribution, NOT a #43 discoverability FINDING.
+# layer is saturated → FAIL with that attribution, NOT a discoverability FINDING.
 echo "== phase 4.5: baseline cold fetch (post-pollution positive control) =="
 BASE_LINK="${LINKS[0]}"; BASE_WANT="${SHAS[0]}"
 BASE_GOT=$(docker exec "$CLIENT" sh -c \
   "timeout $FETCH_TIMEOUT silt swarm get '$BASE_LINK' -o /tmp/base.bin -peers '$SEED_PEER' -registry '$SEED_REG' >/dev/null 2>&1; \
    sha256sum /tmp/base.bin 2>/dev/null | cut -d' ' -f1; rm -f /tmp/base.bin" 2>/dev/null | tr -d ' \r\n')
 if [ "$BASE_GOT" = "$BASE_WANT" ]; then
-  echo "  ✓ baseline cold fetch bit-perfect — the seed/registry fetch path is healthy, so a phase-5 shortfall is attributable to routing pollution (#43), not rendezvous saturation"
+  echo "  ✓ baseline cold fetch bit-perfect — the seed/registry fetch path is healthy, so a phase-5 shortfall is attributable to routing pollution, not rendezvous saturation"
 else
   echo "  ✗ baseline cold fetch FAILED (got '${BASE_GOT:0:16}…' want '${BASE_WANT:0:16}…')"
-  fail "rendezvous/seed saturation — even a single known-good cold fetch fails through seed/registry AFTER the polluter fan-out, so a low phase-5 rate is a seed/registry-layer confound, NOT the #43 routing-pollution finding. Re-run with fewer POLLUTERS or a beefier seed."
+  fail "rendezvous/seed saturation — even a single known-good cold fetch fails through seed/registry AFTER the polluter fan-out, so a low phase-5 rate is a seed/registry-layer confound, NOT the routing-pollution finding. Re-run with fewer POLLUTERS or a beefier seed."
 fi
 
 echo "== phase 5: measure — $FETCHES cold fetches from fresh ephemeral clients =="
@@ -161,11 +161,11 @@ echo "────────────────────────�
 echo "  swarm: $HOLDERS holders · $FILES files · $POLLUTERS routing-churn identities"
 echo "  bit-perfect fetches: $OK/$FETCHES  =  ${RATE}%   (floor ${FLOOR}%)"
 if [ "$RATE" -ge "$FLOOR" ]; then
-  echo "RESULT: PASS ✅  retrieval holds at scale under identity churn (${RATE}% ≥ ${FLOOR}% floor) — the #43 ephemeral-identity routing mitigations hold"
+  echo "RESULT: PASS ✅  retrieval holds at scale under identity churn (${RATE}% ≥ ${FLOOR}% floor) — the ephemeral-identity routing mitigations hold"
   exit 0
 else
   echo "RESULT: FINDING ⚠  discoverability degraded at scale: only ${RATE}% of cold fetches succeeded (< ${FLOOR}% floor)."
-  echo "  This reproduces the #43/#60 retrieval-degradation family (ephemeral-identity routing pollution /"
+  echo "  This reproduces the retrieval-degradation family (ephemeral-identity routing pollution /"
   echo "  provider-discovery timeouts as the swarm grows). The failure IS the deliverable — a real product"
   echo "  finding to fix, not a harness bug. Re-run with POLLUTERS=0 to separate churn-pressure from raw scale."
   # A reproduced, documented FINDING exits 0 (like the upgrade suite); EXPECT=pass flips it to a hard fail.

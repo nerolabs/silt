@@ -165,7 +165,7 @@ sweeps=$(wait_fresh_sweep 0) || echo "  (no sweep line within the window — pro
 
 # Warm discovery: a fetch is a DURABILITY probe here ("are the bytes still there?"),
 # NOT a discovery probe ("can a cold stranger find them?" — that is the retrieval
-# field test, #43). So we hand the fetcher the CURRENT survivors as direct peers:
+# field test). So we hand the fetcher the CURRENT survivors as direct peers:
 # it dials them straight, no reliance on re-walking a small, churn-polluted DHT. A
 # fetch failing then is about the CONTENT, not the lookup.
 holder_peer() { # <cid> -> NodeID@IP:4001 (empty on miss); NodeID is stable per container

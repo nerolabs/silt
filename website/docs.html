@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Silt documentation</title>
 <meta name="description" content="Silt documentation: the CLI, the link format, the daemon HTTP API, and how bonded-quorum consensus works.">
-<link rel="canonical" href="https://silthq.com/docs.html">
+<link rel="canonical" href="https://silthq.com/docs">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -37,7 +37,7 @@
   unit, simulation, and real-daemon end-to-end tiers, but not yet externally
   <i>re</i>-verified, so treat
   it as unaudited. Build from source; see the <a href='/roadmap'>roadmap</a>
-  for the 0.x → 0.9.0 (RC) → 1.0.0 (V1) track.</p>
+  for what comes next.</p>
 
   <div style="margin:0 0 1.4rem;padding:1rem 1.2rem;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,0.02)">
     <b>▶ New here?</b>
@@ -63,41 +63,44 @@
     <tr><th class="mono">command</th><th>does</th></tr>
     <tr><td class="mono">silt add &lt;file&gt;</td><td>Chunk, encrypt, erasure-code, store; prints the file's <b>link</b> and its care link.</td></tr>
     <tr><td class="mono">silt get &lt;link&gt; -o &lt;out&gt;</td><td>Fetch, verify every hash, repair from parity, decrypt, reassemble.</td></tr>
-    <tr><td class="mono">silt info &lt;link&gt;</td><td>Stripe map — every shard, its stripe, and whether it's present.</td></tr>
+    <tr><td class="mono">silt info &lt;link&gt;</td><td>The file's stripes and how many losses each survives. With <span class="mono">-shards</span>, every shard and whether it's present.</td></tr>
     <tr><td class="mono">silt ls</td><td>List registered roots.</td></tr>
-    <tr><td class="mono">silt genesis</td><td>Print the founding block, its link, and the manifesto root.</td></tr>
+    <tr><td class="mono">silt genesis</td><td>Print the founding charter's link and root, which are the same on every network.</td></tr>
   </table>
   <p>Networked commands:</p>
   <table>
     <tr><th class="mono">command</th><th>does</th></tr>
     <tr><td class="mono">silt daemon …</td><td>Run a long-lived node: TCP listener, disk store, optional validator + registry + web UI.</td></tr>
     <tr><td class="mono">silt client …</td><td>Desktop app: consumes and serves in one process, keeps a link-book library, opens a browser UI.</td></tr>
-    <tr><td class="mono">silt swarm add &lt;file&gt;</td><td>Publish into a running swarm via an ephemeral client; prints the link.</td></tr>
-    <tr><td class="mono">silt swarm get &lt;link&gt;</td><td>Retrieve from a swarm.</td></tr>
-    <tr><td class="mono">silt sim run &lt;scenario&gt;</td><td>Deterministic in-process simulations: scatter, churn, economy, audit, capacity, consensus.</td></tr>
+    <tr><td class="mono">silt swarm add &lt;file&gt; -peers … -registry …</td><td>Publish into a running swarm via an ephemeral client; prints the link.</td></tr>
+    <tr><td class="mono">silt swarm get &lt;link&gt; -o &lt;out&gt; -peers … -registry …</td><td>Retrieve from a swarm.</td></tr>
+    <tr><td class="mono">silt sim run &lt;scenario&gt;</td><td>Deterministic in-process simulations: scatter, churn, economy, audit, capacity, consensus, bondstanding, takedown.</td></tr>
   </table>
 
   <h2 id="links">The link format</h2>
   <p>A file's public name is its Merkle root — thirty-two bytes that reveal
   nothing. To open the file you also need its key. Together they are the link:</p>
   <pre class="code"><span class="c"># full link — retrieve AND decrypt</span>
-silt:v1:<span class="o">&lt;root&gt;</span>:<span class="g">&lt;key&gt;</span>
+silt:v1:<span class="o">&lt;root&gt;</span>:<span class="g">&lt;key&gt;</span>:&lt;network tag&gt;
 
 <span class="c"># care link — repair and audit rights, but CANNOT decrypt</span>
 siltcare:v1:<span class="o">&lt;root&gt;</span>:<span class="g">&lt;layout-key&gt;</span></pre>
-  <p class="dim" style="font-size:0.85rem;margin-top:-0.6rem">Each of the two
-  values is a 32-byte hash in compact base64url (43 characters); older
-  64-character hex links still parse.</p>
+  <p class="dim" style="font-size:0.85rem;margin-top:-0.6rem">The root and
+  the key are 32 bytes each, in compact base64url (43 characters); older
+  64-character hex links still parse. The network tag is the first 12 characters of the network's
+  genesis hash, and another network refuses the link. A link without a tag names no network and is accepted on any.</p>
   <p>By default the key is random, so publishing the same bytes twice yields
-  different links and their existence can't be probed; in opt-in <b>convergent</b>
+  different links, and nobody can check whether a file they have is stored; in opt-in <b>convergent</b>
   mode the key is content-derived, so identical files dedup up to the handle you
   share (at the cost of a confirmation-of-file attack). From the link key
   the software derives, one-way, a <b>layout key</b> (stripe structure — enough to
   repair and audit) and a <b>content key</b> (the decryption material). Hand a
   caretaker the care link and they can keep your file durable without ever reading a
-  byte of it. Durability is paid in <b>credit</b>, the accounting unit nodes earn by
-  serving bytes (it is not a currency, and can't be bought or taken out of silt): a
-  caretaker funds a file for a period, and renews it before the period ends.</p>
+  byte of it. By default a caretaker repairs without being paid.</p>
+  <p>Nodes earn <b>credit</b> by serving bytes and spend it to publish. It is an accounting unit, not a
+  currency: it can't be bought or taken out of silt, and a node's balance starts again when it restarts.
+  silt can also pay for repairs from a credit reserve each file holds. That is off by default
+  (<span class="mono">-economy</span>).</p>
 
   <h2 id="api">Daemon HTTP API</h2>
   <p>A validator can host the registry over pinned HTTPS. Reads serve from the
@@ -105,14 +108,15 @@ siltcare:v1:<span class="o">&lt;root&gt;</span>:<span class="g">&lt;layout-key&g
   <table>
     <tr><th class="mono">endpoint</th><th>does</th></tr>
     <tr><td class="mono">GET /lookup?root=…</td><td>Resolve a root to its registry entry, or 404.</td></tr>
-    <tr><td class="mono">POST /publish</td><td>Propose an entry; commits only with quorum. Answers 402 if the entry's publish fee isn't covered by credit.</td></tr>
+    <tr><td class="mono">POST /publish</td><td>Propose an entry. A validator answers 202 and the entry commits only with quorum; <span class="mono">GET /publish-status?root=…</span> says when it has. On a network that needs publish tokens, the entry must carry one.</td></tr>
   </table>
   <p>The registry reference clients use is <span class="mono">&lt;host-ID&gt;@https://host:port</span> —
   self-authenticating: the connection must prove the hybrid key that hashes to that ID.</p>
   <p>The web UI (<span class="mono">-ui</span>) adds read-only JSON at <span class="mono">/api/status</span>,
   <span class="mono">/api/roots</span>, <span class="mono">/api/registry</span>, and <span class="mono">/api/chain</span>,
   plus <span class="mono">/api/publish</span> and <span class="mono">/api/fetch</span>. These power the
-  dashboard and the network observatory; they expose only what any participant could already assemble.</p>
+  dashboard and the network observatory. They answer only requests addressed to this computer. Publishing
+  needs the UI's token, and without it reads leave out what the node has served and earned, and its library.</p>
 
   <h2 id="consensus">Consensus</h2>
   <p>The registry is an append-only chain. Each block hashes the previous one, so
@@ -125,42 +129,37 @@ after the hand-off:   more than &frac23; of the frozen epoch's committed bonded 
   <p>A vote is a hybrid signature (Ed25519 and ML-DSA-44, both required) over the
   block hash, the vote's phase and round, and the network's chain ID. The block
   hash covers the block's height, its parent, and its entries, so a signature
-  endorses exact content in an exact place in one network's history. Every replica
-  re-validates all of it; latecomers re-check the whole chain as they sync.</p>
+  endorses exact content in an exact place in one network's history. Every validator
+  checks all of it. A latecomer checks the chain as it syncs, and on a network older than 30 days it
+  starts from a recent checkpoint it trusts.</p>
   <p>The hand-off moves consensus from the launch anchors to the bonded validators.
   It happens at an epoch boundary once the network meets its maturity bar and a
   strict majority of the launch anchors hold a qualified bond, so the set it hands
-  to always includes the founders. Until then the founders' anchors decide what
+  to includes most of the founders' anchors. Until then the founders' anchors decide what
   enters the chain.</p>
   <p>The default untrusted posture makes fork-choice <b>objective</b>: a validator's
   weight is its <b>on-chain storage bond</b> — stacked storage proved on chain and then
   challenged, which costs real, identity-bound disk — recomputed identically by every replica, so
-  divergent replicas agree and forks heal. Quorums must <b>intersect</b> over the
+  they agree on whose signature counts. Quorums must <b>intersect</b> over the
   phase's real validator set: in the mature phase a block's supporters must carry
   <b>more than &frac23; of the frozen epoch's committed bonded weight</b> (weight,
-  never head-count — free identities can't vote their way in), and during the
+  never head-count — free identities can't vote their way in; the launch anchors together count for
+  less than a third of it), and during the
   launch window commits additionally require sign-off from the named anchor
-  validators — explicit, time-boxed training wheels that shed on measured
-  decentralization. Standing is not free: the target pricing is the
-  non-substitutable composition <span class="mono">C_honest = disk &times;
-  address-diversity &times; time &times; served-demand</span>, so forging a
-  fraction <em>q</em> of it costs roughly <em>q</em> of honest provision
-  (<b>C1, no discount</b>), and a concentration metric over bond-distinct
-  operators keeps a quiet cartel from capturing the quorum (<b>C2, no quiet
-  capture</b>). Honest status: <b>today the shipped subset gates standing on the
-  disk (bond) axis alone</b> — the served-demand and address-diversity axes are
-  designed but not yet wired into the standing number. This is Silt's mission —
-  held as a composition in tension, not a single primitive — with the full honest
-  accounting in
+  validators. That ends at the hand-off, which needs enough storage bonded outside
+  the anchors, spread over enough validators, for long enough.</p>
+  <p><b>Standing comes from the storage bond, re-proved over time, and nothing else.</b>
+  Served demand earns credit and never standing, by design. Address diversity is handled in the DHT, by an
+  address cap that today counts what it would refuse and refuses nothing. What a bond costs to fake, and how to attack it, is in
   <a href="https://github.com/nerolabs/silt/blob/main/ADVERSARY.md">ADVERSARY.md</a> (claim 3).</p>
   <p>This is deliberately not proof-of-work. It's cheap, and a block is final once
   an intersecting quorum stands behind it — from then on the chain prefers a
   visible stall to a silent rewrite (finalized history is never reorged). The
   founding <b>genesis</b> block is the one exception — it needs no quorum, because it
-  is declared identically on every node rather than agreed, exactly as Bitcoin
+  is declared rather than agreed: every node on a network builds the same one from the network's rules, much as Bitcoin
   hardcodes its first block.</p>
 
-  <p>A <b>trusted</b> network (<span class="mono">-min-rep 0</span>) is the one exception to
+  <p>A <b>trusted</b> network (<span class="mono">-validator -min-rep 0 -quorum 0</span>) is the one exception to
   objective consensus: it runs exactly one validator, and its genesis names it. Every
   node refuses a block any other key proposes. The older reputation mode is gone;
   the daemon refuses it.</p>
@@ -170,24 +169,18 @@ after the hand-off:   more than &frac23; of the frozen epoch's committed bonded 
   RSA, so their unforgeability is classical.</p>
   <table>
     <tr><th>what</th><th>how</th><th>against a quantum computer</th></tr>
-    <tr><td>Identities and every signature in the current block format</td><td>Hybrid Ed25519 + ML-DSA-44 (FIPS 204), from one 32-byte seed; both halves must verify. A node ID is the SHA-256 of the hybrid public key.</td><td>Holds while ML-DSA holds.</td></tr>
-    <tr><td>Connections</td><td>TLS 1.3 with the hybrid X25519 + ML-KEM-768 key exchange (Go's default, kept and pinned by a test). After the handshake each side signs the session's exporter value with its hybrid key.</td><td>Secrecy and authentication hold.</td></tr>
+    <tr><td>Identities, and every signature an identity makes in the current block format</td><td>Hybrid Ed25519 + ML-DSA-44 (FIPS 204), from one 32-byte seed; both halves must verify. A node ID is the SHA-256 of the hybrid public key.</td><td>Holds while ML-DSA holds.</td></tr>
+    <tr><td>Connections</td><td>TLS 1.3 with the hybrid X25519 + ML-KEM-768 key exchange (Go's default, kept and pinned by a test). After the handshake each node signs the session's exporter value with its hybrid key; on a registry connection only the registry does.</td><td>Secrecy and authentication hold.</td></tr>
     <tr><td>Files</td><td>AES-256-GCM chunks and manifests; every name is a SHA-256 hash.</td><td>About 128 bits after Grover's algorithm.</td></tr>
     <tr><td>Storage bonds</td><td>SHA-256 only. Layer challenges come from a hash-onion commit-reveal beacon, which replaced an RSA-2048 VDF.</td><td>Holds.</td></tr>
     <tr><td>Blind tokens (publish, credit, demand, relay)</td><td>RSA full-domain-hash blind signatures (Chaum, 1982), input checks of RFC 9474, bound to the network's chain ID.</td><td>Unlinkability holds: it is information-theoretic for a correctly generated key. Unforgeability does not: whoever factors an issuer's modulus can mint its tokens, and so publish without paying on an open network. On a closed network an entry also needs hybrid endorsements from the named issuers, so forged tokens publish nothing. No forger can link a token to its publisher or forge a hybrid signature.</td></tr>
   </table>
-  <p>Identities changed at the post-quantum release: the same seed yields a different
+  <p>Identities changed with the post-quantum build: the same seed yields a different
   node ID than earlier builds did, so a node can't be upgraded in place. The full
   statement is in the
   <a href="https://github.com/nerolabs/silt#cryptography">README</a>.</p>
 
   <h2>Going deeper</h2>
-  <p>The repository carries a set of short, friendly notes on the mathematics —
-  Merkle trees, convergent encryption, Reed-Solomon, Kademlia, proof-of-retrieval,
-  network-size estimation, key hierarchies, and quorum chains — written for a
-  smart reader who isn't a mathematician. See <span class="mono">docs/math/</span> in the
-  <a href="https://github.com/nerolabs/silt">source</a>.</p>
-
   <p>Curious how it got built, and why? The <a href='/buildlog'>build log</a>
   tells the story and the reasoning behind the design — the forks taken, the
   dead ends, the decisions — distinct from the <a href='/changelog'>changelog</a>

@@ -1,7 +1,7 @@
 # Security policy
 
 silt is experimental, unaudited 0.x software. Its three central claims — that a publish cannot be
-linked to the identity that publishes it, that removal is real but never global or by identity,
+linked, above the network layer, to the identity that makes it, that removal is real but never global or by identity,
 and that standing cannot be farmed at a discount — are claims under test, stated in
 [`ADVERSARY.md`](ADVERSARY.md). Breaking one is the most useful thing you can do for this project.
 
@@ -46,7 +46,7 @@ A network you start yourself is the place to attack silt: you control every node
 attack consensus, bonds and takedowns as hard as you like. See
 [`docs/NETWORKS.md`](docs/NETWORKS.md).
 
-On the public demo network that AE Laboratories runs, this testing is welcome:
+AE Laboratories plans a public demo network, Aslan. Once it runs, this testing is welcome on it:
 
 - joining it, fetching from it and serving what you fetched;
 - reading its chain and checking every claim you can from what it sends you;

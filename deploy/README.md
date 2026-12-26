@@ -2,7 +2,7 @@
 
 Everything in this directory is **throwaway dev scaffolding**: a way to
 stand up one publicly reachable node to develop and test cross-network
-reachability (#27) against, because localhost has no NAT to traverse.
+reachability against, because localhost has no NAT to traverse.
 
 Read this before using it, because the distinction matters:
 
@@ -10,10 +10,11 @@ Read this before using it, because the distinction matters:
   specially. It is an ordinary `silt daemon` that happens to have a
   public IP and the `-relay` flag on.
 - **Not default.** No address from here is baked into the binary.
-  Peers use it only if an operator passes it to `-bootstrap`,
-  `-dns-seed`, or `-relay-via` by hand.
-- **Not "official."** SiltHQ publishes source; it does not run the
-  network. A developer running a box to test against is an operator
+  A peer first reaches it only if an operator passes it to `-bootstrap`,
+  `-dns-seed` or `-relay-via`. After that its relay address is gossiped,
+  and a node behind NAT may choose it on its own.
+- **Not "official."** AE Laboratories publishes source; the only network it
+  runs is its own test network. A developer running a box to test against is an operator
   like any other, and this one is explicitly temporary.
 - **Replaced by community peers.** The goal state is many operators
   running reachable `-relay` daemons and publishing `-dns-seed`
@@ -34,13 +35,15 @@ become load-bearing.
 ## Quick start (on the VPS)
 
 ```sh
-# as a normal user with go >= 1.22 installed
+# as a normal user with Go 1.27.5 or newer installed
 git clone https://github.com/nerolabs/silt.git
 cd silt/deploy
 ./dev-relay.sh
 ```
 
-The script prints the two lines that matter, e.g.:
+The script asks api.ipify.org for the box's public address, unless you set
+`PUBLIC_IP`. It prints these two lines; replace `<ID>` with the ID in the daemon's
+`peer:` line:
 
 ```
 bootstrap: <ID>@203.0.113.7:4001     # for -bootstrap / a dns-seed TXT record
@@ -62,6 +65,5 @@ adds real routers, real NAT timeouts and a real WAN on top of that.
 
 Delete the VPS. Nothing in the network depends on it: peers that
 learned its address will simply time it out of their routing tables,
-and any daemon that used it as `-relay-via` falls back to being
-unreachable across networks until pointed at another relay — which is
-exactly the dependency honesty the design wants.
+and any daemon that used it as `-relay-via` is unreachable across networks
+until you point it at another relay.

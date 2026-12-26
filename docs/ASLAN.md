@@ -1,8 +1,9 @@
 # Aslan: The Silt Demo Network
 
-Aslan is the silt network AE Laboratories starts for the public. It runs the films on
-[flixz.com](https://flixz.com). This page says what it is, what you can test on it, and what you
-can't. Until Aslan's genesis is created, AE Laboratories' network is the test network in
+**Aslan has not started yet.** It is the network AE Laboratories plans to run for the public, for the
+films on [flixz.com](https://flixz.com). This page says what it will be, what you can test on it, and
+what you can't. It describes the planned genesis; the join command is published when Aslan starts.
+Until then, flixz.com runs on the test network in
 [OPERATING.md](OPERATING.md#joining-the-test-network).
 
 ## What Aslan is
@@ -17,8 +18,9 @@ can't. Until Aslan's genesis is created, AE Laboratories' network is the test ne
   seats at most 32 validators besides AE Laboratories' launch validators. When the seats are full,
   a bigger bond takes the smallest one's seat.
 - **AE Laboratories' launch validators are required until the hand-off.** They stop being required
-  once Aslan holds 2 TiB of bonded storage outside them, spread over enough operators, for the
-  window its genesis sets. After that they stay, and the chain counts them at under a third of
+  once Aslan holds 2 TiB of bonded storage outside them, spread over enough separate bonds and
+  declared domains, for the window its genesis sets. Those are the chain's estimate of separate
+  operators; it can't tell who runs them. After that they stay, and the chain counts them at under a third of
   the validators' weight, however much they bond: they help keep the chain running but cannot
   commit or block alone. It can't see other identities anyone runs, AE Laboratories included; that
   AE Laboratories runs no others is a promise.
@@ -31,7 +33,7 @@ can't. Until Aslan's genesis is created, AE Laboratories' network is the test ne
 The 2 TiB bar is reachable by a crowd in weeks, so it is also reachable by one well-funded person
 alone, for roughly €80–100 a month of disk and a couple of days of sealing. After the hand-off,
 every safety figure here is in counted weight: each bond at its size, except AE Laboratories'
-launch validators, counted together at under a third. Whoever holds more than a third of the
+launch validators, counted together at under a third. Whoever holds a third of the
 counted weight can stall Aslan, and whoever holds more than two-thirds can also censor it. Capping
 AE Laboratories' count raises everyone else's share: if AE Laboratories bonds as much as all other
 validators together, a group holding just over half of the other validators' bonds can stall
@@ -59,10 +61,10 @@ publishing, run your own network: [Create a new silt network](NETWORKS.md). See
 ## If AE Laboratories' nodes stop
 
 - **Before the hand-off,** Aslan stops committing blocks, and nothing new is published.
-- **After the hand-off,** Aslan keeps running on the other validators, but nothing new is
-  published: only AE Laboratories publishes.
-- **The films survive only where joiners kept copies.** AE Laboratories' nodes are the films'
-  caretakers, so nothing repairs lost pieces.
+- **After the hand-off,** Aslan keeps running if the other validators hold more than two-thirds of
+  the counted weight, but nothing new is published: only AE Laboratories publishes.
+- **The films last only as long as joiners hold enough pieces.** AE Laboratories' nodes are the
+  films' caretakers, so nothing repairs lost pieces unless someone else has a film's care link.
 - **Paid delivery from a client that holds no chain** keeps working for 30 days from the release
   date it was built from. After that the client asks to be updated.
 
@@ -74,7 +76,8 @@ structure with a size limit. What anyone can still choose is small and listed he
 - **Stacked-plot commitments.** A block carries at most four. AE Laboratories' nodes accept a
   starting commitment only from a peer that has passed their audit of a real plot of that size, and
   hold at most one at a time per address; a validator proposing its own block can include its own.
-  Each is a hash of the plot root it commits to, which can be steered only by grinding a few bits. Its state record is deleted when the initialization expires; the hash stays in the
+  Each is 32 bytes that should be a hash of a plot's root. It is checked only when the proof
+  arrives, so someone willing to abandon the attempt can write any 32 bytes. Its state record is deleted when the initialization expires; the hash stays in the
   block history. Each carries a size in
   whole MiB up to 1 TiB: about 20 free bits.
 - **Vote rounds.** A validator's vote carries its round: at most two chosen bytes.
@@ -82,7 +85,12 @@ structure with a size limit. What anyone can still choose is small and listed he
 - **Slash evidence.** Two 32-byte values the culprit signed: 64 chosen bytes per slash, at the
   cost of the culprit's validator seat and bond. The identity is barred from bonding again.
 
-Everything else in a block is a signature, or a proof that must verify. A stranger cannot publish
+- **Beacon commitments.** A validator that proposes without a live beacon chain writes a 32-byte
+  commitment to a new one. Nothing checks it until its first reveal.
+- **Block times.** Each block carries its proposer's timestamp.
+
+Everything else a stranger can put in a block is a signature, a public key, or a proof that must
+verify. A stranger cannot publish
 files or names to Aslan.
 
 ## Before you bond

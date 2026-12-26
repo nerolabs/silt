@@ -15,7 +15,7 @@
 // default is deliberate, not an unfinished hole (Part A). Baking in a
 // well-known seed domain would make joining depend on infrastructure the
 // project operates — squarely against the neutral-infrastructure stance
-// ("SiltHQ operates nothing"; seeds and relays are community-run). So a
+// (the project runs no seeds; seeds and relays are community-run). So a
 // stranger bootstraps with an explicit -bootstrap peer or an override
 // -dns-seed <domain> they were handed; a community can stand up a seed
 // domain and share it without any node trusting a name the binary chose.

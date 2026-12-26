@@ -20,7 +20,7 @@ import (
 // trust floor. Where a served body must be authenticated, call Block.VerifiedHash (or decode with
 // chain.DecodeIngress, which refuses a pruned block).
 //
-// Every site below was audited by hand for that rule (silt/deploy/lightclient/DECLARED-HASH-AUDIT.md).
+// Every site below was audited by hand for that rule.
 // A new call site fails this test until someone decides which hash it needs and updates the count.
 // The count is per file and covers every type's Hash method, not only Block's: cheap and
 // over-inclusive on purpose.

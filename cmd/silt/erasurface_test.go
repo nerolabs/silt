@@ -13,7 +13,7 @@ import (
 	"github.com/nerolabs/silt/ports"
 )
 
-// THE ERA OBSERVABLE, cmd tier (freeze manifest item 19).
+// THE ERA OBSERVABLE, cmd tier.
 //
 // WHAT THIS TIER TESTS AND WHAT IT DOES NOT. These are RENDERER gates. Their fixtures write blocks
 // directly, which does NOT establish that a real chain produces v5 blocks, a real carrier or a real

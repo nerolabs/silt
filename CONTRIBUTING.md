@@ -23,8 +23,8 @@ gets in.
 
 ```sh
 go build ./...
-go test -timeout 40m ./...    # the whole suite, incl. deterministic sims; -timeout: core/chain has a ~5-min measurement test
-go test -short ./...          # what CI runs (the measurement tests are skipped under -short)
+go test -timeout 60m ./...    # the whole suite; ./e2e alone takes up to 45 minutes
+go test -short ./...          # quick: skips the long measurements and e2e, which CI also runs
 go vet ./... && gofmt -l .     # must be clean
 go test -bench . ./core/...    # throughput numbers, if you touched hot paths
 ```
@@ -34,8 +34,8 @@ churn` or `... takedown`.
 
 ## The flow
 
-Nothing reaches `main` or a release without a pull request, green CI, and
-review. The branch is protected to enforce it.
+Nothing reaches `main` or a release without a pull request and green CI. The
+branch is protected to enforce both.
 
 1. **Branch** off `main` (`feat/…`, `fix/…`, `chore/…`), or fork.
 2. **Open a PR.** CI runs automatically: `go vet`, `gofmt`, the full test
@@ -46,18 +46,21 @@ review. The branch is protected to enforce it.
    [docs/TENETS.md](docs/TENETS.md) and [docs/VISION.md](docs/VISION.md) still
    describe what the system does. They are the only two documents that govern
    this project; there are no others.
-4. **Review.** Every PR gets a maintainer review (currently
-   [@nerolabs](https://github.com/nerolabs)). Address the findings.
-5. **Merge.** Squash-merge once approved and green. Delete the branch.
+4. **Merge.** The maintainer reads and merges every pull request. There is no
+   second human reviewer yet. Address any findings; the branch is then
+   squash-merged and deleted.
 
 ## Releasing
 
-A release is a tag `v…` on `main`. The release commit does three things:
+A release is a tag `v…` on `main`. Pushing the tag builds the binaries and
+publishes them as a GitHub release. The release commit does three things:
 
-1. **Set `releaseDate`** in `cmd/silt/lightrelease.go` to the commit's date.
+1. **Raise `Number`** in `core/release/release.go` by one. Nodes compare it with a
+   network's minimum-version notice.
+2. **Set `releaseDate`** in `cmd/silt/lightrelease.go` to the commit's date.
    A light client of the release stops trusting a network's launch
    validators 30 days after it.
-2. **Checkpoint every shipped network that has handed off or is older than 30
+3. **Checkpoint every shipped network that has handed off or is older than 30
    days.** Add or move forward its entry in `releaseCheckpoints`: a recent
    epoch boundary's height and block hash, read from a node you run. Light
    clients and full nodes of the release both use it for one weak-subjectivity
@@ -65,9 +68,10 @@ A release is a tag `v…` on `main`. The release commit does three things:
    command works without a hand-made `-ws-checkpoint`. Without it, a new node
    on that network needs `-ws-checkpoint`, and a light client cannot start once
    its launch trust expires.
-3. **Ship at least every three weeks** while nodes depend on release
-   checkpoints. The period is `chain.WeakSubjectivityPeriodSeconds`, a safety
-   bound; do not lengthen it to cover a slower release cadence.
+
+Release at least every three weeks while nodes depend on release checkpoints.
+The period is `chain.WeakSubjectivityPeriodSeconds`, a safety bound; do not
+lengthen it to cover a slower release cadence.
 
 ## Commits & PRs
 

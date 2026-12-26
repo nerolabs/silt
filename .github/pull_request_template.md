@@ -3,7 +3,7 @@
 
 ## How I tested it
 <!-- Commands run, sims exercised, manual checks. CI runs the full suite. -->
-- [ ] `go test ./...` passes locally
+- [ ] `go test -short ./...` passes locally
 - [ ] `go vet ./...` and `gofmt -l .` clean
 - [ ] **Outcomes covered at all three tiers** for each major use case — **unit ·
       integration/sim · e2e/nat** — asserting the OUTCOME (does the thing achieve what

@@ -405,7 +405,7 @@ func (c *Chain) readSetTakedowns(b Block, acc *readSetAcc) {
 			}
 		}
 	}
-	// The committed revocation-log SIZE (tagRevLogSize, freeze-manifest item 1). A block that
+	// The committed revocation-log SIZE (tagRevLogSize). A block that
 	// touches the log moves that scalar by k = len(Revocations)+len(Unrevocations), and the
 	// recompute derives the post value from the PRE-state m — so m is a genuine committed read,
 	// not an output. One scalar leaf, O(1), emitted only when the log is touched (k = 0 blocks

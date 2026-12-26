@@ -3,7 +3,7 @@
 # Rolling-upgrade / on-disk-format stability, in real Docker.
 #
 # Prove a swarm survives a BINARY UPGRADE with its persisted state intact. Two
-# real silt binaries are baked into one image — an OLD tagged release (V1) and
+# real silt binaries are baked into one image — an OLDER commit (V1) and
 # HEAD (V2). The daemons start on V1 against named-volume stores, publish a
 # real erasure-coded file (and the validator commits a chain), then the SAME
 # daemons are recreated on V2 against the SAME stores. We assert:
@@ -35,10 +35,10 @@ ROOT=$(cd ../.. && pwd)
 FILE_BYTES=${FILE_BYTES:-3000000}
 # V1, the OLD version (V2 is always HEAD), defaults to e7410b53: the first commit a trusted
 # network can be upgraded in place from. Two boundaries sit before it:
-#  - #1014 (hybrid consensus) changed how a seed maps to a NodeID: `silt id -id-seed 1` is
-#    171e68f0… on every binary before it and 1f7c03ec… from it on, so a node upgraded from a
-#    pre-#1014 binary (v0.1.1 included) comes back as a different identity;
-#  - #1033 made a trusted network's genesis name its validator, and a later binary refuses a
+#  - hybrid signatures changed how a seed maps to a NodeID: `silt id -id-seed 1` is
+#    171e68f0… on every binary before them and 1f7c03ec… from them on, so a node upgraded from
+#    an earlier binary (v0.1.1 included) comes back as a different identity;
+#  - e7410b53 made a trusted network's genesis name its validator, and a later binary refuses a
 #    trusted chain whose genesis names none ("it predates -sole-proposer"). This suite's seed is a
 #    trusted validator, so from d56effe2 (the post-quantum landing) it never comes up on V2.
 # Move this default to the first release tagged after e7410b53.
@@ -79,7 +79,7 @@ V1SRC=$(mktemp -d)
 ( cd "$ROOT" && git archive "$V1_REF" | tar -x -C "$V1SRC" ) || { echo "FAIL: git archive $V1_REF"; exit 1; }
 CGO_ENABLED=0 GOOS=linux GOARCH="$(go env GOARCH)" \
   go -C "$V1SRC" build -trimpath -o "$PWD/silt-v1" ./cmd/silt \
-  || { echo "FAIL: V1 ($V1_REF) build failed — an older commit may not build with the current toolchain; see README fallback"; rm -rf "$V1SRC"; exit 1; }
+  || { echo "FAIL: V1 ($V1_REF) build failed — an older commit may not build with the current toolchain; set V1_REF to a newer one"; rm -rf "$V1SRC"; exit 1; }
 rm -rf "$V1SRC"
 docker build -q -t silt-upgrade . >/dev/null || { echo "FAIL: image build failed"; exit 1; }
 

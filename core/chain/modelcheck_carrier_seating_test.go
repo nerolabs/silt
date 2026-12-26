@@ -10,7 +10,7 @@ import (
 )
 
 // =============================================================================
-// Consensus model-check — CARRIER SEATING AGREEMENT (freeze-manifest item 14)
+// Consensus model-check — CARRIER SEATING AGREEMENT
 // =============================================================================
 //
 // THE PROPERTY. Every honest replica, given the same committed history, seats EXACTLY

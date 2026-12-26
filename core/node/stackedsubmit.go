@@ -9,7 +9,7 @@ package node
 // (chain.ValidateBondInitStep), never against the carrier, so carrying a peer's step grants the
 // carrier nothing and a forged or stale step never enters a block.
 //
-// ADMISSION. A Prove step carries a minute of sequential VDF work and k layer openings read from a
+// ADMISSION. A Prove step carries k layer openings read from a
 // real plot; a Commit step carries only a signature. A flood of Commits from fresh identities could
 // crowd joiners out of block space, so a peer's first step is admitted only once it has passed a
 // bond audit for a plot of that size (admitPeerBondInit), a proposer carries Prove steps first and
@@ -34,7 +34,7 @@ const (
 	maxPeerBondInitCommitsPerBlock = 1
 	// bondInitSubmitBurst caps the steps ONE sender may have examined per sync window. An honest
 	// initialization is 2 steps per layer (8 in all), each sent once per peer until acknowledged;
-	// a Prove step costs one layer verification and one VDF check, so 16 bounds a flooder at a
+	// a Prove step costs one layer verification, so 16 bounds a flooder at a
 	// few hundred milliseconds of loop time per window.
 	bondInitSubmitBurst = 16
 )

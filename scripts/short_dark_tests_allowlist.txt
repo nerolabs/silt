@@ -7,10 +7,10 @@
 # without `-short`, and that is ACCEPTABLE. An unreasoned row FAILS — an allowlist
 # rationale is itself a claim.
 #
-# THE ONLY LEGITIMATE REASON is that the test ASSERTS NOTHING: it is a measurement
-# harness whose output is read by a human through `t.Logf`, and whose properties are
-# gated by a separate always-on test. Such a harness cannot go RED, so running it in
-# CI buys minutes and no signal.
+# THE LEGITIMATE REASON is that the test is a MEASUREMENT: it sets no bound on the
+# numbers it prints, and a human reads them through `t.Logf`. Most of these harnesses
+# still fail if their setup breaks or a verdict is wrong; the reason names the always-on
+# test that covers those properties, where there is one.
 #
 # NOT a legitimate reason: "it is slow", "it allocates a lot", "it is a bench". A slow
 # test that ASSERTS belongs in a required job (that is what the `go` job's unshortened
@@ -26,21 +26,21 @@
 # ---------------------------------------------------------------------------
 # core/chain — the floor-box recompute cost tables
 # ---------------------------------------------------------------------------
-core/chain  TestMeasureRecomputeMatureNowFoldCost       # Pure measurement: it prints the fold-cost table at N in {10k,100k,1M} and asserts nothing. Every property is gated by TestMeasureRecomputeMatureNowFoldCost_Structural, which is always-on. Its own comment records that `go test -race -short` paid 34.4 s here for output no gate reads.
+core/chain  TestMeasureRecomputeMatureNowFoldCost       # A measurement: it prints the fold-cost table at N in {10k,100k,1M} and sets no bound on the cost. It still fails if a proof cannot be built or the fold reaches the wrong verdict; those are gated by TestMeasureRecomputeMatureNowFoldCost_Structural, which is always-on. Its own comment records that `go test -race -short` paid 34.4 s here for output no gate reads.
 core/chain  TestMeasureRecomputeMatureNowFoldCostN  # A single-point N=500k spot check that bounds the extrapolation between the 100k and 1M rungs. It logs one row and asserts no cost bound; the structural properties are asserted by TestMeasureRecomputeMatureNowFoldCost_Structural, which is always-on.
-core/chain  TestMeasureRecomputeMatureNowStreamingWin   # Pure measurement of resident-map vs streaming witness RSS and fold time at N up to 1e6, no assertions. The O(depth) streaming-witness accounting gate is TestMeasureRecomputeMatureNowStreamingWin_Structural, always-on at N=2000.
-core/chain  TestMeasureFloorBoxWholeSetWitnessSize      # Reports the marshaled witness size and heap cost at N in {10k,100k,1M} for the budget verdict; it asserts no bound. The fast structural check that does assert is TestMeasureWholeSetWitnessProofStructure, always-on.
+core/chain  TestMeasureRecomputeMatureNowStreamingWin   # A measurement of the resident map's heap and both fold times at N up to 1e6. The streaming witness size it prints is computed from the proof depth, not measured. It sets no bound on any of them, and fails if the two folds disagree. The streaming-witness size gate is TestMeasureRecomputeMatureNowStreamingWin_Structural, always-on at N=2000.
+core/chain  TestMeasureFloorBoxWholeSetWitnessSize      # Reports the marshaled witness size and heap cost at N in {10k,100k,1M}; it sets no bound on them. The fast structural check that does assert is TestMeasureWholeSetWitnessProofStructure, always-on.
 
 # ---------------------------------------------------------------------------
 # core/bond — the answer-size and verify-CPU decompositions
 # ---------------------------------------------------------------------------
-core/bond   TestMeasure_AnswerSizeBreakdown          # The byte-term decomposition of an encoded answer, printed so the compression tiers are chosen on evidence. It asserts no size bound, so it cannot go RED on drift; the encode/decode round-trip properties are covered by the always-on core/bond unit tests.
+core/bond   TestMeasure_AnswerSizeBreakdown          # The byte-term decomposition of an encoded answer, printed so the compression tiers are chosen on evidence. It sets no size bound; the encode/decode round-trip properties are covered by the always-on core/bond unit tests.
 core/bond   TestMeasure_VerifyCPUBreakdown           # Times where per-answer verify CPU goes, the term that prices every new block on the event loop. Wall-clock timings vary several-fold with the host, which is exactly why this harness asserts none of them and is read with -v.
 
 # ---------------------------------------------------------------------------
 # core/node — drain rate and the issuer-key carrier fraction
 # ---------------------------------------------------------------------------
-core/node   TestMeasure_StoreChunkDrainRate             # A ~10 s wall-clock drain-rate measurement of the store-chunk path. It reports a rate and asserts no floor; a rate assertion on shared CI hardware would be a flake, not a gate.
+core/node   TestMeasure_StoreChunkDrainRate             # A wall-clock measurement of the store-chunk drain rate over a five-second window. It fails only below 1 MiB/s, which means the harness did not drain at all; it sets no useful floor, because the rate depends on the host.
 core/node   TestIssuerKeyCarrierFractionMeasurement  # Logs the issuer-key carrier fraction for V in {2,4,8} over 2V round-robin proposals. Its own doc says "read the table, not the pass" — the fraction is an input to a design call, not a bound the code must hold.
 core/node   TestMeasure_PublishThroughputOnANormalWAN  # Simulates minutes of publish load per offered rate and prints committed rate, latency percentiles, block cadence and per-kind link load; it asserts no rate or latency bound, since the numbers are the input to sizing decisions. The mechanisms its numbers rest on are gated always-on by TestAnAttesterOneBlockBehindHoldsTheNextProposalUntilItsParentLands and TestAnEarlyOfferLetsOnlyTheDesigneeProposeAndNeverCountsAsASweep.
 core/node   TestMeasure_PublishEntryCost            # Prints a real publish entry's encoded size for several file and token shapes and the wall-clock cost of issuing and verifying a token signature; wall-clock timings vary with the host, so it asserts none of them. The relay budget it sizes is gated always-on by TestEntrySubmitBudgetsARelayingValidatorAboveAClient.

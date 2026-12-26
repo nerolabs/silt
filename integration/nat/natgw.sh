@@ -11,7 +11,7 @@ set -e
 # gateway works even when run by hand.
 sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true
 
-# TCP hole-punching (#27) sends "crossing" SYNs that a stock NAT gateway drops:
+# TCP hole-punching sends "crossing" SYNs that a stock NAT gateway drops:
 # reverse-path filtering sees the asymmetric path, and conntrack treats the
 # simultaneous-open SYN as out-of-window/invalid. Loosen both so a real cone
 # NAT's punch behaviour shows through (a home router that permits hole-punching
@@ -27,7 +27,7 @@ sysctl -w net.netfilter.nf_conntrack_tcp_loose=1 2>/dev/null || true
 # traffic flows but unsolicited inbound to the LAN has nowhere to go: NAT.
 #
 # NAT_MODE selects how the external port is chosen — the property that decides
-# whether hole-punching (#27) can work:
+# whether hole-punching can work:
 #  cone (default): preserve/reuse the source port → the same internal (ip,port)
 #  maps to a stable external port across destinations (endpoint-independent),
 #  so a peer can reuse the mapping the relay observed → PUNCHABLE.

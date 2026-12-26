@@ -8,7 +8,7 @@ import (
 )
 
 // The hand-off needs a strict majority of the genesis anchors bonded (anchorMajorityIn): at the latch,
-// and again at the boundary that freezes the set (the council's Must). The fixture has five anchors
+// and again at the boundary that freezes the set. The fixture has five anchors
 // (a majority is three) and three strangers whose bonds meet the maturity bar. Every block after the
 // genesis commits through the node's own door and is reproduced by a floor box fed the production
 // witness bundle (commitAndBox), so the node and the box agree at every height, the latch and the

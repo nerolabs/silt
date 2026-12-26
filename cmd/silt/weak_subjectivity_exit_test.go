@@ -31,7 +31,7 @@ func TestAWeakSubjectivityGapExitsWithTheRemedy(t *testing.T) {
 		if !errors.As(err, &ee) || ee.ExitCode() == 0 {
 			t.Fatalf("%s: the daemon must exit non-zero on a weak-subjectivity gap, got %v\n%s", which, err, out)
 		}
-		for _, want := range []string{"refusing to sync", "weak subjectivity", "-ws-checkpoint", "any node prints one", which} {
+		for _, want := range []string{"refusing to sync", "weak subjectivity", "-ws-checkpoint", "any node that keeps the chain prints one", which} {
 			if !strings.Contains(string(out), want) {
 				t.Fatalf("%s: the exit must print the remedy (missing %q):\n%s", which, want, out)
 			}
@@ -55,7 +55,7 @@ func TestTheDaemonInstallsTheWeakSubjectivityExit(t *testing.T) {
 	}
 }
 
-// TestChainStatusPrintsACheckpoint: the join docs' "any node prints one" is `silt chain-status`'s
+// TestChainStatusPrintsACheckpoint: the join docs' "any node that keeps the chain prints one" is `silt chain-status`'s
 // checkpoint line, HEIGHT:HASH of the head, in the form -ws-checkpoint parses.
 func TestChainStatusPrintsACheckpoint(t *testing.T) {
 	dir := t.TempDir()

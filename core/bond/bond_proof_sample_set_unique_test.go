@@ -9,7 +9,7 @@ import (
 	"github.com/nerolabs/silt/ports"
 )
 
-// THE SAMPLE SET HAS ONE VALUE (red team R3-5, R3-6, ported from the VDF era).
+// THE SAMPLE SET HAS ONE VALUE.
 //
 // The labels a space-time answer opens are drawn from one hash of the seed label (sampleNonce
 // over challengeSeedST). The only input a prover controls is the seed label it carries, so the

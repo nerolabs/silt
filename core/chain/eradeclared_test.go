@@ -7,7 +7,7 @@ import (
 	"github.com/nerolabs/silt/core/hybridsig"
 )
 
-// THE DECLARED-ERA GATES (freeze manifest item 19, second clause: "the daemon prints its declared
+// THE DECLARED-ERA GATES ("the daemon prints its declared
 // max block era at start-up"). The first clause — the era a chain OBSERVES — shipped in and is
 // gated in erastate_test.go. These gates cover the other number and, above all, the PAIR.
 //

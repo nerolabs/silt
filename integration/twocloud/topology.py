@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """topology.py (two-cloud) — SCAFFOLD.
 
-Assigns the 13-node topology across GCP + AWS and emits:
+Assigns an 11-node topology across GCP + AWS and emits:
   topology.json            — combined map; each node carries a `cloud` (gcp|aws) field
                              the unified lib.sh router dispatches on, plus its role/seed/
                              nodeid and a `public_ip` (a PLACEHOLDER until phase-0 reserves
-                             real static IPs — see README §3).
+                             real static IPs).
   gcp.nodes.json           — the GCP subset, shaped for cloudtest/terraform's var.nodes.
   aws.nodes.json           — the AWS subset, shaped for awstest/terraform's var.nodes.
 
@@ -22,7 +22,7 @@ import json, os, shlex, subprocess, sys
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SILT_BIN = os.environ.get("SILT_BIN", "go run ./cmd/silt")
 
-# ── The node table + DEFAULT cloud split (README §4): validators on BOTH clouds so
+# ── The node table + DEFAULT cloud split: validators on BOTH clouds so
 #  quorum crosses the provider boundary; boot/registry + relay on GCP (public); the
 #  natted pair on AWS (reaching the GCP relay over the internet — real cross-provider
 #  NAT traversal). Override any assignment with SPLIT="nat-1=gcp,val-c=gcp".
@@ -105,7 +105,7 @@ def main():
         f"topology(two-cloud): {len(nodes)} nodes — {g} on GCP, {a} on AWS; "
         f"{len(validators)} validators (quorum {combined['meta']['quorum']}); "
         f"wrote topology.json + gcp.nodes.json + aws.nodes.json\n")
-    sys.stderr.write("  SCAFFOLD: public_ip fields are placeholders — wire phase-0 reservation + argv rebind (README §3/§6).\n")
+    sys.stderr.write("  SCAFFOLD: public_ip fields are placeholders — wire phase-0 reservation + argv rebind.\n")
 
 
 if __name__ == "__main__":

@@ -1,26 +1,30 @@
 # silt — the release candidate list
 
-> **Status as of 4 December 2026 (main).** This file is the project's working record, kept with its
-> history. Dated passages describe the state on their date; later work may have changed it. What
-> holds today:
+> **Status, checked against the code on 26 December 2026.** This file is the project's working
+> record, kept with its history. A passage describes the state on its date. An item often keeps an
+> older "undriven", "not held" or "ships disclosed" passage beside a newer verdict: the newest dated
+> passage is the current one. What holds today:
 >
-> - **Every item is held or done** except item 2, whose demand and diversity arms are unwired by
->   design (see the item).
-> - **Since 30 November:** the second blind red team ran on 1 December. Its findings are fixed;
->   the fixes have not been re-tested by anyone else. Built after that pass, and not yet
->   red-teamed: stacked bonds, the light client that settles delivery without holding the chain,
->   and the fix that stops a peer from replacing a new node's genesis.
+> - **Most items are held or done. Four are not:**
+>   - Item 2: the demand and diversity arms are unwired by design (see the item).
+>   - Item 5: `integration/run-all.sh` runs 18 Docker suites, and each has a nightly job. No single
+>     command reproduces every gate on this list.
+>   - Item 6: the second blind red team ran on 1 December and broke all three claims. Its findings
+>     are fixed; the fixes have not been re-tested by anyone else.
+>   - Item 22: not every item is named in a cloud scenario.
+> - **Built after that pass, and not yet red-teamed:** `README.md` keeps the list, under
+>   "Break it".
 > - **Field:** sheet `18e56b73-90217` passed 39 rows with one gap, the serve-skim row, which the
 >   harness's 90-second window could not reach; sheet `1c7bdc07-42887` then passed it, 33 rows with
 >   no gap and no fail.
-> - **What is open today** is the list under "Known open, carried rather than closed", rewritten on
->   4 December to match the code. The two September entries it used to carry are closed; their
+> - **What is open today** is the list under "Known open, carried rather than closed", checked
+>   against the code on 26 December. The two September entries it used to carry are closed; their
 >   text is kept below that list as history.
 
-> **The plan again.** silt was mothballed 2026-09-22 and resumed in November 2026. The
+> **The plan.** The
 > September snapshots below are kept, including every eliminated candidate and every wrong
-> prediction, because the next attempt starts from the evidence rather than from a summary of
-> it; each item's status line says what holds now. An item is done when it is held. None ships
+> prediction, because later work starts from the evidence rather than from a summary of
+> it. An item is done when it is held. None ships
 > disclosed: the owner ruled on 2026-11-26 that every item is held or fixed before launch, not
 > shipped with a disclosure. silt is still experimental, unaudited 0.x software.
 
@@ -31,8 +35,9 @@ Every item carries a done-condition, the evidence tiers it must clear, and a gat
 is proven RED before its fix. A gate that was never red is a comment, not evidence — so
 each one also carries a vacuity guard proving its fixture could fail.
 
-**The date: 2026-09-27.** Anything not green on that date ships disclosed rather than fixed.
-*(The date lapsed unmet — work stopped on 2026-09-22 and nothing shipped.)*
+**The September date: 2026-09-27.** The rule then was that anything not green on that date ships
+disclosed rather than fixed. The date passed and nothing shipped. The ruling of 2026-11-26 above
+replaces the rule.
 
 **The verdict this list ships toward is not on it.** An external adversary — given the
 artifact and the claims, but not the rationale — returns DENIED on publish-to-identity
@@ -59,7 +64,7 @@ that was seen red before the fix and asserts a stall after it.
 handoff, phase follows applied history rather than delivery order, and the one-way shed does
 not re-arm under fork adoption.
 
-**2. Forging N standings costs N×, with no arm passing vacuously.** ⚠ *three of five axes deny, each driven to the integration tier; the README disclosure is the owner's call*
+**2. Forging N standings costs N×, with no arm passing vacuously.** ⚠ *three of five axes deny, each driven to the integration tier; the other two are unwired by design*
 *Done:* every arm paired with a positive control **on its own axis**. The bond and
 possession arms pass. The demand and diversity arms do not construct, and are reported
 **unwired** rather than denied.
@@ -206,9 +211,9 @@ The demand half is now measured end to end: `core/node/TestSelfDealtDemandIsAStr
 drives a paid, fully settled self-dealt wash on the node path, with the server witnessing every
 increment (the control), and it costs the operator exactly the skim. The structural half is
 `internal/depcheck`'s standing firewall, which now names `core/demand`: it goes red if `core/chain`
-reaches it. Diversity's mechanism exists as the DHT address cap, which ships in SHADOW mode and keys
-on /24s only, not ASes. Turning it on, AS keying and relabelling the two census verdicts wait on the
-owner (four decisions, in the 2026-11-27 report).
+reaches it. Diversity's mechanism exists as the DHT address cap, which ships in SHADOW mode: it
+counts what it would refuse and refuses nothing. It keys on IPv4 /24s (the width can be changed) and
+IPv6 /32s, not on ASes. Turning it on and AS keying are not decided.
 
 **3. The shipped default is the defended configuration, and the stock binary runs.** ✅ *the defended half is gated; "reaches serving" is unreachable BY DESIGN and the condition is restated — the owner SIGNED OFF the restated condition on 2026-11-29; 2026-11-27: an anchor launch no longer needs -mature-validators (derived, 4)*
 *Done:* every defence this list demonstrates runs flagless; the stock EDGE node reaches serving on
@@ -232,8 +237,8 @@ against the built binary 2026-09-15, the stock validator posture meets TWO refus
    exits: *"refusing to start — an untrusted objective validator with no cold-start scaffolding
    would treat itself as mature from genesis (no anchor co-sign), letting a young or Sybil quorum
    self-certify and capture."* That is the M0 cold-start capture defence working. The remedies it
-   names — `-anchors`, `-mature-validators`, `-ws-checkpoint` — carry NETWORK-SPECIFIC values, so
-   no shipped default can supply them. A validator that started without them would be the exact
+   names carry NETWORK-SPECIFIC values, so no shipped default can supply them. (Since 2026-11-27
+   `-mature-validators` is derived, 4, when `-anchors` names a launch set.) A validator that started without them would be the exact
    quiet capture this list's third claim denies.
 
 So "the stock binary runs" is true of the edge node and correctly FALSE of the validator, and the
@@ -242,9 +247,10 @@ substantive one is no longer hidden behind it — and, as predicted, it did not 
 wording true. Nothing can: that is the point of the second refusal.
 
 *DRIVEN, and newly gated:* `TestShippedDefaultLane_EveryDefenceIsOnBeforeAnyFlag` starts the stock
-validator posture with nothing but the role selector and requires five defences to announce
+validator posture with nothing but the role selector and requires eight defences to announce
 themselves ARMED — the anti-release bond floor, the objective re-challenge TTL, Byzantine quorum
-sizing, the operator split margin, and the epoch freeze cadence — each naming its own override in
+sizing, the operator split margin, the epoch freeze cadence, the faucet rate limit, the maturity
+floor of bonded storage and the maturity window — each naming its own override in
 the same line. It reads the daemon's own output rather than the flag table, because a default read
 from a flag declaration cannot see a value DERIVED at start-up from the swarm's trust posture, which
 is what the floor and the TTL are. Red under ablation twice: a defence that stops defaulting ON, and
@@ -259,7 +265,7 @@ item from claiming more than it drove.
 
 *TOKENS AND THE FAUCET DEFAULT ON, 2026-11-26 (owner decision).* An untrusted (objective) validator
 now requires publish tokens unless told otherwise — ⌊(n−1)/3⌋+1 signatures of its n launch anchors,
-never fewer than two, so at least one honest issuer signs and charges every token — and publishers
+never fewer than two unless there is only one anchor, so at least one honest issuer signs and charges every token — and publishers
 learn the requirement from the validators' canonical-issuer answer and acquire tokens on their own,
 from the CLI and from the web UI. The faucet is rate-limited by default on the same validators: a
 bucket of 64 starter grants refilled at 64 an hour, inside the guard's admissible ceiling of 327,
@@ -319,7 +325,7 @@ exemption excused moves, nobody re-read the rule against what replaced it.
   and they collide with real domain names here; a gate that fires on a domain term teaches people to
   work around it. Their absence is a limit of the gate, written into its own header.
 
-**5. One command from a clean clone reproduces every gate.** ⚠ *all five causes CLOSED (three were product defects); 11 of 12 gate suites pass locally + 22/22 in cloud; `churn` is undrivable in this environment*
+**5. One command from a clean clone reproduces every gate.** ⚠ *not one command: `integration/run-all.sh` runs the 18 Docker suites, and the unit, e2e, impaired-network and cloud gates have their own commands. In September all five causes of red suites were closed (three were product defects)*
 *2026-11-29 — ALL 18 SUITES ACCOUNTED FOR.* Each suite ran on its own runner (the per-suite
 nightly job): 15 of 18 passed at once; `privacy` and `economy` failed on a client default fixed
 since (a token-quorum floor and `-allow-publisher` carrying both fields), and pass on a clean
@@ -606,7 +612,7 @@ structurally, so the run confirmed a green local integration rather than discove
 `go test -timeout 40m ./...` (what `release.yml` runs); its 1M-element fold-cost MEASUREMENT rung
 exceeds Go's default 10m timeout, which is a property of the invocation, not a defect.
 
-**6. The claims the adversary receives exist as an artifact.** ⚠ *cold-read 2026-11-26 by a blind adversary, which denied claims 1 and 3; every fix has LANDED (2026-11-26/27: #904, #906 for claim 1; #912, #913 for claim 3; #915 for the accountability finding); a second, independent red team re-reads them before this is held*
+**6. The claims the adversary receives exist as an artifact.** ⚠ *cold-read 2026-11-26 by a blind adversary, which denied claims 1 and 3; every fix has LANDED (2026-11-26/27: #904, #906 for claim 1; #912, #913 for claim 3; #915 for the accountability finding); the second red team (1 December) broke all three claims again; those findings are fixed and not re-tested, so this is not held*
 *Done:* an in-repo statement of the three denials in checkable form, written so a cold reader
 can construct attacks from it. `ADVERSARY.md`, at the repository root.
 *Evidence:* a cold read — by someone who has not read this list.
@@ -670,8 +676,10 @@ identity) and #906 (a serving node's provisional lane names no fetcher); claim 3
 (the anchor shed waits for a floor of bonded storage held through a sustained window, and
 ADVERSARY.md states the assumption); the accountability gap — any proposer could take a root down —
 by #915 (takedowns are curator-signed, paid and single-use). A fix is not a re-test: this item is
-held when a second red team, independent of the first, reads the fixed claims and fails to deny them.
-That run waits on the owner's Cyber Verification Program enrollment.
+held when a red team, independent of the first, reads the fixed claims and fails to deny them.
+
+*1 December 2026 — THE SECOND RED TEAM RAN, AND BROKE ALL THREE CLAIMS.* `README.md` lists each
+finding and its fix under "Break it". Nobody else has re-tested the fixes, so this item is not held.
 
 **7. No consensus state derives from a field the block hash does not cover.** ✅ *gated*
 *Done:* the seating map — which sets the maturity coefficient and decides whether the launch
@@ -825,7 +833,7 @@ that reddened it, in the same change. No test was deleted.
 | the unsigned repair claim's fetch is not budgeted (arm b) | GATE 1 (b) → `rc1SurvivorBudget` | **CLOSED** |
 | the challenge frame is not rate-limited | `TestPorChallengeRateLimitPerChallenger`, `TestRefusedPorChallengeSendsNoReply` | **CLOSED** |
 | the unsigned repair claim is judged by a node that cannot pay (arm a, the shipped-default half) | `TestRepairClaimBuysNoWorkWithoutTheEconomy` | **CLOSED** — 4,719,978 B → 0 |
-| the unsigned repair claim is unbounded PER SENDER (arm a, the count) | the per-sender pin (since 2026-11-26 the positive assertion `TestSurvivorFetchIsBoundedPerClaimant`) | open — remedy REFUTED |
+| the unsigned repair claim is unbounded PER SENDER (arm a, the count) | the per-sender pin (since 2026-11-26 the positive assertion `TestSurvivorFetchIsBoundedPerClaimant`) | **CLOSED** 2026-11-26; the first remedy was refuted |
 | the care link IS the storage-proof verification key | `TestCareLinkHolderWithZeroBytesFailsTheAudit` | **CLOSED** — the key left the scheme |
 | a data-less identity outsources the challenge to a real holder | `TestChallengeOutsourcingIsRefusedByTheProver` | **CLOSED** — Passed 1 → 0, mint 1000 → slashed |
 
@@ -1400,8 +1408,10 @@ commit the same bond and that a disk-backed plot answers a live challenge that v
 
 **16. Full history fits a volunteer.** ✅ *done*
 *Done:* the archival tier keeps every block to genesis and keeps heavy possession proofs for
-a bounded window rather than forever. Five years of full history at 100 bonded validators is
-~104 GiB, against ~30 TiB unshed.
+a bounded window rather than forever. The model gated today is five years of full history with 37
+signers (Aslan's cap of 32 bonded validators plus five anchors), inside a 600 GiB budget
+(`core/chain/trustplane_growth_budget_test.go`). It replaces an earlier estimate of ~104 GiB at 100
+validators, made for smaller proofs.
 *Why it is on this list:* a validator republishes a multi-megabyte possession proof every few
 minutes to hold its standing, so retained proof volume grows with the number of independent
 operators — making a more decentralized network one that fewer parties can archive, and the
@@ -1560,8 +1570,9 @@ adopts nothing is not that validator. Leaving the verdict withheld is the deviat
 the flip is the alignment. So this ships either green or **disclosed** — it does not ship silent.
 *Evidence:* unit → consensus model-check → e2e → field.
 
-*The change is one line,* and it is one line deliberately, so that it is reviewed on its own.
-`(*Box).Validate` (`core/chain/floorbox_box_v5.go`) ends:
+*Before the flip of 2026-11-25* (below), `(*Box).Validate` (`core/chain/floorbox_box_v5.go`) ran the
+composition and threw its Accept away. The change was one line, so that it was reviewed on its own.
+The function ended:
 
 ```go
 out, err := ValidateCommitV5(v, &b)
@@ -1570,10 +1581,10 @@ if out == Accept {
 }
 ```
 
-*It is not a missing accept path.* `ValidateCommitV5` is THE ONE accept composition: the full node
-runs it over `liveView` at both write entries and accepts on Accept; the box runs the same function
-over `provenView` and throws the Accept away. `StateView` is sealed, so there is no third door. A
-VALIDATED verdict in the field suite means the composition already reached accept and this line
+*It was not a missing accept path.* `ValidateCommitV5` is THE ONE accept composition: the full node
+runs it over `liveView` at both write entries and accepts on Accept; the box ran the same function
+over `provenView` and threw the Accept away. `StateView` is sealed, so there is no third door. A
+VALIDATED verdict in the field suite meant the composition had reached accept and this line
 suppressed it.
 
 *It is the owner's call, not a builder's,* under the frozen-format immutable: it changes which
@@ -1636,8 +1647,8 @@ bar, not a refactor.
    commitment that SURVIVES pruning, which is a FORMAT change and therefore a new era, not a
    validity tightening. That does not happen before 2026-09-27.
 
-*THE CONSEQUENCE, STATED PLAINLY.* This item ships **disclosed rather than fixed**, which is what
-the date's stopping rule asks of anything not green. The floor box audits and reports; it adopts
+*THE CONSEQUENCE IN SEPTEMBER, since replaced by the flip below.* This item was to ship **disclosed
+rather than fixed**, which is what the September date's rule asked of anything not green. The floor box audits and reports; it adopts
 nothing and advances no head; and the release says so rather than letting "validated" be read as
 "participating". `VISION.md` calls the witness-validating posture settled with "same security as a
 tree-holding node" — that is the destination, and at this release the box does not reach it. The
@@ -1669,8 +1680,8 @@ so every write a registration makes is a point the box derives and proves (class
 `floorbox_recompute_stateroot_issuerkey_v5.go`). The differential matches on all eighteen blocks.
 
 *THE FLIP, 2026-11-25.* `(*Box).Validate` returns the composition's verdict. Landed with it: the
-anchor rule (precondition 3) — the daemon refuses `-floor-box` without `-ws-checkpoint`, and the
-trust-on-first-use path is gone — and the box asking its providers to hold the pinned head while it
+anchor rule (precondition 3) — the daemon refuses `-floor-box` without a checkpoint, from
+`-ws-checkpoint` or from the release itself, and the trust-on-first-use path is gone — and the box asking its providers to hold the pinned head while it
 waits (a provider keeps snapshots only for heads it was asked about, so without it the block above a
 checkpoint found no provider able to witness its pre-state). Evidence: unit (the differential, the
 cold auditor accepting what its witness covers and never a forged root); e2e
@@ -1684,10 +1695,9 @@ relaunched as a floor box with no replica, anchored on val-a's checkpoint 13, AC
 against witnesses from the validators.
 
 *What the flip does NOT deliver on its own, stated so it is not read as more:* participation.
-Nothing adopts the verdict today — `AuditAbovePin` reports and returns, the daemon prints and
-re-anchors, and no path appends a block or advances a head. Signing, head advance and pin adoption
-are separate work, explicitly out of the box's current scope. Flipping this line alone buys a true
-verdict, not a participating validator.
+The daemon moves the box's pin to each block it accepts, so the box follows the chain from its own
+verdicts (`startFloorBox` in `cmd/silt/daemon.go`). It holds no state tree, appends no block, and
+signs and proposes nothing. The flip buys a true verdict, not a participating validator.
 
 ## Tier C — field
 
@@ -2062,7 +2072,8 @@ exactly where the payload is largest, which is the consensus critical path.
 *OWED ITEM (2) WAS DRIVEN, AND THE RESULT REFRAMES IT.* The composed profile — all four conditions
 at once — was run against the full P0 gate on an impaired LOOPBACK, and the drills PASS:
 `TestBondEarnedStandingCommitsOverTCP` 27 s, `TestObjectiveConsensusCommitsOverTCP` 50 s,
-`TestPublishCommitFetchOverTCP` 48 s, `TestEquivocatorSlashedOverTCP` 42 s. **The field wedge does
+`TestPublishCommitFetchOverTCP` 48 s, `TestEquivocatorSlashedOverTCP` 42 s. (The first drill was
+retired on 7 December 2026.) **The field wedge does
 not reproduce on loopback.** The bond-standing drill carries the same ~1.5 MB registration that
 stopped the chain in the field, and it finished in 27 s.
 
@@ -2705,8 +2716,8 @@ saving — and the rate it would have been justified by is reported by the measu
 **The 2x-a-proof dropped frames are not two copies of one registration queued on one connection from
 this path**, so the lead stands open with one candidate eliminated.
 
-The publish/fetch half is done and is not affected by any of it. The chain half is NOT held today
-and none of the above holds it: if the close does not land by the date, this item ships disclosed
+In September the publish/fetch half was done and was not affected by any of it. The chain half was
+NOT held, and none of the above holds it: if the close does not land by the date, this item ships disclosed
 with the mechanism named, the repro in the tree and the route measured.
 
 *2026-11-27 — HELD, AND WHAT CHANGED SINCE THE WEDGE.* The September runs went one pass, one
@@ -2720,7 +2731,7 @@ missing source file). Still intermittent and NOT counted here: `13-validator-cra
 first sheet (the restarted validator signed h=14 but did not commit it in 300 s) and passed on the
 second; it belongs to item 13 and is tracked there.
 
-**22. Every item has a cloud-harness run.** Each item above named in a cloud scenario, with
+**22. Every item has a cloud-harness run.** ⚠ *not held: the source gates, the archive size and several other items have no cloud scenario, and no list maps item to scenario* Each item above named in a cloud scenario, with
 the gaps written down as decisions rather than left as silence.
 *field.*
 
@@ -2785,7 +2796,7 @@ This topology carries Sybils on purpose, so these numbers are an upper bound for
 not its rate.
 
 *It does NOT carry item 5's whole-suite run,* and an earlier revision of this list said it did.
-`cloudtest` drives its own scenario set against a 27-node cloud topology; item 5 is about the
+`cloudtest` drives its own scenario set against a cloud topology of 17 machines by default and more with opt-in sheets; item 5 is about the
 suites under `integration/*/run.sh`, which run sequentially on a developer box. The two are
 different artifacts and the mistake would have left item 5 assigned to something that cannot close
 it. `integration/cloudtest/` is the functional harness (23 real runs behind it);
@@ -2798,11 +2809,11 @@ reorging; takedown biting on one operator while another kept serving bit-perfect
 refusing a durable file→publisher link; bit-perfect fetch after a SIGKILL; and a worst-case RSS of
 0.22 GiB across the whole cohort. That run is also the local proof the billable pre-flight gate
 demands before any spend — it refuses to `apply` until a mechanism, a reproduction and a local
-proof are recorded, which is build-immutables #6 and #7 wired into the money path.
+proof (or a stated `n/a: <reason>`) are recorded, which is build-immutables #6 and #7 wired into the money path.
 
 *Every `apply` is still billable:* no spend, then a small smoke run, then the full topology only
-once smoke is green. Two things to know before the full tier — `TTL_MINUTES=180` self-destructs
-every VM regardless of what the harness does, and `BUDGET_AMOUNT_USD` is 0 with no billing account,
+once smoke is green. Two things to know before the full tier — with `TTL_MINUTES=180` each VM
+deletes itself after three hours, but the network and the storage bucket stay, and `BUDGET_AMOUNT_USD` is 0 with no billing account,
 so NO budget alarm is configured and the TTL is the only backstop. Verify teardown explicitly
 rather than trusting the exit trap.
 
@@ -2903,8 +2914,9 @@ existed. It was not a fifth fix; it was the precondition that keeps the next fou
 it was driven before any of them. **23 pass · 2 gap · 1 fail · 5 skip** — nothing regressed,
 `21-cross-region-cold-fetch` moved gap→pass, the one fail is the known impairment wedge and the two
 gaps are newly-visible economy rows that `ECONOMY=1` turned from skips into findings. The evidence
-is under *What "held" currently rests on* above. (Billable runs are pre-authorised, and the harness
-refuses to spend until a local proof command has exited zero — it ran the e2e repair-bounty,
+is under *What "held" currently rests on* above. (Billable runs were pre-authorised for this work only. The harness
+refuses to spend until a local proof command has exited zero, or an explicit `n/a: <reason>` is
+given — it ran the e2e repair-bounty,
 publish/fetch and equivocation drills plus the transport suite before releasing the spend.)
 
 **1 — ~~The repair judge's work is gated before it happens.~~ DONE 2026-09-19.** `handleRepairClaim`
@@ -2988,8 +3000,8 @@ the proposer reaches for.
 | propose-path cost of the node's own registration | 17.27 ms (a fresh space-time answer) | **187 µs** |
 
 The second row is a floor-box saving nobody asked for and it is worth naming: a fresh registration
-is not a lookup — it reads the seed block out of the plot, proves that leaf, evaluates the VDF and
-signs the result, on the single serialized loop, inside the propose path. Re-minting when a valid
+is not a lookup — in September it read the seed block out of the plot, proved that leaf, evaluated
+a VDF (gone since stacked bonds) and signed the result, on the single serialized loop, inside the propose path. Re-minting when a valid
 registration was already in hand spent that twice for one claim. The gate is `ValidateBondReg`, the
 same check the block itself faces, so a kept copy can never outlive the window: the control drives a
 stale one and asserts the proposer mints fresh rather than burning its turn on a block its own
@@ -3046,8 +3058,8 @@ FUNCTION where the behaviour lives in a PATH. A build that had started from the 
 added a pre-delivery broadcast the sweep was already doing, left the alignment defect untouched, and
 measured no improvement at all.
 
-**4 — A zero-byte prover fails the audit.** ⚠ *the measurement #8 demands is DONE and it picks the
-entry; the protocol is not built.* The largest piece and the one an outside adversary reaches first.
+**4 — A zero-byte prover fails the audit.** *Built since; see item 10. On 19 September the
+measurement #8 demands had picked the entry and the protocol was not built.* The largest piece and the one an outside adversary reaches first.
 It started with a floor-box measurement of the candidate schemes' PRODUCTION cost rather than a
 library choice, because build-immutable #8 disqualifies a mechanism on production cost however good
 its output — `core/por/production_cost_floor_test.go`, 2026-09-19, detail under item 10. Hash-only
@@ -3149,7 +3161,7 @@ COVERAGE is 47% (19 legs at ~1 KB against 21 that carried ~1,574,000 B). The rem
 therefore coverage, not another mechanism above the transport, and it is stated as a number for the
 first time on a run that failed.
 
-**Unsequenced, and it needs the owner's call against the four above.** Six items on this list carry no
+**Unsequenced on 19 September. Every item named here has a verdict since.** Six items on this list carried no
 verdict — 11, 12, 13, 17, 18 and 19 — and two of those silences are sharper than the rest: item 11's
 own done-condition names a live defect (published metadata leaks the exact plaintext byte count, which
 makes the padding defence a no-op), and item 19's suite sits in the opt-in tier untested while item 20
@@ -3176,18 +3188,20 @@ scale; any single run measures one point on it.
 
 ## Known open, carried rather than closed
 
-*Rewritten 4 December 2026 against main.* Each entry is open in the code today, or is a limit by
-design that the public docs state.
+*Checked against the code on 26 December 2026.* Each entry is open in the code today, or is a limit by
+design.
 
 - **How large the bonded set can grow.** Every validator receives every other validator's bond
-  renewals, so the set's size is bounded by that traffic. Field tests have run up to 14 validators
-  in one epoch. No derivation of a larger bound is in this repository.
+  renewals, so the set's size is bounded by that traffic. `-max-bonded` caps the non-anchor bonded
+  set in genesis; its default is no cap. The recorded field runs reach 14 validators in one epoch.
+  The `CAPSHEET=1` cloud sheet fills a cap of 32; no result of it is recorded here.
 - **A restarted validator can take more than five minutes to commit.** Usually it rejoins in about
   two minutes (item 13). On sheet `36ede2a8` (3 December) a restarted validator signed a height and
   did not commit it within 300 s. The cause is not yet found.
-- **The chain stops when too many validators are gone.** Before the hand-off, commits need a strict
-  majority of the launch validators. After it, they need more than two thirds of the epoch's frozen
-  bonded weight; losing more than a third stalls the chain until operators agree on a
+- **The chain stops when too many validators are gone.** Before the hand-off, with n launch
+  validators, a commit needs n − ⌊(n−1)/3⌋ participants, including a strict majority of the launch
+  validators. After it, commits need more than two thirds of the epoch's frozen
+  bonded weight; losing a third or more stalls the chain until operators agree on a
   `-liveness-recovery-height`. A floor box needs a fresh `-ws-checkpoint`. By design (standard BFT);
   `docs/OPERATING.md` says how to recover.
 - **Claim 1 stops at the network layer.** Token requests and the publish leave from the publisher's
@@ -3197,15 +3211,17 @@ design that the public docs state.
 - **Two conflicting prepares that never commit go unpunished.** Equivocation is detected on a fork
   served during sync (item 13), so a double-sign that never reaches a committed fork is not
   slashed.
-- **A chainless publisher needs two validators to agree on the issuer list.** With exactly two
-  answering and one dishonest, every chainless publish is refused. With one validator named, or
-  only one answering, its answer is taken unchecked.
+- **A chainless publisher needs two validators to agree on the issuer list.** If the lists
+  that come back conflict and no two match, the publisher asks again up to three times and then
+  refuses to publish. With one validator named, or only one answering, its answer is taken
+  unchecked.
 - **The chainless light client trusts the launch validators for 30 days.** For 30 days from the
   release date it accepts heads they certify; verified validator sets go stale after 30 days.
-  After that it continues only from a recent set or a checkpoint (decided: fail closed).
+  After that it continues only from a recent set or a checkpoint (decided: fail closed). No release
+  ships a checkpoint yet; the first network to hand off gets the first one.
 - **No caretaker, no repair.** Repair runs only on roots a node holds a care link for. Caring for
   your own publish is off by default, because it links the publish to your node. Without a
-  caretaker a file lasts until more than 6 of any 16 pieces are gone.
+  caretaker a file lasts until more than 6 of the 16 pieces of any one stripe are gone.
 - **The blind signatures are implemented here.** RSA full-domain-hash blind signing (Chaum, 1982)
   with RFC 9474's input checks, on Go's `math/big`, not an audited library.
 

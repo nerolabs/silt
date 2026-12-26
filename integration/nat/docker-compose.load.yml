@@ -1,4 +1,4 @@
-# Field test #7 — fetch-under-load / saturated relay (issue #65).
+# Field test — many concurrent fetches through a saturated relay.
 #
 # A self-contained twin of docker-compose.yml that REUSES the same Dockerfile,
 # natgw.sh and node.sh, but on its OWN networks (10.70/71/72) and image tag so

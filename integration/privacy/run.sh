@@ -5,7 +5,7 @@
 # The property, tested cynically as an OUTCOME: can an adversary get the network
 # to record WHO published a given file? A silt registry entry may carry a durable
 # `Publisher` NodeID — a permanent file→publisher link on the append-only chain
-# (the #14 / F1 privacy corner). The M0 default REFUSES to record that link. This
+# of blocks. The default REFUSES to record that link. This
 # test attacks the guarantee over a real committing chain (two `silt -validator`
 # daemons) and asserts on real `chain-status` / `committed block` / rejection
 # lines — never a string the harness echoes.
@@ -22,13 +22,14 @@
 #  is REFUSED — the validator logs chain: ErrPublisherEntry ("carries a
 #  durable Publisher") and NO new block commits. The would-be surveiller
 #  cannot make the network record the link, even asking for it directly.
-#  P3 (authorized yet unlinkable): a -token-quorum publish gathers a BLIND
-#  validator credential and COMMITS carrying no Publisher — proof of
-#  authorization without identity (the F1 fix), not merely "no link".
+#  P3 (authorized yet unlinkable): a -token-quorum publish returns a link with
+#  no publisher in its text, and COMMITS. If the link comes back but no block
+#  commits, the run is a FINDING, not a PASS. P3 reads the link text only; the
+#  committed entry's missing Publisher is what integration/economy checks.
 #
-# Usage:./run.sh # build, test, tear down; exit 0 = PASS
+# Usage: ./run.sh # build, test, tear down
 #  KEEP=1 ./run.sh # leave the last topology up to poke at
-# exit 0 = PASS; non-zero = FAIL (a real privacy regression)
+# exit 0 = PASS or FINDING (read the RESULT line); non-zero = FAIL
 # ─────────────────────────────────────────────────────────────────────────────
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -45,7 +46,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-pass=1
+pass=1; finding=0
 fail() { echo "FAIL: $*"; pass=0; }
 
 await_log() { # <dc-fn> <service> <pattern> [tries]
@@ -198,30 +199,27 @@ OUT3=$(publish dc -token-quorum 2); echo "$OUT3" | sed 's/^/    /'
 LINK3=$(echo "$OUT3" | grep -oE 'silt:v1:[A-Za-z0-9_:-]+' | head -1)
 sleep 4
 c3_after=$(commit_count dc valA)
-# GATE (not a soft NOTE): the blind-token MACHINERY must work here even though the
-# final quorum-COMMIT is cloud-scoped. A -token-quorum publish that produces a real
+# GATE: a -token-quorum publish that produces a real
 # blind credential (a silt:v1 link with NO Publisher identity) has exercised the
-# blind-signing path; only gathering the canonical signer quorum is deferred to the
-# cloud. So we split the two failure modes a soft NOTE used to merge:
+# blind-signing path. The two failure modes are kept apart:
 #  • NO blind credential minted → the blind-token path itself is broken → hard FAIL
-#  (this is the regression the previous NOTE would have hidden behind a PASS).
-#  • credential minted, no commit → cloud-scoped quorum, reported as a real measured
-#  number (not a fake green, not a fatal — P1/P2 already prove unlinkability).
+#  • credential minted, no commit → a FINDING with the measured commit counts.
 if [ -z "$LINK3" ]; then
-  fail "P3: -token-quorum publish produced NO blind credential (link empty) — the blind-signed publish path is broken, not merely cloud-scoped"
+  fail "P3: -token-quorum publish produced NO blind credential (link empty) — the blind-signed publish path is broken"
 elif grep -qiE 'publisher|pub:' <<<"$LINK3"; then
   fail "P3: -token-quorum link carries a Publisher identity ($LINK3) — authorization leaked identity, unlinkability broken"
 elif [ "${c3_after:-0}" -gt "${c3_before:-0}" ]; then
   echo "  P3 PASS: -token-quorum publish committed (commits ${c3_before}→$c3_after) carrying a blind credential ($LINK3), no Publisher identity — authorized yet unlinkable"
 else
-  echo "  P3 FINDING (cloud-scoped, exit 0): blind credential minted ($LINK3) but the block did not commit here (commits ${c3_before}→${c3_after:-0})."
-  echo "    The blind-signing path WORKED (a real unlinkable credential was produced); only gathering the"
-  echo "    canonical signer quorum is deferred to scale. Not a regression — P1/P2 prove unlinkability;"
-  echo "    the cloud test exercises the full quorum-commit path (integration/cloudtest)."
+  finding=1
+  echo "  P3 FINDING: blind credential minted ($LINK3) but the block did not commit here (commits ${c3_before}→${c3_after:-0})."
+  echo "    The credential was issued without an identity, but the authorized publish did not land."
 fi
 
 echo ""
-if [ "$pass" = 1 ]; then
+if [ "$pass" = 1 ] && [ "$finding" = 1 ]; then
+  echo "RESULT: FINDING ⚠  P0-P2 hold, but the token-authorized publish (P3) did not commit"
+elif [ "$pass" = 1 ]; then
   echo "RESULT: PASS ✅  publisher unlinkability holds: the default chain records NO durable file→publisher link (refused even when asked), the private path works bit-perfect, and a trusted deployment must OPT IN to linkage (immutable #4, refuse-to-surveil)"
 else
   echo "RESULT: FAIL ❌  (see the failing assertion(s) above)"

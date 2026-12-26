@@ -16,6 +16,7 @@ archive/
 
 # Local build + topology outputs
 silt-linux-local
+.last_run_id.local
 silt-linux-amd64
 .silt-local
 nodes.local.json

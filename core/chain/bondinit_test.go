@@ -99,7 +99,7 @@ func TestBondInitRefusesOutOfOrderAndEarlyAndForged(t *testing.T) {
 
 // TestBondInitExpiryAndCooldownBoundTheTries: a missed Prove expires the initialization, and a
 // new one cannot start until the cooldown ends. That is what bounds the challenges a cheater can
-// draw (the council's k ≥ ln(A/δ)/ε).
+// draw (k ≥ ln(A/δ)/ε).
 func TestBondInitExpiryAndCooldownBoundTheTries(t *testing.T) {
 	env := bondInitTestEnv()
 	key := hybridsig.NewKeyFromSeed(bytes.Repeat([]byte{3}, 32))

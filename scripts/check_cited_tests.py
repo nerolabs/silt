@@ -62,6 +62,7 @@ DOC_SKIP_DIRS = {"thinking", "buildlog", "reviews", "archive"}
 # External review trees, if any. Read-only, outside the repo, and skipped silently
 # when absent so CI stays hermetic.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_walk import repo_files  # noqa: E402
 
 # No external tree ships with this repo. The external-tree half of this lint is reachable
 # only through an explicit --external-root or SILT_CITED_TESTS_EXTERNAL_ROOTS.
@@ -232,12 +233,8 @@ def line_of(text: str, offset: int) -> int:
 
 
 def iter_files(base: Path, suffix: str):
-    """Walk `base` yielding files ending in `suffix`, honouring SKIP_DIRS."""
-    for dirpath, dirs, files in os.walk(base):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
-        for f in sorted(files):
-            if f.endswith(suffix):
-                yield Path(dirpath, f)
+    """Walk `base` yielding this checkout's files ending in `suffix`, minus SKIP_DIRS."""
+    yield from repo_files(base, SKIP_DIRS, suffix)
 
 
 def defined_tests() -> set:

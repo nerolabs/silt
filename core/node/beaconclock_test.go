@@ -2,7 +2,7 @@ package node
 
 import "testing"
 
-// TestAnAttesterRefusesATimestampAheadOfItsOwnClock (MFL Council Q1 condition (ii)): the skew is
+// TestAnAttesterRefusesATimestampAheadOfItsOwnClock: the skew is
 // measured against the attester's own clock, never the parent's. CONTROL: a timestamp at or
 // within the skew, and one behind the attester's clock (a lagging proposer's copy of its parent),
 // are attested.

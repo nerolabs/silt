@@ -46,7 +46,7 @@ func TestAHandOffNeedsEpochs(t *testing.T) {
 	}
 }
 
-// TestAnEquivocatingProposerCannotGatherTwoConflictingBlocks (the council's test): a Byzantine
+// TestAnEquivocatingProposerCannotGatherTwoConflictingBlocks: a Byzantine
 // proposer sends one block to some members and a conflicting one to the rest; each honest member
 // signs at most one. On a supported configuration (epochs on), no split lets both blocks gather a
 // quorum, before the hand-off (the launch rule over the anchors) or after it (the counted-weight rule

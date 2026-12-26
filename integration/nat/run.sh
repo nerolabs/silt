@@ -57,14 +57,14 @@ done
 PEERS="$RELAY_ID@10.10.0.10:4001"
 REG="$RELAY_ID@https://10.10.0.10:4003"
 
-# #27 Phase 1: a NATed node learns its PUBLIC endpoint from the relay
+# A NATed node learns its PUBLIC endpoint from the relay
 # (STUN-style). The proof that real NAT is in play: nodeA's LAN address is
 # 10.20.0.100, but the relay sees it as natA's masqueraded public IP 10.10.0.11
 # — that mapped address is what a hole-punch will aim at.
-echo "== #27 P1: nodes learn their NAT-mapped public endpoint via the relay =="
+echo "== nodes learn their NAT-mapped public endpoint via the relay =="
 obsA=$(dc exec -T nodeA sh -c 'grep -oE "observed public endpoint.*" /data/debug.log 2>/dev/null | tail -1' | tr -d '\r')
 echo "  nodeA (LAN 10.20.0.100) observed as: ${obsA:-<none>}"
-grep -q "10.10.0.11" <<<"$obsA" || { echo "FAIL: nodeA should learn its NAT-mapped public IP 10.10.0.11, not its LAN address (#27 P1)"; exit 1; }
+grep -q "10.10.0.11" <<<"$obsA" || { echo "FAIL: nodeA should learn its NAT-mapped public IP 10.10.0.11, not its LAN address"; exit 1; }
 
 echo "== publish a ${FILE_BYTES}-byte file from nodeA (behind NAT A) =="
 dc exec -T nodeA sh -c "head -c $FILE_BYTES /dev/urandom > /tmp/f.bin; sha256sum /tmp/f.bin | cut -d' ' -f1 > /tmp/f.sha; silt swarm add /tmp/f.bin -peers '$PEERS' -registry '$REG'" >/tmp/nat_add.txt 2>&1
@@ -91,13 +91,13 @@ if [ "${splices_after:-0}" -le "${splices_before:-0}" ]; then
   echo "FAIL: no relay splice observed — the fetch did not cross NAT (topology is not exercising the relay path)"; pass=0
 fi
 
-# #69: prove content survives a restart. Restart the WHOLE swarm (stores
+# Prove content survives a restart. Restart the WHOLE swarm (stores
 # persist across `restart`, but every in-memory provider record is lost), then
 # re-fetch. This only works if each holder reloads its persisted proofs and
 # re-announces its coded shards under the right column key — otherwise the
 # disk-full-of-content is invisible.
 if [ "${RESTART:-0}" = 1 ] && [ "$pass" = 1 ]; then
-  echo "== #69: restart the whole swarm (stores persist, provider records don't), then re-fetch =="
+  echo "== restart the whole swarm (stores persist, provider records don't), then re-fetch =="
   dc restart >/dev/null 2>&1
   for _ in $(seq 1 60); do
     grep -q "relay-via: registered" <<<"$(dc logs --since 2m nodeA 2>&1)" && break
@@ -110,7 +110,7 @@ if [ "${RESTART:-0}" = 1 ] && [ "$pass" = 1 ]; then
   # a loaded CI runner where 6s was sometimes too short for the record to propagate
   # before nodeB looked it up. So confirm the reload happened, then WAIT FOR THE
   # ACTUAL CONDITION: retry the re-fetch on a bounded deadline. A genuine reprovide gap
-  # still fails after it (this never masks a real #69 break — it only rides out a slow
+  # still fails after it (this never masks a real break — it only rides out a slow
   # re-announce), exactly the "retry, don't guess a timeout" discipline the product uses.
   reloaded=$(dc exec -T nodeA sh -c 'grep -oE "reloaded storage proofs.*" /data/debug.log 2>/dev/null | tail -1' | tr -d '\r')
   echo "  nodeA on restart: ${reloaded:-<no reload line>}"
@@ -122,7 +122,7 @@ if [ "${RESTART:-0}" = 1 ] && [ "$pass" = 1 ]; then
     sleep 2
   done
   echo "  re-fetch after restart got: ${GOT2:-<none>}"
-  [ "$WANT" = "$GOT2" ] || { echo "FAIL: content undiscoverable after restart within the reprovide deadline — reprovide broken (#69)"; cat /tmp/nat_get2.txt; pass=0; }
+  [ "$WANT" = "$GOT2" ] || { echo "FAIL: content undiscoverable after restart within the reprovide deadline — reprovide broken"; cat /tmp/nat_get2.txt; pass=0; }
 fi
 
 if [ "$pass" = 1 ]; then

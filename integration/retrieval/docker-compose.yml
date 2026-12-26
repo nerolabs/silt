@@ -5,13 +5,13 @@
 #  └─ client ── idle box run.sh execs ephemeral `silt swarm add/get` on
 #
 # The thing under test is not traversal or durability but DISCOVERY: as the
-# swarm grows and short-lived publisher/fetcher identities churn the DHT (#43),
+# swarm grows and short-lived publisher/fetcher identities churn the DHT,
 # can a FRESH client still find and fetch published content? run.sh publishes a
 # set of files, optionally pollutes routing with throwaway ephemeral publishes,
 # then measures the bit-perfect fetch SUCCESS RATE from fresh ephemeral clients.
 #
 # Every `silt swarm add`/`swarm get` joins with its own EPHEMERAL identity
-# (SetEphemeral — peers must not route to it, #43), so each measured fetch is a
+# (SetEphemeral — peers must not route to it), so each measured fetch is a
 # genuinely fresh fetcher doing a cold provider lookup, exactly like a new user.
 #
 # The seed's NodeID/IP aren't known until it boots, so run.sh starts the seed

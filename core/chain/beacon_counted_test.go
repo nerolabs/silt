@@ -7,7 +7,7 @@ import (
 	"github.com/nerolabs/silt/ports"
 )
 
-// THE BEACON COUNTS THE ANCHORS UNDER A THIRD AFTER THE HAND-OFF. Andrew's 4 Dec rule makes
+// THE BEACON COUNTS THE ANCHORS UNDER A THIRD AFTER THE HAND-OFF. The anchor cap makes
 // countedWeights the weight of every post-hand-off quorum and tally. The beacon's two weight reads
 // are a quorum and a tally of the same kind: the round-0 designee is drawn in proportion to
 // governing weight, and a draw closes once its distinct revealers hold more than a third of it. So

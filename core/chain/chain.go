@@ -74,12 +74,11 @@ type Config struct {
 	// its NAKAMOTO COEFFICIENT over non-anchor bonded weight is below
 	// MatureValidators — a commit ALSO needs AnchorQuorum attestations from Anchors
 	// (a declared seed set), so a Sybil quorum can't capture a young network before
-	// it decentralizes. The wheels shed MECHANICALLY on measured decentralization,
-	// never a flag day, and — unlike a one-way latch — RE-ENGAGE if decentralization
-	// later drops (the post-shed escape hatch, H4). Anchors are plural and require a
-	// threshold, so no single anchor is load-bearing (cf. R4) — and while they can
-	// gate publication on the young network (a transparent, on-chain, time-limited
-	// power), they can never do so once mature. Empty Anchors / zero AnchorQuorum =
+	// it decentralizes. The wheels shed on measured decentralization, never on a date,
+	// through a one-way latch (applyMaturityLatchAt): a later drop does not bring them
+	// back. Anchors are plural and require a threshold, so no single anchor is
+	// load-bearing. They gate publication on the young network, visibly on chain, and
+	// can never do so after the hand-off. Empty Anchors / zero AnchorQuorum =
 	// no training wheels (the default; trusted/sim deployments).
 	Anchors      map[ports.NodeID]bool
 	AnchorQuorum int
@@ -2122,11 +2121,11 @@ func New(cfg Config, rep func(ports.NodeID) int64) *Chain {
 
 // SetBondVerifier wires the objective-fork-choice bond check (F6): given a
 // registration's (pk, root, size, nonce, answer), it re-verifies the space-time
-// proof (typically bond.VerifySpaceTime with the node's VDF params). pk is the
+// proof (typically bond.VerifySpaceTime). pk is the
 // registrant's hybrid public key (BondReg.Validator) — the labeling check (G2)
 // recomputes labels from H(pk, n), so the plot is bound to this identity and
 // size, not to an attacker-chosen root. Required for Config.MinBond > 0 to take
-// effect; injected so core/chain does not depend on core/bond or core/vdf.
+// effect; injected so core/chain does not depend on core/bond.
 func (c *Chain) SetBondVerifier(f func(pk []byte, root ports.Hash, size int64, nonce uint64, answer []byte) bool) {
 	c.verifyBond = f
 }
@@ -3395,7 +3394,7 @@ func (c *Chain) applyMaturityLatchAt(h, v uint64) {
 	}
 }
 
-// THE HAND-OFF NEEDS THE FOUNDERS' ANCHORS (6 Dec 2026, rule (i), Andrew's approval). A network
+// THE HAND-OFF NEEDS THE FOUNDERS' ANCHORS. A network
 // hands off only once a strict majority of its genesis anchors, ⌊A/2⌋+1, hold a qualified bond (at or
 // above MinBond, not slashed). With stacked bonds an anchor can take a day or more to bond; without
 // this a network could freeze a set of strangers alone, and they could then leave a late anchor's
@@ -3597,8 +3596,8 @@ type C2 struct {
 // qualified, committed bonds — validators that have ATTESTED a committed block
 // (validatorsSeen, so a malicious genesis cannot DECLARE a fake-decentralized set)
 // AND still hold a live bond ≥ MinBond, minus anchors and slashed keys. It reads
-// CURRENT bonds, so a lapsed (TTL) bond drops out and the coefficient can fall —
-// re-engaging the wheels (the post-shed escape hatch). Pure function of the
+// CURRENT bonds, so a lapsed (TTL) bond drops out and the coefficient can fall.
+// That does not undo the maturity latch, which is one-way. Pure function of the
 // committed chain state.
 func (c *Chain) C2Metric() C2 {
 	sizes := make([]int64, 0, len(c.validatorsSeen))
@@ -5337,7 +5336,7 @@ func (c *Chain) rotateEpoch(h, v uint64) {
 	} else {
 		set = cloneInt64MapID(c.qualified) // normal: freeze the materialized accelerator
 	}
-	// THE HAND-OFF FREEZE checks the anchors again (the council's Must): the latch is one-way, and a
+	// THE HAND-OFF FREEZE checks the anchors again: the latch is one-way, and a
 	// bond can lapse between the latch and this boundary. If a strict majority of the genesis anchors
 	// is not in the set this boundary would freeze, the hand-off waits for the next boundary and the
 	// anchors keep governing. Only the first freeze; afterwards anchors are ordinary validators.
