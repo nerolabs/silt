@@ -77,7 +77,7 @@
   function publishingNotice(s) {
     const p = s && s.chain && s.chain.publishing;
     if (p && p.needed > 0 && !p.open) {
-      return "Publishing is not open yet: this network needs " + p.needed + " issuer signatures and only " + p.issuers + " validators can issue so far. It opens once " + p.needed + " validators can issue (anchors bonded, with their publish keys committed).";
+      return "Publishing is not open yet: this network needs " + p.needed + " issuer signatures and only " + p.issuers + " validators can issue so far. It opens once " + p.needed + " validators can issue. An anchor can before it bonds, once its publish key is on the chain.";
     }
     return "";
   }

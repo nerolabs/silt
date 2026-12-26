@@ -99,7 +99,7 @@ func (h *Host) Publish(ctx context.Context, e ports.Entry) error {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	return fmt.Errorf("chainhost: entry %s not committed within %s (submitted to the mempool; still pending)", e.Root, timeout)
+	return fmt.Errorf("chainhost: entry %s not committed within %s; it may still commit", e.Root, timeout)
 }
 
 // PublishAsync is the async publish path. It runs the SYNCHRONOUS local
@@ -154,16 +154,18 @@ func (h *Host) PublishAsync(_ context.Context, e ports.Entry) error {
 			// from the chain by Lookup/PublishStatus, and a client re-submission
 			// (a fresh PublishAsync) is a mempool-dedup no-op that re-broadcasts
 			// to any proposer that lost it.
-			if h.forward != nil {
-				forwarded = true // handed over below, off this node's loop and identity
-			} else {
-				// With no room here the entry still goes to the other proposers, but none of them
-				// has answered yet, so the client is told to send it again rather than that it is
-				// queued. Sending it again once it has committed answers as published.
-				if h.Node.EntryQueueFull(e) {
-					vErr = fmt.Errorf("%w: this validator's publish queue is full", ports.ErrEntryRetryLater)
-				}
+			// Every proposer is sent every entry, so a full queue here means theirs are full too.
+			// The client is told to send it again rather than that it is queued. Sending it again
+			// once it has committed answers as published.
+			full := h.Node.EntryQueueFull(e)
+			if full {
+				vErr = fmt.Errorf("%w: its publish queue is full", ports.ErrEntryRetryLater)
+			}
+			switch {
+			case h.forward == nil:
 				h.Node.SubmitEntry(e, h.Broadcast)
+			case !full:
+				forwarded = true // handed over below, off this node's loop and identity
 			}
 			done()
 			return

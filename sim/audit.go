@@ -50,6 +50,8 @@ type AuditResult struct {
 	Root          ports.Hash
 	Report        node.AuditReport
 	LiarsCaught   int // liars with at least one failed audit
+	LiarsPassed   int // liars that passed any audit (want 0)
+	LiarsMissed   int // liars no challenge reached: they held no piece the sweep asked for
 	LiarsNegative int // liars slashed below zero balance
 	HonestFailed  int // honest providers that failed any audit (want 0)
 	Retrieved     bool
@@ -59,9 +61,9 @@ type AuditResult struct {
 
 func (r AuditResult) String() string {
 	return fmt.Sprintf(
-		"audit: seed %d | %d challenges: %d passed, %d failed | liars caught %d, in debt %d | honest failures %d | file retrievable: %v",
+		"audit: seed %d | %d challenges: %d passed, %d failed | liars caught %d, in debt %d, passed %d, never challenged %d | honest failures %d | file retrievable: %v",
 		r.Seed, r.Report.Challenges, r.Report.Passed, r.Report.Failed,
-		r.LiarsCaught, r.LiarsNegative, r.HonestFailed, r.Retrieved)
+		r.LiarsCaught, r.LiarsNegative, r.LiarsPassed, r.LiarsMissed, r.HonestFailed, r.Retrieved)
 }
 
 func Audit(seed int64, o AuditOpts) (AuditResult, error) {
@@ -125,10 +127,16 @@ func Audit(seed int64, o AuditOpts) (AuditResult, error) {
 		res.Report.Failed, ledger.AuditSlash, res.Report.NoTruth, res.Report.Unaudited))
 
 	for _, nd := range cl.Nodes {
-		_, failed := ledger.Audits(nd.ID())
+		passed, failed := ledger.Audits(nd.ID())
 		if liar[nd.ID()] {
 			if failed > 0 {
 				res.LiarsCaught++
+			}
+			if passed > 0 {
+				res.LiarsPassed++
+			}
+			if passed+failed == 0 {
+				res.LiarsMissed++
 			}
 			if ledger.Balance(nd.ID()) < 0 {
 				res.LiarsNegative++

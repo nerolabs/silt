@@ -80,6 +80,14 @@ func TestHonouredTakedownCarriesAReceiptAnAuditorVerifies(t *testing.T) {
 	c := startDaemon(t, "takedown-C", cArgs()...)
 	c.waitFor(t, reBootstrap, 20*time.Second)
 
+	// S is an ordinary storage node, not a validator, whose operator follows the first curator. It
+	// keeps no replica unless something needs one; honouring a listing does.
+	storeS := t.TempDir()
+	s := startDaemon(t, "takedown-S", "-join", "-bootstrap", bootstrapA, "-listen", "127.0.0.1:0", "-store", storeS,
+		"-honor-curators", idCur1, "-capacity", "1G", "-mdns=false", "-id-seed", "4888")
+	s.waitFor(t, regexp.MustCompile(`takedowns: honouring the on-chain takedowns of 1 curator`), 30*time.Second)
+	s.waitFor(t, reBootstrap, 30*time.Second)
+
 	publish := func(seed int64) (string, []byte) {
 		src := filepath.Join(t.TempDir(), "payload.bin")
 		want := make([]byte, 192<<10)
@@ -131,6 +139,10 @@ func TestHonouredTakedownCarriesAReceiptAnAuditorVerifies(t *testing.T) {
 	}
 	if m1[1] != idCur1 {
 		t.Fatalf("the honoured takedown names curator %s, want %s", m1[1], idCur1)
+	}
+	ms := waitForInLog(t, filepath.Join(storeS, "debug.log"), reHonoured(h1.Root), 90*time.Second)
+	if ms[1] != idCur1 || ms[2] == "0" {
+		t.Fatalf("the storage node honoured curator %s and dropped %s chunks; want curator %s and at least one chunk", ms[1], ms[2], idCur1)
 	}
 	// A curator B does not follow lists h2 FIRST; then a followed curator lists it. B honours in
 	// log order, so had it honoured the unfollowed listing its line would come first, naming 4885.

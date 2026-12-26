@@ -67,7 +67,7 @@ var (
 	ErrEntryRefused = errors.New("entry refused")
 	// ErrEntryRetryLater means a validator could not check the entry yet (a token signer's
 	// issuer key it does not hold, say): not a refusal, and the same entry may succeed on retry.
-	ErrEntryRetryLater = errors.New("entry not checked yet; retry")
+	ErrEntryRetryLater = errors.New("this validator can't take the entry yet; retry")
 	ErrStoreFull       = errors.New("store capacity exhausted")
 )
 

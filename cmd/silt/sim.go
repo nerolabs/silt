@@ -201,8 +201,10 @@ func cmdSim(args []string) error {
 		if err != nil {
 			return err
 		}
-		if res.LiarsCaught < o.Liars {
-			return fmt.Errorf("only %d of %d liars caught (seed %d reproduces this)", res.LiarsCaught, o.Liars, *seed)
+		// A liar that held no piece of this file is never asked, so the test is that every liar the
+		// sweep challenged was caught, and none passed.
+		if res.LiarsPassed > 0 || res.LiarsCaught+res.LiarsMissed < o.Liars || (o.Liars > 0 && res.LiarsCaught == 0) {
+			return fmt.Errorf("%d of %d liars caught, %d passed an audit, %d never challenged (seed %d reproduces this)", res.LiarsCaught, o.Liars, res.LiarsPassed, res.LiarsMissed, *seed)
 		}
 		return nil
 
