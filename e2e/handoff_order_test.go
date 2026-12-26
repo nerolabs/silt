@@ -1,8 +1,8 @@
 package e2e
 
-// THE HAND-OFF WAITS FOR SLOW ANCHORS, AND THE CHAIN COMMITS PAST IT (rule (i),
-// deploy/pq/HANDOFF-ORDER.md). The hand-off freezes the bonded set. With stacked initialization
-// bonds land in a variable order, so the joiners can be bonded while the anchors are not. Rule (i)
+// THE HAND-OFF WAITS FOR SLOW ANCHORS, AND THE CHAIN COMMITS PAST IT (anchorMajorityIn).
+// The hand-off freezes the bonded set. With stacked initialization
+// bonds land in a variable order, so the joiners can be bonded while the anchors are not. The rule
 // holds the hand-off until a strict majority of the genesis anchors is bonded, at the latch and at
 // the freeze; until then the anchors govern and the chain keeps committing.
 //

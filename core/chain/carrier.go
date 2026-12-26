@@ -346,8 +346,8 @@ func carrierSigsDigest(lc []Attestation) ports.Hash {
 }
 
 // carrierPreimage is how a v5 block's hash commits its LastCommit carrier: every entry with its
-// signature removed (signer id, round, phase), plus ONE digest over the signatures. That is the
-// council's Must 1 (2026-12-05 consult): the block's hash commits its full content and still
+// signature removed (signer id, round, phase), plus ONE digest over the signatures. So
+// the block's hash commits its full content and still
 // recomputes once the signatures are shed, because a shed block keeps the entries and the digest.
 //
 // A whole carrier derives the digest from its signatures; a shed one (every Sig removed) supplies
@@ -392,8 +392,7 @@ var ErrCarrierShedForm = errors.New("chain: LastCommit carrier is in its shed (s
 
 // ShedCarrierSignatures returns b with its carrier's signatures removed and their digest stored: the
 // storage form a retention policy could keep. It hashes exactly as b does. It is the format's
-// capability, not a policy: no node path sheds a carrier today (2026-12-05 council consult: shedding
-// is accepted in principle, not built).
+// capability, not a policy: no node path sheds a carrier today.
 func (b Block) ShedCarrierSignatures() Block {
 	if b.Version < BlockVersionWitnessable || len(b.LastCommit) == 0 || b.LastCommitSigsDigest != nil {
 		return b

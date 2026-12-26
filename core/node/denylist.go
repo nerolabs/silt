@@ -86,10 +86,66 @@ func (n *Node) isDenied(root ports.Hash) bool {
 func (n *Node) WouldDeny(root ports.Hash) bool { return n.isDenied(root) }
 
 // chunkDenied reports whether a held chunk belongs to a denied root
-// (known via the storage proof the chunk arrived with).
+// (known via the storage proof the chunk arrived with). While a restart is still loading the
+// resident index, a piece missing from it is looked up in the proof store: the purge of taken-down
+// pieces waits for that load, and until it runs this answer is all that withholds them.
 func (n *Node) chunkDenied(id ports.ChunkID) bool {
-	m, ok := n.proofMeta[id]
-	return ok && n.isDenied(m.Root)
+	if m, ok := n.proofMeta[id]; ok {
+		return n.isDenied(m.Root)
+	}
+	if !n.proofsLoading && !n.proofsUnread[id] {
+		return false
+	}
+	p, ok, err := n.proofs.Get(id)
+	if err != nil {
+		return n.honoursTakedowns() // which file it belongs to is unknown, so it is withheld
+	}
+	// Only an answer. Indexing the piece here would put it ahead of the load, where a takedown could
+	// purge it before the load reaches it.
+	return ok && n.isDenied(p.Root)
+}
+
+// retryUnreadProofs reads again the proofs the load could not read, once that load is over. A piece
+// whose proof now reads is indexed, so it is announced under its own key, or purged if its file is
+// taken down. One still unreadable stays withheld until the next sweep.
+func (n *Node) retryUnreadProofs() {
+	if n.proofsLoading {
+		return
+	}
+	for id := range n.proofsUnread {
+		p, ok, err := n.proofs.Get(id)
+		if err != nil {
+			continue
+		}
+		held, err := n.store.Has(bg(), id)
+		if err != nil {
+			continue
+		}
+		delete(n.proofsUnread, id)
+		if !ok || !held {
+			continue // a proof whose piece is gone says nothing is held
+		}
+		n.proofMeta[id] = metaOf(p)
+		if n.isDenied(p.Root) {
+			n.dropHosted(id)
+		}
+	}
+}
+
+// honoursTakedowns reports whether this node takes anything down: a list of its own, or takedowns
+// on its chain that it follows.
+func (n *Node) honoursTakedowns() bool {
+	return (n.denylist != nil && n.denylist.Len() > 0) || n.honorChainRevocations || len(n.honorCurators) > 0
+}
+
+// announceDenied is chunkDenied for the announce sweep, which goes over every piece held and so
+// cannot read each proof from disk. While the index loads, a node that honours takedowns leaves out
+// every piece it can't place yet. The daemon announces again when the load ends.
+func (n *Node) announceDenied(id ports.ChunkID) bool {
+	if m, ok := n.proofMeta[id]; ok {
+		return n.isDenied(m.Root)
+	}
+	return (n.proofsLoading || n.proofsUnread[id]) && n.honoursTakedowns()
 }
 
 // EnforceDenylist sweeps everything the node holds and physically drops
@@ -117,4 +173,11 @@ func (n *Node) EnforceDenylist() int {
 		}
 	}
 	return purged
+}
+
+func (n *Node) noteUnreadProof(id ports.ChunkID) {
+	if n.proofsUnread == nil {
+		n.proofsUnread = make(map[ports.ChunkID]bool)
+	}
+	n.proofsUnread[id] = true
 }

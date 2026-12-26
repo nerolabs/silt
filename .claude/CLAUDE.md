@@ -2,11 +2,7 @@
 
 ## Status
 
-Active. silt was mothballed from 2026-09-22 and resumed in November 2026; on 2026-11-26 the
-owner took it out of mothball with one goal: launch it, as a completed product, to its first
-community. `docs/MOTHBALLED.md` is now history — it records where the work stood in September
-and which confidently-written claims were later falsified, and it is worth reading for that.
-Every dated claim in the record is a snapshot; re-run the command that produced a number
+Active. The goal is to launch silt, as a completed product, to its first community. Every dated claim in the record is a snapshot; re-run the command that produced a number
 before reasoning from it.
 
 The launch bar is the RC list with every item held — built, not disclosed — and the external
@@ -26,8 +22,7 @@ canon, and it is expected to be cut apart.
 
 Build the vision. Honor the tenets. Decide for yourself.
 
-The release-candidate date of 2026-09-27 lapsed unmet. The list is the plan again: an item is
-done when it is held, and none ships disclosed.
+An item on the release-candidate list is done when it is held, and none ships disclosed.
 
 ## Code carries no process
 

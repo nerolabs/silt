@@ -17,7 +17,7 @@ import (
 // none either.
 func TestTheOperatorIsToldWhenPublishingOpens(t *testing.T) {
 	closed := publishingLine(node.PublishingReadiness{Needed: 2, Issuers: 1})
-	for _, want := range []string{"not open yet", "needs 2 issuer signature", "only 1 validator(s) can issue so far", "anchors bonded"} {
+	for _, want := range []string{"not open yet", "needs 2 issuer signature", "only 1 validator(s) can issue so far", "before it bonds"} {
 		if !strings.Contains(closed, want) {
 			t.Fatalf("the not-open line must say %q: %s", want, closed)
 		}

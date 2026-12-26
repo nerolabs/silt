@@ -6,7 +6,7 @@
 # STATUS: SCAFFOLD. The phase structure, the split, the shared-scenario wiring, and the
 # teardown-both are here; the phases marked TODO (phase-0 public-IP reservation + the
 # argv rebind + the per-cloud terraform apply with node subsets) need both substrates
-# and real creds — see README §3/§6. Running it today stops at the first TODO.
+# and real creds. Running it today stops at the first TODO.
 set -euo pipefail
 FT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$FT_DIR/../.." && pwd)"
@@ -49,7 +49,7 @@ gen_topology() {
 # the addresses back into $FT_DIR/reservations.json { name: public_ip }. Natted nodes get
 # none. This is what lets phase 1 attach a KNOWN public IP and the argv reference it.
 reserve_ips() {
-  echo "==> phase 0: reserve cross-provider public IPs  [TODO — see README §3]"
+  echo "==> phase 0: reserve cross-provider public IPs  [TODO]"
   echo "    (google_compute_address on GCP + aws_eip on AWS for each dialable node)"
   return 1   # scaffold stop
 }

@@ -31,10 +31,13 @@ import (
 // wrong, and it cost a graded row.
 func cmdChainStatus(args []string) error {
 	fs := flag.NewFlagSet("chain-status", flag.ExitOnError)
-	storeDir := fs.String("store", ".silt-daemon", "store directory holding chain.cbor (matches `silt daemon -store`)")
-	epochBlocks := fs.Uint64("epoch-blocks", DerivedEpochBlocks, "the swarm's epoch cadence (matches `silt daemon -epoch-blocks`), used only to diagnose a head stuck at an epoch boundary; 0 disables the diagnosis")
-	at := fs.Int64("at", -1, "also print the hash of the block at this height (the `hash at H:` line), so replicas at different heads can be compared at a height they all hold; -1 prints none")
+	storeDir := fs.String("store", ".silt-daemon", "store directory holding chain.cbor (matches 'silt daemon -store')")
+	epochBlocks := fs.Uint64("epoch-blocks", DerivedEpochBlocks, "the swarm's epoch cadence (matches 'silt daemon -epoch-blocks'), used only to diagnose a head stuck at an epoch boundary; 0 disables the diagnosis")
+	at := fs.Int64("at", -1, "also print the hash of the block at this height (the 'hash at H:' line), so replicas at different heads can be compared at a height they all hold; -1 prints none")
 	fs.Parse(args)
+	if err := noStrayArgs(fs); err != nil {
+		return err
+	}
 
 	path := filepath.Join(*storeDir, "chain.cbor")
 	blocks, err := chainstore.Load(path)
@@ -42,6 +45,10 @@ func cmdChainStatus(args []string) error {
 		return fmt.Errorf("chain-status: %w", err)
 	}
 	fmt.Printf("chain-status (%s):\n", path)
+	// The network's identity, which a light client is given as -chain-id.
+	if len(blocks) > 0 && blocks[0].Height == 0 {
+		fmt.Printf("  genesis hash: %s\n", blocks[0].Hash())
+	}
 	if len(blocks) == 0 {
 		fmt.Println("  no chain yet (0 blocks) — this node isn't a validator, or nothing has committed")
 		return nil
@@ -204,7 +211,7 @@ func cmdChainStatus(args []string) error {
 }
 
 // printEraObservable prints the era half of chain-status: the block-version census and the two
-// era lines (freeze manifest item 19). It reads the persisted blocks and NOTHING ELSE — no
+// era lines. It reads the persisted blocks and NOTHING ELSE — no
 // config, no flag, no replay. See chain.CensusOf for why.
 //
 // WHAT THIS PATH CANNOT SEE, AND SAYS SO. chain-status holds a []Block, not a chain.Chain, so the

@@ -1,11 +1,11 @@
 name: CI
 
-# Gates every push and pull request: the Go suite (with a coverage floor),
-# formatting, a race-detector build, the `bbootstrap` build-tag variant, the
-# cross-NAT integration suites, and the repo lints. Branch protection should
-# require these before merging to main or staging.
+# Runs on every pull request and on pushes to main and staging: the Go suite with
+# a coverage floor, formatting, a race-detector build, the `bbootstrap` build-tag
+# variant, the reachability gate, the multi-process e2e tests, the cross-NAT
+# suites, the repo lints, the container image and the local-network demo.
 #
-# The website is not built or checked here. It no longer lives in this repo.
+# No job here builds or checks website/. Netlify deploys it from this repository.
 on:
   push:
     branches: [main, staging]
@@ -49,8 +49,8 @@ jobs:
       - name: go test + coverage floor
         run: |
           # -coverpkg=./... credits cross-package coverage, so the pure
-          # core packages (exercised by the sim, which has no unit tests of
-          # its own) count toward the total instead of showing as 0%.
+          # core packages count toward the total when another package's
+          # tests exercise them, instead of showing as 0%.
           # -short skips the process-spawning e2e suite (its own job below);
           # e2e drives the built binary and adds no in-process coverage.
           go test -short -coverpkg=./... -coverprofile=cover.out ./...
@@ -116,15 +116,13 @@ jobs:
             echo "$out" | grep '^--- SKIP'; exit 1
           fi
           echo "OK — every named untagged gate ran and passed"
-      # EVERY OTHER `go test` IN THIS FILE PASSES `-short`, AND THESE SEVEN TESTS SKIP
-      # UNDER IT. Measured: they executed in NO CI job at all — `--- SKIP` on each, exit
-      # 0, a green check standing for zero execution
-      # 2026-09-10, count 2; instance 1 was a seat choosing -short by hand, this one is
-      # the workflow itself, so it recurred on every push). NO `-short` here, deliberately.
+      # EVERY OTHER `go test` THAT COVERS THESE PACKAGES PASSES `-short`, AND THESE SEVEN
+      # TESTS SKIP UNDER IT. Without this step they run in no CI job at all: `--- SKIP` on
+      # each, exit 0, a green check for zero execution. NO `-short` here, deliberately.
       #
       # These are the ones that ASSERT, so a skip costs real coverage. Five carry
       # substantive t.Fatalf regressions: the nested-evidence fixed point ("Q2/Q3
-      # REGRESSED"), the field-confirmed OOM budget (" REPRODUCED"), the C3
+      # REGRESSED"), the memory budget that a field run once exceeded, the C3
       # serve-Gini honest-null pin, the §0.1 reconstruct resident floor, and the digest
       # relay's coverage floor on a wire with nothing in its way. The sixth,
       # TestSlashesBytesCapWorstCaseCost, asserts only PRECONDITIONS — its four figures
@@ -138,11 +136,10 @@ jobs:
       # NOT in the race job: TestReconcileMemoryBounded self-skips under -race too,
       # so -race would put it straight back in the dark.
       #
-      # Measured on a throttled 2-core box: 36.9 s of test time, 58 s wall including the
-      # test-binary builds. TestRNestGate_SelfArmorMeasurement dominates at 28-30 s; the
-      # coverage measurement mints real space-time proofs on two arms and takes ~20 s;
-      # the other four total ~6 s. The pieced-framing measurement drains ~1.5 MB at
-      # 64 KiB/s twice, ~50 s. -timeout 20m leaves headroom on a slower runner.
+      # Measured on a throttled 2-core box: TestRNestGate_SelfArmorMeasurement takes
+      # 28-30 s; the coverage measurement mints real space-time proofs on two arms and
+      # takes ~20 s; the pieced-framing measurement drains ~1.5 MB at 64 KiB/s twice,
+      # ~50 s; the other four total ~6 s. -timeout 20m leaves headroom on a slower runner.
       #
       # scripts/check_short_dark_tests.py READS THIS `-run` LIST as the source of truth
       # for what runs unshortened. Dropping a name here does not just lose the run — it
@@ -221,7 +218,7 @@ jobs:
       - name: go vet -tags bbootstrap
         run: go vet -tags bbootstrap ./...
       # A BUILD TAG CI NEVER COMPILES IS CODE THAT ROTS. Everything shipped — the
-      # minimum-requester floor, the' construct-from-the-instrument-class
+      # minimum-requester floor, the construct-from-the-instrument-class
       # property, the wire-equivalence gate, the two-clock cross-check and the
       # package-scope export gate — now runs ONLY here. The `go` job above cannot see
       # any of it.
@@ -285,17 +282,18 @@ jobs:
           go-version-file: go.mod
           cache: true
       # THE OTHER DIRECTION OF THE bbootstrap CHECK ABOVE. That step reads the linked
-      # binary to prove a mechanism is ABSENT; this one reads it to prove the lanes the
-      # release checklist makes a public claim about are PRESENT — or that the checklist
-      # says outright that they cannot be exercised.
+      # binary to prove a mechanism is ABSENT; this one reads it to prove the symbols
+      # listed in scripts/reachability_lanes.txt are PRESENT, or that
+      # scripts/reachability_postures.md says outright that the lane cannot be
+      # exercised. Four of them are in the second group today.
       #
-      # Six mechanisms shipped inert this month: present in source, recorded as
-      # delivered and enforcing, zero non-test callers, so the linker dropped every one.
+      # In September 2026 six mechanisms were in the source, recorded as delivered and
+      # enforcing, with zero non-test callers, so the linker dropped every one.
       # No Go test can catch that; a test that can see the symbol is itself the caller
       # that keeps it alive. A grep sweep cannot catch it either — it keys on bare
       # identifiers, so an inert method hides behind a live namesake (it missed
       # demand.Commit outright). `go tool nm` on the linked binary has neither hole.
-      - name: Lint — a lane the release checklist claims must be reachable in ./cmd/silt
+      - name: Lint — a listed lane is in ./cmd/silt, or its posture says it cannot be exercised
         run: python3 scripts/check_reachability.py
 
   e2e-long:
@@ -310,7 +308,7 @@ jobs:
       - name: go test ./e2e (long drills)
         # The e2e job's four longest drills, split out by measured duration (6 Dec 2026, local:
         # version floor 542 s, crash drill 255 s, repair bounty 239 s, false repair claim 218 s)
-        # so neither job nears 45 minutes. The e2e job skips exactly these four.
+        # so neither job nears 45 minutes. The e2e job skips these four.
         # SILT_E2E_LOG_DIR: a failing test keeps every daemon's output and node log there, and the
         # last step uploads them, as in the e2e job. Without it, the repair drills' CI-only premise
         # failures had no caretaker logs to read (8 Dec 2026).
@@ -368,19 +366,14 @@ jobs:
       - name: go test ./e2e
         # Builds the silt binary and drives real daemons over TCP:
         # publish → chain-commit → fetch, bit-perfect. This is the layer
-        # the in-process sim skips — the class of bug #36 was.
-        # -timeout 25m: the economy repair test's pay window is 600s (the
-        # measured sweep-under-dead-holders band) — go test's
-        # default 10m killed the binary mid-window (a sleeping-goroutine
-        # panic at the poll loop, not a test verdict). 35m since the package
-        # took 22 of 25 minutes on a loaded runner and the crash drill may retry a
-        # crash the network finished without its victim.
-        # 45m: the crash drill's aim window is 240 s per attempt (30 Nov 2026).
-        # The two era rehearsals run in their own job (e2e-eras below): together they
+        # the in-process sim skips.
+        # -timeout 45m: the package has long real-time waits, and go test's 10m default
+        # kills it mid-test.
+        # The two era rehearsals run in their own job (e2e-eras above): together they
         # take 7-8 minutes and pushed this package past 45 minutes on a loaded runner.
-        # The four longest drills run in e2e-long below: with every validator bonding through
+        # The longest drills run in e2e-long above: with every validator bonding through
         # stacked initialization, the package took 45 minutes locally without the era
-        # rehearsals (6 Dec 2026), and those four were 21 of them.
+        # rehearsals (6 Dec 2026), and four of those drills were 21 of them.
         # SILT_E2E_LOG_DIR: a failing test keeps every daemon's output and node log there, and
         # the last step uploads them, so a CI-only failure can be read (6 Dec 2026).
         env:
@@ -394,10 +387,9 @@ jobs:
         # is loop-only (no mutex); a test reading it off-loop trips a data race.
         # This step keeps that regression caught in CI — the -short race job
         # never sees this test because it t.Skips under -short.
-        # The explicit -run pins the ONE in-process test; if it is renamed and
-        # this filter stops matching, `go test` fails the step with
-        # "no tests to run" NOT silently — `-run` on a package with zero
-        # matches still exits 0, so we assert a match by requiring -v output.
+        # The explicit -run pins the ONE in-process test. If the test is renamed,
+        # `go test` prints "no tests to run" and still exits 0, so the step also
+        # requires the test's name in the -v output.
         run: |
           out=$(go test -race ./e2e/ -run '^TestPaidRelaySessionEndToEnd$' -count=1 -v -timeout 10m 2>&1)
           echo "$out"
@@ -429,7 +421,7 @@ jobs:
         # manual two-machine (Mac A ↔ Mac B) rig — the layer that proves the
         # relay/NAT path, which flat-localhost e2e can't. Docker + compose
         # are preinstalled on ubuntu-latest. RESTART=1 also restarts the whole
-        # swarm and re-fetches, gating the #69 reprovide-on-restart fix.
+        # swarm and re-fetches, which fails if holders do not announce their data again.
         run: RESTART=1 ./integration/nat/run.sh
 
   nat-holepunch:
@@ -448,8 +440,7 @@ jobs:
       - name: Two NATed DAEMONS upgrade the relay path to direct (integrated)
         # The integrated path — caretaker traffic triggers the relay-coordinated
         # punch and both daemons go direct — not just the standalone probe. This
-        # is the regression gate for (the punch was never firing, then never
-        # binding): a re-break fails here, locally and in CI (build-immutable V5).
+        # covers two old faults: the punch never firing, and never binding.
         run: ./integration/nat/holepunch.sh
       - name: Symmetric NAT — integrated daemons correctly stay on the relay
         run: NAT_MODE=symmetric ./integration/nat/holepunch.sh
@@ -486,9 +477,7 @@ jobs:
         # RATCHET MODE, and that is the only mode this step can run in: CAPABILITY-CONTROL
         # is well defined only where a defence is BROKEN, so the grandfathered records
         # cannot be driven to zero and --strict would be red forever. What this asserts
-        # is that no defence claim is NEW to the gate. The gate went to ratchet mode
-        # expressly so it could be wired here and then was not, and in the four days
-        # after, two audit-path fixes landed claims it would have caught.
+        # is that no defence claim is NEW to the gate.
         run: python3 scripts/check_adversary_shape.py
   scheduled-workflow-proof:
     name: Scheduled workflow proof
@@ -508,6 +497,14 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 scripts/check_scheduled_workflow_proof.py
+
+  container-image:
+    name: Container image — the demo and a node, from the image a newcomer builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./packaging/check-container.sh
 
   try-local-network:
     name: Try silt — the local network a newcomer runs

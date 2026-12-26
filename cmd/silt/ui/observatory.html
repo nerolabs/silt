@@ -20,13 +20,14 @@
 <main>
   <div id="banner" class="banner" hidden></div>
   <h1>Network observatory</h1>
+  <p id="networkid" class="netid" hidden></p>
   <p class="dim" style="margin-bottom:0.8rem">
     Aggregates live state from the daemon UIs you list below (this one is
     included automatically). It does <b>not</b> auto-discover the swarm, and
-    it only sees daemons started with <span class="mono">-ui</span> — so
+    it only sees nodes that run a web UI — so
     "daemons observed" is how many UIs you're watching, <b>not</b> the
-    network's peer count (that's the self-estimate on the Daemon page). All
-    of it is knowledge any participant can assemble; no privileged view.</p>
+    network's peer count (that's the self-estimate on the Daemon page). Use
+    localhost addresses: a web UI refuses requests addressed to any other name.</p>
   <div class="row">
     <input type="text" id="peers" placeholder="other daemon UIs, comma-separated: http://127.0.0.1:8082, http://127.0.0.1:8083">
     <button id="go">observe</button>
@@ -41,10 +42,10 @@
 
   <h2 style="margin-top:1.4rem">Files on the network — distribution health</h2>
   <p class="dim" style="margin-bottom:0.6rem;font-size:0.85rem">
-    Every registered top-level identifier, and how its shards spread across
-    the daemons observed. More daemons per root = healthier.</p>
+    The files that the observed daemons' registries list, and how their shards spread across
+    the daemons observed. Green means three or more of them hold pieces; it does not check that the file can be rebuilt.</p>
   <table id="files"><thead><tr>
-    <th>root</th><th>size</th><th>shards seen</th><th>daemons hosting</th>
+    <th>root</th><th title="as registered: padded, so a little larger than the file">size</th><th>shards seen</th><th>daemons hosting</th>
   </tr></thead><tbody></tbody></table>
   <p class="note">Refreshes every 4s while observing. Serving bandwidth is the
   delta of bytes-served between refreshes, summed across daemons.</p>
@@ -71,7 +72,7 @@ function chainCell(st) {
     return `<span class="${cls}"${why}>following h${num(fb.following)} · ${esc(fb.lastVerdict || "starting")}</span>
       <span class="dim">(${num(fb.accepted)} accepted since h${num(fb.checkpoint)})</span>`;
   }
-  return st.chain ? "h" + num(st.chain.height) : "—";
+  return st.chain ? "h" + siltRender.headHeight(st) : "—";
 }
 
 // observatory.html?peers=URL,URL fills the list and starts observing, so a script that runs a
@@ -89,20 +90,39 @@ document.getElementById("go").onclick = () => {
 
 function bases() {
   const extra = document.getElementById("peers").value.split(",").map(s => s.trim()).filter(Boolean);
-  return [location.origin, ...extra];
+  return [...new Set([location.origin, ...extra.map(u => u.replace(/\/+$/, ""))])];
 }
 
+// Every file this daemon holds, page by page.
+async function allRoots(u) {
+  const rows = [];
+  for (;;) {
+    const doc = await (await fetch(`${u}/api/roots?limit=500&offset=${rows.length}`)).json();
+    if (Array.isArray(doc)) return doc; // an older daemon answers with the whole list at once
+    const page = (doc && doc.rows) || [];
+    rows.push(...page);
+    if (!page.length || rows.length >= doc.total) return rows;
+  }
+}
+
+// One round at a time: a slow daemon delays the next round instead of stacking up behind it.
+let observing = false;
 async function observe() {
+  if (observing) return;
+  observing = true;
+  try { await observeOnce(); } finally { observing = false; }
+}
+
+async function observeOnce() {
   const urls = bases();
   const results = await Promise.all(urls.map(async u => {
     try {
       const [status, roots, registry] = await Promise.all([
         (await fetch(u + "/api/status")).json(),
-        (await fetch(u + "/api/roots")).json(),
+        allRoots(u),
         (await fetch(u + "/api/registry")).json(),
       ]);
-      // /api/roots answers {rows: [...]}; an older daemon answered the bare list.
-      return { u, status, roots: (roots && roots.rows) || (Array.isArray(roots) ? roots : []), registry: registry||[] };
+      return { u, status, roots, registry: registry||[] };
     } catch { return { u, dead: true }; }
   }));
   const live = results.filter(r => !r.dead);
@@ -117,6 +137,7 @@ async function observe() {
   const withheldNote = tot.withheldCount ? ` · ${tot.withheldCount} daemon(s) withhold their counters (-privacy=on)` : "";
   const own = live.find(r => r.u === location.origin);
   const banner = document.getElementById("banner");
+  if (own) siltRender.showNetwork(own.status);
   const bannerText = own ? siltRender.prereleaseBanner(own.status) : "";
   banner.textContent = bannerText; banner.hidden = !bannerText;
   const now = Date.now();
@@ -134,7 +155,7 @@ async function observe() {
     <div class="card"><h2>Chunks hosted</h2><div class="big">${chunks}</div>
       <div class="sub">across observed daemons</div></div>
     <div class="card"><h2>Serving bandwidth</h2><div class="big">${rate || "—"}</div>
-      <div class="sub">${fmtB(served)} served all-time (published daemons only)${withheldNote}</div></div>`;
+      <div class="sub">${fmtB(served)} served since each daemon started (published daemons only)${withheldNote}</div></div>`;
 
   // Per-daemon table
   document.querySelector("#daemons tbody").innerHTML = results.map(r => r.dead
@@ -161,7 +182,7 @@ async function observe() {
       const cls = s.daemons >= 3 ? "ok" : s.daemons >= 1 ? "warn" : "bad";
       return `<tr><td class="mono">${esc(e.root)}</td><td>${fmtB(e.fileSize)}</td>
         <td>${s.shards}</td><td class="${cls}">${s.daemons}</td></tr>`;
-    }).join("") || `<tr><td colspan=4 class="dim">no files registered yet</td></tr>`;
+    }).join("") || `<tr><td colspan=4 class="dim">no files listed by these daemons' registries</td></tr>`;
 }
 </script>
 </body>

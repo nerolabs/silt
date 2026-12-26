@@ -11,7 +11,7 @@ import (
 	"github.com/nerolabs/silt/ports"
 )
 
-// LIGHT VERIFICATION AFTER THE HAND-OFF (deploy/lightclient/DESIGN.md, phase 2).
+// LIGHT VERIFICATION AFTER THE HAND-OFF.
 //
 // Once a network hands off from its launch anchors, a block commits by more than two thirds of the
 // bonded weight frozen for its epoch (v5RequireEpochWeightQuorum over v5EffectiveEpochSet). That set

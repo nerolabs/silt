@@ -10,7 +10,7 @@ import (
 // TestModelCheck_RoundLadderDesyncMustStillConverge — the deterministic
 // home for the field run's height-43 stall (evidence:
 // the field stall evidence,
-// logs). Register row; freeze-manifest item 15.
+// logs). Register row.
 //
 // FIELD OBSERVATION: with one validator STOPPED, the live members' round
 // ladders ran ~77s apart (val-a: r1/r2/r3/r4 at 08:45:10 / 08:46:40 / 08:49:10 /

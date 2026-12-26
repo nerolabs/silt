@@ -9,20 +9,19 @@
 # does: under real-world adverse network conditions, does silt still bootstrap
 # consensus, commit, and serve a bit-perfect fetch?
 #
-# Motivation: every CLEAN local test (e2e, integration/consensus) commits in
-# seconds, but the FLAKY GCP topology mostly fails to bootstrap consensus.
-# The single variable is the flakiness. This reproduces that adversity locally and
-# deterministically, so durability weaknesses can be found and fixed without GCP.
+# A clean local network hides timing faults. This suite adds the delay and jitter
+# of a wide-area link on one machine, so those faults can be found without a cloud run.
 #
 # Outcome (immutable #4 — never fake green): a real committed block + bit-perfect
-# fetch under the impairment = RESULT: PASS. A failure to warm/fetch under a
-# REALISTIC impairment is a durability FINDING (exit 0) with the exact netem params
-# — a reproducer, not a hidden failure. A harness/build error is a hard FAIL.
+# fetch under the impairment = RESULT: PASS. A failure to warm or fetch under an
+# impairment is a FINDING (exit 0) with the exact netem params. With NETEM="" there
+# is no impairment to blame, so the same failure exits 1. A harness or build error
+# is a FAIL.
 #
 # Usage:
-# ./run.sh # default impairment (moderate internet)
-#  NETEM="delay 150ms 40ms distribution normal loss 5%"./run.sh
-#  NETEM=""./run.sh # clean-network control (must PASS)
+#  ./run.sh             # default impairment: 80 ms ± 20 ms delay, no loss
+#  NETEM="delay 150ms 40ms distribution normal loss 5%" ./run.sh
+#  NETEM="" ./run.sh    # clean-network control (must PASS)
 #  CHURN=1 ./run.sh # also kill+restart the boot validator mid-cold-start
 #  KEEP=1 ./run.sh # leave the swarm up to poke at
 # ─────────────────────────────────────────────────────────────────────────────
@@ -30,8 +29,7 @@ set -uo pipefail
 cd "$(dirname "$0")"
 ROOT=$(cd ../.. && pwd)
 
-# Default impairment: ~cross-region internet (80ms ± 20ms) with mild loss. This is
-# a MILD, entirely realistic condition — a P2P node faces far worse.
+# Default impairment: cross-region delay and jitter (80 ms ± 20 ms), no loss.
 : "${NETEM=delay 80ms 20ms distribution normal}"
 : "${WARM_TIMEOUT:=180}"
 : "${CHURN:=0}"
@@ -40,6 +38,13 @@ export NETEM REQ_TIMEOUT LOGLVL BOND_LAT
 dc() { docker compose -p flakynet "$@"; }
 cleanup() { [ "${KEEP:-0}" = 1 ] || dc down -v >/dev/null 2>&1 || true; }
 trap cleanup EXIT
+
+# finding_exit — a finding exits 0 under an impairment and 1 on the clean control.
+finding_exit() {
+  [ -n "$NETEM" ] && exit 0
+  echo "RESULT: FAIL ❌  the clean-network control did not pass"
+  exit 1
+}
 
 echo "== build silt (linux/$(go env GOARCH)) + image =="
 ( cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH="$(go env GOARCH)" go build -trimpath -o integration/flakynet/silt ./cmd/silt ) \
@@ -110,11 +115,11 @@ if [ "$warm" = 1 ]; then
     exit 0
   else
     echo "RESULT: FINDING ⚠  chain warmed under impairment but the end-to-end fetch did NOT complete (link=${LINK:-none} want=${WANT:0:12} got=${GOT:0:12}) — a retrieval-under-adversity durability gap"
-    exit 0
+    finding_exit
   fi
 else
   # ATTRIBUTE the failure honestly (introspective): a no-commit under impairment
-  # has TWO very different causes a a review must NOT conflate — the mesh
+  # has TWO very different causes a reader must NOT conflate — the mesh
   # never formed (a DISCOVERY / bootstrap-under-adversity limit, upstream of
   # consensus), or the mesh formed but consensus could not commit (a consensus /
   # standing-under-adversity limit). Read each validator's largest logged routing-
@@ -129,5 +134,5 @@ else
     echo "RESULT: FINDING ⚠  the mesh FORMED (≥2 entries) but 4 objective validators did NOT commit within ${WARM_TIMEOUT}s under [$NETEM]$([ "$CHURN" = 1 ] && echo " + boot-node churn") — a genuine consensus/standing-under-adversity gap (not a discovery failure)."
   fi
   echo "  --- valA tail ---"; dc logs valA 2>&1 | tail -12
-  exit 0
+  finding_exit
 fi

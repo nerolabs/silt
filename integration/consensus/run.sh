@@ -35,14 +35,12 @@
 # the committed head. The GROUND TRUTH here is and always was the chain-status
 # head-hash equality, which is posture-independent. The reorg narration is
 # supporting evidence only, and under a >2/3 commit floor it may never fire at all.
-# Whether P2's own expectation (a 2-anchor group committing at height 1) is still
-# reachable is an OPEN question routed to the research — see README.md.
 #
 # Every assertion keys off a REAL observed CLI flag / stdout line / chain-status
 # field — no invented strings. This is the Docker-real counterpart of
 # e2e/partition_test.go (in-process), over real sockets and kernel networking.
 #
-# Usage:./run.sh # build, test, tear down; exit 0 = PASS
+# Usage: ./run.sh # build, test, tear down; exit 0 = PASS
 #  KEEP=1 ./run.sh # leave the topology up afterward to poke at
 # ─────────────────────────────────────────────────────────────────────────────
 set -uo pipefail

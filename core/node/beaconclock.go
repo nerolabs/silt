@@ -6,7 +6,7 @@ import (
 )
 
 // beaconTimestampSkew is how far ahead of this node's own clock a proposal's timestamp may be
-// before this node refuses to attest it, in seconds (MFL Council, 5 Dec 2026). The skew is
+// before this node refuses to attest it, in seconds. The skew is
 // measured against this node's clock, never the parent's, so a proposer whose clock lags copies
 // its parent's time (chain.BeaconTimestamp) and drift cannot accumulate. Under the Byzantine
 // quorum, an adversary below a third cannot run the chain's clock ahead of the honest attesters'

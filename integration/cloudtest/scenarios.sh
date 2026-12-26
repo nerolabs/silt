@@ -450,7 +450,7 @@ flow_floor_box() {
 }
 
 # ── Flow 19: the version-floor advisory (opt-in, VERSION_FLOOR=1) ────────────────
-# TENETS R4 and item 19's fourth clause. The genesis names three maintainer keys at
+# TENETS R4. The genesis names three maintainer keys at
 # threshold 2 (topology meta floor_keys); every validator but val-d presents as the next
 # release. One maintainer's advisory must be refused and change nothing; the threshold's
 # enforce-tier advisory must commit, val-d must warn, and once the grace passes the
@@ -883,7 +883,7 @@ flow_cross_nat() {
   local link="${res%% *}" sha="${res##* }" got
   got="$(ssh_node nat-2 "/usr/local/bin/silt swarm get '$link' -o /tmp/ft_n.bin -peers '$PEERS' -registry '$REGREF' >/dev/null 2>&1; sha256sum /tmp/ft_n.bin | cut -d' ' -f1" 2>/dev/null || true)"
   if [ -n "$sha" ] && [ "$got" = "$sha" ]; then
-    slo_assert "9-cross-nat" major "natted nodes exchanged a file through the relay/hole-punch" 1
+    slo_assert "9-cross-nat" major "two nodes behind the NAT exchanged a file bit-perfect (the path, relay or direct, is not read)" 1
   else
     slo_assert "9-cross-nat" major "natted nodes did not exchange a file via the relay — publish landed ($link) but the FETCH leg on nat-2 returned '${got:-<none>}' (want $sha)" 0
   fi
@@ -917,8 +917,7 @@ flow_cross_nat() {
 # a retrieval that waited on something its own configuration does not explain.
 #
 # The round-trip, and the posture and elapsed lines this bound is read from, are
-# proven by the e2e publish-commit-fetch test; the NAT leg by the emulated-NAT
-# suite, whose own residue is the real-middlebox cone/symmetric decision.
+# proven by the e2e publish-commit-fetch test; the NAT leg by integration/nat.
 # ft_region NODE — the node's region. nodes.json carries the ZONE (us-west1-a),
 # which is the region plus a zone letter, so the region is the zone with its last
 # segment removed — the same derivation topology.py uses to lay out the subnets.
@@ -1590,7 +1589,7 @@ adv_equivocation() {
   # reconcile path — run under adverse conditions by integration/adversarial (netem).
   # The in-process merge gate is core/node/modelcheck_equivocation_objective_test.go.
   #
-  # 2026-08-20 (owner directive): the drill now runs on EVERY sheet — but in the
+  # 2026-08-20: the drill now runs on EVERY sheet — but in the
   # fully-contained equivocation ISLAND (flow_equivocation_island below), a separate
   # consensus universe. That honors
   # fault tolerance, never the main sheet's) AND closes the skip-is-a-blind-spot gap.
@@ -1640,7 +1639,7 @@ flow_equivocation_island() {
     return
   fi
 
-  # 4) THE REPLICATED HALF (item 9's distinctive clause). The line above is what ONE
+  # 4) THE REPLICATED HALF. The line above is what ONE
   #  node DECIDED; this is what the HISTORY committed. They are different claims and
   #  the gap between them is where an eviction that never lands would hide: a local
   #  ledger evicting alone is not F2, which is the whole point of queuing the proof
@@ -1927,7 +1926,7 @@ flow_durability_turnover() {
   svc store-1 start || true   # restore for later flows
 }
 
-# ── chaos (#7): hard crash (SIGKILL) recovery + #69 reprovide over real VMs ──────
+# ── chaos: hard crash (SIGKILL) recovery + re-announce over real VMs ──────
 # LOCAL_PROOF: ./integration/chaos/run.sh
 flow_chaos_crash() {
   require_nodes "chaos-crash" major store-1 store-2 || return
@@ -1969,7 +1968,7 @@ flow_chaos_crash() {
     # 300s with no re-announce is now a REAL gap (well past the measured linear
     # envelope) — the path survives an abrupt kill locally (integration/nat
     # RESTART=1, green post-). store-2's captured journal attributes it.
-    slo_assert "chaos-reprovide" major "no post-crash 're-announced N held chunks' on store-2 within 300s of the SIGKILL — past the measured re-announce envelope; attribute from store-2's captured journal (#69)" 0
+    slo_assert "chaos-reprovide" major "no post-crash 're-announced N held chunks' on store-2 within 300s of the SIGKILL — past the measured re-announce envelope; attribute from store-2's captured journal" 0
   fi
   local got ok=0 geterr=""
   # SHA-compare, not echo-OK (§D): crash-recovery must return the REAL bytes, not just
@@ -1994,7 +1993,7 @@ ul_node_id() { # ul_node_id NODE — the identity the running daemon uses: -id-s
   ssh_node "$1" "s=\$(grep -o -- '-id-seed [0-9]*' /etc/systemd/system/silt.service | head -1 | awk '{print \$2}'); if [ -n \"\$s\" ]; then /usr/local/bin/silt id -id-seed \$s; else sudo /usr/local/bin/silt id -store /var/lib/silt; fi" 2>/dev/null | grep -oE '[a-f0-9]{64}' | head -1
 }
 
-# ── unlinkability (#11): a UI publish and a UI fetch leave no identity beside content ──
+# ── unlinkability: a UI publish and a UI fetch leave no identity beside content ──
 # store-1 publishes 3 MB through its own UI and fetch-1 reads it three times through its
 # own UI, both on the default flags. Then the observer's view: every announcement the
 # DHT holds about the object, before and after the reads, and every node's disk
@@ -2281,7 +2280,7 @@ flow_validator_crash() {
   slo_assert "13-validator-crash" major "$victim SIGKILLed ${crashes}× at its own proposal's prepare (marks:$marks), restarted with the same command line and no human, restored its saved chain, re-signed at each crash height and committed it; no slot signed twice${twice:+ — SIGNED TWICE: $twice}; slashed on val-b: ${slashed:-?}" "$ok" $(( $(date +%s) - t_start ))
 }
 
-# ── client/UI (#4): the web-UI local-security guard (#89) over a real VM ─────────
+# ── client/UI: the web-UI local-security guard over a real VM ─────────
 # LOCAL_PROOF: ./integration/client/run.sh
 flow_web_ui_guard() {
   require_nodes "web-ui" minor fetch-1 || return
@@ -3111,7 +3110,7 @@ wait_publisher_warm() { # wait_publisher_warm NODE
 # , never a window
 # artifact. Escape FREQUENCY at steady state (~half of heights reach r1) is an
 # M1 cadence question, tracked separately — the bound covers the mechanism.
-# ── economy (#11): the S7 repair bounty pays a VERIFIED RECONSTRUCTION on the wire ──
+# ── economy: the S7 repair bounty pays a VERIFIED RECONSTRUCTION on the wire ──
 # The Phase 2 exit gate. Publish erasure-coded, make store-2 a caretaker with the
 # economy ON, fund its reserve, then use `swarm holders` to KILL every holder of
 # > RepairSlack columns so every stripe must RECONSTRUCT from parity (not just
@@ -4332,7 +4331,7 @@ run_all_scenarios() {
   wait_network_warm
   wait_publisher_warm fetch-1   # non-validator issuer-set/issuer-key discovery lags genesis
 
-  # RANDOMIZED flow order (2026-08-20, owner directive: "random as possible") —
+  # RANDOMIZED flow order (2026-08-20) —
   # runs the order-independent, RECOVERABLE flows in a seeded-shuffled order so no
   # flow can silently free-ride on state a fixed predecessor left behind (the hidden
   # coupling that shared FT_LAST_LINK / nodes.json hid). Every flow here is

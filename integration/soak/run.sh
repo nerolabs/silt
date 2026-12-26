@@ -26,7 +26,8 @@
 #  CHURN=0 ./run.sh # no churn — pure steady-state fetch load
 #  KEEP=1 ./run.sh # leave the topology up to poke at
 #  FILE_BYTES=8000000 FILES=16 ./run.sh
-# exit 0 = PASS (clean bill of health), non-zero = FAIL / finding
+# exit 0 = PASS or FINDING (read the RESULT line), non-zero = FAIL. With
+# EXPECT=clean a finding exits non-zero too.
 # ─────────────────────────────────────────────────────────────────────────────
 set -uo pipefail
 cd "$(dirname "$0")"

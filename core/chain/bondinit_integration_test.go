@@ -206,7 +206,7 @@ func stakerID(k *hybridsig.PrivateKey) [32]byte {
 	return BondReg{Validator: k.Public()}.ValidatorID()
 }
 
-// TestARetriedInitializationNeedsAResealedPlot (MFL Council, 5 Dec 2026, Must 1): the chain counts
+// TestARetriedInitializationNeedsAResealedPlot: the chain counts
 // an identity's initializations, and the plot seed folds the count in, so a retry after an expired
 // initialization cannot reuse the plot it already sealed: drawing another challenge costs a full
 // reseal. CONTROL: the same plot proves its layer on the first attempt, so the refusal on the retry

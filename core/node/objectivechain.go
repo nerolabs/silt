@@ -299,7 +299,7 @@ func (n *Node) noteHaveBondReg(from ports.NodeID, digests []ports.Hash) {
 // on a block its own validity rule would reject.
 //
 // A FRESH MINT IS NOT FREE, which is the second reason to prefer the kept copy: it
-// runs the VDF the space-time proof is built on, on the single serialized loop, for
+// builds a whole space-time proof on the single serialized loop, for
 // a proof the node already produced.
 func (n *Node) ownRegForBlock(prev ports.Hash) (chain.BondReg, bool) {
 	if n.ownBondReg != nil && n.chain != nil && n.chain.ValidateBondReg(*n.ownBondReg) {

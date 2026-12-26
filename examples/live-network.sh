@@ -5,7 +5,7 @@
 # Starts, all on loopback:
 #   - 3 validators (the launch anchors), each keeping a full chain replica;
 #   - storage nodes of different sizes (STORAGE, default 4);
-#   - floor boxes (FLOOR_BOXES, default 3): validators that keep no chain and judge each new
+#   - floor boxes (FLOOR_BOXES, default 3): nodes that keep no chain, don't vote, and judge each new
 #     block against witnesses, following the chain from a checkpoint by their own verdicts;
 #   - simulated people (PEOPLE, default 4) who publish files and fetch each other's, at random
 #     intervals, each through a different node.
@@ -14,16 +14,16 @@
 # roles, storage, chunks, serving bandwidth, chain height, each floor box's progress and verdict,
 # and every published file's spread across nodes. The people's own feed (who published what, who
 # fetched what, and whether it came back bit-perfect) prints here and to $W/people.log. That feed
-# comes from the simulated people, not from the nodes: silt nodes keep no record of who fetched
-# what.
+# comes from the simulated people, not from the nodes: by default silt nodes keep no record of
+# who fetched what.
 #
 #   ./examples/live-network.sh              # run until Ctrl-C
 #   ./examples/live-network.sh --check 180  # run 180 s, then check and stop (exit 0 = healthy)
 #
 # It builds `silt` from this repository, so the network runs the code you cloned. Set
 # SILT=/path/to/silt to use your own build; outside a clone it falls back to `silt` from PATH.
-# Scratch state lives in $SILT_LIVE_DIR (default: a fresh temporary directory). Everything stays
-# on this machine.
+# Scratch state lives in a new directory for each run, under $SILT_LIVE_DIR if you set it. Only you
+# can read it: the logs hold the web UI's access tokens. Everything stays on this machine.
 
 set -u
 CHECK=0; CHECK_SECS=180
@@ -44,19 +44,26 @@ else
   echo "not inside the silt repository and no silt on PATH"; exit 1
 fi
 
-W="${SILT_LIVE_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/silt-live.XXXXXX")}"
+umask 077
+[ -z "${SILT_LIVE_DIR:-}" ] || mkdir -p "$SILT_LIVE_DIR"
+W="$(mktemp -d "${SILT_LIVE_DIR:-${TMPDIR:-/tmp}}/silt-live.XXXXXX")" || { echo "could not create a scratch directory"; exit 1; }
 mkdir -p "$W/people" || { echo "could not create $W"; exit 1; }
 : >"$W/links.txt"; : >"$W/people.log"
 PIDS=()
-# Stop every node and person, and anything they started (an in-flight publish or fetch), without
-# waiting on a child that ignores the signal: everything this run started runs under $W.
+# Stop every node and person, and anything they started (an in-flight publish or fetch), found by
+# parent process, so nothing else on this machine is touched.
+tree() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do tree "$c"; done; echo "$1"; }
 cleanup() {
-  for p in "${PIDS[@]:-}"; do kill "$p" 2>/dev/null; done
+  local p all=()
+  for p in "${PIDS[@]:-}"; do [ -n "$p" ] && all+=($(tree "$p")); done
+  [ ${#all[@]} -gt 0 ] || return 0
+  kill "${all[@]}" 2>/dev/null
   sleep 1
-  pkill -9 -f "$W/" 2>/dev/null
+  kill -9 "${all[@]}" 2>/dev/null
   return 0
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 
 await() { # await FILE REGEX SECONDS — wait for a line, print it
   local i
@@ -64,7 +71,7 @@ await() { # await FILE REGEX SECONDS — wait for a line, print it
     if grep -qE "$2" "$1" 2>/dev/null; then grep -E "$2" "$1" | head -1; return 0; fi
     sleep 0.2
   done
-  echo "timed out waiting for /$2/ in $1:" >&2; tail -20 "$1" >&2; return 1
+  echo "timed out waiting for /$2/ in $1:" >&2; tail -20 "$1" | sed -E 's/token=[^[:space:]]+/token=REDACTED/' >&2; return 1
 }
 
 IDA=$("$SILT" id -id-seed 9201); IDB=$("$SILT" id -id-seed 9202); IDC=$("$SILT" id -id-seed 9203)
@@ -98,14 +105,14 @@ for n in val-b val-c $(seq -f 'store-%g' 1 "$STORAGE"); do
   ENTRY+=("$(await "$W/$n.out" '^peer:' 30 | awk '{print $2}')") || exit 1
 done
 
-# One publish commits the validators' bonds into the chain, so there is a head to anchor on.
+# One publish that commits: the chain then has a head for the floor boxes to start from.
 head -c 50000 /dev/urandom >"$W/warm.bin"
-echo "waiting for the first block…"
+echo "waiting for the first publish to commit…"
 for _ in $(seq 1 60); do
   "$SILT" swarm add "$W/warm.bin" -peers "$PEERA" -registry "$REG" >"$W/warm.out" 2>&1 && break
   sleep 2
 done
-grep -qE 'silt:v1:' "$W/warm.out" || { echo "the network never committed a first block"; tail -5 "$W/warm.out"; exit 1; }
+grep -qE 'silt:v1:' "$W/warm.out" || { echo "the network never committed a first publish"; tail -5 "$W/warm.out"; exit 1; }
 
 # The floor boxes' checkpoint: validator A's head, as an operator would take it from a node they
 # trust. Each box follows the chain from there by its own verdicts.
@@ -146,7 +153,7 @@ person() { # person NAME ENTRY SEED
       link=$(printf '%s' "$out" | grep -oE 'silt:v1:[^ ]+' | head -1)
       if [ -n "$link" ]; then
         echo "$me $sum $kb $link" >>"$W/links.txt"
-        log "$me published a ${kb} KB file ($(( SECONDS - t0 ))s)"
+        log "$me published a ${kb} KiB file ($(( SECONDS - t0 ))s)"
       else
         log "$me's publish did not commit: $(printf '%s' "$out" | tail -1)"
       fi
@@ -157,9 +164,9 @@ person() { # person NAME ENTRY SEED
       local o="$W/people/$me-got-$n.bin" t0=$SECONDS
       if "$SILT" swarm get "$link" -o "$o" -peers "$entry" -registry "$REG" >/dev/null 2>&1 \
          && [ "$(shasum -a 256 "$o" | awk '{print $1}')" = "$sum" ]; then
-        log "$me fetched $owner's ${kb} KB file, bit-perfect ($(( SECONDS - t0 ))s)"
+        log "$me fetched $owner's ${kb} KiB file, bit-perfect ($(( SECONDS - t0 ))s)"
       else
-        log "$me FAILED to fetch $owner's ${kb} KB file"
+        log "$me FAILED to fetch $owner's ${kb} KiB file"
       fi
       rm -f "$o"
     fi
@@ -197,12 +204,16 @@ echo "publishes committed: $pubs · fetches bit-perfect: $gets · failures: $fai
 [ "$gets" -ge 3 ] || { echo "FAIL: fewer than 3 fetches came back bit-perfect"; ok=0; }
 [ "$fails" -eq 0 ] || { echo "FAIL: $fails publish or fetch failures (see $W/people.log)"; ok=0; }
 head_now=$("$SILT" chain-status -store "$W/val-a" | sed -nE 's/.*head height[: ]+([0-9]+).*/\1/p' | head -1)
+for i in "${!NAMES[@]}"; do
+  kill -0 "${PIDS[$i]}" 2>/dev/null || { echo "FAIL: ${NAMES[$i]} stopped during the run"; ok=0; }
+done
 for i in $(seq 1 "$FLOOR_BOXES"); do
   acc=$(grep -c 'floor-box: verdict=ACCEPTED' "$W/floorbox-$i.out")
   last=$(grep -oE 'pin advanced to [0-9]+' "$W/floorbox-$i.out" | tail -1 | awk '{print $4}')
   bad=$(grep -c 'floor-box: verdict=REFUSED' "$W/floorbox-$i.out")
   echo "floorbox-$i: $acc block(s) accepted, following h${last:-$CKH} (validator head $head_now), $bad refused"
   [ "$acc" -ge 3 ] || { echo "FAIL: floorbox-$i accepted fewer than 3 blocks"; ok=0; }
+  [ $(( ${head_now:-0} - ${last:-0} )) -le 5 ] && [ -n "$head_now" ] || { echo "FAIL: floorbox-$i is not keeping up with the chain"; ok=0; }
   [ "$bad" -eq 0 ] || { echo "FAIL: floorbox-$i refused an honest block"; ok=0; }
 done
 [ "$ok" = 1 ] && { echo "CHECK PASSED"; exit 0; }

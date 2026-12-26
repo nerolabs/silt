@@ -10,7 +10,7 @@ import (
 	"github.com/nerolabs/silt/ports"
 )
 
-// THE LIGHT CLIENT'S CHECKS (deploy/lightclient/DESIGN.md; MFL Council 2026-12-03).
+// THE LIGHT CLIENT'S CHECKS.
 //
 // A client that holds no chain must still pin an issuer's demand key only if it is the key
 // consensus committed for (issuer, epoch): the anti-fingerprinting anchor. These functions let it

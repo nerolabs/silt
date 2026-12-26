@@ -20,14 +20,14 @@ import (
 // trust floor. Where a served body must be authenticated, call Block.VerifiedHash (or decode with
 // chain.DecodeIngress, which refuses a pruned block).
 //
-// Every site below was audited by hand for that rule (silt/deploy/lightclient/DECLARED-HASH-AUDIT.md).
+// Every site below was audited by hand for that rule.
 // A new call site fails this test until someone decides which hash it needs and updates the count.
 // The count is per file and covers every type's Hash method, not only Block's: cheap and
 // over-inclusive on purpose.
 func TestEveryHashCallSiteIsAudited(t *testing.T) {
 	audited := map[string]int{
 		"adapters/chainstore/chainstore.go": 4,
-		"cmd/silt/chainstatus.go":           2,
+		"cmd/silt/chainstatus.go":           3,
 		"cmd/silt/daemon.go":                3,
 		"cmd/silt/genesis.go":               1,
 		// applyFullNodeCheckpoint reads the network's ID from this node's own genesis block.

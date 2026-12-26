@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
 # Flow 2 — Publish → fetch across separate processes, and survive a node death.
-# Reproduces Tier 2.
 #
 # PASS if: an ephemeral client publishes to a swarm and keeps nothing; a
 # different process fetches bit-perfect after the publisher left; and it still
-# fetches bit-perfect after one holder daemon is killed.
+# fetches bit-perfect after a daemon that held some of its pieces is killed.
 #
 # ./examples/flow2-publish-fetch.sh (or SILT_REPO=/path/to/silt …)
 # Binds loopback ports 7100-7103; run one example at a time.
@@ -43,8 +42,8 @@ $SILT daemon -listen 127.0.0.1:7103 -store "$W/d3" -capacity 2G -bootstrap "$SEE
 D3=$!; PIDS+=($D3)
 await "$W/d2.log" 'bootstrapped'; await "$W/d3.log" 'bootstrapped'
 
-echo "=== publish a 12MB file from an ephemeral client (keeps nothing) ==="
-dd if=/dev/urandom of="$W/movie.bin" bs=1m count=12 2>/dev/null
+echo "=== publish a 12 MiB file from an ephemeral client (keeps nothing) ==="
+head -c 12582912 /dev/urandom >"$W/movie.bin" || exit 1
 $SILT swarm add "$W/movie.bin" -peers "$SEED_PEER" -registry "$SEED_REG" >"$W/add.out" 2>&1; cat "$W/add.out"
 LINK=$(grep -o 'silt:v1:[^ ]*' "$W/add.out" | head -1)
 [ -n "$LINK" ] || { echo "FATAL: no link"; exit 1; }
@@ -54,7 +53,10 @@ $SILT swarm get "$LINK" -o "$W/got.bin" -peers "$SEED_PEER" -registry "$SEED_REG
 diff "$W/movie.bin" "$W/got.bin" >/dev/null && echo "PASS: retrieved-from-swarm bit-perfect" || { echo "FAIL"; exit 1; }
 
 echo "=== kill a holder (d3), fetch again ==="
-kill "$D3" 2>/dev/null; sleep 2
+HELD=$(find "$W/d3/objects" -type f 2>/dev/null | wc -l | tr -d ' ')
+[ "$HELD" -gt 0 ] || { echo "FAIL: d3 holds no pieces, so killing it would show nothing"; exit 1; }
+echo "d3 holds $HELD pieces"
+kill "$D3"; wait "$D3" 2>/dev/null
 $SILT swarm get "$LINK" -o "$W/got2.bin" -peers "$SEED_PEER" -registry "$SEED_REG" >/dev/null 2>&1
 diff "$W/movie.bin" "$W/got2.bin" >/dev/null && echo "PASS: survived-node-death bit-perfect" || { echo "FAIL"; exit 1; }
 echo ""

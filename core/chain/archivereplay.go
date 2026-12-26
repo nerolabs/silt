@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-// THE ARCHIVE-REPLAY PATH (deploy/pq/ATTESTATION-SHED.md, "PrepareQC shed at rest").
+// THE ARCHIVE-REPLAY PATH.
 //
 // An archive keeps every block whole within PrepareQCShedDepth of its own head and, below it,
 // cuts each v5 block's PrepareQC to the one attestation that carries accountability: the author's
@@ -60,7 +60,7 @@ var (
 	// checkpoint older than the period, or a node offline longer than it. The node cannot tell the
 	// real chain from a long-range forgery there, and needs a recent checkpoint.
 	ErrWeakSubjectivityGap = errors.New("weak subjectivity: this node is more than 30 days behind the network with nothing recent it trusts. " +
-		"Like every proof-of-stake chain, joining needs a recent checkpoint from sources you trust; any node prints one (`silt status`, the `checkpoint:` line). " +
+		"Like every proof-of-stake chain, joining needs a recent checkpoint from sources you trust; any node that keeps the chain prints one (`silt chain-status`, the `checkpoint:` line). " +
 		"Restart with -ws-checkpoint HEIGHT:HASH, cross-checked across several independent nodes")
 	// ErrPrepareQCShedNeedsReplay is a shed block at or below the anchor offered one block at a
 	// time: its link to the anchor is not yet proven, so it is taken only on a whole-fork replay

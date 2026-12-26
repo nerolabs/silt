@@ -30,7 +30,7 @@
 
   <h2>A floor box has to catch up</h2>
   <p class="dim">November 2026</p>
-  <p>A floor box checks each new block against proofs that other nodes serve. On a slow test machine, a box asked for the state of a block its providers had already moved past, and stalled for good. Our first fix kept recent state only once a box had asked for it, and the same test failed again: a box's first request names the checkpoint its operator gave it, which the network may already have left behind. Now every node keeps a cheap snapshot of its last eight blocks and does the expensive work only when a box asks. The lesson: a mechanism that waits for its user to show up will always miss that user's first request.</p>
+  <p>A floor box checks each new block against proofs that other nodes serve. On a slow test machine, a box asked for the state of a block its providers had already moved past, and stalled for good. Our first fix kept recent state only once a box had asked for it, and the same test failed again: a box's first request names the checkpoint its operator gave it, which the network may already have left behind. Now every node that keeps the chain also keeps a cheap snapshot of its last eight blocks and does the expensive work only when a box asks. The lesson: a mechanism that waits for its user to show up will always miss that user's first request.</p>
 
   <h2>Simulated people found what the tests didn't</h2>
   <p class="dim">November 2026</p>
@@ -38,7 +38,7 @@
 
   <h2>One bug in four costumes</h2>
   <p class="dim">August 2026</p>
-  <p>Four consensus failures looked unrelated in the field: a chain that switched between committed histories, a handoff that cheap identities could vote their way into, honest validators punished for a race, and a quorum counted over the wrong set. They were one bug. Each time, two quorums that should have shared an honest member did not. That is the oldest safety rule in Byzantine consensus, and it is now written down as five invariants that every consensus change has to name.</p>
+  <p>Four consensus failures looked unrelated in the field: a chain that switched between committed histories, a handoff that cheap identities could vote their way into, honest validators punished for a race, and a quorum counted over the wrong set. They were one bug. Each time, two quorums that should have shared an honest member did not. That is the oldest safety rule in Byzantine consensus, and we wrote it down as five invariants that every consensus change had to name.</p>
 
   <h2>Finishing the chain we had</h2>
   <p class="dim">August 2026</p>
@@ -54,11 +54,11 @@
 
   <h2>Meeting across networks without becoming the network</h2>
   <p class="dim">July 2026</p>
-  <p>Two nodes on different home networks could neither find each other nor connect. We split the problem in two: learning that a peer exists, and getting a socket through two routers. Where a relay is needed, any node can be one, and the project runs none. A relay only joins two byte streams; the nodes run their own encrypted handshake through it, so a relay cannot read what it carries.</p>
+  <p>Two nodes on different home networks could neither find each other nor connect. We split the problem in two: learning that a peer exists, and getting a socket through two routers. Where a relay is needed, any reachable node can be one, and the project runs none. A relay only joins two byte streams; the nodes run their own encrypted handshake through it, so a relay cannot read what it carries.</p>
 
   <h2>The placement spectrum</h2>
   <p class="dim">July 2026</p>
-  <p>silt first placed every piece of a file independently, by its own hash. That spreads data perfectly, but a read costs one lookup per piece, and nothing stops two pieces landing in one failure domain. We now place by column: one piece position across the whole file, found in a single lookup, and spread so that losing a node, a rack or a provider costs at most one piece per stripe.</p>
+  <p>silt first placed every piece of a file independently, by its own hash. That spreads data perfectly, but a read costs one lookup per piece, and nothing stops two pieces landing in one failure domain. We now place by column: one piece position across the whole file, found in a single lookup, and each position goes to a different failure domain where the network has enough of them, so that losing a node, a rack or a provider costs few pieces of any stripe.</p>
 
   <h2>One process, a real product from day one</h2>
   <p class="dim">July 2026</p>

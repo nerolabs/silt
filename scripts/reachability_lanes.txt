@@ -1,223 +1,151 @@
-# Lane -> client entry symbol, for scripts/check_reachability.py
+# Lane -> symbol, for scripts/check_reachability.py
 #
 # One record per blank-line-separated block. Five REQUIRED fields, all non-empty:
 #
-#   lane         a short id for the lane. Repeated across records when a lane has
-#                several client entry points (open / pay / settle).
+#   lane         a short id for the lane. Repeated when a lane has several entry points.
 #   symbol       the FULLY QUALIFIED symbol as `go tool nm` prints it:
 #                  github.com/nerolabs/silt/core/node.(*Node).SubmitRelayPay
-#                A bare identifier is refused. A bare identifier is what the grep
-#                sweep keyed on, and it is why an inert method hid behind a live
-#                namesake (demand.Commit) and never showed up in the count.
-#   label        a substring that occurs EXACTLY ONCE in scripts/reachability_postures.md,
-#                inside the lane's posture line. The gate reads the enclosing bullet
-#                or paragraph and asks whether it says the lane CANNOT BE EXERCISED.
-#   claim        the public claim the posture file records for this lane. This is
-#                why the lane is in a BOUNDED gate at all.
-#   substantial  why this symbol cannot be inlined away, so that its ABSENCE from the
-#                symbol table is proof and not noise.
+#                A bare identifier is refused: an unused method can share its name with a
+#                used one.
+#   label        text that occurs EXACTLY ONCE in scripts/reachability_postures.md, inside
+#                the lane's bullet. The gate reads that bullet and asks whether it says the
+#                lane CANNOT BE EXERCISED.
+#   claim        what the project says about this lane.
+#   substantial  why the compiler cannot inline this symbol away, so that its ABSENCE from
+#                the symbol table means the linker dropped it.
 #
-# WHAT `substantial` MUST BE ABLE TO SAY, AND WHY THE GATE RE-CHECKS IT
-#   Never name a one-line wrapper. adapters/relay.DialThroughPaid's whole body is
-#   `return dialThrough(...)`; the compiler inlines it into its caller and the symbol
-#   vanishes from a binary where the lane is perfectly live. Name a symbol the
-#   COMPILER refuses to inline — and say so with the compiler's own number, which
-#   `go build -gcflags=-m=2 <pkg>` prints as `cannot inline <name>: function too
-#   complex: cost N exceeds budget 80`. The gate runs that measurement itself, per
-#   lane package, and REFUSES a record whose symbol draws `can inline` instead.
+# CHOOSING A SYMBOL
+#   Never name a one-line wrapper. The whole body of adapters/relay.DialThroughPaid is
+#   `return dialThrough(...)`. The compiler inlines it into its caller, and the symbol
+#   vanishes from a binary where the lane works. `go build -gcflags=-m=2 <pkg>` prints
+#   `cannot inline <name>` for a safe choice. The gate runs that measurement itself and
+#   REFUSES a record whose symbol draws `can inline`. The cost figures below are from
+#   go1.27.5 (26 December 2026) against a budget of 80. They move with the compiler and
+#   the code; only the verdict is checked.
 #
-#   That verdict replaced two source-shaped proxies on 2026-09-11, each retired by a
-#   measurement rather than by preference:
-#     - "the body carries a CALLBACK CLOSURE, which surfaces as `<symbol>.funcN`".
-#       A closure is a property of a client entry point handing work to a transport.
-#       Consensus validators do not have one: run the retired rule against the nine
-#       freeze-manifest records below and it refuses SEVEN of them — setBlockDigests,
-#       validateBlockDigests, CheckConsensusParams, genesis.Build, printEraObservable,
-#       StartupEraLines and chainstore.Recover — every one a symbol the compiler will
-#       not inline at any call site.
-#     - the `.funcN` row as a PRESENT-path anti-hollowing witness. A closure can be
-#       inlined into its own parent, leaving no `.funcN` row in a binary where the
-#       parent is plainly live, so the witness reported a live mechanism as hollowed.
-#
-#   NEITHER TEST DOMINATES THE OTHER, AND THE GAP IS NAMED. The inline verdict is not
-#   strictly stronger than the `.funcN` witness. Gut `core/chain.v5ValidateSlashes` —
-#   delete the SlashesBytesCap check, the M2 era floor and the culprit walk, keep one
-#   used closure — and the compiler still says `cannot inline` at cost 263, so THIS GATE
-#   RUNS GREEN while the retired witness goes RED on the same binary. The reverse case
-#   is `stateRootLeavesV5`, live and load-bearing, which the retired witness called
-#   hollowed. Both are the same compiler event read two ways. The trade is right — the
-#   inline verdict catches the hollowing that actually happens and drops a false RED —
-#   but a green run of this gate is NOT evidence that a lane's mechanism is intact.
-#   scripts/check_reachability.py carries the full two-way table.
+# WHAT A GREEN RUN MEANS
+#   Every record's bullet agrees with the binary: a symbol is present, or its bullet says
+#   the lane cannot be exercised. Four records below are of the second kind. A green run
+#   does not show that a mechanism is correct or complete. A body can lose its checks and
+#   still be too large to inline.
 #
 # AN UNREASONED ROW FAILS. `claim` and `substantial` are checked for length and for
-# null-words, and each has a mechanical companion: `label` must resolve in the
-# checklist, and the compiler's inline verdict must agree with `substantial`. An
-# allowlist rationale is itself a claim, and it decays exactly like a cited test name.
+# null-words, `label` must resolve in the posture file, and the compiler must agree with
+# `substantial`.
 #
-# ADDING A LANE IS ADDING A RECORD. Keep the set bounded to lanes the release
-# checklist makes a public claim about. This is not a sweep of exported symbols: the
-# floor-box keystone is inert by deliberate direction and
-# would drown the signal.
-#
-# ⚠ REACHABILITY IS NECESSARY AND NEVER SUFFICIENT. A green run proves every symbol
-# below survived linking. It proves nothing about whether any mechanism is correct,
-# or whether it computes what its record claims. DO NOT BOOK A FREEZE-MANIFEST ITEM
-# AS BUILT ON THE STRENGTH OF A GREEN REACHABILITY RUN.
+# ADDING A LANE IS ADDING A RECORD AND A BULLET. Keep the set to lanes the posture file
+# makes a claim about. This is not a sweep of exported symbols.
 
 # ---------------------------------------------------------------------------
-# The paid delivery lane — RC-open, graded at E5. Three client entry points:
-# open, top-up, settle. Two are linked; the top-up is not.
+# Paid delivery: open, top up, settle. Open and settle are linked. Top-up is not.
 #
-# THE TWO HALVES ANCHOR ON SEPARATE POSTURE LINES, AND THEY HAVE TO. A block is
-# classified as a WHOLE: it says "cannot be exercised", or it says the lane has
-# not yet been exercised, and one that says both states no posture and FAILS. The
-# open/settle halves are linked and unrun in the field; the top-up half is not in
-# the binary at all. Those are the two postures, so pointing both at one label
-# would force the honest text to drop one of the two facts — or to reword around
-# the phrase list, which is defeating this gate with a thesaurus. Two labels, two
-# blocks, each classified on its own.
-#
-# An anchor never contains the reserved phrase or the symbol's own name. If it
-# did, resolving the anchor would satisfy the assertion by itself and both halves
-# of the pair would go unchecked.
+# The two halves need separate bullets. A bullet is classified as a whole: it says
+# "cannot be exercised" or it does not. A label never contains that phrase or the
+# symbol's name, or finding the label would satisfy the check by itself.
 # ---------------------------------------------------------------------------
 
 lane: paid-delivery
 symbol: github.com/nerolabs/silt/core/node.(*Node).OpenDeliverySessionRemote
-label: Open at the RC: the paid delivery
-claim: The checklist declares the paid delivery lane open at the RC and graded at E5; a fetcher that cannot open a session cannot produce any C2 number at all, so this symbol is the lane's first load-bearing claim.
-substantial: Signs the open, marshals it and hands n.request a callback closure that decodes the handle and the commitment; the closure surfaces as OpenDeliverySessionRemote.func1, so this symbol is far past the inliner's budget and its absence would be real.
+label: The paid delivery lane
+claim: A fetcher can open a paid delivery session with the shipped binary. Every later step of the lane needs this one.
+substantial: Cost 341. It signs the open, marshals it and hands n.request a closure that reads the session handle from the reply.
 
 lane: paid-delivery
 symbol: github.com/nerolabs/silt/core/node.(*Node).SubmitDeliverySettle
-label: Open at the RC: the paid delivery
-claim: The C2 numbers the checklist calls sim-driven are settlement numbers; this is the fetcher half that signs the cumulative count and submits it, so the lane's economic claim rests on this symbol being in the binary.
-substantial: Signs a cumulative receipt and passes n.request a closure that reads the settled credits off the response; the closure surfaces as SubmitDeliverySettle.func1, so an absence here is a dropped symbol, never an inline.
+label: The paid delivery lane
+claim: A fetcher can settle a paid delivery session with the shipped binary. This is the half that signs the cumulative count and submits it.
+substantial: Cost 276. It signs a cumulative receipt and hands n.request a closure that reads the settled credits from the reply.
 
 lane: paid-delivery-topup
 symbol: github.com/nerolabs/silt/core/node.(*Node).FundDeliverySessionRemote
-label: Open at the RC: the delivery top-up
-claim: The checklist claims a paid delivery lane whose sessions are budgeted; top-up is how a session's budget rises after admission, so the RC posture line has to say whether an operator can do it. It cannot: this symbol has zero non-test callers and the linker drops it.
-substantial: Signs a SessionFund, marshals it and passes n.request a closure that reads the post-top-up budget; the closure surfaces as FundDeliverySessionRemote.func1, so its absence from the table is the linker dropping it, not an inline.
+label: The delivery top-up
+claim: A delivery session has a budget, and this function raises it after the session opens. The shipped binary does not contain it, because nothing outside the tests calls it.
+substantial: Cost 275. It signs a SessionFund, marshals it and hands n.request a closure that reads the new budget from the reply.
 
 # ---------------------------------------------------------------------------
-# The paid relay lane — the whole CLIENT half is absent from the binary. The
-# server half is linked (handleRelayOpen, handleRelayPay, SettleRelaySession,
-# SplicePaid, paidPump), which is exactly how this reads as delivered.
+# Paid relay: the whole CLIENT half is absent from the binary. The server half is
+# linked (handleRelayOpen, handleRelayPay, SettleRelaySession, SplicePaid).
 # ---------------------------------------------------------------------------
 
 lane: paid-relay-client
 symbol: github.com/nerolabs/silt/core/node.(*Node).AcquireRelayAnchors
-claim: The relay lane's posture line claims a paid relay; anchors are step 1 of PoD 7.3.2 and the only way a fetcher pre-buys relay capacity, so a lane label that does not mention this symbol is claiming a step no shipped binary can take.
-label: the paid relay lane
-substantial: Runs a sequential blind-withdrawal loop against the pinned epoch key and carries a done closure that returns the anchors bought before a failure; the loop plus the closure put it far past the inliner's budget.
+claim: Anchors are how a fetcher buys relay capacity in advance. The shipped binary has no client for this step, and the posture file has to say so.
+label: The paid relay client
+substantial: Cost 307. It runs a loop of blind withdrawals against the epoch key and carries a closure that returns the anchors bought before a failure.
 
 lane: paid-relay-client
 symbol: github.com/nerolabs/silt/core/node.(*Node).OpenRelaySessionRemote
-label: the paid relay lane
-claim: Opening the session is the step that binds the fetcher's ephemeral identity to the anchors and returns the handle every later relay frame carries; without it in the binary no operator can start a paid relay session, whatever the server half implements.
-substantial: Builds and signs the open commitment, marshals a RelayOpen and passes n.request a callback closure that maps the reply's Height field to the session handle; the closure surfaces as OpenRelaySessionRemote.func1.
+label: The paid relay client
+claim: Opening the session binds the fetcher's one-time identity to its anchors and returns the handle every later relay payment carries. Without it no operator can start a paid relay session.
+substantial: Cost 364. It builds the commitment, signs it, marshals a RelayOpen and hands n.request a closure that reads the handle from the reply.
 
 lane: paid-relay-client
 symbol: github.com/nerolabs/silt/core/node.(*Node).SubmitRelayPay
-label: the paid relay lane
-claim: Revealing preimages is what raises the relay's authorizer ceiling as bytes forward; it is the paying half of the paid relay claim, so the checklist's posture on that lane is a claim about this symbol being reachable.
-substantial: Marshals a RelayPay and hands n.request a closure that reads the authorized count off the reply and maps a refusal to a named error; the closure surfaces as SubmitRelayPay.func1.
+label: The paid relay client
+claim: Revealing preimages is what raises the relay's limit as bytes go through. It is the paying half of the lane.
+substantial: Cost 190. It marshals a RelayPay and hands n.request a closure that reads the authorized count from the reply and maps a refusal to a named error.
 
 # ===========================================================================
-# THE ERA-4/V5 FREEZE-MANIFEST MECHANISMS
+# Consensus and start-up mechanisms.
 #
-# Why they are in a file whose header says "lanes the release checklist makes a
-# public claim about": the checklist now makes one about them, under "Every
-# era-4/v5 freeze-manifest mechanism is in the shipped binary". They were added
-# because the gate built afterwards shipped INERT and did not watch the class
-# of surface F was. `CheckConsensusParams` sat with zero non-test callers for a day
-# while the record read "BUILT … closes the config-divergence hole
-# on the production path", and a green run of this gate would have said nothing.
+# A consensus check that nothing calls is dropped by the linker while the source still
+# reads as if it ran. CheckConsensusParams was in that state in September 2026. These
+# nine records keep the mechanisms below from getting there.
 #
-# THE MAPPING, NOT A SAMPLE. The manifest holds 22 items. SIX name a mechanism that
-# lives in production Go — items 1, 3, 6, 10, 19 and 20 — and all six are below, as
-# NINE records (items 3, 19 and 20 each have two independently droppable halves).
-# The other sixteen have nothing for this gate to hold: 2, 4, 5, 12 and 13 are
-# dropped or refuted, 8 is declined for the RC, 7, 9, 16, 18, 21 and 22 are owed, and
-# 11, 14, 15 and 17 are delivered as TESTS — a test symbol is never in ./cmd/silt,
-# and a test that can see a symbol is itself the caller keeping it alive.
-#
-# ITEM 18 IS EXCLUDED ON A NARROWER GROUND THAN THE OTHER FIVE OWED ITEMS, AND THE
-# DIFFERENCE MATTERS. Items 7, 9, 16, 21 and 22 have no symbol in the tree. Item 18
-# does: `core/statehash.IngestBlockWitnesses` is the R3 witness-bound gate, the
-# compiler prices it at 478 against a budget of 80, and it is ABSENT from the linked
-# ./cmd/silt because it has zero non-test callers. What is owed is the item's
-# DELIVERABLE — a gob message-length pre-check inside it — not the function. So item
-# 18 is out of this gate because its deliverable does not exist, NOT because its
-# surface is missing, and the surface being unlinked is a separate live finding:
-# The witness-ingest lane is inert. Wiring it up is a consensus-surface
-# change and is not a thing this file may do to make a run green.
-#
-# ⚠ REACHABILITY IS NECESSARY AND NEVER SUFFICIENT. DO NOT BOOK A MANIFEST ITEM AS
-# BUILT ON THE STRENGTH OF A GREEN REACHABILITY RUN. A green run proves the symbol
-# survived linking. It proves nothing about whether the mechanism is correct, or
-# whether it computes what its record claims. Item 20 is the standing example: two of
-# its three arms are below, the third has no mechanism in the tree, and this file
-# cannot tell the difference between "the third arm is owed" and "the item is done".
-#
-# ADDING A MANIFEST ITEM HERE MEANS ADDING A RECORD AND A CHECKLIST BULLET. An item
-# whose mechanism is owed gets neither: there is no symbol to name, and inventing a
-# posture line for a mechanism that does not exist is the over-claim this gate
-# refuses in the other direction.
+# Not here: core/statehash.IngestBlockWitnesses, the limit on witness size. Nothing
+# outside the tests calls it, so it is not in ./cmd/silt.
 # ===========================================================================
 
-lane: freeze-revlogsize
-symbol: github.com/nerolabs/silt/core/chain.(*Chain).stateRootLeavesV5
-label: the committed revocation-log size
-claim: Manifest item 1 is booked BUILT, and the whole of the item is that a v5 state root carries the revocation log's SIZE. A wrong or missing m is a wrong-accept, and every floor box dies permanently at the first takedown block after its pin, so the checklist's claim that item 1 is delivered is a claim about this function being in the binary.
-substantial: The compiler prices the body at cost 1236 against an inline budget of 80 and reports `cannot inline`, so an absence from the symbol table is the linker dropping it. Its own closure at statehash.go:306 IS inlinable and leaves no `.funcN` row in a binary where this function is plainly live — this record is why the gate measures the declaration instead of hunting a closure witness.
+lane: revocation-log-size
+symbol: github.com/nerolabs/silt/core/chain.(*Chain).boundedLeavesV5
+label: The committed revocation-log size
+claim: A v5 state root commits the size of the revocation log. Without that leaf a floor box could not check a takedown block against its pinned state.
+substantial: Cost 2952. Its caller stateRootLeavesV5 is a one-line wrapper at cost 120, so the record names the function that writes the leaf.
 
-lane: freeze-d3-digests
+lane: block-digests
 symbol: github.com/nerolabs/silt/core/chain.setBlockDigests
-label: the two-level v5 block hash
-claim: Manifest item 3 is booked BUILT on the sentence that a pruned v5 block recomputes its own hash because its retained body is self-covering. That rests on every minted v5 block actually CARRYING AnswerDigest and SlashesDigest, and this is their only production writer. A format field nothing writes is not in the format, whatever the schema says.
-substantial: Cost 172 against an inline budget of 80, `cannot inline setBlockDigests`. It carries no function literal anywhere in its body, which is ordinary for a mint-path mutator and is exactly the shape the retired closure proxy refused.
+label: The two-level v5 block hash
+claim: A pruned v5 block recomputes its own hash from the body it keeps. That needs the digests of the removed parts to be written when the block is minted, and this is the only production code that writes them.
+substantial: Cost 172, `cannot inline setBlockDigests`. No function literal in the body.
 
-lane: freeze-d3-digests
+lane: block-digests
 symbol: github.com/nerolabs/silt/core/chain.validateBlockDigests
-label: the two-level v5 block hash
-claim: The other half of item 3's claim. Digests are self-covering only if a peer REFUSES a block whose digests disagree with its body; this is that refusal, reached from all three block-admission paths. Dropping it would leave the writer emitting fields no receiver checks, which is a weaker property than the one the manifest books.
-substantial: Cost 1010 against an inline budget of 80 — the widest margin in this file — and `cannot inline validateBlockDigests`. No function literal in the body.
+label: The two-level v5 block hash
+claim: Digests protect a pruned body only if a peer REFUSES a block whose digests disagree with its body. This is that refusal.
+substantial: Cost 1354, `cannot inline validateBlockDigests`. No function literal in the body.
 
-lane: freeze-genesis-config
+lane: genesis-config
 symbol: github.com/nerolabs/silt/core/genesis.Build
-label: the genesis mint that binds the config
-claim: Manifest item 6 is discharged by the M1 genesis move, whose mechanism is that height 0 COMMITS this network's consensus config by value. This is the only production mint, and it takes the params as a required argument precisely so that a paramless production genesis is something a caller must ask for in writing.
-substantial: Cost 421 against an inline budget of 80, `cannot inline Build`. No function literal in the body, so the retired closure proxy would have refused the one symbol the whole genesis bind passes through.
+label: The genesis that commits the config
+claim: Height 0 commits this network's consensus config by value. This is the only production code that mints a genesis, and it takes the params as an argument, so a caller has to write nil to leave them out.
+substantial: Cost 405, `cannot inline Build`. No function literal in the body.
 
-lane: freeze-slashes-cap
+lane: slashes-byte-cap
 symbol: github.com/nerolabs/silt/core/chain.v5ValidateSlashes
-label: the slashing-evidence byte ceiling
-claim: Manifest item 10 books the SlashesBytesCap value as BUILT. The value is a constant, and a constant is never in a symbol table; what the checklist is claiming is that something enforces it before signature work on the v5 path, which is this predicate.
-substantial: Cost 441 against an inline budget of 80, `cannot inline v5ValidateSlashes`. This one does carry a closure and does keep a `.funcN` row, which is how the retired witness looked when it happened to work.
+label: The slashing-evidence byte ceiling
+claim: SlashesBytesCap is a constant, and a constant is never in a symbol table. This function is what enforces it, before it verifies the signatures inside the evidence.
+substantial: Cost 1038, `cannot inline v5ValidateSlashes`.
 
-lane: freeze-era-observable
+lane: era-observable
 symbol: github.com/nerolabs/silt/cmd/silt.printEraObservable
-label: the era pair an operator reads at start-up
-claim: Manifest item 19 is the era observable, and its entire value is that an OPERATOR can tell an era-4-dark chain from a wrong-build chain. A CLI half that is not in the binary delivers none of that, however complete the reducer beneath it is.
-substantial: Cost 721 against an inline budget of 80, `cannot inline printEraObservable`. No function literal in the body. It also sits in package main, so the linker spells it `main.printEraObservable` while this record spells the import path — the gate translates, and without that translation this record would read ABSENT from a binary that contains it.
+label: The era pair an operator reads at start-up
+claim: An operator can tell a chain that has not activated a block version from a build that does not know it. This is the half that `silt chain-status` prints.
+substantial: Cost 721, `cannot inline printEraObservable`. It sits in package main, so the linker spells it `main.printEraObservable` while this record spells the import path. The gate translates.
 
-lane: freeze-era-observable
+lane: era-observable
 symbol: github.com/nerolabs/silt/core/chain.StartupEraLines
-label: the era pair an operator reads at start-up
-claim: The daemon half of item 19. A chain carrying no v5 block is a healthy dark network under an era-4 build and the WRONG BUILD under an era-2 one, and neither number discriminates alone, so the item's claim is that both print together on the boot path. This is the reducer that composes them, and cmd/silt/daemon.go's eraStartupLines wrapper is its only production caller, so it leaves ./cmd/silt exactly when the boot path stops printing the pair.
-substantial: Cost 906 against an inline budget of 80, `cannot inline StartupEraLines` — the second-widest margin in this file. THIS RECORD USED TO NAME THE WRAPPER, cmd/silt.eraStartupLines, and that was an arithmetic accident waiting to fire: the wrapper is ONE body line whose cost of 120 is two non-inlinable call charges (Go prices a call to a non-inlinable callee at about 57), not body substance. Fold those two calls into one — pass the EraState in, or let StartupEraLines take the chain — and the wrapper drops under budget, this gate REFUSES the record, and CI goes red on a refactor that changed nothing about reachability. Naming the reducer removes the accident at no cost to the signal: deleting the boot-path call drops BOTH main.eraStartupLines and core/chain.StartupEraLines from the binary.
+label: The era pair an operator reads at start-up
+claim: The daemon prints the block version it knows beside the version of the chain it loaded. This function composes both lines, and the daemon's eraStartupLines wrapper is its only production caller.
+substantial: Cost 906, `cannot inline StartupEraLines`. The record does not name the wrapper: its body is one line, and a small change there could make it inlinable without changing what the daemon prints.
 
-lane: freeze-refuse-to-start
+lane: refuse-to-start
 symbol: github.com/nerolabs/silt/adapters/chainstore.(*Writer).Recover
-label: the two refuse-to-start arms that are built
-claim: Manifest item 20 arm (a). The checklist claims a daemon that refuses rather than serves when its on-disk chain is torn or has lost block 0; this is the function that returns that refusal, and the daemon exits 3 on it. A refusal nothing calls is a chain silently served from a damaged store.
-substantial: Cost 802 against an inline budget of 80, `cannot inline Recover`. No function literal in the body.
+label: The two refuse-to-start checks
+claim: A daemon refuses to serve a chain file that is corrupt or has lost block 0. This is the function that returns that refusal.
+substantial: Cost 811, `cannot inline Recover`. No function literal in the body.
 
-lane: freeze-refuse-to-start
+lane: refuse-to-start
 symbol: github.com/nerolabs/silt/core/chain.(*Chain).CheckConsensusParams
-label: the two refuse-to-start arms that are built
-claim: Manifest item 20 arm (b), and the record this whole section exists because of. It catches the one divergence joining cannot — an operator who edits a flag and restarts on a chain this node ALREADY joined, where the genesis on disk is unchanged and nothing else notices. It shipped with zero non-test callers on 2026-09-10 while its decision entry read BUILT.
-substantial: Cost 278 against an inline budget of 80, `cannot inline (*Chain).CheckConsensusParams`. No function literal in the body, so the proxy that was in force when this mechanism shipped inert could not have held a record on it even if someone had written one.
+label: The two refuse-to-start checks
+claim: An operator who changes a consensus option and restarts on a chain this node already joined is refused. The genesis on disk has not changed, so nothing else would notice.
+substantial: Cost 397, `cannot inline (*Chain).CheckConsensusParams`. No function literal in the body.

@@ -1,6 +1,6 @@
 package node
 
-//The POSTURE half (freeze manifest item 17).
+//The POSTURE half.
 //
 // WHAT WAS OWED, AND WHY. The item's FORMAT half discharged as a side effect of the
 // -era4-activation-height default; the POSTURE half — objective + bonded +

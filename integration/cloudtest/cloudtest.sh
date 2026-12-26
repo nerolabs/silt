@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 # cloudtest.sh — one-command GCP field test for silt.
 #
-# ./cloudtest.sh setup interactive: ask for project + walk through gcloud auth → write config.env
-# ./cloudtest.sh build → topology → apply → run flows → report → DESTROY
-# ./cloudtest.sh up bring the network up and leave it (implies KEEP_UP)
-# ./cloudtest.sh run run the scenarios against an already-up network
-# ./cloudtest.sh report regenerate the report from results.jsonl
-# ./cloudtest.sh down terraform destroy
-# ./cloudtest.sh nuke last-resort: delete every resource labelled cloudtest=<run>
-# ./cloudtest.sh net-up create the PERSISTENT network (then launch runs with PERSIST_NET=1)
-# ./cloudtest.sh net-down destroy the persistent network
+#  ./cloudtest.sh setup      interactive: ask for the project, log in, write config.env
+#  ./cloudtest.sh            build → topology → apply → run flows → report → DESTROY
+#  ./cloudtest.sh up         bring the network up and leave it
+#  ./cloudtest.sh run        run the scenarios against a network that is already up
+#  ./cloudtest.sh report     regenerate the report from results.jsonl
+#  ./cloudtest.sh down       terraform destroy
+#  ./cloudtest.sh nuke       last resort: delete one run's resources by label and name
+#  ./cloudtest.sh net-up     create the PERSISTENT network (then launch runs with PERSIST_NET=1)
+#  ./cloudtest.sh net-down   destroy the persistent network
+#  ./cloudtest.sh heap NODE  pull a profile from a node launched with DEBUG_PROFILE=1
+#  LOCAL=1 ./cloudtest.sh    the same scenarios on Docker, free
 #
-# Teardown is guaranteed: the default lifecycle destroys on EXIT (even on error),
-# every VM self-destructs after TTL_MINUTES, and `nuke` cleans up by label if
-# Terraform state is ever lost. See README for the cost model.
+# Teardown: the default run destroys on EXIT, even on error. `up`, KEEP_UP=1 and
+# TEARDOWN=0 leave the machines running and billing. Every VM deletes itself after
+# TTL_MINUTES, and `nuke` cleans up if Terraform state is lost. None of these is a
+# guarantee: check that no instance is left. See README.md.
 set -euo pipefail
 FT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$FT_DIR/../.." && pwd)"
@@ -47,9 +50,9 @@ if [ "${1:-}" = setup ]; then
     sed "s#^export PROJECT_ID=.*#export PROJECT_ID=\"$proj\"#" config.env.example > config.env
     echo "  ✓ wrote config.env (PROJECT_ID=$proj) — edit it to tune region/size/cost guards"
   fi
-  echo "  ✓ setup complete. Next:"
-  echo "      SMOKE=1 ./cloudtest.sh     # cheap ~4-node first shakeout (pennies)"
-  echo "      ./cloudtest.sh             # full 13-node run → report → DESTROY"
+  echo "  ✓ setup complete. Set RUN_MECHANISM, RUN_REPRO and RUN_LOCAL_PROOF (see README.md), then:"
+  echo "      SMOKE=1 ./cloudtest.sh     # 4-node first run"
+  echo "      ./cloudtest.sh             # full 17-machine run → report → DESTROY"
   exit 0
 fi
 
@@ -215,7 +218,7 @@ apply() {
   # adversary/sybil cascades into false FAILs of nearly every flow (variables.tf) — two
   # runs (841fa1b, 6218ba1) were lost to exactly this: 7 SPOT VMs preempted, wait_ready
   # timed out, ZERO scenarios graded. e2-small on-demand is ~cents/hr for the fleet.
-  # SMOKE stays all-SPOT (cheap shakedown); explicit ALL_ON_DEMAND=false opts back in.
+  # SMOKE keeps SPOT for everything but the core; explicit ALL_ON_DEMAND=false does the same for a full run.
   #
   # WITH ONE EXCEPTION, AND IT COST A READING. 21-impaired-commit shapes every
   # validator seat and then holds it for the whole drive — 660 s at the shipped
@@ -345,8 +348,8 @@ wait_ready() {
 # initialization, one challenge draw per 5-second draw window, before it is bonded: minutes, where
 # a single-layer bond took seconds. The flows were derived on a fleet whose validators bonded within seconds of boot, so
 # they start from that state: every bonding node (validators, maturers, sybils) bonded on val-a's
-# chain. Same policy as wait_ready: the core validators are required; an opt-in cohort that misses
-# the budget lets the run proceed and its corners GAP honestly.
+# chain. The check reads a COUNT, not names. A count below the number of core validators at the end
+# of the budget aborts the run. A higher count that is still short of the total lets it proceed.
 wait_stacked_bonded() {
   # shellcheck disable=SC1091
   . ./lib.sh
@@ -360,7 +363,9 @@ wait_stacked_bonded() {
   echo "==> waiting for stacked bonds to initialize (validators: ${want_core}, with the cohort: ${want_all}; budget ${budget}s)"
   start="$(date +%s)"
   while :; do
-    got="$(jlog val-a 800 2>/dev/null | grep -oE 'bonded=[0-9]+' | tail -1 | cut -d= -f2)"
+    # No `bonded=` line yet is the normal start: grep then exits 1, and under `set -e` with
+    # pipefail that would end the run instead of waiting.
+    got="$(jlog val-a 800 2>/dev/null | grep -oE 'bonded=[0-9]+' | tail -1 | cut -d= -f2 || true)"
     got="${got:-0}"
     if [ "$got" -ge "$want_all" ]; then
       echo "    all ${got} bonded after $(( $(date +%s) - start ))s"
@@ -368,10 +373,10 @@ wait_stacked_bonded() {
     fi
     if [ $(( $(date +%s) - start )) -ge "$budget" ]; then
       if [ "$got" -ge "$want_core" ]; then
-        echo "    budget spent: ${got} of ${want_all} bonded, every validator among them - PROCEEDING; the cohort corners will GAP honestly"
+        echo "    budget spent: ${got} of ${want_all} bonded, at least as many as the ${want_core} validators - PROCEEDING; flows that need a missing bond will GAP"
         return 0
       fi
-      echo "    budget spent: only ${got} of ${want_core} validators bonded - aborting (the run cannot grade a chain that never formed)"
+      echo "    budget spent: only ${got} bonded, fewer than the ${want_core} validators - aborting (the run cannot grade a chain that never formed)"
       capture_failed_nodes val-a
       return 1
     fi
@@ -458,7 +463,7 @@ nuke() {
   if [ -z "${RUN_ID_EXPLICIT:-}" ] && [ -f "$FT_DIR/.last_run_id" ]; then
     target="$(cat "$FT_DIR/.last_run_id")"
   fi
-  echo "==> nuke: deleting every resource labelled cloudtest=$target in $PROJECT_ID"
+  echo "==> nuke: deleting run $target's instances, bucket and network in $PROJECT_ID"
   gcloud compute instances list --project "$PROJECT_ID" \
     --filter "labels.cloudtest=$target" --format 'value(name,zone)' | while read -r name zone; do
     [ -n "$name" ] && gcloud compute instances delete "$name" --zone "$zone" --project "$PROJECT_ID" --quiet || true
@@ -522,7 +527,8 @@ build_binary_local() {
 # lib.sh reader works unchanged.
 provision_local() {
   local prefix net; prefix="$(local_prefix)"; net="${prefix}-net"
-  printf '%s\n' "$RUN_ID" > "$FT_DIR/.last_run_id"
+  # Its own file: sharing the cloud's would make a later cloud `nuke` look for this run.
+  printf '%s\n' "$RUN_ID" > "$FT_DIR/.last_run_id.local"
   echo "==> docker image ($LOCAL_IMG)"
   docker build -q -t "$LOCAL_IMG" "$FT_DIR/local" >/dev/null
   echo "==> docker network $net (10.16.0.0/12 — covers the topology's per-region subnets 10.2x.0.0/16)"
@@ -578,7 +584,7 @@ teardown_local() {
   # A fresh shell's RUN_ID embeds a different pid — resolve the last run's id,
   # same convention as nuke.
   local target="$RUN_ID"
-  [ -f "$FT_DIR/.last_run_id" ] && target="$(cat "$FT_DIR/.last_run_id")"
+  [ -f "$FT_DIR/.last_run_id.local" ] && target="$(cat "$FT_DIR/.last_run_id.local")"
   echo "==> removing local containers + network (silt-ft-$target-*)"
   docker ps -aq --filter "label=cloudtest-local=$target" | xargs -r docker rm -f >/dev/null 2>&1 || true
   docker network rm "silt-ft-${target}-net" >/dev/null 2>&1 || true

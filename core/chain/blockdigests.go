@@ -77,7 +77,7 @@ func validateBlockDigests(b *Block) error {
 	}
 	// v5 blocks never carry the Pruned token: a v5 body reproduces its own hash from what it keeps
 	// (the payloads by digest, the carrier by IDs and a signature digest), so a declared hash has
-	// no use and would only let a body be rewritten under it (the council's Must 1, 2026-12-05).
+	// no use and would only let a body be rewritten under it.
 	if b.IsPruned() {
 		return fmt.Errorf("%w: a v%d block carries the Pruned token", ErrPrunedTokenV5, b.Version)
 	}

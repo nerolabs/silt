@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# integration/run-all .sh — the clone-and-run field-test experience.
+# integration/run-all.sh — run the local Docker suites and report.
 #
 # Runs the local Docker suites one at a time (each assumes exclusive use of its
 # topology), captures each one's real RESULT + duration, and writes a shareable
 # consolidated report.md alongside a terminal summary. Exit 0 iff every suite
-# that ran is PASS or a deliberately-reproduced FINDING; any FAIL exits 1.
+# asked for finished with PASS or FINDING. A FAIL, a TIMEOUT or a suite with no
+# run.sh exits 1: a suite that did not finish has shown nothing.
 #
 # Usage:
-# ./integration/run-all .sh # the fast gate set (default)
-#  FULL=1 ./integration/run-all .sh # + the slow suites (floor, soak, durability, retrieval, upgrade)
-#  SUITES="consensus bond nat"./integration/run-all .sh # an explicit subset
-#  SOAK_DURATION=120 ./integration/run-all .sh FULL=1
+#  ./integration/run-all.sh                               the default suites
+#  FULL=1 ./integration/run-all.sh                        + floor, soak, durability, retrieval, upgrade
+#  SUITES="consensus bond nat" ./integration/run-all.sh   an explicit subset
+#  FULL=1 SOAK_DURATION=120 ./integration/run-all.sh      a shorter soak
 #
 # Each suite still stands alone (./integration/<name>/run.sh); this only
 # orchestrates them and rolls up the result. See integration/README.md.
@@ -24,27 +25,27 @@ OUT="${OUT:-$HERE/.run-all}"
 REPORT="$OUT/report.md"
 mkdir -p "$OUT"
 
-# ── suite catalog: name | tier | per-suite timeout(s) | the M0 claim it gates ──
-# tier: gate = cheap, fast, run by default; slow = opt-in via FULL=1.
+# ── suite catalog: name | tier | per-suite timeout(s) | what it checks ──
+# tier: gate = run by default; slow = opt-in via FULL=1.
 SUITES_CATALOG=(
   "consensus|gate|600|Objective bond-weighted commit admission: a sub-quorum partition commits nothing, stalls, and catches up to the majority history on heal"
-  "bond|gate|180|Proof-of-space-time bond cost (C1): a real plot is dear to make, cheap to verify, shortcut rejected"
-  "redteam|gate|480|accountability: equivocator slashed, forged block rejected, low-bond proposer refused"
-  "sybil|gate|600|C2 no quiet capture: a young objective network commits with the honest anchors and refuses to advance for a bonded Sybil set without them"
-  "retention|gate|900|Retention decay denies coasting (C1 time dimension): an identity that stops re-proving is evicted from the committed bonded set within the re-challenge TTL, while the identities that keep re-proving keep their standing, and it re-earns standing only when a fresh registration commits"
+  "bond|gate|180|Bond cost: a real plot is on disk and a peer verifies it, a bond below the floor refuses to start, a proposer outside the launch set is refused"
+  "redteam|gate|480|Accountability: equivocator slashed in a committed block, forged block rejected, a proposer outside the launch set refused"
+  "sybil|gate|600|No quiet capture: a young objective network commits with the honest anchors and refuses to advance for a bonded Sybil set without them"
+  "retention|gate|900|Standing has to be re-proven: an identity that stops re-proving is evicted from the committed bonded set within the re-challenge TTL, while the identities that keep re-proving keep their standing, and it re-earns standing only when a fresh registration commits"
   "takedown|gate|180|Per-operator, existence-checked, reversible takedown"
   "privacy|gate|360|Publisher unlinkability: the default chain refuses a durable file→publisher link (refuse-to-surveil), the private path works, token-quorum authorizes without identity"
   "client|gate|300|Web-UI path: publish→list→fetch bit-perfect over the daemon's HTTP API, and the local-security guard holds (no-token/wrong-token→401, DNS-rebinding/cross-origin→403)"
   "nat|gate|180|Cross-NAT publish→fetch bit-perfect via the relay"
-  "audit|gate|240|A liar deletes shards but keeps proofs → the loss is caught over the wire and repaired"
-  "economy|gate|180|Per-byte earning + blind-signed, publisher-unlinkable credits"
+  "audit|gate|240|A node that advertises data it does not hold fails the audit and is slashed; after a holder's files are deleted the file still fetches bit-perfect"
+  "economy|gate|180|Blind-signed, publisher-unlinkable publish credits over the wire; earning per byte served in the in-process simulator"
   "churn|gate|540|Repair-under-churn: kill holders, caretaker reconstructs from parity + re-scatters, bit-perfect"
-  "floor|slow|900|a validator on the declared floor spec (one core, 2 GiB, 10 GiB): validates and converges under a kernel-enforced memory ceiling with no swap (honest load AT DEPTH — the same ceiling under adversarial input is measured on pinned seats in redteam and sybil), sheds heavy bond proofs below the retention horizon, and restarts from the pruned store. A SECOND box on the same spec validates by proof instead of by replica: it reaches a verdict over real witnesses at distinct committed heights while holding no tree, and its no-provider control stalls without ever accepting"
-  "chaos|gate|300|Crash-recovery: SIGKILL every holder, restart, #69 re-announce fires, cold-fetch bit-perfect (WAVES=2 probes a seed-crash discoverability gap)"
+  "floor|slow|900|A validator on the declared floor spec (one core, 2 GiB, 10 GiB): validates and converges under a kernel-enforced memory ceiling with no swap (honest load AT DEPTH — the same ceiling under adversarial input is measured on pinned seats in redteam and sybil), sheds heavy bond proofs below the retention horizon, and restarts from the pruned store. A SECOND box on the same spec validates by proof instead of by replica: it reaches a verdict over real witnesses at distinct committed heights while holding no tree, and its no-provider control stalls without ever accepting"
+  "chaos|gate|300|Crash-recovery: SIGKILL every holder, restart, holders re-announce, cold-fetch bit-perfect (WAVES=2 probes a seed-crash discoverability gap)"
   "soak|slow|700|Sustained load + gentle churn: bit-perfect throughout, no crash-loop, bounded memory"
   "durability|slow|1800|Durability under permanent loss: shrink the swarm, caretaker reconstructs+re-scatters, content outlives the nodes (surfaces the durability↔retrievability boundary)"
-  "retrieval|slow|900|Retrieval/discoverability at scale + identity churn: cold-fetch success-rate floor (reproduces #43)"
-  "upgrade|slow|600|Binary upgrade on a persisted store: from v0.1.1, HEAD refuses the pre-format chain and keeps its bytes (FINDING); with V1_REF=<recent> EXPECT=clean, it reloads at V1's head, content bit-perfect"
+  "retrieval|slow|900|Retrieval/discoverability at scale + identity churn: cold-fetch success rate against a minimum"
+  "upgrade|slow|600|Binary upgrade on a persisted store: from commit e7410b53 (V1_REF picks another), HEAD reloads the chain at V1's head with content bit-perfect, or refuses a chain it cannot read and keeps its bytes"
 )
 
 # Resolve the list of suites to run.
@@ -83,7 +84,7 @@ echo
   echo
   echo "_Local Docker suites, one topology each, asserting real daemon/disk/socket behavior._"
   echo
-  echo "| suite | status | time | M0 claim under test |"
+  echo "| suite | status | time | what it checks |"
   echo "|---|---|---|---|"
 } >"$REPORT"
 
@@ -117,7 +118,7 @@ for name in "${RUN[@]}"; do
   if [ ! -x "$dir/run.sh" ]; then
     printf '  %-11s %sSKIP%s  (no run.sh)\n' "$name" "$C_YELLOW" "$C_RESET"
     echo "| $name | SKIP | — | no run.sh |" >>"$REPORT"
-    NAMES+=("$name"); STATUSES+=("SKIP"); continue
+    NAMES+=("$name"); STATUSES+=("SKIP"); overall=1; continue
   fi
 
   # Slow suites take an env knob; pass it through if the caller set one.
@@ -149,7 +150,7 @@ for name in "${RUN[@]}"; do
   status_cell="$status"; [ "$rc" -ne 0 ] && status_cell="$status (rc=$rc)"
   echo "| $name | $status_cell | $(ft_human_time "$dur") | $claim |" >>"$REPORT"
   NAMES+=("$name"); STATUSES+=("$status")
-  [ "$status" = FAIL ] && overall=1
+  case "$status" in FAIL|TIMEOUT) overall=1 ;; esac
 done
 
 # ── roll-up ────────────────────────────────────────────────────────────────
@@ -165,10 +166,10 @@ done
   echo
   echo "**$pass pass · $finding finding · $fail fail · $timeout timeout · $skip skip** — per-suite logs in \`$(basename "$OUT")/\`."
   echo
-  echo "Status legend: **PASS** = green gate · **FINDING** = a deliberately-reproduced open"
-  echo "defect (e.g. \`upgrade\`) · **FAIL** = a real regression to investigate ·"
-  echo "**TIMEOUT** = the per-suite cap was hit (slow/loaded host, not a product regression — re-run"
-  echo "the suite standalone, or raise its cap)."
+  echo "Status legend: **PASS** = green gate · **FINDING** = a measured shortfall"
+  echo "or an open defect, not a pass · **FAIL** = a real regression to investigate ·"
+  echo "**TIMEOUT** = the per-suite limit was hit, so the suite gave no verdict. Re-run"
+  echo "it alone, or raise its limit · **SKIP** = no such suite."
 } >>"$REPORT"
 
 echo
@@ -178,9 +179,7 @@ printf 'summary: %s%d pass%s · %s%d finding%s · %s%d fail%s · %s%d timeout%s 
   "$C_MAGENTA" "$timeout" "$C_RESET" "$skip"
 echo "report:  $REPORT"
 if [ "$overall" -ne 0 ]; then
-  echo "${C_RED}FAIL${C_RESET}: $fail suite(s) failed"
-elif [ "$timeout" -ne 0 ]; then
-  echo "${C_MAGENTA}NO FAILURES, but $timeout suite(s) TIMED OUT${C_RESET} — inconclusive, not a regression; re-run standalone or raise the cap"
+  echo "${C_RED}NOT GREEN${C_RESET}: $fail failed, $timeout timed out, $skip not found"
 else
   echo "${C_GREEN}OK${C_RESET}: no failing suites"
 fi

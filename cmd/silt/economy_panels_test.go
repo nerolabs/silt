@@ -56,7 +56,7 @@ out.washWithheld = r.washCard({ countersWithheld: true });
 const bigSample = { sample: { size: 9, minSize: 3, tooSmall: false, selfIncluded: true } };
 out.gossipSmall = r.gossipCell({ sample: { size: 2, minSize: 3, tooSmall: true } }, undefined);
 out.gossipAbsent = r.gossipCell(bigSample, undefined);
-out.gossipValue = r.gossipCell(bigSample, { known: true, value: 0.1234, sampleSize: 9, epoch: "since each node's process started, NOT lifetime" });
+out.gossipValue = r.gossipCell(bigSample, { known: true, value: 0.1234, sampleSize: 4, epoch: "since each node's process started, NOT lifetime" });
 // B2: a sample that summed to zero. The wire sends known:false and NO value, so the cell
 // is driven exactly as the endpoint would send it — and, separately, with an explicit 0
 // present, because a consumer must branch on known and never on the number (a value of 0
@@ -173,7 +173,7 @@ console.log(JSON.stringify(out));`
 	if !strings.Contains(out.GossipAbsent.Text, "not published") {
 		t.Fatalf("an absent value above the floor = %+v; absent is not zero", out.GossipAbsent)
 	}
-	if out.GossipValue.Text != "0.1234" || !strings.Contains(out.GossipValue.Sub, "over 9 nodes") {
+	if out.GossipValue.Text != "0.1234" || !strings.Contains(out.GossipValue.Sub, "over 4 nodes") {
 		t.Fatalf("a published gossip figure = %+v; it must carry its sample size in the same cell", out.GossipValue)
 	}
 	// B4: and its EPOCH. The counters reset at every restart, so a

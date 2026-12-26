@@ -11,7 +11,7 @@ import (
 	"github.com/nerolabs/silt/ports"
 )
 
-// TestSelfDealtDemandIsAStrictLossAndBuysNoStanding — RC item 2, the demand axis, driven.
+// TestSelfDealtDemandIsAStrictLossAndBuysNoStanding — the demand axis, driven.
 //
 // The canon prices the demand axis by cost-to-wash, never as wash-free (TENETS: "Wash is
 // re-priced, not proven away"), and keeps bandwidth credit out of standing ("can never become

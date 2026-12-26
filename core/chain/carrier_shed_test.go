@@ -7,7 +7,7 @@ import (
 	"github.com/nerolabs/silt/ports"
 )
 
-// The council's Must 1 (2026-12-05 consult): a block's hash must commit its full content even
+// A block's hash must commit its full content even
 // once it is pruned, so that a pruned or shed block keeps its IDs and digests and hashes exactly as
 // it did whole, and no body can be rewritten under a valid linkage. On v5 the heavy payloads were
 // already committed by digest (AnswerDigest, SlashesDigest, BondInit's ProofHash); these tests hold

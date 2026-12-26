@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/fxamacker/cbor/v2"
@@ -272,6 +273,8 @@ func (n *Node) fetchIssuersAndQuorum(v ports.NodeID, done func([]ports.NodeID, i
 		switch {
 		case err != nil:
 			done(nil, 0, nil, err)
+		case resp.OK && (len(resp.Data)%idLen != 0 || (resp.IssuerKeys != nil && len(resp.IssuerKeys) != len(resp.Data)/idLen)):
+			done(nil, 0, nil, errMalformedIssuers)
 		case resp.OK && len(resp.Data) == 0:
 			// A chain-holder answered: its chain ranks no issuers. The quorum it states is still its
 			// answer — on a network that requires no token, it is the whole answer. On a network that
@@ -281,7 +284,7 @@ func (n *Node) fetchIssuersAndQuorum(v ports.NodeID, done func([]ports.NodeID, i
 				keys = [][]byte{}
 			}
 			done(nil, int(resp.Height), keys, errEmptyIssuerSet)
-		case !resp.OK || len(resp.Data)%idLen != 0 || (resp.IssuerKeys != nil && len(resp.IssuerKeys) != len(resp.Data)/idLen):
+		case !resp.OK:
 			done(nil, 0, nil, errNoCanonicalIssuers)
 		default:
 			ids := make([]ports.NodeID, 0, len(resp.Data)/idLen)
@@ -320,6 +323,10 @@ func (n *Node) FetchCanonicalIssuersFromAny(vs []ports.NodeID, done func([]ports
 		done(ids, err)
 	})
 }
+
+// errMalformedIssuers is an answer that can't be read. Like a disagreement, it doesn't say that the
+// network needs no token.
+var errMalformedIssuers = errors.New("node: a validator's canonical issuer list could not be read")
 
 // errIssuersDisagree: the validators asked returned different issuer lists and no two agreed. It
 // is not a no-chain answer, so a publisher does not read it as "this network needs no token".
@@ -422,7 +429,7 @@ func (n *Node) agreedIssuersAttempt(vs []ports.NodeID, attempt int, done func([]
 					settle(a)
 					return
 				}
-			} else if err != nil {
+			} else if err != nil && !errors.Is(lastErr, errMalformedIssuers) {
 				lastErr = err
 			}
 			if pending > 0 {
@@ -1313,7 +1320,32 @@ func (n *Node) ValidateEntrySubmission(e ports.Entry) error {
 	if n.chain == nil {
 		return ErrNoChain
 	}
+	if err := n.unqueueable(e); err != nil {
+		return err
+	}
 	return n.tokenCheckOutcome(n.chain.ValidateEntry(e), e.Token)
+}
+
+// ErrEntryTooLarge refuses an entry no block of this network can carry.
+var ErrEntryTooLarge = errors.New("node: the entry is larger than this network allows")
+
+// unqueueable refuses an entry that could wait in the publish queue but never commit from it: one
+// larger than a block's entry ceiling, or one whose token already pays for another entry in the
+// queue. Without the second, one token attached to many roots could fill the queue.
+func (n *Node) unqueueable(e ports.Entry) error {
+	if limit, size := n.chain.EntryBytesCap(), chain.EntryBytes(e); limit > 0 && size > limit {
+		return fmt.Errorf("%w: %d bytes, and at most %d fit in a block", ErrEntryTooLarge, size, limit)
+	}
+	if e.Token == nil || n.chain.TokenQuorum() == 0 { // no token needed: a serial bars nothing
+		return nil
+	}
+	for i := range n.pendingEntries {
+		q := &n.pendingEntries[i].E
+		if q.Root != e.Root && q.Token != nil && bytes.Equal(q.Token.Serial, e.Token.Serial) {
+			return fmt.Errorf("%w: another entry waiting to commit uses it", chain.ErrTokenSpent)
+		}
+	}
+	return nil
 }
 
 // ProposeRevocation runs consensus on a TAKEDOWN: an append-only block that records curators'
@@ -1457,6 +1489,17 @@ func (n *Node) foldPeerBondRegs(b *chain.Block) {
 // proposeBlockAt is proposeBlock with an optional caller-supplied view (nil ⇒
 // derive from the round state, exactly as before).
 func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeID, quorum int, view *viewAt, done func(error)) {
+	// refused is called when this node's own rules refuse the block. The registrations and entries it
+	// carried were each valid alone, and one of them may be what the whole block's rules refuse, so
+	// none stays to be folded again at this head. A takedown the caller asked for is checked by
+	// nothing before the block is, so there it is the likelier fault: the queue stays, and if the
+	// fault is in the queue, the next block made of queued work alone finds it.
+	takedown := len(b.Revocations) > 0 || len(b.TakedownAuths) > 0
+	refused := func() {
+		if !takedown {
+			n.dropCommitted(b)
+		}
+	}
 	// `quorum` is the caller's floor only; the gather target is raised to
 	// max(caller's floor, Config.Quorum, RequiredQuorum) inside
 	// gatherTwoPhase, the one choke point every proposal path shares.
@@ -1536,6 +1579,16 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 			if err := chain.CheckEquivocation(&e, n.chainID(), n.eraFloor()); err != nil {
 				delete(n.slashQueued, e.CulpritID())
 				n.logf(ports.LogWarn, "dropping queued equivocation proof that is no longer admissible at this height", "culprit", e.CulpritID(), "height", e.A.Height, "err", err)
+				continue
+			}
+			// THE CULPRIT'S STANDING MOVES TOO. A strict chain refuses evidence against an identity
+			// that is not a qualified validator, and a culprit qualified when the proof was queued
+			// stops being one when its bond lapses or the validator set turns over. One such proof
+			// refused every block this node proposed until it restarted, and the culprit can send it
+			// to every anchor. Dropped, it can be queued again if the culprit bonds again.
+			if !n.chain.SlashAdmissible(e) {
+				delete(n.slashQueued, e.CulpritID())
+				n.logf(ports.LogInfo, "dropping queued slash proof this chain now refuses", "culprit", e.CulpritID())
 				continue
 			}
 			if chain.SlashesEncodedSize([]chain.Equivocation{e}) > chain.SlashesBytesCap {
@@ -1679,13 +1732,13 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 		// condition, not a permanent ceiling. See Chain.HeadCarrier.
 		b.LastCommit = n.chain.HeadCarrier()
 		if err := n.chain.PopulateEra4Roots(b); err != nil {
-			n.dropCommitted(b) // as at the local pre-check below
+			refused()
 			done(fmt.Errorf("propose: era-4 root population: %w", err))
 			return
 		}
 	} else if mv >= chain.BlockVersionStateRoot {
 		if err := n.chain.PopulateEra3Roots(b); err != nil {
-			n.dropCommitted(b) // as at the local pre-check below
+			refused()
 			done(fmt.Errorf("propose: era-3 root population: %w", err))
 			return
 		}
@@ -1697,10 +1750,7 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 	}
 	chain.Sign(b, n.signer)
 	if err := n.chain.ValidateProposal(b); err != nil {
-		// A block this node's own rules refuse would be refused again on every turn at this head.
-		// The registrations and entries it carried were each valid alone, and one of them may be what
-		// the whole block's rules refuse, so none stays to be folded again. Their owners resubmit.
-		n.dropCommitted(b)
+		refused()
 		done(fmt.Errorf("propose: local pre-check: %w", err))
 		return
 	}
@@ -2311,7 +2361,13 @@ func (n *Node) eraFloor() chain.EraFloor {
 // caller has verified e.
 func (n *Node) queueSlash(e chain.Equivocation) {
 	cid := e.CulpritID()
-	if n.chain == nil || n.chain.IsSlashed(cid) || n.slashQueued[cid] {
+	if n.chain == nil || n.chain.IsSlashed(cid) {
+		return
+	}
+	// One proof per culprit, unless the chain has stopped admitting the one held: then a proof it
+	// does admit takes its place.
+	held := slices.IndexFunc(n.pendingSlashes, func(p chain.Equivocation) bool { return p.CulpritID() == cid })
+	if n.slashQueued[cid] && (held < 0 || n.chain.SlashAdmissible(n.pendingSlashes[held])) {
 		return
 	}
 	if n.chain.StrictPayloads() {
@@ -2340,7 +2396,11 @@ func (n *Node) queueSlash(e chain.Equivocation) {
 		n.logf(ports.LogInfo, "slash proof this chain would refuse: not recorded", "culprit", cid)
 		return
 	}
-	n.pendingSlashes = append(n.pendingSlashes, e)
+	if held >= 0 {
+		n.pendingSlashes[held] = e
+	} else {
+		n.pendingSlashes = append(n.pendingSlashes, e)
+	}
 	n.slashQueued[cid] = true
 }
 

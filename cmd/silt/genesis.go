@@ -16,6 +16,9 @@ func cmdGenesis(args []string) error {
 	fs := flag.NewFlagSet("genesis", flag.ExitOnError)
 	full := fs.Bool("text", false, "also print the full manifesto")
 	fs.Parse(args)
+	if err := noStrayArgs(fs); err != nil {
+		return err
+	}
 
 	// nil params ON PURPOSE, and the caveat below is why it is not a lie. This
 	// command has no network configuration and cannot invent one: since the genesis

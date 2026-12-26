@@ -722,7 +722,7 @@ func challengeSeedST(root ports.Hash, nonce uint64, seedLabel []byte) []byte {
 
 // sampleNonce turns the seed-bound challenge into the label-sampling nonce: one
 // domain-separated SHA-256, so the samples are a single value per (root, nonce, seed
-// label) with no second encoding to re-roll (red team R3-5, R3-6), and unknowable until
+// label) with no second encoding to re-roll, and unknowable until
 // the seed label is read.
 func sampleNonce(x []byte) uint64 {
 	h := sha256.Sum256(append([]byte("silt/bond/samples/v1"), x...))

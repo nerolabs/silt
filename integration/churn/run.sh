@@ -15,7 +15,7 @@
 # to actually repair, then prove retrieval survived. A field test should run
 # close to real time; we do not rush the sweeps.
 #
-# Usage:./run.sh # build, churn, assert, tear down; exit 0 = PASS
+# Usage: ./run.sh # build, churn, assert, tear down; exit 0 = PASS, 1 = FAIL, 3 = inconclusive
 #  KEEP=1 ./run.sh # leave the swarm up afterward to poke at
 #  HOLDERS=20 WAVES=3 FILE_BYTES=50000000 ./run.sh # crank it up
 set -uo pipefail
@@ -68,6 +68,12 @@ lost_stripes() {
   live_objects > /tmp/churn_live.txt || return 1
   awk 'FILENAME==ARGV[1]{live[$1]=1; next} !($2 in live){gone[$1]++} END{for (s in gone) if (gone[s]>6) n++; print n+0}' /tmp/churn_live.txt /tmp/churn_layout.txt
 }
+# The most pieces any one stripe is missing from the live nodes. A repair that worked leaves this at
+# or under the caretaker's slack of 2, whatever its log says.
+worst_stripe() {
+  live_objects > /tmp/churn_live.txt || return 1
+  awk 'FILENAME==ARGV[1]{live[$1]=1; next} !($2 in live){gone[$1]++} END{for (s in gone) if (gone[s]>m) m=gone[s]; print m+0}' /tmp/churn_live.txt /tmp/churn_layout.txt
+}
 care_last()  { docker exec "$CARE_CID" sh -c "grep \"$1\" /data/debug.log 2>/dev/null | tail -1" | tr -d '\r'; }
 cleanup() { [ "${KEEP:-0}" = 1 ] || dc down -v >/dev/null 2>&1 || true; }
 trap cleanup EXIT
@@ -118,20 +124,25 @@ echo "  all ${#HOLDER_IDS[@]} holders bootstrapped"
 # FORCES a reconstruction is random-placement-sensitive (blind field test #2 §C /
 #  #6): some runs reach the survivor floor with coverage held and reconstruct
 # NOTHING. So before it, prove the repair MECHANISM deterministically: publish a
-# SINGLE-STRIPE file (< K·chunk = 640 KiB ⇒ one 16-shard stripe) at -replication 1,
+# SINGLE-STRIPE file (ten data pieces of the 256 KiB default ⇒ one full 16-shard stripe) at -replication 1,
 # then remove EXACTLY RepairSlack+1 (=3) of its shards — 3 > slack(2) forces a
 # reconstruct, 3 ≤ n-k(6) keeps it recoverable — and assert the caretaker
 # RECONSTRUCTS (stripe repaired ≥ 1) and a fresh client refetches bit-perfect.
 # Holders stay RUNNING (rm precise files, no docker kill) so there is no dial-storm
 # and the loss is exact. This runs BEFORE the main publish, so the only objects on
 # the holders are this stripe's shards — the 3 we remove are provably its shards.
-FSTRIPE_BYTES=${FSTRIPE_BYTES:-600000}   # < 640 KiB ⇒ exactly one erasure stripe (K=10 × 64 KiB)
+FSTRIPE_BYTES=${FSTRIPE_BYTES:-2500000}  # with padding and frame headers, ten 256 KiB data pieces ⇒ exactly one stripe
 echo "== phase 3b: deterministic forced-repair proof (single stripe, rm 3 of 16 shards) =="
-dc exec -T seed sh -c "head -c $FSTRIPE_BYTES /dev/urandom > /tmp/fs.bin; sha256sum /tmp/fs.bin | cut -d' ' -f1 > /tmp/fs.sha; silt swarm add /tmp/fs.bin -peers '$SEED_PEER' -registry '$SEED_REG' -replication 1" >/tmp/churn_fadd.txt 2>&1
+dc exec -T seed sh -c "head -c $FSTRIPE_BYTES /dev/urandom > /tmp/fs.bin; sha256sum /tmp/fs.bin | cut -d' ' -f1 > /tmp/fs.sha; silt swarm add /tmp/fs.bin -peers '$SEED_PEER' -registry '$SEED_REG' -mode convergent -replication 1" >/tmp/churn_fadd.txt 2>&1
 FLINK=$(grep -oE 'silt:v1:[A-Za-z0-9_:-]+' /tmp/churn_fadd.txt | head -1)
 FCARE=$(grep -oE 'siltcare:[A-Za-z0-9_:-]+' /tmp/churn_fadd.txt | head -1)
 FWANT=$(dc exec -T seed cat /tmp/fs.sha | tr -d '\r\n ')
 [ -n "$FLINK" ] && [ -n "$FCARE" ] && [ -n "$FWANT" ] || { echo "FAIL: forced-repair publish did not yield link+care+hash"; cat /tmp/churn_fadd.txt; exit 1; }
+# Convergent mode, so a local copy of the same bytes has the same pieces: the stripe's 16 IDs.
+dc exec -T seed sh -c "silt add /tmp/fs.bin -store /tmp/flayout -mode convergent >/dev/null 2>&1 && silt info '$FCARE' -store /tmp/flayout -shards; rm -rf /tmp/flayout" | tr -d '\r' > /tmp/churn_finfo.txt
+awk '/^stripe [0-9]+:/{s=$2+0; next} $NF ~ /^[0-9a-f]+$/ && length($NF)==64 && / (data|parity) /{print s, $NF}' /tmp/churn_finfo.txt > /tmp/churn_flayout.txt
+[ "$(cut -d' ' -f1 /tmp/churn_flayout.txt | sort -u | wc -l | tr -d ' ')" = 1 ] && [ "$(wc -l < /tmp/churn_flayout.txt | tr -d ' ')" = 16 ] \
+  || { echo "FAIL: the forced-repair file is not one stripe of 16 pieces"; cat /tmp/churn_finfo.txt; exit 1; }
 export FCARE_LINK="$FCARE"
 dc up -d fcaretaker >/dev/null 2>&1
 FCARE_CID=$(dc ps -q fcaretaker)
@@ -143,19 +154,15 @@ sleep "$STEADY_WAIT"
 fpre=$(fcare_count 'stripe repaired')
 echo "  positive control — fcaretaker 'stripe repaired' on the INTACT stripe: ${fpre:-0} (want 0)"
 [ "${fpre:-0}" = 0 ] || { echo "FAIL: fcaretaker reconstructed an INTACT single stripe (false positive)"; pass=0; }
-# Remove EXACTLY 3 distinct DATA/PARITY shard files (replication 1 ⇒ 3 distinct
-# shards of the one stripe). Filter to shard-sized objects (> 32 KiB): a full shard
-# is ~64 KiB, but the file's small MANIFEST object is only a KB or two — remove it by
-# accident and the caretaker logs "manifest not yet reassembled" and can never repair
-# (it needs the manifest to know the stripe). So target only the big shard objects.
+# Remove three of the stripe's pieces, named by ID, from every holder that has them.
 removed=0
-for id in "${HOLDER_IDS[@]}"; do
-  [ "$removed" -ge 3 ] && break
-  while IFS= read -r f; do
-    [ "$removed" -ge 3 ] && break
-    [ -z "$f" ] && continue
-    docker exec "$id" sh -c "rm -f '$f'" && removed=$((removed + 1))
-  done < <(docker exec "$id" sh -c 'find /data/objects -type f -size +32k 2>/dev/null')
+for piece in $(head -3 /tmp/churn_flayout.txt | cut -d' ' -f2); do
+  found=0
+  for id in "${HOLDER_IDS[@]}"; do
+    f=$(docker exec "$id" sh -c "find /data/objects -type f -name '*$piece*' 2>/dev/null" | head -1)
+    [ -n "$f" ] && docker exec "$id" rm -f "$f" && found=1
+  done
+  removed=$((removed + found))
 done
 echo "  removed $removed shard file(s) from the single stripe (want 3; > RepairSlack=2, ≤ n-k=6)"
 [ "$removed" -eq 3 ] || { echo "FAIL: could not remove exactly 3 shards (removed=$removed) — forced-repair precondition unmet"; pass=0; }
@@ -278,6 +285,14 @@ for w in $(awk -v n="$WAVES" 'BEGIN{for(i=1;i<=n;i++)print i}'); do
   overkilled=0
   prerepair=""
   while [ "${#ALIVE[@]}" -gt "$MIN_SURVIVORS" ]; do
+    # The kill may only be blamed for a loss if the file was in good order before it. Every earlier
+    # kill has been answered by now, so a stripe still past the slack is a repair that fell short.
+    worst=$(worst_stripe) || { echo "FAIL: could not list the pieces on every live node."; pass=0; break 2; }
+    if [ "$worst" -gt 2 ]; then
+      echo "FAIL: a stripe is still missing $worst pieces (slack is 2) after the caretaker finished answering the last kill."
+      finding_dump
+      pass=0; break 2
+    fi
     hv=$(heaviest_alive); victim="${hv% *}"; vobj="${hv##* }"
     docker kill "$victim" >/dev/null || { echo "FAIL: could not kill holder ${victim:0:12}; its pieces would be counted as lost."; pass=0; break 2; }
     remove_alive "$victim"
@@ -344,8 +359,8 @@ for w in $(awk -v n="$WAVES" 'BEGIN{for(i=1;i<=n;i++)print i}'); do
     #  everything, so a kill can strand a column faster than repair catches it);
     #  • reached the survivor floor with coverage still fine, so no repair was ever
     #  FORCED (nothing to reconstruct).
-    # Per immutable #4 a characterized shortfall is a FINDING (exit 0), not a FAIL —
-    # only a real regression (repaired-but-unfetchable, below) is a FAIL.
+    # Neither shows that repair works, so the run is INCONCLUSIVE (exit 3), never a pass. The file
+    # was in good order before the last kill (worst_stripe), so an over-kill is the kill's doing.
     if [ "$overkilled" = 1 ]; then
       echo "FINDING: over-killed into 'repair below k' before a clean repair — the small-swarm coverage cliff (kill heaviest-first on a tiny pool can strand a column faster than a sweep lands)."
     else
@@ -366,11 +381,13 @@ for w in $(awk -v n="$WAVES" 'BEGIN{for(i=1;i<=n;i++)print i}'); do
   sleep "$SETTLE"
   postrepair=$(alive_total)
   echo "  live-swarm objects: pre-repair=$prerepair post-repair=$postrepair"
-  if [ "${postrepair:-0}" -gt "${prerepair:-0}" ]; then
-    echo "  ✅ re-seed observed: survivors gained $((postrepair - prerepair)) reconstructed shard-objects"
-  else
-    echo "  ⚠ note: no net object growth measured this window (re-seed may have landed between samples)"
+  worst=$(worst_stripe) || { echo "FAIL: could not list the pieces on every live node."; pass=0; break; }
+  if [ "$worst" -gt 2 ]; then
+    echo "FAIL: after the repair a stripe is still missing $worst pieces (slack is 2): the rebuilt pieces are not on live nodes."
+    finding_dump
+    pass=0; break
   fi
+  echo "  ✅ re-seed confirmed: no stripe is missing more than $worst piece(s)"
 
   echo "  == fetch again after wave $w — must be bit-perfect from the healed swarm =="
   GOT=$(fetch_sha)
@@ -392,8 +409,8 @@ if [ "$pass" = 0 ]; then
   echo "  still could not re-fetch bit-perfect."
   exit 1
 elif [ "$finding" = 1 ]; then
-  echo "RESULT: FINDING ⚠  hit the characterized small-swarm coverage cliff before a clean repair-and-refetch (see the FIELD-TEST FINDING dump above). Not a regression; raise HOLDERS / lower REPLICATION or run at scale (GCP) to cross it cleanly. EXPECT=pass to hard-fail."
-  [ "${EXPECT:-}" = pass ] && exit 1 || exit 0
+  echo "RESULT: INCONCLUSIVE ⚠  hit the characterized small-swarm coverage cliff before a clean repair-and-refetch (see the FIELD-TEST FINDING dump above). The run neither shows a regression nor that repair works; raise HOLDERS / lower REPLICATION or run at scale (GCP)."
+  exit 3
 else
   echo "RESULT: PASS ✅  survived $WAVES churn wave(s): $killed/$HOLDERS holders killed, $TOTAL_REPAIRED stripe-repair sweep(s), every fetch bit-perfect"
   exit 0

@@ -124,6 +124,6 @@ func (s *uiServer) careForPublished(ch link.CareHandle) bool {
 			saved = false
 		}
 	}
-	s.onLoop(func() { s.nd.Care(s.reg, ch) })
+	s.loop.Post("care", func() { s.nd.Care(s.reg, ch) }) // not waited for: a busy node starts it when it can, and the user has the link
 	return saved
 }

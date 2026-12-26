@@ -18,10 +18,11 @@
 </nav>
 <main>
   <h1>Fetch a file</h1>
+  <p id="networkid" class="netid" hidden></p>
   <p class="dim" style="margin-bottom:1rem">
-    Paste a silt link. The swarm is asked for the shards, every hash is
-    verified, missing pieces are rebuilt from parity, and decryption happens
-    with the key inside your link — the network never sees it.</p>
+    Paste a silt link. This node takes the pieces it holds and asks the swarm for the
+    rest, verifies every hash, rebuilds missing pieces from parity, and decrypts
+    with the key inside your link — no other node ever sees it.</p>
   <div class="row">
     <input type="text" id="link" placeholder="silt:v1:…">
     <button id="go">fetch</button>
@@ -32,6 +33,7 @@
 <script>
 const go = document.getElementById("go"), msg = document.getElementById("msg");
 fetch("/api/status").then(r => r.json()).then(s => {
+  siltRender.showNetwork(s);
   if (s.registryConfigured === false) {
     go.disabled = true;
     msg.textContent = "No registry configured. Restart with -registry or open the Web UI printed by ./examples/try-a-local-network.sh.";

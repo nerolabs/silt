@@ -3,6 +3,7 @@ package chainhost
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"testing"
 	"time"
 
@@ -22,6 +23,40 @@ import (
 // validator that bonded after a mature epoch froze its set (the cohort field run, 2 Dec 2026: the
 // only registry sat outside the epoch, refused every publish, and the chain went idle at h107).
 func TestAValidatorThatCannotProposeStillTakesPublishes(t *testing.T) {
+	host, loop, nd := newHost(t)
+
+	e := ports.Entry{Root: ports.HashBytes([]byte("a publish")), FileSize: 1, ManifestChunks: []ports.ChunkID{ports.ChunkID(ports.HashBytes([]byte("manifest")))}}
+	var asProposer error
+	done := make(chan struct{})
+	loop.Post("t", func() { asProposer = nd.ValidateEntryProposal(e); close(done) })
+	<-done
+	if asProposer == nil {
+		t.Fatal("precondition: this node should not qualify to propose (it is not a launch anchor)")
+	}
+	if err := host.PublishAsync(context.Background(), e); err != nil {
+		t.Fatalf("a validator that cannot propose refused a publish it should pass to the proposers: %v", err)
+	}
+}
+
+// A validator publishing from its own page has no HTTP client to ask again for it, so Publish does.
+func TestPublishAsksAgainWhenTheEntryCannotBeTakenYet(t *testing.T) {
+	host, _, _ := newHost(t)
+	e := ports.Entry{Root: ports.HashBytes([]byte("a busy publish")), FileSize: 1, ManifestChunks: []ports.ChunkID{ports.ChunkID(ports.HashBytes([]byte("manifest")))}}
+	tries := 0
+	err := host.Via(func(ports.Entry) error {
+		if tries++; tries < 3 {
+			return ports.ErrEntryRetryLater
+		}
+		return nil
+	}).Publish(context.Background(), e)
+	if tries != 3 || errors.Is(err, ports.ErrEntryRetryLater) {
+		t.Fatalf("offered the entry %d times and ended with %v, want 3 offers", tries, err)
+	}
+}
+
+// newHost is a registry on a validator of an objective chain that holds only its genesis.
+func newHost(t *testing.T) (*Host, *eventloop.Loop, *node.Node) {
+	t.Helper()
 	ident, err := identity.Generate(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -45,17 +80,5 @@ func TestAValidatorThatCannotProposeStillTakesPublishes(t *testing.T) {
 	}
 	nd.EnableChain(ch, ident.Signer())
 	nd.EnableObjectiveChain()
-	host := &Host{Loop: loop, Node: nd, Timeout: 2 * time.Second}
-
-	e := ports.Entry{Root: ports.HashBytes([]byte("a publish")), FileSize: 1, ManifestChunks: []ports.ChunkID{ports.ChunkID(ports.HashBytes([]byte("manifest")))}}
-	var asProposer error
-	done := make(chan struct{})
-	loop.Post("t", func() { asProposer = nd.ValidateEntryProposal(e); close(done) })
-	<-done
-	if asProposer == nil {
-		t.Fatal("precondition: this node should not qualify to propose (it is not a launch anchor)")
-	}
-	if err := host.PublishAsync(context.Background(), e); err != nil {
-		t.Fatalf("a validator that cannot propose refused a publish it should pass to the proposers: %v", err)
-	}
+	return &Host{Loop: loop, Node: nd, Timeout: 2 * time.Second}, loop, nd
 }

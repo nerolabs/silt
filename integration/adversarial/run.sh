@@ -1,35 +1,33 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
-# Deterministic adversarial-consensus research.
+# Consensus attacks and recovery drills over an impaired loopback.
 #
 # The trust plane's marquee denials — equivocation → slash, partition → heal to
-# the heavier fork, forged/under-bonded proposal → reject — must be proven under
-# ADVERSE network conditions, not only on a clean localhost. The 2026-08 rescue
-# audit found these being "verifies" on a flaky live GCP wire that kept failing
-# to even DRIVE the attack, then re-grading the miss as a passing GAP. That is
-# backwards: an attack you cannot schedule is not a test.
+# one history, forged/under-bonded proposal → reject — must be proven under
+# ADVERSE network conditions, not only on a clean localhost. An attack you cannot
+# schedule is not a test.
 #
 # So we certify them where they CAN be scheduled: the e2e drivers (real daemons,
-# real TCP, deterministic by construction — fork-choice is summed attester weight)
+# real TCP; fork choice is height, then head hash, so the winner is not a matter of timing)
 # run inside a container whose loopback is impaired with `tc netem`. The daemons
 # talk over 127.0.0.1, so netem on `lo` degrades the actual consensus traffic with
 # the latency/jitter/loss a real WAN has — every run, on a laptop, in minutes.
 #
-# GRADING (the rescue guardrail): a drill that does not DENY its attack under the
+# GRADING: a drill that does not DENY its attack under the
 # impairment is a RED (this script exits non-zero), NEVER a passing GAP. The cloud
 # is then reserved for what only a real WAN proves — liveness + timing at scale —
 # not for discovering causes or forcing attacks.
 #
 # Usage:
-# ./run.sh # default impairment (cross-region-ish)
-#  NETEM=""./run.sh # clean-network control (must PASS)
-#  TESTS='TestEquivocatorSlashedOverTCP'./run.sh # one drill
+#  ./run.sh             # default impairment: 80 ms ± 20 ms delay
+#  NETEM="" ./run.sh    # clean-network control (must PASS)
+#  TESTS='TestEquivocatorSlashedOverTCP' ./run.sh    # one drill
 #
 # The scheduled arms (.github/workflows/nightly-netem.yml) — build-immutable #5
 # names jitter, latency, packet loss AND reordering, so each gets an arm:
-#  NETEM="delay 80ms 20ms distribution normal"./run.sh # jitter
-#  NETEM="delay 120ms 40ms distribution normal loss 2%"./run.sh # loss
-#  NETEM="delay 20ms reorder 25% 50%"./run.sh # reorder
+#  NETEM="delay 80ms 20ms distribution normal" ./run.sh # jitter
+#  NETEM="delay 120ms 40ms distribution normal loss 2%" ./run.sh # loss
+#  NETEM="delay 20ms reorder 25% 50%" ./run.sh # reorder
 # `reorder` REQUIRES a delay — tc rejects it outright otherwise ("reordering not
 # possible without specifying some delay", exit 1), which this harness renders as
 # a HARNESS ERROR, never as a clean pass. A malformed reorder arm cannot go green.

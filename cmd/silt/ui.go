@@ -33,6 +33,7 @@ import (
 	"github.com/nerolabs/silt/core/dht"
 	"io"
 	"io/fs"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -114,9 +115,13 @@ type uiServer struct {
 	// computeStatus never calls it. The cache exists for the two reasons in
 	// statusSnapshotInterval, and the second of them (the O(R) + O(chunks) walk on the
 	// event loop per unauthenticated GET) is true in BOTH builds.
-	statusMu    sync.Mutex
-	statusDoc   *statusInfo // nil until the first request; the FULL document, including the tokened detail
-	statusTaken time.Time   // when statusDoc was computed
+	statusMu sync.Mutex
+	// listing is the registry's entries for the library page (registryListing).
+	listingMu    sync.Mutex
+	listing      []ports.Entry
+	listingTaken time.Time
+	statusDoc    *statusInfo // nil until the first request; the FULL document, including the tokened detail
+	statusTaken  time.Time   // when statusDoc was computed
 	// flowRing is the escrow-delta ring (ui_economy.go), appended from
 	// statusSnapshot under statusMu and read by /api/economy/flows and
 	// /api/economy/g. Bounded at flowRingDepth samples x maxFlowRings
@@ -283,12 +288,42 @@ func (s *uiServer) addressCapSnapshot() addressCapInfo {
 	return info
 }
 
+// errNodeBusy is what a request gets when the node's event loop did not reach it in time.
+var errNodeBusy = errors.New("this node is busy; try again in a moment")
+
+// uiLoopWait is how long a request waits for its turn on the event loop.
+var uiLoopWait = 30 * time.Second // a variable for tests
+
+// onLoop runs fn on the node's event loop, which owns the chain and the node's state, and waits
+// for it. If fn never got its turn it is cancelled, so it cannot write to a caller that has gone,
+// and the request ends as errNodeBusy (guard answers 503) instead of showing empty results as
+// though they were the node's.
 func (s *uiServer) onLoop(fn func()) {
-	ch := make(chan struct{})
-	s.loop.Post("ui", func() { fn(); close(ch) })
+	if !s.tryLoop(fn) {
+		panic(errNodeBusy)
+	}
+}
+
+// tryLoop is onLoop for a caller with something to finish either way. It reports whether fn ran.
+func (s *uiServer) tryLoop(fn func()) bool {
+	const waiting, running, cancelled = 0, 1, 2
+	var state atomic.Int32
+	done := make(chan struct{})
+	s.loop.Post("ui", func() {
+		if state.CompareAndSwap(waiting, running) {
+			fn()
+			close(done)
+		}
+	})
 	select {
-	case <-ch:
-	case <-time.After(30 * time.Second):
+	case <-done:
+		return true
+	case <-time.After(uiLoopWait):
+		if state.CompareAndSwap(waiting, cancelled) {
+			return false
+		}
+		<-done // it had begun: its results are the caller's to read once it ends
+		return true
 	}
 }
 
@@ -329,7 +364,10 @@ func (s *uiServer) serve(addr string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	go http.Serve(ln, s.guard(mux))
+	// No deadline on a whole request or response: a large file takes as long as it takes. A peer
+	// that never finishes its headers, or leaves connections open, does not hold them for ever.
+	srv := &http.Server{Handler: s.guard(mux), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
+	go srv.Serve(ln)
 	return ln.Addr().String(), nil
 }
 
@@ -341,6 +379,21 @@ func (s *uiServer) serve(addr string) (string, error) {
 // never need the token.
 func (s *uiServer) guard(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if p := recover(); p != nil {
+				if p != any(errNodeBusy) {
+					panic(p)
+				}
+				httpError(w, http.StatusServiceUnavailable, errNodeBusy)
+			}
+		}()
+		// The page's address carries the token, so no request it makes may pass that address on, and
+		// no API answer stays in the browser's cache. /api/fetch is a file the user opened: a player
+		// seeks in it, so the browser may keep it.
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/fetch" {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		// 1. Host allow-list: the browser echoes the host it was pointed at,
 		// So a DNS-rebinding page (evil.com → 127.0.0.1) arrives with
 		// a non-local Host and is refused here.
@@ -421,8 +474,11 @@ func (s *uiServer) validToken(r *http.Request) bool {
 		got = strings.TrimPrefix(h, "Bearer ")
 	} else if t := r.URL.Query().Get("token"); t != "" {
 		got = t
-	} else {
-		got = r.FormValue("token")
+	} else if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct == "application/x-www-form-urlencoded" {
+		// Never a multipart body: that is an upload, and a request without the token must not make
+		// this node read and store one to look for it.
+		r.Body = http.MaxBytesReader(nil, r.Body, 1<<20)
+		got = r.PostFormValue("token")
 	}
 	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
 }
@@ -958,7 +1014,7 @@ func parsePrivacyFlag(v string) (withheld bool, err error) {
 	case "off":
 		return false, nil
 	}
-	return false, fmt.Errorf("-privacy %q refused: accepted values are on (withhold node-wide serve counters and library link keys from unauthenticated readers; the default) and off (publish them to any reader the guard admits, labelled pre-release)", v)
+	return false, fmt.Errorf("-privacy %q refused: use on (the default: what this node has served and earned is shown only with the UI's token) or off (any reader on this computer sees it)", v)
 }
 
 // validTokenHeader is validToken restricted to the Authorization header: no query
@@ -1008,9 +1064,7 @@ func (s *uiServer) invalidateStatus() {
 // once per request.
 func (s *uiServer) computeStatus(now time.Time) *statusInfo {
 	out := &statusInfo{}
-	if ch := s.nd.Chain(); ch != nil && ch.Len() > 0 {
-		out.NetworkIdentity = ch.NetworkIdentity()
-	} else if v, ok := s.network.Load().(string); ok {
+	if v, ok := s.network.Load().(string); ok {
 		out.NetworkIdentity = v
 	}
 	out.ID = s.nd.ID().String()
@@ -1024,6 +1078,9 @@ func (s *uiServer) computeStatus(now time.Time) *statusInfo {
 	out.SnapshotIntervalSec = int64(statusSnapshotInterval / time.Second)
 	out.Privacy = privacyInfo{Mode: privacyModeName(s.privacy), Default: privacyModeName(privacyDefaultWithheld)}
 	s.onLoop(func() {
+		if ch := s.nd.Chain(); ch != nil && ch.Len() > 0 {
+			out.NetworkIdentity = ch.NetworkIdentity()
+		}
 		out.Reachability = s.nd.Reachability().String()
 		if s.capRep != nil {
 			out.CapUsed, out.CapTotal = s.capRep.Capacity()
@@ -1690,6 +1747,10 @@ func (s *uiServer) apiPublish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer e.close()
+	if err := s.learnNetwork(e, run); err != nil {
+		httpError(w, 502, err)
+		return
+	}
 
 	// The network's publish token, when it requires one, acquired by the throwaway client
 	// before the content is staged: the entry then carries the token and no identity.
@@ -1765,6 +1826,18 @@ func (s *uiServer) apiPublish(w http.ResponseWriter, r *http.Request) {
 		placed, opErr = pipeline.RegisterAfterDistribute(context.Background(), reg, staged, placed, distErr)
 	}
 	if opErr != nil {
+		if distErr == nil && staged.Root == h.Root && h.Root != (ports.Hash{}) {
+			// The pieces are stored and the entry was offered to the validators, so it may still
+			// commit. This link holds the only key to the file: hand it over with the error.
+			if id, ok := s.currentNetworkID(); ok {
+				h.Network = link.NetworkTag(id)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": opErr.Error(), "unconfirmed": true,
+				"name": hdr.Filename, "link": h.String(), "careLink": h.Care().String()})
+			return
+		}
 		httpError(w, 502, opErr)
 		return
 	}
@@ -2082,21 +2155,16 @@ type libraryDoc struct {
 func (s *uiServer) apiLibrary(w http.ResponseWriter, r *http.Request) {
 	rows := []libraryRow{}
 	items := []linkbook.Item{}
-	if s.links != nil {
+	auth := s.readerAuthFor(r)
+	if s.links != nil && auth.tokenHeader {
 		items = s.links.Items()
 	}
 	// Build a root→entry index from the registry once.
 	index := map[string]ports.Entry{}
-	listingKnown := false
-	networkTotal := 0
-	if s.reg != nil {
-		if entries, err := s.reg.All(r.Context()); err == nil {
-			listingKnown = true
-			networkTotal = len(entries)
-			for _, e := range entries {
-				index[e.Root.String()] = e
-			}
-		}
+	entries, listingKnown := s.registryListing(r.Context())
+	networkTotal := len(entries)
+	for _, e := range entries {
+		index[e.Root.String()] = e
 	}
 	held := map[string]bool{}
 	for _, it := range items {
@@ -2119,8 +2187,30 @@ func (s *uiServer) apiLibrary(w http.ResponseWriter, r *http.Request) {
 			opaque++
 		}
 	}
-	doc := s.libraryView(libraryDoc{Library: rows, ListingKnown: listingKnown, NetworkFiles: networkTotal, OpaqueToYou: opaque, KeepsLinks: s.links != nil}, s.readerAuthFor(r))
+	doc := s.libraryView(libraryDoc{Library: rows, ListingKnown: listingKnown, NetworkFiles: networkTotal, OpaqueToYou: opaque, KeepsLinks: s.links != nil}, auth)
 	writeJSON(w, &doc)
+}
+
+// registryListingAge is how old the library page's registry listing may be. The page asks every few
+// seconds, and on a validator each listing reads the whole chain on the loop consensus runs on.
+const registryListingAge = 30 * time.Second
+
+// registryListing returns every registered entry and whether the registry lists them at all, at
+// most registryListingAge old. One request at a time refreshes it.
+func (s *uiServer) registryListing(ctx context.Context) ([]ports.Entry, bool) {
+	if s.reg == nil {
+		return nil, false
+	}
+	s.listingMu.Lock()
+	defer s.listingMu.Unlock()
+	if s.listingTaken.IsZero() || time.Since(s.listingTaken) >= registryListingAge {
+		entries, err := s.reg.All(ctx)
+		if err != nil {
+			return nil, false
+		}
+		s.listing, s.listingTaken = entries, time.Now()
+	}
+	return s.listing, true
 }
 
 var errNoLibrary = errors.New("this node doesn't save links; restart it with -library to keep a library here")
@@ -2173,15 +2263,47 @@ func (s *uiServer) apiAdvisory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"queued": true, "seq": adv.Advisory.Seq, "floor": adv.Advisory.Floor})
 }
 
+// learnNetwork gives the publish client e the network's genesis when this node could not. The client
+// joins through this node, and one that keeps no chain (a storage node, or silt client) serves no
+// genesis, so without this it could bind no publish token and collect no endorsement. The validators
+// behind -registry are asked instead. An answer for another network than the one this node is on is
+// refused.
+func (s *uiServer) learnNetwork(e *ephemeral, run func(fn func(done func())) error) error {
+	if e.networkOK || len(s.registryValidators) == 0 {
+		return nil
+	}
+	if err := run(func(done func()) {
+		locatePeers(e.nd, s.registryValidators, func() { // known only by ID, as in silt swarm add
+			e.nd.FetchNetworkIdentity(s.registryValidators, func(pn node.PeerNetwork, err error) {
+				if err == nil {
+					e.network, e.networkOK = pn, true
+				}
+				done()
+			})
+		})
+	}); err != nil {
+		return err
+	}
+	mine, known := s.currentNetworkID()
+	if known && !e.networkOK {
+		return fmt.Errorf("could not check that the registry is on this node's network (genesis %x): none of its validators answered with their genesis; try again", mine[:6])
+	}
+	if known && e.network.ID != mine {
+		return fmt.Errorf("the registry is on another network (%s) than this node (genesis %x)", e.network.Display, mine[:6])
+	}
+	return nil
+}
+
 // publishToken acquires, through the publish client e, the publish token the network requires,
 // or returns nil when it requires none. A daemon holding the chain reads the quorum and the
 // canonical signers from it; one that does not asks the validators behind its registry.
 func (s *uiServer) publishToken(e *ephemeral, run func(fn func(done func())) error) (*ports.PublishToken, error) {
 	k := 0
-	follower := false
+	follower, holdsChain := false, false
 	var signers []ports.NodeID
 	s.onLoop(func() {
 		if ch := s.nd.Chain(); ch != nil {
+			holdsChain = true
 			k, follower = ch.TokenQuorum(), s.nd.ChainFollower()
 			if k > 0 && !follower {
 				signers = ch.CanonicalIssuers(canonicalIssuers)
@@ -2194,15 +2316,23 @@ func (s *uiServer) publishToken(e *ephemeral, run func(fn func(done func())) err
 	// the ones its publish client can reach. A node with no chain asks for the quorum too.
 	if (k == 0 || follower) && len(s.registryValidators) > 0 {
 		own := k
+		var ferr error
 		if err := run(func(done func()) {
-			e.nd.FetchPublishRequirementsFromAny(s.registryValidators, func(canon []ports.NodeID, q int, ferr error) {
-				if ferr == nil {
-					k, signers = q, canon
-				}
-				done()
+			locatePeers(e.nd, s.registryValidators, func() {
+				e.nd.FetchPublishRequirementsFromAny(s.registryValidators, func(canon []ports.NodeID, q int, err error) {
+					if ferr = err; err == nil {
+						k, signers = q, canon
+					}
+					done()
+				})
 			})
 		}); err != nil {
 			return nil, err
+		}
+		// Unanswered, the requirement is unknown, not zero, unless this node's own chain says it. A
+		// registry host that answers "I hold no chain" did answer: its network asks for no token.
+		if ferr != nil && !holdsChain && !node.IsNoChainAnswer(ferr) {
+			return nil, fmt.Errorf("could not learn this network's publish requirements from the registry's validators (%w); try again", ferr)
 		}
 		if follower {
 			k = own // this node's own committed quorum, never a peer's claim
@@ -2260,9 +2390,20 @@ func (s *uiServer) setNetwork(display string, id ports.Hash) {
 // currentNetworkID is the genesis hash of the network this node is on: its own chain's, else the
 // one a peer served, else none known.
 func (s *uiServer) currentNetworkID() (ports.Hash, bool) {
-	if ch := s.nd.Chain(); ch != nil && ch.Len() > 0 {
-		return ch.ChainID(), true
+	var id ports.Hash
+	var ok bool
+	// A network's genesis never changes, so one read on the loop is kept. Without it a publish that
+	// has just succeeded would wait on a busy loop to tag its link.
+	if id, ok = s.networkID.Load().(ports.Hash); ok {
+		return id, true
 	}
-	id, ok := s.networkID.Load().(ports.Hash)
+	s.tryLoop(func() {
+		if ch := s.nd.Chain(); ch != nil && ch.Len() > 0 {
+			id, ok = ch.ChainID(), true
+		}
+	})
+	if ok {
+		s.networkID.Store(id)
+	}
 	return id, ok
 }
