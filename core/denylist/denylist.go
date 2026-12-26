@@ -15,11 +15,9 @@
 // Crucially this never touches encryption. A denied root is matched by
 // its hash; nothing is decrypted, and infrastructure stays content-blind.
 //
-// A Set is populated two ways: from on-chain revocation records
-// (append-only tombstones committed by the same reputation quorum that
-// commits publications, so takedown replicates and is tamper-evident like
-// everything else), and from an operator's local file (a jurisdiction's
-// list, a trusted blocklist). It is deliberately not a single global
+// A Set holds one operator's local file (a jurisdiction's list, a trusted
+// blocklist). Listings committed on the chain by the curators an operator
+// follows are judged separately, in core/node. It is deliberately not a single global
 // authority — operators choose which lists to honor, the way DNS and mail
 // operators choose blocklists.
 package denylist
@@ -27,10 +25,12 @@ package denylist
 import (
 	"bufio"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
 
+	"github.com/nerolabs/silt/core/link"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -77,22 +77,38 @@ func (s *Set) Roots() []ports.Hash {
 }
 
 // LoadInto reads hex root hashes (one per line; blank lines and lines
-// beginning with '#' are ignored) and adds them to s. Unparseable lines
-// are skipped so one bad line can't disarm the whole list.
+// beginning with '#' are ignored) and adds them to s. Any other line is an
+// error naming it: a takedown the operator believes is in force must not be
+// dropped in silence. A link is the likeliest mistake, so the error gives the
+// root hash to write instead.
 func LoadInto(s *Set, r io.Reader) error {
 	sc := bufio.NewScanner(r)
-	for sc.Scan() {
+	for n := 1; sc.Scan(); n++ {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		b, err := hex.DecodeString(line)
 		if err != nil || len(b) != len(ports.Hash{}) {
-			continue
+			if root, ok := linkRoot(line); ok {
+				return fmt.Errorf("line %d is a silt link; write its root hash instead: %x", n, root[:])
+			}
+			return fmt.Errorf("line %d is not a root hash (want %d hex characters)", n, 2*len(ports.Hash{}))
 		}
 		var h ports.Hash
 		copy(h[:], b)
 		s.Add(h)
 	}
 	return sc.Err()
+}
+
+// linkRoot returns the root a silt link or care link names.
+func linkRoot(s string) (ports.Hash, bool) {
+	if h, err := link.Parse(s); err == nil {
+		return h.Root, true
+	}
+	if h, err := link.ParseAnyCare(s); err == nil {
+		return h.Root, true
+	}
+	return ports.Hash{}, false
 }

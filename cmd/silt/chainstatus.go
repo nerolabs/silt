@@ -35,6 +35,9 @@ func cmdChainStatus(args []string) error {
 	epochBlocks := fs.Uint64("epoch-blocks", DerivedEpochBlocks, "the swarm's epoch cadence (matches 'silt daemon -epoch-blocks'), used only to diagnose a head stuck at an epoch boundary; 0 disables the diagnosis")
 	at := fs.Int64("at", -1, "also print the hash of the block at this height (the 'hash at H:' line), so replicas at different heads can be compared at a height they all hold; -1 prints none")
 	fs.Parse(args)
+	if err := noStrayArgs(fs); err != nil {
+		return err
+	}
 
 	path := filepath.Join(*storeDir, "chain.cbor")
 	blocks, err := chainstore.Load(path)

@@ -1,0 +1,57 @@
+package main
+
+import (
+	"flag"
+	"io"
+	"strings"
+	"testing"
+)
+
+// TestASizeIsReadWhole: a size read only as far as it parses would turn "50GB" into 50 bytes, and
+// one past the largest int64 into a negative pledge.
+func TestASizeIsReadWhole(t *testing.T) {
+	for in, want := range map[string]int64{"500M": 500 << 20, "2g": 2 << 30, "4096": 4096, " 1K ": 1 << 10} {
+		if got, err := parseSize(in); err != nil || got != want {
+			t.Errorf("parseSize(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "0", "-1", "50GB", "50GiB", "1.5G", "2G junk", "99999999999999999999", "9999999999T", "G"} {
+		if got, err := parseSize(in); err == nil {
+			t.Errorf("parseSize(%q) = %d, want a refusal", in, got)
+		}
+	}
+}
+
+// TestAStrayWordIsRefused: flag parsing stops at the first word that is not an option, so every
+// option after it would be dropped without a message.
+func TestAStrayWordIsRefused(t *testing.T) {
+	parse := func(args ...string) error {
+		fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		fs.Bool("mdns", true, "")
+		fs.String("writers", "", "")
+		if err := fs.Parse(args); err != nil {
+			t.Fatal(err)
+		}
+		return noStrayArgs(fs)
+	}
+	if err := parse("-mdns=false", "-writers", "10.0.0.0/8"); err != nil {
+		t.Errorf("a clean command line was refused: %v", err)
+	}
+	for _, args := range [][]string{{"...", "-writers", "10.0.0.0/8"}, {"-mdns", "false", "-writers", "10.0.0.0/8"}} {
+		if err := parse(args...); err == nil || !strings.Contains(err.Error(), "would be ignored") {
+			t.Errorf("%q: got %v, want a refusal", args, err)
+		}
+	}
+}
+
+// TestAskingForHelpIsNotAnError: the commands with subcommands answer -h with their usage.
+func TestAskingForHelpIsNotAnError(t *testing.T) {
+	for name, cmd := range map[string]func([]string) error{"swarm": cmdSwarm, "sim": cmdSim, "net": cmdNet, "advisory": cmdAdvisory} {
+		for _, h := range []string{"-h", "--help", "help"} {
+			if err := cmd([]string{h}); err != nil {
+				t.Errorf("silt %s %s: %v", name, h, err)
+			}
+		}
+	}
+}

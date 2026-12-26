@@ -116,6 +116,10 @@ func (n *Node) reconcileWorkingSet(entry ports.Entry, ch link.CareHandle) {
 // daemon restarting with a disk full of chunks is invisible until it
 // re-announces. Call after bootstrap; done receives the chunk count.
 func (n *Node) AnnounceHeld(done func(int)) {
+	if n.freeload {
+		done(0) // it refuses to serve, so a record would only send readers to a refusal
+		return
+	}
 	ids, err := n.store.List(bg())
 	if err != nil {
 		done(0)

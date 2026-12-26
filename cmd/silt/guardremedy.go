@@ -33,5 +33,6 @@ const (
 		"key persists across restarts, so every credit it signed stays spendable and an empty guard " +
 		"re-opens each held credit for a second spend. Rotate the publish key AND clear creditspent.log " +
 		"together, in one stop: delete <store-dir>/issuer/issuer.key and the file named above, then " +
-		"restart."
+		"restart. If the network's genesis names this node's publish key (-token-issuer-keys), a new " +
+		"key is refused: keep both files and restore them from one backup instead."
 )

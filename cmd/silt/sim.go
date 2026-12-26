@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 
@@ -10,12 +11,17 @@ import (
 )
 
 func cmdSim(args []string) error {
+	const use = "usage: silt sim run <scenario> [flags]  (scenarios: scatter, churn, economy, audit, capacity, consensus, bondstanding, takedown)"
+	if len(args) > 0 && isHelp(args[0]) || len(args) > 1 && args[0] == "run" && isHelp(args[1]) {
+		fmt.Println(use)
+		return nil
+	}
 	if len(args) < 1 || args[0] != "run" {
-		return fmt.Errorf("usage: silt sim run <scenario> [flags]  (scenarios: scatter, churn, economy, audit, capacity, consensus, bondstanding, takedown)")
+		return errors.New(use)
 	}
 	args = args[1:]
 	if len(args) < 1 {
-		return fmt.Errorf("usage: silt sim run <scenario> [flags]  (scenarios: scatter, churn, economy, audit, capacity, consensus, bondstanding, takedown)")
+		return errors.New(use)
 	}
 	scenario := args[0]
 	fs := flag.NewFlagSet("sim run "+scenario, flag.ExitOnError)
@@ -29,7 +35,7 @@ func cmdSim(args []string) error {
 	waves := fs.Int("waves", 2, "churn: number of kill waves")
 	caretakers := fs.Int("caretakers", 3, "churn: nodes running the repair loop")
 	freeloaders := fs.Int("freeloaders", 6, "economy: nodes that fetch but never store or serve")
-	fee := fs.Int64("fee", 0, "economy: publish fee in credits (0 = the scenario's sim-scale default of 8; credits mint at one per 393,216 bytes served, so the production fee of 50,000 is ~20 GiB of serving per token and no sim earns it)")
+	fee := fs.Int64("fee", 0, "economy: publish fee in credits (0 = the scenario's sim-scale default of 8; credits mint at one per 393,216 bytes served, so the production fee of 50,000 is ~18 GiB of serving per token and no sim earns it)")
 	liars := fs.Int("liars", 6, "audit: nodes that keep proofs but throw away chunk data")
 	latMin := fs.Int("lat-min", 5, "min link latency, ms")
 	latMax := fs.Int("lat-max", 50, "max link latency, ms")

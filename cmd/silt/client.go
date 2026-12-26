@@ -66,6 +66,9 @@ func cmdClient(args []string) error {
 	debug := fs.Bool("debug", false, "shorthand for -log debug (the full firehose)")
 	logLevel := fs.String("log", "", "write events at or above this level to <store>/debug.log (error|warn|info|debug); info narrates the normal path without the debug firehose")
 	fs.Parse(args)
+	if err := noStrayArgs(fs); err != nil {
+		return err
+	}
 
 	if err := os.MkdirAll(*storeDir, 0o755); err != nil {
 		return err
@@ -90,7 +93,8 @@ func cmdClient(args []string) error {
 		return err
 	}
 	store = disk
-	if *capacity != "0" && *capacity != "" {
+	consumeOnly := *capacity == "0" || *capacity == ""
+	if !consumeOnly {
 		pledge, err := parseSize(*capacity)
 		if err != nil {
 			return err
@@ -101,10 +105,12 @@ func cmdClient(args []string) error {
 		}
 		fmt.Printf("contributing: %s of disk to the network\n", *capacity)
 	} else {
-		fmt.Println("consume-only: not contributing storage (consider dropping -capacity 0)")
+		fmt.Println("consume-only: this client stores and serves nothing for others (drop -capacity 0 to contribute)")
 	}
 
 	nd := node.New(id, clientNodeConfig(), walltime.New(loop), tr, store)
+	// Without the pledge there is no limit on the store, so consume-only has to refuse.
+	nd.SetFreeload(consumeOnly)
 	scratch, err := openScratch(*storeDir)
 	if err != nil {
 		return err
@@ -202,6 +208,8 @@ func cmdClient(args []string) error {
 		token:      token,
 		privacy:    privacyOn,
 		webOrigins: parseWebOrigins(*allowWebOrigin),
+
+		registryValidators: registryIDs(*registryURL),
 	}
 	bound, err := ui.serve(*uiAddr)
 	if err != nil {
