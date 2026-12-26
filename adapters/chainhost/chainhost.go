@@ -95,7 +95,7 @@ func (h *Host) Publish(ctx context.Context, e ports.Entry) error {
 		if err == nil {
 			break
 		}
-		if !errors.Is(err, ports.ErrEntryRetryLater) || time.Now().After(until) {
+		if !errors.Is(err, ports.ErrEntryRetryLater) || time.Now().Add(publishRetryEvery).After(until) {
 			return err
 		}
 		select {

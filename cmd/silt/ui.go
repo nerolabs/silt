@@ -2284,7 +2284,11 @@ func (s *uiServer) learnNetwork(e *ephemeral, run func(fn func(done func())) err
 	}); err != nil {
 		return err
 	}
-	if mine, known := s.currentNetworkID(); known && e.networkOK && e.network.ID != mine {
+	mine, known := s.currentNetworkID()
+	if known && !e.networkOK {
+		return fmt.Errorf("could not check that the registry is on this node's network (genesis %x): none of its validators answered with their genesis; try again", mine[:6])
+	}
+	if known && e.network.ID != mine {
 		return fmt.Errorf("the registry is on another network (%s) than this node (genesis %x)", e.network.Display, mine[:6])
 	}
 	return nil

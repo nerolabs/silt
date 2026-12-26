@@ -281,7 +281,9 @@ func (n *Node) fetchIssuersAndQuorum(v ports.NodeID, done func([]ports.NodeID, i
 				keys = [][]byte{}
 			}
 			done(nil, int(resp.Height), keys, errEmptyIssuerSet)
-		case !resp.OK || len(resp.Data)%idLen != 0 || (resp.IssuerKeys != nil && len(resp.IssuerKeys) != len(resp.Data)/idLen):
+		case resp.OK && (len(resp.Data)%idLen != 0 || (resp.IssuerKeys != nil && len(resp.IssuerKeys) != len(resp.Data)/idLen)):
+			done(nil, 0, nil, errMalformedIssuers)
+		case !resp.OK:
 			done(nil, 0, nil, errNoCanonicalIssuers)
 		default:
 			ids := make([]ports.NodeID, 0, len(resp.Data)/idLen)
@@ -320,6 +322,10 @@ func (n *Node) FetchCanonicalIssuersFromAny(vs []ports.NodeID, done func([]ports
 		done(ids, err)
 	})
 }
+
+// errMalformedIssuers is an answer that can't be read. Like a disagreement, it doesn't say that the
+// network needs no token.
+var errMalformedIssuers = errors.New("node: a validator's canonical issuer list could not be read")
 
 // errIssuersDisagree: the validators asked returned different issuer lists and no two agreed. It
 // is not a no-chain answer, so a publisher does not read it as "this network needs no token".

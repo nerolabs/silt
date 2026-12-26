@@ -526,6 +526,14 @@ func (n *Node) fetchFromPolicy(id ports.ChunkID, provs []ports.NodeID, sole sole
 			// Defer: the first sweep runs on the caller's stack, so an
 			// inline done here recurses a per-column chain O(ids) deep when the
 			// column is already held.
+			// A copy only a user's fetch holds is claimed until then, or that fetch could end first
+			// and take it away.
+			if n.workingWant[id] > 0 {
+				claim := []ports.ChunkID{id}
+				n.wantWorking(claim)
+				n.clock.AfterFunc(0, func() { done(true); n.releasePulled(claim, true) })
+				return
+			}
 			n.clock.AfterFunc(0, func() { done(true) })
 			return
 		}

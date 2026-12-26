@@ -23,7 +23,10 @@ type Set struct {
 	accepted func(base string)
 }
 
-var _ ports.Registry = (*Set)(nil)
+var (
+	_ ports.Registry      = (*Set)(nil)
+	_ ports.AsyncRegistry = (*Set)(nil)
+)
 
 // NewSet orders clients starting at first (mod len), so publishers that each pick
 // a different first registry spread their load across all of them.
@@ -74,6 +77,12 @@ func (s *Set) Lookup(ctx context.Context, root ports.Hash) (ports.Entry, bool, e
 		errs = append(errs, err)
 	}
 	return ports.Entry{}, false, errors.Join(errs...)
+}
+
+// LookupAsync is Lookup off the caller's thread, as Client.LookupAsync is: a registry that is down
+// must not hold a node's event loop while this one is asked and the next is tried.
+func (s *Set) LookupAsync(ctx context.Context, root ports.Hash, done func(ports.Entry, bool, error)) {
+	go func() { done(s.Lookup(ctx, root)) }()
 }
 
 func (s *Set) All(ctx context.Context) ([]ports.Entry, error) {
