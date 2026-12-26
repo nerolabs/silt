@@ -9,8 +9,7 @@
 #
 # FOUR launch anchors, because FLOW 6 needs one. With n anchors a commit (and a
 # new-view certificate) takes n−f of them, f = ⌊(n−1)/3⌋: at three anchors f = 0,
-# so every anchor must sign and killing one stops the chain by design
-# (integration/rc/RC-PROPOSED.md, the launch-set sizing). At four, f = 1 and
+# so every anchor must sign and killing one stops the chain by design. At four, f = 1 and
 # three survivors commit.
 #
 # It uses `silt id` to learn each validator's NodeID before launch (so the
@@ -39,7 +38,7 @@ PIDS=()
 cleanup(){ for p in "${PIDS[@]:-}"; do kill "$p" 2>/dev/null; done; }
 trap cleanup EXIT
 
-# Learn each validator's NodeID up front — no daemon launch needed (was F1).
+# Learn each validator's NodeID up front — no daemon launch needed.
 IDA=$($SILT id -id-seed 1); IDB=$($SILT id -id-seed 2); IDC=$($SILT id -id-seed 3); IDD=$($SILT id -id-seed 4)
 echo "IDA=$IDA"; echo "IDB=$IDB"; echo "IDC=$IDC"; echo "IDD=$IDD"
 

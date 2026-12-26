@@ -17,7 +17,7 @@
 >   4 December to match the code. The two September entries it used to carry are closed; their
 >   text is kept below that list as history.
 
-> **The plan again.** silt was mothballed 2026-09-22 and resumed in November 2026. The
+> **The plan.** The
 > September snapshots below are kept, including every eliminated candidate and every wrong
 > prediction, because the next attempt starts from the evidence rather than from a summary of
 > it; each item's status line says what holds now. An item is done when it is held. None ships

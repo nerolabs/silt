@@ -5,7 +5,7 @@
 # Starts, all on loopback:
 #   - 3 validators (the launch anchors), each keeping a full chain replica;
 #   - storage nodes of different sizes (STORAGE, default 4);
-#   - floor boxes (FLOOR_BOXES, default 3): validators that keep no chain and judge each new
+#   - floor boxes (FLOOR_BOXES, default 3): nodes that keep no chain, don't vote, and judge each new
 #     block against witnesses, following the chain from a checkpoint by their own verdicts;
 #   - simulated people (PEOPLE, default 4) who publish files and fetch each other's, at random
 #     intervals, each through a different node.

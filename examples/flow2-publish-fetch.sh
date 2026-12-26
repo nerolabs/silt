@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
 # Flow 2 — Publish → fetch across separate processes, and survive a node death.
-# Reproduces Tier 2.
 #
 # PASS if: an ephemeral client publishes to a swarm and keeps nothing; a
 # different process fetches bit-perfect after the publisher left; and it still

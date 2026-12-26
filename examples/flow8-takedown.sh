@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
 # Flow 8 — Per-hash takedown on ONE operator; nothing is removed everywhere.
-# Reproduces + user-seam.md Role 3 (-denylist).
 #
 # PASS if: the same file (convergent → identical root) is served by two
 # independent operators; after operator A loads a -denylist with that root, A

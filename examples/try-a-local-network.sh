@@ -14,9 +14,9 @@
 # image does, and sets SILT_TRY_CONTAINER so the printed commands work from outside it.
 # Scratch state lives in $SILT_TRY_DIR (default: a fresh temporary directory).
 #
-# The validators run the defended configuration — objective, bond-weighted consensus with
-# three launch anchors — with small bonds (8 MiB each) so a laptop seals them in seconds.
-# A real network uses gigabyte bonds; see the README.
+# The validators run the same consensus as a real network, objective and bond-weighted with three
+# launch anchors, but with no bond floor, 8 MiB bonds and a short draw window, so a laptop is
+# ready in seconds. A real network's default bond is 256 MiB.
 set -uo pipefail
 
 CHECK=0

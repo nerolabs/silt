@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
-# Flow 7 sub-claim — "the tokens it issued stay valid across a restart."
+# Flow 7 sub-claim — a restarted issuer keeps its key, and peers accept the tokens it issues.
 # Publisher-privacy path end to end: validators require blind publish tokens
 # (-require-tokens), a client acquires one (-token-quorum) so the committed entry
 # carries a TOKEN and no Publisher, then the issuing validator is RESTARTED and
@@ -119,7 +119,7 @@ H2=$($SILT chain-status -store "$W/dA" | awk '/head height/{print $3}')
 
 if [ "$KEYHASH_BEFORE" = "$KEYHASH_AFTER" ] && [ "${H2:-0}" -gt "${H1:-0}" ]; then
   echo ""
-  echo "FLOW (tokens survive restart): PASS"
+  echo "FLOW (issuer survives restart): PASS"
   echo "  issuer key reloaded byte-identical (no re-mint), and a token issued by the"
   echo "  RESTARTED issuer still committed (head height $H1 → $H2) — peers accept it."
 else
