@@ -43,8 +43,9 @@ Keep the `127.0.0.1:` in that command: it keeps the web UI off your local networ
 before version 28 can still let a machine on the same network segment reach it.) Don't run the demo
 with `--network host`, which would open the UI to your network. Other
 containers on the same Docker network can still read it, so don't start the demo beside containers
-you don't trust. If port 8080 is taken, use `-p 127.0.0.1:9000:8080` and put 9000 in the address it
-prints. To run a node on a real network from the image, see [Running a node in Docker](docs/OPERATING.md#running-a-node-in-docker).
+you don't trust. If port 8080 is taken, use `-e SILT_TRY_UI=0.0.0.0:9000 -p 127.0.0.1:9000:9000`, so
+that the address it prints, which carries the page's access token, opens this demo and not the
+program on 8080. To run a node on a real network from the image, see [Running a node in Docker](docs/OPERATING.md#running-a-node-in-docker).
 
 ## Break it
 

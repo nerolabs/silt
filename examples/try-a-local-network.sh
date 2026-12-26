@@ -52,9 +52,21 @@ goodbye() {
 trap cleanup EXIT
 trap goodbye INT TERM
 
+NAMES=(a b c store)
+alive() { # say so if a node stopped: without its validators the network cannot go on
+  local i
+  for i in "${!PIDS[@]}"; do
+    kill -0 "${PIDS[$i]}" 2>/dev/null && continue
+    echo "node ${NAMES[$i]} stopped, so the network can't go on. Its last lines, from $W/${NAMES[$i]}.out:" >&2
+    tail -5 "$W/${NAMES[$i]}.out" | sed -E 's/token=[^[:space:]]+/token=REDACTED/' >&2
+    return 1
+  done
+}
+
 await() { # await FILE REGEX SECONDS — wait for a line, print it
   local i
   for i in $(seq 1 $(( $3 * 5 ))); do
+    alive || return 1
     if grep -qE "$2" "$1" 2>/dev/null; then grep -E "$2" "$1" | head -1; return 0; fi
     sleep 0.2
   done
@@ -102,6 +114,7 @@ if [ "$CHECK" = 1 ]; then
   link=$(printf '%s' "$out" | grep -oE 'silt:v1:[^ ]+' | head -1)
   [ -n "$link" ] || { echo "CHECK FAILED: the first publish after publishing opened was refused"; printf '%s\n' "$out" | tail -5; exit 1; }
   "$SILT" swarm get "$link" -o "$W/hello.out" -peers "$PEERA" -registry "$REG" >/dev/null 2>&1
+  alive || { echo "CHECK FAILED: a node stopped during the check"; exit 1; }
   if cmp -s "$W/hello.bin" "$W/hello.out"; then echo "CHECK PASSED: published and fetched back bit-perfect"; exit 0; fi
   echo "CHECK FAILED: the fetched file differs from the published one"; exit 1
 fi
@@ -129,14 +142,6 @@ $FILES
 Each run starts a new, empty network, so a link from this one won't work on the next.
 Node logs are in $W. Press Ctrl-C to stop the network.
 MSG
-# Run until Ctrl-C, or say so if a node stops: without its validators the network cannot go on.
-while :; do
-  for i in "${!PIDS[@]}"; do
-    kill -0 "${PIDS[$i]}" 2>/dev/null && continue
-    names=(a b c store)
-    echo "node ${names[$i]} stopped, so the network can't go on. Its last lines, from $W/${names[$i]}.out:" >&2
-    tail -5 "$W/${names[$i]}.out" | sed -E 's/token=[^[:space:]]+/token=REDACTED/' >&2
-    exit 1
-  done
-  sleep 2 & wait $!
-done
+# Run until Ctrl-C.
+while alive; do sleep 2 & wait $!; done
+exit 1
