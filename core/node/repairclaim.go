@@ -367,7 +367,6 @@ func (n *Node) judgeRepairClaim(from ports.NodeID, msg ports.Message, signed rep
 						claim.Stripe, claim.ShardPos))
 					return
 				}
-				n.reply(from, msg, ports.Message{Kind: ports.MsgRepairVote, OK: true})
 				var unvisited []shardRef
 				for _, r := range survivorRefs {
 					if survivors[r.pos] == nil {
@@ -378,6 +377,7 @@ func (n *Node) judgeRepairClaim(from ports.NodeID, msg ports.Message, signed rep
 				alive := reachable + 1 + (p.K - realData)
 				n.countServed(m.Root(), unvisited, func(more int) {
 					n.settleRepairVerdict(from, claim, p, shardBytes, alive+more, decision)
+					n.reply(from, msg, ports.Message{Kind: ports.MsgRepairVote, OK: true}) // only once it is paid
 				})
 			})
 		})
@@ -879,7 +879,8 @@ func (n *Node) priorLoss(claim repairproof.RepairClaim, claimant ports.NodeID, d
 	})
 }
 
-// countServed reports how many of refs some node still holds. A judge fetches only the k survivors it
+// countServed reports how many of refs another node still holds. The caller has counted the good ones
+// this node holds, so one left in refs that is in its own store is damaged. A judge fetches only the k survivors it
 // needs to check a repair, so without asking about the rest it would price every repair as one of a
 // stripe about to be lost.
 func (n *Node) countServed(root ports.Hash, refs []shardRef, done func(int)) {
@@ -894,7 +895,7 @@ func (n *Node) countServed(root ports.Hash, refs []shardRef, done func(int)) {
 			done(served)
 			return
 		}
-		n.probeShard(refs[i].id, colKey(root, refs[i].pos), true, func(ok bool, _ map[uint64]bool, _ map[ports.NodeID]bool) {
+		n.probeShard(refs[i].id, colKey(root, refs[i].pos), false, func(ok bool, _ map[uint64]bool, _ map[ports.NodeID]bool) {
 			if ok {
 				served++
 			}

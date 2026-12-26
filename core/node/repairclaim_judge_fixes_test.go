@@ -440,3 +440,19 @@ func (s *repairAdv) paidTheBasePrice(t *testing.T, earned int64) {
 		t.Fatalf("a routine repair earned its holder %d credits, want at least the base price %d and less than %d", earned, base, oneLost)
 	}
 }
+
+// A piece the judge holds damaged, and nobody else holds, is lost, whatever its store says it has.
+func TestADamagedLocalPieceIsNotCountedAsServed(t *testing.T) {
+	s := newRepairAdv(t, 1906)
+	judge := s.careJudge()
+	id := ports.ChunkID(ports.HashBytes([]byte("held by nobody else")))
+	if err := judge.store.Put(bg(), ports.Chunk{ID: id, Data: []byte("held by nobody else")}); err != nil {
+		t.Fatal(err)
+	}
+	got := -1
+	judge.countServed(ports.HashBytes([]byte("another file")), []shardRef{{id: id}}, func(n int) { got = n })
+	s.sched.Run()
+	if got != 0 {
+		t.Fatalf("counted %d, want 0", got)
+	}
+}
