@@ -99,7 +99,7 @@ func TestEconomyFollowerNeedsTheNetworksConsensusFlags(t *testing.T) {
 	d := startDaemon(t, "follower-without-flags",
 		"-listen", "127.0.0.1:0", "-store", t.TempDir(), "-economy",
 		"-capacity", "1G", "-mdns=false", "-id-seed", "9302")
-	d.waitFor(t, regexp.MustCompile(`-economy keeps a NON-VOTING chain replica`), 20*time.Second)
+	d.waitFor(t, regexp.MustCompile(`each keep a NON-VOTING chain replica`), 20*time.Second)
 
 	b := startDaemon(t, "economy-floor-box",
 		"-listen", "127.0.0.1:0", "-store", t.TempDir(), "-economy", "-floor-box",

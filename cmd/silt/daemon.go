@@ -536,7 +536,13 @@ func cmdDaemon(args []string) error {
 	if *economy && *floorBox {
 		return errors.New("-economy and -floor-box are incompatible: a repair judge pays only a claimant the chain shows bonded, so it keeps a chain replica, and a floor box keeps none")
 	}
-	follow := *economy && !*validator
+	// SO DOES A NODE THAT HONOURS ON-CHAIN TAKEDOWNS: the listings are on the chain, so without a
+	// replica the flag would name curators and never act on one.
+	honoursChain := *honorCuratorsFlag != "" || *honorRevocations
+	if honoursChain && *floorBox {
+		return errors.New("-honor-curators and -honor-chain-revocations need the chain the takedowns are listed on, and a floor box keeps none: use -denylist on a floor box")
+	}
+	follow := (*economy || honoursChain) && !*validator
 	// SOURCE GATE, canon rule 8 first arm: the publish default must stay at or above the
 	// chunk size that pays a non-zero repair bounty, or the publish warning's threshold
 	// falls to 0 and the whole disclosure — ZERO arm included — goes permanently silent.
@@ -891,7 +897,9 @@ func cmdDaemon(args []string) error {
 	// -log/-debug: dlog adds the daemon's own milestones (discovery,
 	// bootstrap to the same artifact the node and transport narrate
 	// to.
-	level, logOn, err := resolveLogLevel(*logLevel, *debug, *validator)
+	// A node that honours listed takedowns logs by default too: the log is where each removal's
+	// receipt is recorded, and an operator must be able to show it.
+	level, logOn, err := resolveLogLevel(*logLevel, *debug, *validator || honoursChain)
 	if err != nil {
 		return err
 	}
@@ -1304,7 +1312,7 @@ func cmdDaemon(args []string) error {
 			// in invariant_b_test.go (S6).
 			if !coldStartScaffoldOK(useObjective, len(anchorSet), *matureValidators, *wsCheckpoint) {
 				if follow {
-					return errors.New("consensus: refusing to start — -economy keeps a NON-VOTING chain replica so this node can read who is bonded when it judges repair claims, and a replica must be built under the network's own consensus flags. Pass the validators' -anchors, -min-bond, -min-bond-floor, -mature-validators and -quorum (or -min-rep 0 with -join, or with -sole-proposer naming its validator, to follow a trusted network's chain), with -attesters naming validators to sync from")
+					return errors.New("consensus: refusing to start — -economy, -honor-curators and -honor-chain-revocations each keep a NON-VOTING chain replica, to read who is bonded or which takedowns are listed, and a replica must be built under the network's own consensus flags. Join the network with -join -bootstrap ID@HOST:PORT, or pass the validators' -anchors, -min-bond, -min-bond-floor, -mature-validators and -quorum (or -min-rep 0 with -join, or with -sole-proposer naming its validator, to follow a trusted network's chain), with -attesters naming validators to sync from")
 				}
 				return fmt.Errorf("consensus: refusing to start — an untrusted objective validator with no cold-start scaffolding would treat itself as mature from genesis (no anchor co-sign), letting a young or Sybil quorum self-certify and capture. Launch a fresh network with -anchors ID,... and -mature-validators N (the training-wheels launch set), OR join an already-mature network with -ws-checkpoint HEIGHT:HASH; alternatively -min-rep 0 for a trusted swarm (a launch set needs at least 2 anchors: at 1 the Byzantine threshold is 0, the anchor majority is self-satisfied by the proposer, and finality engages at 0 — the sole anchor commits alone and those blocks read as final)")
 			}
@@ -1653,7 +1661,7 @@ func cmdDaemon(args []string) error {
 		}
 		if follow {
 			nd.FollowChain(ch)
-			fmt.Println("chain: FOLLOWING — a non-voting replica for judging repair claims (no proposals, no attestations)")
+			fmt.Println("chain: FOLLOWING — a non-voting replica, to judge repair claims or honour listed takedowns (no proposals, no attestations)")
 		} else {
 			nd.EnableChain(ch, ident.Signer())
 		}
@@ -1695,17 +1703,7 @@ func cmdDaemon(args []string) error {
 			fmt.Fprintln(os.Stderr, "epoch records:", err)
 			os.Exit(1)
 		}
-	}
-	if *validator {
-		// Durable never-sign-twice watermark: the mark is fsync'd
-		// BEFORE any consensus signature is released, so a crash/restart cannot
-		// make this validator contradict a signature it already shipped — which
-		// would be a permanent honest self-slash (F2). A load failure is
-		// refuse-to-start: running without the mark re-opens that window.
-		if err := nd.SetSignMarkStore(markstore.New(filepath.Join(*storeDir, "signmark.json"))); err != nil {
-			fmt.Fprintln(os.Stderr, "sign-mark:", err)
-			os.Exit(1)
-		}
+		// Every node with a replica honours the takedowns its operator chose, voting or not.
 		if *honorRevocations {
 			nd.SetHonorChainRevocations(true) // per-operator opt-in (F5); default OFF
 			fmt.Println("takedowns: honoring pre-curator on-chain revocations (per-operator subscription, F5)")
@@ -1718,6 +1716,17 @@ func cmdDaemon(args []string) error {
 			}
 			nd.SetHonorCurators(curators)
 			fmt.Printf("takedowns: honouring the on-chain takedowns of %d curator(s): %s\n", len(curators), strings.TrimSpace(*honorCuratorsFlag))
+		}
+	}
+	if *validator {
+		// Durable never-sign-twice watermark: the mark is fsync'd
+		// BEFORE any consensus signature is released, so a crash/restart cannot
+		// make this validator contradict a signature it already shipped — which
+		// would be a permanent honest self-slash (F2). A load failure is
+		// refuse-to-start: running without the mark re-opens that window.
+		if err := nd.SetSignMarkStore(markstore.New(filepath.Join(*storeDir, "signmark.json"))); err != nil {
+			fmt.Fprintln(os.Stderr, "sign-mark:", err)
+			os.Exit(1)
 		}
 		// Only an objective chain carries BondInits, so only there does a stacked bond's size face
 		// the strict-payload bound; a legacy (reputation) network never initializes one on chain.
