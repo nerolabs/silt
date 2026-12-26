@@ -27,6 +27,7 @@ package node
 // half. This file holds the deletion.
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -228,6 +229,14 @@ func TestANodeWithoutADenylistAnnouncesWhileTheIndexLoads(t *testing.T) {
 	}
 }
 
+type undeletable struct{ ports.ChunkStore }
+
+func (undeletable) Delete(context.Context, ports.ChunkID) error { return errors.New("read-only disk") }
+
+type undeletableProofs struct{ ports.ProofStore }
+
+func (undeletableProofs) Delete(ports.ChunkID) error { return errors.New("read-only disk") }
+
 type unreadableProofs struct{ ports.ProofStore }
 
 func (unreadableProofs) Get(ports.ChunkID) (ports.StorageProof, bool, error) {
@@ -255,11 +264,97 @@ func TestAPieceWhoseProofCannotBeReadIsWithheld(t *testing.T) {
 	if !nd.chunkDenied(ids[0]) || !nd.announceDenied(ids[0]) {
 		t.Fatal("a piece whose file is unknown is offered by a node that takes files down")
 	}
-	// The disk recovers, and the file turns out to be one this node may serve.
+	// A deletion that fails leaves the piece in the store, so it stays withheld.
+	kept, held := nd.store, nd.proofs
+	nd.store, nd.proofs = undeletable{kept}, unreadableProofs{undeletableProofs{readable}}
+	nd.dropHosted(ids[0])
+	if !nd.chunkDenied(ids[0]) {
+		t.Fatal("a failed deletion ended the withholding of a piece that is still here")
+	}
+	nd.store, nd.proofs = kept, held
+	// The proof reads after all and names a file taken down: withheld, and the next sweep purges it.
 	nd.proofs = readable
+	if !nd.chunkDenied(ids[0]) || !nd.announceDenied(ids[0]) {
+		t.Fatal("a taken-down piece whose proof was read late is offered")
+	}
+	nd.retryUnreadProofs()
+	if ok, _ := nd.store.Has(bg(), ids[0]); ok || len(nd.proofMeta) != 0 {
+		t.Fatal("the sweep left a taken-down piece whose proof was read late")
+	}
+}
+
+// Once its proof reads, a piece this node may serve is announced again. A proof whose piece is gone
+// is not indexed, or the node would name itself as holding it.
+func TestARecoveredProofIsIndexedOnlyWithItsPiece(t *testing.T) {
+	root := ports.Hash{0x77}
+	nd, sched, ids := restartedHolder(t, root, 2, 0)
+	readable := nd.proofs
+	nd.proofs = unreadableProofs{readable}
 	nd.SetDenylist(denylist.New())
 	nd.denylist.Add(ports.Hash{0x99})
-	if nd.chunkDenied(ids[0]) || nd.announceDenied(ids[0]) {
+	loaded := false
+	nd.StartProofReload(func() { loaded = true })
+	for i := 0; i < 4000 && !loaded; i++ {
+		sched.Step()
+	}
+	nd.retryUnreadProofs()
+	if !loaded || !nd.announceDenied(ids[0]) {
+		t.Fatal("setup: a proof that still can't be read should leave its piece withheld")
+	}
+	nd.proofs = readable
+	if err := nd.store.Delete(bg(), ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	nd.retryUnreadProofs()
+	if nd.announceDenied(ids[0]) || nd.proofMeta[ids[0]].Root != root {
 		t.Fatal("a piece whose proof was read after all is still withheld")
+	}
+	if _, ok := nd.proofMeta[ids[1]]; ok {
+		t.Fatal("a proof whose piece is gone was indexed")
+	}
+}
+
+// A request that arrives while the index loads must not index the piece itself: a takedown could then
+// purge it ahead of the load.
+func TestARequestDuringTheLoadChangesNothing(t *testing.T) {
+	nd, _, ids := restartedHolder(t, ports.Hash{0x77}, 1, 0)
+	nd.StartProofReload(nil)
+	if nd.chunkDenied(ids[0]) || len(nd.proofMeta) != 0 {
+		t.Fatal("asking for a piece changed the index while it loads")
+	}
+}
+
+type unlistableProofs struct {
+	ports.ProofStore
+	failures int
+}
+
+func (u *unlistableProofs) Keys() ([]ports.ChunkID, error) {
+	if u.failures > 0 {
+		u.failures--
+		return nil, errors.New("disk error")
+	}
+	return u.ProofStore.Keys()
+}
+
+// A listing that fails is tried again. Otherwise the index never fills, and a node that takes files
+// down withholds every piece it could not place.
+func TestAFailedListingIsTriedAgain(t *testing.T) {
+	deniedRoot := ports.Hash{0x77}
+	nd, sched, ids := restartedHolder(t, deniedRoot, 1, 1)
+	nd.proofs = &unlistableProofs{nd.proofs, 2}
+	nd.SetDenylist(denylist.New())
+	nd.denylist.Add(deniedRoot)
+	calls := 0
+	nd.StartProofReload(func() { calls++; nd.EnforceDenylist() })
+	for i := 0; i < 4000 && nd.proofsLoading; i++ {
+		sched.Step()
+	}
+	if nd.proofsLoading || calls != 2 {
+		t.Fatalf("loading %v after %d calls, want the load over, reported at the failure and at the end", nd.proofsLoading, calls)
+	}
+	held, _ := nd.store.List(bg())
+	if len(held) != 1 || held[0] == ids[0] || nd.announceDenied(held[0]) {
+		t.Fatal("want the taken-down piece purged and the other one announced")
 	}
 }

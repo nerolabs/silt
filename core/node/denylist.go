@@ -100,12 +100,36 @@ func (n *Node) chunkDenied(id ports.ChunkID) bool {
 	if err != nil {
 		return n.honoursTakedowns() // which file it belongs to is unknown, so it is withheld
 	}
-	delete(n.proofsUnread, id)
-	if !ok {
-		return false
+	// Only an answer. Indexing the piece here would put it ahead of the load, where a takedown could
+	// purge it before the load reaches it.
+	return ok && n.isDenied(p.Root)
+}
+
+// retryUnreadProofs reads again the proofs the load could not read, once that load is over. A piece
+// whose proof now reads is indexed, so it is announced under its own key, or purged if its file is
+// taken down. One still unreadable stays withheld until the next sweep.
+func (n *Node) retryUnreadProofs() {
+	if n.proofsLoading {
+		return
 	}
-	n.proofMeta[id] = metaOf(p) // read after all, so the announce sweep can place it again
-	return n.isDenied(p.Root)
+	for id := range n.proofsUnread {
+		p, ok, err := n.proofs.Get(id)
+		if err != nil {
+			continue
+		}
+		held, err := n.store.Has(bg(), id)
+		if err != nil {
+			continue
+		}
+		delete(n.proofsUnread, id)
+		if !ok || !held {
+			continue // a proof whose piece is gone says nothing is held
+		}
+		n.proofMeta[id] = metaOf(p)
+		if n.isDenied(p.Root) {
+			n.dropHosted(id)
+		}
+	}
 }
 
 // honoursTakedowns reports whether this node takes anything down: a list of its own, or takedowns

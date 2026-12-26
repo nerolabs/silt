@@ -124,6 +124,7 @@ func (n *Node) AnnounceHeld(done func(int)) {
 		done(0) // it refuses to serve, so a record would only send readers to a refusal
 		return
 	}
+	n.retryUnreadProofs()
 	ids, err := n.store.List(bg())
 	if err != nil {
 		done(0)

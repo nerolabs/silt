@@ -1684,7 +1684,15 @@ const proofReloadBatch = 128
 // safe to make async — but a ONE-SHOT sweep has no next sweep to correct it. The
 // operator denylist purge is exactly that shape, and it silently purged nothing on
 // every restart until it was moved behind this callback.
-func (n *Node) StartProofReload(done func()) {
+//
+// If the stored proofs can't be listed, done fires then, so that nothing waiting on it is held up,
+// and once more when a later try has filled the index.
+func (n *Node) StartProofReload(done func()) { n.startProofReload(done, true) }
+
+// proofRelistEvery is how long a load that could not list the stored proofs waits to try again.
+const proofRelistEvery = 60 * ports.Second
+
+func (n *Node) startProofReload(done func(), first bool) {
 	n.proofsLoading = true
 	n.proofsUnread = nil
 	// Defer even Keys (a full store listing) off the startup path onto the
@@ -1715,9 +1723,10 @@ func (n *Node) StartProofReload(done func()) {
 		keys, err := n.proofs.Keys()
 		if err != nil {
 			n.logf(ports.LogWarn, "proof reload failed", "err", err)
-			if done != nil {
-				done() // the index is as resident as it will get; sweepers must still run
+			if first && done != nil {
+				done() // the index is as resident as it is for now; sweepers must still run
 			}
+			n.clock.AfterFunc(proofRelistEvery, func() { n.startProofReload(done, false) })
 			return
 		}
 		n.reloadProofBatch(keys, 0, 0, done)
@@ -1772,7 +1781,6 @@ func (n *Node) reloadProofBatch(keys []ports.ChunkID, from, loaded int, done fun
 func (n *Node) dropHosted(id ports.ChunkID) {
 	n.store.Delete(bg(), id)
 	delete(n.proofMeta, id)
-	delete(n.proofsUnread, id)
 	n.proofs.Delete(id)
 }
 
