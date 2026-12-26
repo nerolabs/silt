@@ -100,7 +100,12 @@ func (n *Node) chunkDenied(id ports.ChunkID) bool {
 	if err != nil {
 		return n.honoursTakedowns() // which file it belongs to is unknown, so it is withheld
 	}
-	return ok && n.isDenied(p.Root)
+	delete(n.proofsUnread, id)
+	if !ok {
+		return false
+	}
+	n.proofMeta[id] = metaOf(p) // read after all, so the announce sweep can place it again
+	return n.isDenied(p.Root)
 }
 
 // honoursTakedowns reports whether this node takes anything down: a list of its own, or takedowns

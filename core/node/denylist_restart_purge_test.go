@@ -239,7 +239,8 @@ func (unreadableProofs) Get(ports.ChunkID) (ports.StorageProof, bool, error) {
 func TestAPieceWhoseProofCannotBeReadIsWithheld(t *testing.T) {
 	deniedRoot := ports.Hash{0x77}
 	nd, sched, ids := restartedHolder(t, deniedRoot, 1, 0)
-	nd.proofs = unreadableProofs{nd.proofs}
+	readable := nd.proofs
+	nd.proofs = unreadableProofs{readable}
 	dl := denylist.New()
 	dl.Add(deniedRoot)
 	nd.SetDenylist(dl)
@@ -253,5 +254,12 @@ func TestAPieceWhoseProofCannotBeReadIsWithheld(t *testing.T) {
 	}
 	if !nd.chunkDenied(ids[0]) || !nd.announceDenied(ids[0]) {
 		t.Fatal("a piece whose file is unknown is offered by a node that takes files down")
+	}
+	// The disk recovers, and the file turns out to be one this node may serve.
+	nd.proofs = readable
+	nd.SetDenylist(denylist.New())
+	nd.denylist.Add(ports.Hash{0x99})
+	if nd.chunkDenied(ids[0]) || nd.announceDenied(ids[0]) {
+		t.Fatal("a piece whose proof was read after all is still withheld")
 	}
 }
