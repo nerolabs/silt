@@ -1,6 +1,4 @@
-// Package shippeddefault is THE SHIPPED-DEFAULT GRADED LANE row F2, settled “;
-// canon calls it "" and that letter COLLIDES with R-membership's own,
-// different, closed — this package never uses the letter.
+// Package shippeddefault tests the built daemon as a stock operator starts it.
 //
 // THE RULE IT ENFORCES: at least one graded lane runs the configuration a stock
 // operator gets, with nothing turned on or off to make the test convenient.
@@ -10,25 +8,23 @@
 //
 // COVERS:
 // - The two published `silt daemon` entry points a stock operator actually
-// types — the edge node (`silt daemon`) and the validator `silt daemon
+// types — the edge node (`silt daemon`) and the validator (`silt daemon
 // -validator`) — executed as the REAL built binary in a subprocess, with
 // argv carrying no flag beyond the role selector.
 // - The START-UP outcome of each: whether the process comes up or refuses,
-// Its exit code, and the operator-visible text it prints.
+// its exit code, and the operator-visible text it prints.
 // - A structural census of every OTHER tracked integration lane, asserting
-// That none of them runs the anti-release floor DERIVED — which is the
-// measured evidence behind row F2's claim that every existing gate
-// configures its way out of the posture it should be testing.
+// that none of them runs the anti-release floor DERIVED: every other lane
+// configures its way out of the default posture.
 //
 // DOES NOT COVER — say it plainly rather than let the name over-claim:
 // - Any multi-node behaviour. This lane starts ONE process at a time. It has
-// No swarm, no chain, no commit, no quorum, no peer. It cannot see a
+// no swarm, no chain, no commit, no quorum, no peer. It cannot see a
 // consensus property and must never be cited for one.
 // - Any property past start-up. The edge node is observed to reach "serving"
-// And is then killed. Nothing about steady state is asserted.
+// and is then killed. Nothing about steady state is asserted.
 // - What happens AFTER the bond floor is cleared. MEASURED OUT OF BAND on
-// 2026-09-12, and recorded here because it corrects row
-// F3's stated remedy: raising `-bond` past the floor does NOT make the stock
+// 2026-09-12: raising `-bond` past the floor does NOT make the stock
 // validator posture start. A SECOND refusal sits behind the first —
 // `silt daemon -validator -bond 1100M` exits 1 with "consensus: refusing to
 // start — an untrusted objective validator with no cold-start scaffolding
@@ -42,8 +38,7 @@
 // the substantive one. This lane does not assert it, because asserting it
 // would require passing `-bond` — the exact behaviour the lane forbids.
 // - Whether the shipped defaults are CORRECT. It asserts what they DO, not
-// what they SHOULD be. The `-bond` default raise is settled as a direction
-// (“) and its VALUE is the project.
+// what they SHOULD be.
 // - Any lane that is not a tracked docker-compose or topology.py under
 // integration/. The census walks `git ls-files`, never the filesystem: a
 // gitignored stale artifact once turned local `main` RED on a SHA whose CI

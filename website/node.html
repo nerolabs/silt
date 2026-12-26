@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Run a public Silt node</title>
-<meta name="description" content="How to run a public Silt node: pledge storage and bandwidth, join the swarm, become a validator, and earn reputation.">
-<link rel="canonical" href="https://silthq.com/node.html">
+<meta name="description" content="How to run a public Silt node: pledge storage and bandwidth, join a network, and become a validator.">
+<link rel="canonical" href="https://silthq.com/node">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -46,7 +46,7 @@
   simple and mechanical:</p>
   <ul>
     <li><b>Serve what you hold, honestly.</b> Answer fetches and prove possession when audited.</li>
-    <li><b>Contribute what you pledge.</b> The capacity you name is the capacity you give.</li>
+    <li><b>Contribute what you pledge.</b> <span class="mono">-capacity</span> is a limit on the pieces your node stores, not a reservation: keep that much disk free, and room for the chain and bond if you validate.</li>
     <li><b>Verify everything.</b> The software never trusts a peer's word; neither should you need to.</li>
   </ul>
 
@@ -54,37 +54,37 @@
   <p>One binary, no runtime. Build it from source; there are no binary releases. You need Go 1.27.5 or newer:</p>
   <pre class="code">git clone https://github.com/nerolabs/silt && cd silt
 <span class="o">go</span> build -o silt ./cmd/silt</pre>
-  <p>No silt network accepts files from the public yet. AE Laboratories runs one small test network for the
-  flixz.com demo. Anyone may join it to fetch and serve its films; only AE Laboratories publishes
-  to it, so it holds no one else's files. Its nodes keep logs that include peers' IP addresses for
-  30 days. Its genesis predates stacked bonds, so join it with silt built at commit
-  <code>2ae72212</code> (<code>2ae72212169570070fb1c93dad64a9e50f965303</code>), the last commit that can
-  join it. Releases after it use stacked bonds from height 1 and join stacked networks only. To join it:</p>
-  <pre class="code">git checkout 2ae72212169570070fb1c93dad64a9e50f965303 &amp;&amp; <span class="o">go</span> build -o silt ./cmd/silt
-<span class="o">silt</span> daemon \
-  -network-name silt-experiment \
-  -stacked-activation-height=0 -strict-payloads=false \
-  -capacity 2G \
-  -registry 0fd8d95e7af608af…@https://34.83.79.67:4100 \
-  -bootstrap 0fd8d95e7af608af…@34.83.79.67:4001 \
-  -listen 0.0.0.0:4001</pre>
-  <p>The full peer IDs are in <a href="https://github.com/nerolabs/silt/blob/main/docs/OPERATING.md#joining-the-test-network">the operator guide</a>.
-  To try silt on your own, run a whole network on your own machine:
+  <p>To try silt on your own, run a whole network on your own machine:
   <code>./examples/try-a-local-network.sh</code>. To join a network someone else runs, start a node
-  that pledges 2&nbsp;GB of storage and name one of its peers:</p>
-  <pre class="code"><span class="o">silt</span> daemon \
+  that pledges 2&nbsp;GB of storage. Replace the capitals with a peer of that network, the network's tag
+  or full genesis hash, and your own public address:</p>
+  <pre class="code"><span class="o">./silt</span> daemon -join \
+  -bootstrap <span class="g">PEER-ID@HOST:4001</span> \
+  -expect-network <span class="g">TAG</span> \
   -capacity 2G \
-  -bootstrap <span class="g">&lt;PEER-ID&gt;</span>@HOST:4001 \
-  -listen 0.0.0.0:4001</pre>
-  <p>It mints a keypair on first run (your identity is that key — keep the store
+  -listen 0.0.0.0:4001 -advertise <span class="g">YOUR-ADDRESS:4001</span></pre>
+  <p><code>-join</code> reads the network's rules from the peer, and <code>-expect-network</code> refuses any
+  other network. The node mints a keypair on first run (your identity is that key — keep the store
   directory safe), joins via the peer you named, announces what it holds, and
   begins serving. It remembers the peers it learns, so a restart can leave out
-  <code>-bootstrap</code>. Give it the other flags again each time.</p>
-  <p>Like every proof-of-stake chain, joining needs a recent checkpoint from sources you trust; any node prints one. On a network older than 30 days, run <code>silt chain-status</code> on
-  several nodes you trust and add the value of its <code>checkpoint:</code> line:</p>
-  <pre class="code"><span class="o">silt</span> daemon \
-  -bootstrap <span class="g">&lt;PEER-ID&gt;</span>@HOST:4001 \
-  -ws-checkpoint <span class="g">HEIGHT:HASH</span></pre>
+  <code>-bootstrap</code>. Give it the other flags again each time. To publish and fetch in its web UI, add
+  <code>-registry</code> with a registry of that network.</p>
+
+  <h3>The flixz test network</h3>
+  <p>We know of no silt network that accepts files from the public yet. AE Laboratories runs one small test network for the
+  flixz.com demo. Anyone may join it to fetch and serve its films; only AE Laboratories publishes
+  to it, so it holds no one else's files. Its nodes keep logs that include peers' IP addresses for
+  30 days. Its genesis predates stacked bonds, and current builds join stacked networks only, so join it
+  with an older build, in its own directory:</p>
+  <pre class="code">git clone https://github.com/nerolabs/silt silt-flixz &amp;&amp; cd silt-flixz
+git checkout 2ae72212169570070fb1c93dad64a9e50f965303 &amp;&amp; <span class="o">go</span> build -o silt ./cmd/silt
+<span class="o">./silt</span> daemon \
+  -network-name silt-experiment \
+  -stacked-activation-height=0 -strict-payloads=false \
+  -capacity 2G -listen 0.0.0.0:4001 \
+  -registry 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@https://34.83.79.67:4100 \
+  -bootstrap 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@34.83.79.67:4001</pre>
+  <p>More about it is in <a href="https://github.com/nerolabs/silt/blob/main/docs/OPERATING.md#joining-the-test-network">the operator guide</a>.</p>
 
   <h3>-capacity</h3>
   <p>The storage you pledge, e.g. <span class="mono">2G</span>, <span class="mono">500M</span>, <span class="mono">1T</span>.
@@ -101,14 +101,21 @@
   <p>Validators keep a replica of the registry chain and vote on what gets
   recorded. Add <span class="mono">-validator</span>, and — to also host the chain for
   clients — <span class="mono">-serve-registry</span>:</p>
-  <pre class="code"><span class="o">silt</span> daemon -validator -capacity 2G \
-  -serve-registry 0.0.0.0:4433 \
-  -quorum 3 -attesters <span class="g">&lt;ID1&gt;,&lt;ID2&gt;,&lt;ID3&gt;,…</span></pre>
-  <p>A fresh validator is born carrying the <b>genesis block</b> — the founding
-  charter, identical on every node — and starts syncing real history from its
-  peers, re-validating every signature itself. It checks every block against the genesis it
-  starts from, so pin that genesis with <span class="mono">-expect-network</span> and the
-  network's full genesis hash.</p>
+  <pre class="code"><span class="o">./silt</span> daemon -join -validator \
+  -bootstrap <span class="g">PEER-ID@HOST:4001</span> \
+  -expect-network <span class="g">TAG</span> \
+  -capacity 2G \
+  -listen 0.0.0.0:4001 -advertise <span class="g">YOUR-ADDRESS:4001</span> \
+  -serve-registry 0.0.0.0:4433</pre>
+  <p>A fresh validator starts from the network's <b>genesis block</b>, which carries the founding
+  charter and the network's rules, and syncs the rest from its peers, checking every block itself. Its
+  storage bond takes up to about 2 days to prove; storing and serving don't wait for it. To start a
+  network of your own instead, see <a href='/network'>Create a new silt network</a>.</p>
+  <p>Like every proof-of-stake chain, a network older than 30 days needs a node that keeps the chain to
+  start from a recent checkpoint. Take it from validators you trust: on several of them, run
+  <code>silt chain-status -store DIR</code>, and add the value of its <code>checkpoint:</code> line to
+  the command above:</p>
+  <pre class="code">  -ws-checkpoint <span class="g">HEIGHT:HASH</span></pre>
 
   <h2>How standing is earned</h2>
   <p>Consensus standing is not granted or bought — coin-free, no speculative token.
@@ -121,18 +128,18 @@
   <table>
     <tr><th>Signal</th><th>How it's measured</th></tr>
     <tr><td><b>Storage bond</b></td><td>Challenged, identity-bound held storage that costs real disk. This is the standing itself.</td></tr>
-    <tr><td><b>Storage honesty</b></td><td>Passing spot-check audits — proving, with a fresh nonce, that you still hold the bond. Passing mints no standing; failing is punished heavily.</td></tr>
-    <tr><td><b>Serving</b></td><td>Bytes actually delivered to requesters fund the durability economy, not standing. A node that hoards but won't serve is a freeloader.</td></tr>
+    <tr><td><b>Storage honesty</b></td><td>Passing spot-check audits — proving, with a fresh nonce, that you still hold the bond. Passing mints no standing. A validator that can't prove its bond again on chain loses its standing.</td></tr>
+    <tr><td><b>Serving</b></td><td>Bytes actually delivered to requesters earn credit, not standing. A node that hoards but won't serve is a freeloader.</td></tr>
   </table>
-  <p>Because your identity <em>is</em> your key, standing can't be transferred or
-  laundered — and can't be shed without discarding the identity and its bond and
-  starting from zero. When your bonded standing clears the network's bar, your
-  signature begins to count toward committing new entries. <a href='/docs#consensus'>The exact formula and quorum rules →</a></p>
+  <p>Because your identity <em>is</em> your key, standing can't be moved
+  to another identity — and can't be shed without discarding the identity and its bond and
+  starting from zero. Once your proved bond clears the network's minimum, your
+  signature begins to count toward committing new entries; after the hand-off, that starts at the next epoch. <a href='/docs#consensus'>The quorum rules →</a></p>
 
   <h2>Watch it work</h2>
   <p>Add <span class="mono">-ui 127.0.0.1:8081</span> for a local dashboard: pledge used,
-  chunks held and served, the network's self-estimated size, chain height, and the
-  opaque roots you host shards of — everything a node can honestly say about itself.</p>
+  chunks held and served, its estimate of the network's size, chain height if it keeps the chain, and the
+  opaque roots you host shards of.</p>
 
   <p style="margin-top:3rem"><a href="/#download" class="btn">Build Silt from source</a> &nbsp;
   <a class='btn ghost' href='/docs'>Full documentation</a></p>

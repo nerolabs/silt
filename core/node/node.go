@@ -994,7 +994,7 @@ type Node struct {
 	// request deadline (see peerrate.go). Kept apart from peerBondRTT deliberately:
 	// one signal, one job.
 	peerRate map[ports.NodeID]*peerPath
-	// bondChallengeRate caps VDF-evals served per challenger per audit window —
+	// bondChallengeRate caps answers served per challenger per audit window —
 	// the cheap gate in front of the costly AnswerSpaceTime so an unbounded
 	// challenger can't pin the single goroutine. See bondaudit.go.
 	bondChallengeRate map[ports.NodeID]*challengerRate

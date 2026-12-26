@@ -252,10 +252,12 @@ That answer belongs to an outsider, not to the builder.
   reinvented. Admission is
   objective, bond-weighted commit admission — a block
   commits only on an intersecting super-quorum of a validator set the
-  chain itself sizes (at launch, all three of three anchors or three of four; >⅔ of the
+  chain itself sizes (a strict anchor majority at launch, >⅔ of the
   epoch's frozen on-chain bond once standing is earned), so a sub-quorum
   partition commits nothing, stalls, and catches up to the majority's
   history on heal rather than reorging onto it.
+  At launch the count is higher than that majority: all three of three anchors, three of
+  four, four of five.
   A validator never signs two different blocks in the same round and step of a
   height, and that memory survives restart. After the hand-off the validator set
   changes only at epoch boundaries. With the Byzantine quorum, which every open

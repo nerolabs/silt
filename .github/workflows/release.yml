@@ -1,10 +1,8 @@
 name: Release
 
-# Dormant until you push a version tag. Cutting a release is then one
-# command: git tag v0.1.0 && git push origin v0.1.0
-# This builds the cross-platform binaries and publishes a GitHub Release
-# with generated notes — which is what makes the site's download links resolve
-# to real files.
+# Runs when a version tag is pushed. CONTRIBUTING.md has the release steps that
+# come before the tag. This runs the whole test suite, builds the binaries for
+# every platform and publishes a GitHub Release with generated notes.
 on:
   push:
     tags: ["v*"]
@@ -25,8 +23,9 @@ jobs:
         run: go vet ./... && go test -timeout 60m ./...
       - name: Build binaries (mac/windows/linux)
         run: ./build.sh "${GITHUB_REF_NAME}"
-      # THE COMPILED PRIVACY DEFAULT IS ASSERTED ON THE ARTIFACT, not on the source
-      # ).
+      # THE COMPILED PRIVACY DEFAULT IS ASSERTED ON THE ARTIFACT, not on the source.
+      # The runner can start the linux-amd64 binary, so that is the one checked; the
+      # others are built from the same source with the same flags.
       # A released binary run with no -privacy flag must withhold the node-wide serve
       # counters from an unauthenticated reader. This is what makes shipping the wrong
       # default a FAILED RELEASE rather than a shipped one.

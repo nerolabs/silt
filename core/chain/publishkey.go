@@ -17,8 +17,7 @@ import (
 	"github.com/nerolabs/silt/ports"
 )
 
-// PUBLISH-TOKEN ISSUER KEYS ON CHAIN (deploy/pq/ISSUER-KEYS-ON-CHAIN.md, the council's yes with
-// additions, 6 Dec 2026). On a strict network that pins no issuer keys in its genesis, a token
+// PUBLISH-TOKEN ISSUER KEYS ON CHAIN. On a strict network that pins no issuer keys in its genesis, a token
 // signature counts only under a key its signer committed here, so a block's verdict never depends
 // on keys a node fetched: no fetch, no cache, no refresh.
 //

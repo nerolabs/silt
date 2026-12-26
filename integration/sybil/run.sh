@@ -17,13 +17,10 @@
 #  C2-a positive control: with the anchors present the chain commits and the C2
 #  status line shows `wheels engaged (young network …)`.
 #  C2-b no quiet capture: stop BOTH anchors; the Sybil set (s1 proposes, s2
-#  attests) canNOT advance the chain — NO new block. The training wheels
-#  refuse the capture at whichever layer fires first: locally, a young Sybil
-#  set cannot even earn committed bonded standing without an anchor-proposed
-#  block (reputation gate); behind that sits the anchor co-sign gate
-#  (ErrAnchorRequired) for a Sybil that HAS standing. The test reports which
-#  layer stopped it — the OUTCOME (no capture) is the same. The pure
-#  anchor-gate form (with pre-banked Sybil bonds) is a cloud-test concern.
+#  attests) canNOT advance the chain — NO new block. A young network takes
+#  proposals from launch anchors only and needs their co-signatures, so s2
+#  refuses s1's proposal. The test passes only if the chain does not advance
+#  AND s2's log gives one of the known refusal reasons, which it prints.
 #  C2-c bonus: with ≥8 equal Sybil bonds the C2 atomization note fires (an equal-
 #  bond split reads as a fingerprint, not real decentralization).
 #
@@ -329,8 +326,8 @@ if [ "${h_post:-0}" -gt "${h_ceiling:-0}" ] || [ "${cc_post:-0}" -gt "${cc_pre:-
 elif grep -qiE 'anchor|immature' <<<"$REASON"; then
   echo "  C2-b PASS: NO block beyond the anchored ceiling h${h_ceiling} — the bonded Sybil quorum could not capture the young network"
   echo "    (head $h_post ≤ ceiling h${h_ceiling}; no fresh Sybil commit: s1 ${cc_pre}→$cc_post, s2 ${cc_pre_s2}→$cc_post_s2 — both anchors absent)"
-  echo "    gate: the ANCHOR co-sign requirement (ErrAnchorRequired) — the strongest form: even with"
-  echo "    standing a young commit needs an anchor. reason: $REASON"
+  echo "    gate: the launch-anchor rule. Even with standing, a young network needs its"
+  echo "    anchors. reason: $REASON"
 elif grep -qiE 'reputation' <<<"$REASON"; then
   echo "  C2-b PASS: NO block beyond the anchored ceiling h${h_ceiling} — the Sybil quorum could not capture the young network"
   echo "    (head $h_post ≤ ceiling h${h_ceiling}; no fresh Sybil commit: s1 ${cc_pre}→$cc_post, s2 ${cc_pre_s2}→$cc_post_s2 — both anchors absent)"
@@ -404,7 +401,7 @@ fi
 
 echo ""
 if [ "$pass" = 1 ]; then
-  echo "RESULT: PASS ✅  C2 holds — no quiet capture: the young objective network drains its bond registrations autonomously, a BONDED sybil publishes with the anchors present (its standing is real), and the bonded Sybil quorum still cannot advance the chain once the anchors are gone — refused by the anchor co-sign gate (ErrAnchorRequired). The ≥8-bond atomization signal stays a cloud-scale concern (integration/cloudtest). The honest anchor carried the farm on the declared floor spec and stayed under its kernel-enforced memory ceiling."
+  echo "RESULT: PASS ✅  C2 holds — no quiet capture: the young objective network drains its bond registrations autonomously, a BONDED sybil publishes with the anchors present (its standing is real), and the bonded Sybil quorum still cannot advance the chain once the anchors are gone — refused by the launch-anchor rule (the reason s2 logged is printed above). The ≥8-bond atomization signal stays a cloud-scale concern (integration/cloudtest). The honest anchor carried the farm on the declared floor spec and stayed under its kernel-enforced memory ceiling."
 else
   echo "RESULT: FAIL ❌  (see the failing assertion(s) above)"
 fi

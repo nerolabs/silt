@@ -13,8 +13,7 @@ Mirror of integration/cloudtest/topology.py for AWS. Turns the SAME node table i
 The argv/meta logic is IDENTICAL to the GCP topology.py — the `silt` command line is
 substrate-agnostic. Only the placement differs: AWS has no global VPC, so v1 runs in
 ONE region across 3 AZs (pre-assigned private IPs route natively within the VPC), which
-keeps the GCP design's "zero post-apply reconfiguration" intact. See README for why
-single-region multi-AZ (and multi-region AWS as a future enhancement).
+keeps the GCP design's "zero post-apply reconfiguration" intact.
 
 Env knobs: SILT_BIN, BOND_MODE, SWARM_PORT/RELAY_PORT/REGISTRY_PORT, AWS_REGION, SMOKE, SYBILS.
 """

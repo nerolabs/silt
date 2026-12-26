@@ -11,7 +11,7 @@ shutdown -h +${ttl_minutes} || true   # cost backstop
 
 sysctl -w net.ipv4.ip_forward=1 || true
 # Loosen rp_filter/conntrack so a cone NAT's hole-punch behaviour shows through
-# (#27) — this does not weaken the NAT itself; unsolicited inbound is still dropped.
+# — this does not weaken the NAT itself; unsolicited inbound is still dropped.
 sysctl -w net.ipv4.conf.all.rp_filter=0 2>/dev/null || true
 sysctl -w net.ipv4.conf.default.rp_filter=0 2>/dev/null || true
 sysctl -w net.netfilter.nf_conntrack_tcp_be_liberal=1 2>/dev/null || true

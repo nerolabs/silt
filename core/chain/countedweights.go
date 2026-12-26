@@ -6,7 +6,7 @@ import (
 	"github.com/nerolabs/silt/ports"
 )
 
-// ANDREW'S 4 DEC RULE, IN THE CHAIN (approved by the council, 6 Dec 2026): after the hand-off the
+// THE ANCHORS COUNT UNDER A THIRD: after the hand-off the
 // genesis anchors' combined weight counts for under a third of any set a quorum is measured over.
 //
 // countedWeights is the ONE function every post-hand-off quorum sum reads its weights through:

@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Field test #7 — fetch-under-load / saturated relay (issue #65).
+# Field test — many concurrent fetches through a saturated relay.
 #
 # Reuses the cross-NAT topology (two NATed nodes + a public relay) from
-# docker-compose.load.yml — the automatable form the NAT README names as the
-# next scenario: "raise the fetch concurrency here to exercise the retry
-# against a real saturated relay". We:
+# docker-compose.load.yml, and raises the fetch concurrency until the relay is
+# saturated. We:
 #
 #  1. bring up relay + natA/natB + nodeA/nodeB (same phase-1/phase-2 as run.sh)
 #  2. publish a file from nodeA (behind NAT A) — content lives ONLY on nodeA
@@ -207,7 +206,7 @@ for i in $(seq 1 "$N"); do
 done
 avg=$(awk "BEGIN{printf \"%.2f\", $sum/$N}")
 
-# Retry/backoff evidence (the #65 "retry against a real saturated relay").
+# Retry/backoff evidence.
 # GROUND TRUTH: the client-side "relay refused: relay at capacity" is returned
 # to fetchFrom as a transport error (setting transient=true -> a backed-off
 # re-sweep) but is NOT logged on the fetcher — so the observable proof lives on
@@ -229,7 +228,7 @@ echo "  wall time (all N)        : ${wall}s   (min ${min}s / avg ${avg}s / max $
 echo "  relay splices            : ${splices_before:-0} -> ${splices_after:-0}  (delta $(( ${splices_after:-0} - ${splices_before:-0} )))"
 echo "  relay capacity refusals  : ${refusals_before:-0} -> ${refusals_after:-0}  (delta ${refusals_delta})  <- each = a fetch that backed off + retried"
 if [ "${refusals_delta}" -gt 0 ]; then
-  echo "  retry/backoff: ENGAGED — the relay hit PerPeerSessions=16 and refused ${refusals_delta} splices, yet all fetches completed => fetch-side backoff recovered them (#65)"
+  echo "  retry/backoff: ENGAGED — the relay hit PerPeerSessions=16 and refused ${refusals_delta} splices, yet all fetches completed => fetch-side backoff recovered them"
   [ -n "$sample_retry" ] && { echo "  sample refusal evidence (relay-side, ground truth):"; echo "$sample_retry"; }
 else
   echo "  retry/backoff: not triggered at N=$N (stayed under the relay's PerPeerSessions=16 splice cap); raise N to exercise the retry"

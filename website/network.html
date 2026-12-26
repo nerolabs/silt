@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Create a new silt network</title>
 <meta name="description" content="Anyone can create a silt network with its own name and rules. How to found one, how others join it in one step, and how everyone checks they are on the same network.">
-<link rel="canonical" href="https://silthq.com/network.html">
+<link rel="canonical" href="https://silthq.com/network">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -42,10 +42,11 @@
     <li><b>Its name</b>, the label people see, such as <i>Aslan: The Silt Demo Network</i>.</li>
     <li><b>Its rules</b>: the founding validators (the <i>anchors</i>), how many votes commit a block,
       the smallest storage bond a validator may hold, how bonds are proved, and more.</li>
-    <li><b>Its identity</b>: the genesis block's hash. Nodes on different geneses refuse each other.</li>
+    <li><b>Its identity</b>: the genesis block's hash. A node that keeps a chain refuses every block from another genesis.</li>
   </ul>
-  <p>Names can collide; hashes cannot. So silt never shows a network's name alone. Every command, the
-  web UI and every link show the name with a <b>tag</b>, the first 12 characters of the genesis hash:</p>
+  <p>Names can collide; hashes cannot. So silt never shows a network's name alone. Commands
+  that reach a network, and the web UI, show the name with a <b>tag</b>, the first 12 characters of the
+  genesis hash. A file's link carries the tag:</p>
   <pre><code>network: Example: The Harbour Archive [974c0f88ad62] (genesis 974c0f88ad62d405…)</code></pre>
   <p>The genesis cannot be edited. Changing a network's rules means creating a new network.</p>
 
@@ -53,9 +54,9 @@
   <ul>
     <li>Silt built from source: <code>go build ./cmd/silt</code> (see <a href='/docs'>Docs</a>).</li>
     <li>Two or more machines for the anchors, each with a public address, 2 GB of RAM and 2 GB of free disk
-      for its storage bond. An untrusted network refuses to start with fewer than two anchors, so no
-      single machine can commit blocks alone. Until the hand-off, a block needs every anchor but a third
-      of them (rounded down): 2 of 2, 3 of 3, 3 of 4, 4 of 5. So a network keeps running with one anchor
+      for its storage bond. An untrusted network refuses to start with fewer than two anchors. Put each on
+      its own machine, so that no single machine can commit blocks alone. With only the anchors running, a
+      block needs more than two thirds of them: 2 of 2, 3 of 3, 3 of 4, 4 of 5, 5 of 6. So a network keeps running with one anchor
       down only from four anchors up.</li>
   </ul>
 
@@ -63,15 +64,16 @@
   <p><b>1. Choose the name.</b> Pick one people will recognise. It is permanent.</p>
   <p><b>2. Get each anchor's node ID.</b> On each anchor machine run this, and collect every anchor's
   ID and address:</p>
-  <pre><code>silt id -store /var/lib/silt</code></pre>
+  <pre><code>./silt id -store ./silt-data</code></pre>
   <p><b>3. Start every anchor with the same rules.</b> On each anchor, with <code>ID_A</code>,
-  <code>ID_B</code>, <code>ID_C</code> the three IDs and <code>HOST</code> this machine's address:</p>
-  <pre><code>silt daemon -store /var/lib/silt \
+  <code>ID_B</code>, <code>ID_C</code> the three IDs and <code>HOST_A</code>, <code>HOST_B</code>, <code>HOST_C</code> their addresses. This is
+  anchor A's command. On B and C, name the other two anchors and advertise that machine's own address:</p>
+  <pre><code>./silt daemon -store ./silt-data \
   -network-name "Example: The Harbour Archive" \
   -validator -anchors ID_A,ID_B,ID_C \
-  -attesters &lt;the other two anchors' IDs&gt; \
-  -persistent-peers &lt;the other two anchors as ID@HOST:4001&gt; \
-  -listen 0.0.0.0:4001 -advertise HOST:4001</code></pre>
+  -attesters ID_B,ID_C \
+  -persistent-peers ID_B@HOST_B:4001,ID_C@HOST_C:4001 \
+  -listen 0.0.0.0:4001 -advertise HOST_A:4001</code></pre>
   <p>Add <code>-serve-registry 0.0.0.0:4100</code> on at least one anchor; publishers use that
   address. Every rule (each flag marked <code>GENESIS CONFIG</code> in <code>silt daemon -h</code>)
   must be identical on every anchor, or that anchor creates a different network.</p>
@@ -83,17 +85,18 @@
   waits for a draw that opens at most every 12 hours by default, so <b>becoming a validator takes up
   to about 2 days</b>. Storing, serving, publishing and fetching don't wait for it.</p>
   <p><b>5. Publish the joining command and the tag.</b> Give people this, with your values in it:</p>
-  <pre><code>silt daemon -join -bootstrap ID_A@HOST:4001 -expect-network 974c0f88ad62 \
-  -store /var/lib/silt -capacity 50G</code></pre>
+  <pre><code>./silt daemon -join -bootstrap ID_A@HOST_A:4001 -expect-network 974c0f88ad62 \
+  -store ./silt-data -capacity 50G \
+  -listen 0.0.0.0:4001 -advertise JOINER_HOST:4001</code></pre>
   <p>A validator adds <code>-validator</code>; its bond defaults to the network's floor, 256 MiB. Its stacked bond is sealed and proved like
   an anchor's; until it proposes blocks itself, the validators it syncs with carry its steps.</p>
 
   <h2>Joining is one step</h2>
   <p><code>-join</code> reads the network's genesis from the bootstrap peer and adopts every rule it
-  commits, the name included. The joiner then builds the genesis itself and refuses to start unless
-  it matches the network's identity.</p>
+  commits, the name included. The joiner checks that the genesis hashes to the network's identity. A node
+  that keeps the chain also builds the genesis itself, and refuses to start unless the two match.</p>
   <ul>
-    <li><code>-expect-network</code> pins the network by its tag. Without it, a joiner trusts whichever
+    <li><code>-expect-network</code> pins the network by its tag or full genesis hash. Without it, a joiner trusts whichever
       network its bootstrap peer serves.</li>
     <li>A joiner that types a rule the network disagrees with refuses to start, naming the rule.</li>
     <li>The genesis is saved, so restarts need no peer.</li>
@@ -103,8 +106,8 @@
   <ul>
     <li><b>Every client</b> (<code>silt swarm add</code>, <code>silt swarm get</code>,
       <code>silt client</code>) prints the network it reached, name and tag.</li>
-    <li><b>The web UI</b> shows the network under each page title.</li>
-    <li><b>Links name their network.</b> A link ends with its network's tag, like
+    <li><b>The web UI</b> shows the network under each page title, once the node knows it.</li>
+    <li><b>File links name their network.</b> A link ends with its network's tag, like
       <code>silt:v1:…:…:974c0f88ad62</code>. On another network it is refused, and the message names
       both. Links from before tags existed work anywhere.</li>
   </ul>
@@ -112,8 +115,8 @@
   <h2>Choosing your rules</h2>
   <p>The defaults suit an open network of strangers; you can leave them alone. Some settings are per
   node rather than rules: <code>-writers</code>, for example, limits who may write to one node, so a
-  closed group can run registry nodes only its members publish through. Every node checks its rules
-  against its chain's genesis at start-up, and refuses to start rather than quietly applying
+  closed group can run registry nodes only its members publish through. Every node that keeps the chain checks its rules
+  against the genesis at start-up, and refuses to start rather than quietly applying
   different rules. The full guide is
   <a href="https://github.com/nerolabs/silt/blob/main/docs/NETWORKS.md">docs/NETWORKS.md</a>.</p>
 </div>

@@ -10,7 +10,7 @@ import (
 	"github.com/nerolabs/silt/ports"
 )
 
-// LIGHT RESOLUTION OF AN ISSUER'S DEMAND KEY (deploy/lightclient/DESIGN.md; field row 13b).
+// LIGHT RESOLUTION OF AN ISSUER'S DEMAND KEY.
 //
 // A node with no chain replica (the `silt swarm receipt` client) must still hold an issuer's
 // demand key only if it is the key consensus committed for (issuer, epoch): the anti-fingerprinting

@@ -11,7 +11,7 @@
 #
 # The property under test: publisher UNLINKABILITY. A silt registry entry may
 # carry a durable `Publisher` NodeID (a permanent file→publisher link on the
-# append-only chain — the #14/F1 privacy corner). The default chain REFUSES such
+# append-only chain). The default chain REFUSES such
 # entries (chain: ErrPublisherEntry); an unlinkable entry (no Publisher, or a
 # blind-signed -token-quorum credential) commits fine. `-allow-publisher=${ALLOW_PUB}`
 # lets run.sh flip the chain policy between phases from ONE compose file:

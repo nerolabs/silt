@@ -82,7 +82,7 @@ func (n *Node) EnableStackedBond(signer *hybridsig.PrivateKey, size int64, store
 //   - otherwise (expired, or a new plot after a bound one): the next attempt.
 //
 // A node that seals before it has synced reads no record and seals attempt 0. If the chain then
-// shows earlier attempts, bondInitStep reseals for the right one before committing (Must 1: every
+// shows earlier attempts, bondInitStep reseals for the right one before committing (every
 // retry is a reseal).
 func (n *Node) stackedSealAttempt(size int64) uint64 {
 	if n.chain == nil {
@@ -413,7 +413,7 @@ func (n *Node) offerBeaconWork() {
 // node spends proposals on it only for a layer of its own, or of an identity whose plot its bond
 // audit has proved at the committed size (the same gate admitPeerBondInit applies to a starting
 // commit). A stranger's throwaway Layer-0 commit, backed by no audited plot, keeps no honest
-// proposer making empty blocks (MFL Council confirmation read, 5 Dec 2026). Policy, not validity.
+// proposer making empty blocks. Policy, not validity.
 func (n *Node) beaconWorkDue(h uint64) bool {
 	if n.chain == nil || !n.chain.BeaconWorkFreeAt(h, n.nowSeconds()) {
 		return false

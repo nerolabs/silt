@@ -18,8 +18,7 @@ package bond
 // VerifyLayer): each layer's root is committed, a challenge is drawn from chain randomness the
 // prover cannot choose (core/chain's init-challenge beacon), and k nodes are opened with their in-layer parents and their expander
 // parents in the layer below. After that the last layer's root is bound to the identity, and
-// renewals and audits prove possession of it only. Design and review:
-// deploy/redteam-2/R3-7-stacked-plot-design.md.
+// renewals and audits prove possession of it only.
 //
 // ADVERSARY-SHAPE: capability=InconsistentLayer fixture=TestStackedLayerProofCatchesAnInconsistentLayer
 
@@ -58,7 +57,7 @@ const (
 // attempt binds the plot to one attempt: the chain counts an identity's initializations
 // (BondInitRec.Attempt, known before sealing), so a plot sealed for one attempt is not valid for
 // the next, and every retry of a failed initialization is a full reseal. That reseal is the price
-// of drawing another challenge (MFL Council, 5 Dec 2026), now that no delay function prices it.
+// of drawing another challenge, now that no delay function prices it.
 func stackSeed(pk []byte, n, layers int, attempt uint64) []byte {
 	h := sha256.New()
 	h.Write([]byte(stackDomain))

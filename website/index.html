@@ -49,9 +49,9 @@
       <a href="#download" class="btn">Try Silt locally</a>
       <a class='btn ghost' href='/node'>Run a public node</a>
     </div>
-    <div class="genesis settle settle-4" title="the founding block every fresh network carries">
+    <div class="genesis settle settle-4" title="the founding file every fresh network carries">
       <b>// genesis</b> — every Silt network is born carrying one file: this charter.<br>
-      block&nbsp; c4d38e6d35a294c0f11479a6b02ecb0d6cd4c4ce65f34d2a611b045784789dc6<br>
+      root&nbsp;&nbsp; f175832cfc9c3166dfcc4bf64071a54c2c3a620753ed4c11cfc265e96f9bc032<br>
       link&nbsp;&nbsp; silt:v1:8XWDLPycMWbf…:_3gEODxpJCT9…
     </div>
   </div>
@@ -73,9 +73,9 @@
         <p>Files are Reed-Solomon coded into stripes: lose any six fragments of
         sixteen and the file reconstructs, bit-perfect. A node that holds the file's
         care link watches for decay and rebuilds what's missing; it need not be the
-        publisher, and it cannot read the file. <b>Losing machines degrades redundancy, not the file.</b>
+        publisher, and it cannot read the file. <b>Losing a few machines costs redundancy, not the file.</b>
         Without a caretaker, nothing rebuilds it, and it lasts until more than six of
-        sixteen fragments are gone.</p>
+        any sixteen fragments are gone.</p>
       </div>
       <div class="layer">
         <div><div class="k">Encrypted at every level</div><h3>Ciphertext describing ciphertext</h3></div>
@@ -90,27 +90,28 @@
         proving it holds real storage — an <b>identity-bound storage bond</b>, sealed in
         layers and proved on chain when it joins, then challenged again and again. It costs
         real disk. Nothing is bought.
-        <b>Publishing names no one:</b> each publish carries a blind token signed by the
+        <b>Publishing names no one:</b> by default each publish carries a blind token signed by the
         network's token issuers, designed so <b>the record names no one</b> and can't be linked
-        to who made it. On a network that leaves issuing to its validators, anyone can publish;
-        Aslan, the demo network, has one publisher, AE Laboratories, so it can't show this. That's a claim under test: see the <a href="https://github.com/nerolabs/silt#break-it">red-team table</a>.
+        to who made it. On a network that leaves issuing to its validators, anyone can publish.
+        That's a claim under test: see the <a href="https://github.com/nerolabs/silt#break-it">red-team table</a>.
+        Aslan, the demo network we plan to start, will have one publisher, AE Laboratories, so it won't show this.
         The claim stops at the network layer: the publish leaves from the publisher's
         IP address, so publish from a different place than your bonded node.</p>
       </div>
       <div class="layer">
         <div><div class="k">Post-quantum</div><h3>Built for an adversary with a quantum computer</h3></div>
-        <p>Every signature in a block is hybrid: Ed25519 and ML-DSA-44, and both must
+        <p>Every signature a node makes with its identity is hybrid, Ed25519 and ML-DSA-44, and both must
         verify. Connections use the hybrid X25519 + ML-KEM-768 key exchange, and files
-        are AES-256-GCM. The one classical part is the blind publishing token, which is
-        RSA: a quantum computer could forge tokens and publish without paying on an open
-        network, but it could not link a token to its publisher, and on a closed network every
+        are AES-256-GCM. The one classical part is the blind tokens, which are
+        RSA: a quantum computer could forge them and publish without paying on an open
+        network, but it could not link a publishing token to its publisher, and on a closed network every
         entry also needs the issuers' hybrid endorsements. <a href='/docs#crypto'>What is post-quantum, exactly →</a></p>
       </div>
       <div class="layer">
         <div><div class="k">Reaches across NATs</div><h3>Two home routers still connect</h3></div>
-        <p>Nodes behind ordinary home routers find each other and move data — a
-        content-blind relay bridges them, and where the network allows it they
-        upgrade to a direct, hole-punched link. <b>No public IP or port-forwarding required.</b></p>
+        <p>Nodes behind ordinary home routers find each other and move data through a
+        content-blind relay, which any reachable node can run. Where their routers allow it they
+        upgrade to a direct, hole-punched link. <b>With a relay on the network, you need no public IP or port forwarding.</b></p>
       </div>
     </div>
   </div>
@@ -123,9 +124,9 @@
     <h2 style="font-size:clamp(1.8rem,4vw,2.6rem);max-width:16ch">From your disk to the swarm, and back again.</h2>
     <div class="flow">
       <div class="step"><div class="s">A</div><h4>Chunk</h4><p>The file is split into fixed-size fragments, each framed so it rejoins exactly.</p></div>
-      <div class="step"><div class="s">B</div><h4>Encrypt</h4><p>Every fragment is sealed. Identical data can dedupe; secret data stays unguessable.</p></div>
+      <div class="step"><div class="s">B</div><h4>Encrypt</h4><p>Every fragment is encrypted, by default under a random key. An optional mode lets identical files share storage, but anyone who guesses the file can then confirm it.</p></div>
       <div class="step"><div class="s">C</div><h4>Erasure-code</h4><p>Fragments are grouped into stripes with parity, so any k of n reconstruct.</p></div>
-      <div class="step"><div class="s">D</div><h4>Scatter</h4><p>Shards are placed on the nodes nearest each hash, spread so one death costs little.</p></div>
+      <div class="step"><div class="s">D</div><h4>Scatter</h4><p>Pieces in the same position of each stripe go together, and each position goes to different nodes where it can, so losing one node costs little.</p></div>
       <div class="step"><div class="s">E</div><h4>Register</h4><p>The file's root is committed to the chain. Retrieval reverses every step, verifying all.</p></div>
     </div>
     <p class="dim" style="margin-top:1.2rem;max-width:60ch">Retrieval is the mirror image: resolve who holds the shards, fetch them,
@@ -140,16 +141,16 @@
       <div class="stratum-label">Bedrock · carry the network</div>
       <h2 style="font-size:clamp(1.9rem,4.5vw,2.8rem);max-width:14ch">Pledge storage. Earn standing. Hold the network up.</h2>
       <p class="dim" style="margin-top:1.2rem;max-width:52ch">A public node contributes a slice of disk and bandwidth and serves
-      encrypted shards to whoever asks. Pledge an identity-bound storage bond and
-      survive its spot-check audits, and your standing rises — until the network
-      trusts you to help write its history. There is no sign-up. Generating a keypair is joining.</p>
+      encrypted shards to whoever asks. Add an identity-bound storage bond, prove it
+      on chain and keep proving it, and your node becomes a validator that helps write
+      the network's history. There is no sign-up: your node makes its own key.</p>
       <div class="cta-row"><a class='btn' href='/node'>Read the operator guide</a></div>
     </div>
     <ul class="rules">
-      <li><span><b>Pledge what you mean.</b> <span class="dim">Start a node with a fixed budget — <span class="mono">silt daemon -capacity 2G</span>. The network continuously knows its own total size.</span></span></li>
-      <li><span><b>Serve, don't hoard.</b> <span class="dim">Serving earns <b>credit</b>: an accounting unit each node keeps, earned by serving bytes and spent to keep files alive. It is not a currency — it can't be bought, sold or taken out of silt. A validator's seat comes from its storage bond, not from credit.</span></span></li>
-      <li><span><b>Prove you hold it.</b> <span class="dim">A validator's storage bond is challenged with a fresh nonce, again and again. Drop the data and it fails the challenge and loses its seat.</span></span></li>
-      <li><span><b>Never trust, always verify.</b> <span class="dim">Every shard is hash-checked on receipt; every block re-validated by every replica. Lying wastes a round-trip, never corrupts data.</span></span></li>
+      <li><span><b>Pledge what you mean.</b> <span class="dim">Start a node with a fixed budget — <span class="mono">silt daemon -capacity 2G</span>. Every node keeps an estimate of the network's total size.</span></span></li>
+      <li><span><b>Serve, don't hoard.</b> <span class="dim">Serving earns <b>credit</b>: an accounting unit each node keeps, earned by serving bytes and spent to publish. Paying for repairs with it is built, and off by default. It is not a currency — it can't be bought, sold or taken out of silt. A validator's seat comes from its storage bond, not from credit.</span></span></li>
+      <li><span><b>Prove you hold it.</b> <span class="dim">A validator's storage bond is challenged with a fresh nonce, again and again. Drop the data and it can't renew its proof on chain, and its seat lapses.</span></span></li>
+      <li><span><b>Never trust, always verify.</b> <span class="dim">Every shard is hash-checked on receipt; every block is checked by every node that keeps the chain. Lying wastes a round-trip, never corrupts data.</span></span></li>
     </ul>
   </div>
 </section>
@@ -161,8 +162,9 @@
       <div class="stratum-label">Strata · the registry chain</div>
       <h2 style="font-size:clamp(1.8rem,4vw,2.6rem);max-width:15ch">History by earned agreement, not by mining.</h2>
       <p class="dim" style="margin-top:1.2rem;max-width:52ch">The list of what the network hosts is an append-only chain the operators
-      keep together. A block commits only when a quorum of bonded validators
-      signs it — no single node decides, and no electricity is burned. Because a
+      keep together. A block commits only when a quorum of validators
+      signs it. On a new network the founders' launch validators decide; after the hand-off, the
+      bonded validators do. There is no mining. Because a
       node's identity <em>is</em> its key, a slashed identity can't shed its record
       without becoming a stranger again, with a new bond to earn.</p>
       <p class="dim" style="max-width:52ch"><a href='/docs#consensus'>How bonds and quorums work →</a></p>
@@ -187,10 +189,9 @@
       your only copy of anything in it, and don't use it where being identified could put
       you at risk: it does not hide your IP address from the nodes you talk to. It has
       been through three red-team passes, each an AI agent given only the repository, and every
-      finding is fixed. The fixes have not been re-tested by anyone else, and four parts built
-      since the last pass (stacked bonds, the light client, the genesis-replacement fix and the
-      post-quantum build) have
-      not been red-teamed. No human security audit has been done. Please read the
+      finding is fixed. The latest fixes have not been re-tested by anyone else, and nothing built
+      since the last pass has been red-teamed: that includes stacked bonds, the light client, the
+      genesis-replacement fix and the post-quantum build. No human security audit has been done. Please read the
       <a href="https://github.com/nerolabs/silt/blob/main/ADVERSARY.md">threat model</a>
       — finding a way to break a promise it makes is exactly the review we most
       want.</span>
@@ -202,16 +203,21 @@
     <h2 style="font-size:clamp(1.9rem,4.5vw,2.8rem);max-width:16ch">Try Silt on your computer</h2>
     <p class="dim" style="margin-top:1rem;max-width:58ch">Start a private test network with three validators and one storage node.
     They talk to each other on this computer only. Silt is experimental and unaudited.
-    There are no binary releases yet, so build from source. You’ll need Git, Bash and Go 1.27.5 or newer (an older Go from 1.21 on downloads it for you).</p>
+    There are no binary releases yet, so you build it from source. You’ll need Git, Bash and Go 1.27.5 or newer (an older Go from 1.21 on downloads it for you).</p>
     <pre class="code">git clone https://github.com/nerolabs/silt &amp;&amp; cd silt
 ./examples/try-a-local-network.sh</pre>
-    <p class="dim" style="margin-top:1rem">After about a minute, the script prints a
+    <p class="dim" style="margin-top:1rem">Without Go, build and run the same network in Docker:</p>
+    <pre class="code">docker build -t silt https://github.com/nerolabs/silt.git
+docker run --rm -it -p 127.0.0.1:8080:8080 silt</pre>
+    <p class="dim" style="margin-top:1rem">Keep the <span class="mono">127.0.0.1:</span> in that command: it keeps the web
+    UI off your local network. <a href="https://github.com/nerolabs/silt#try-it">More about the Docker way</a>.</p>
+    <p class="dim" style="margin-top:1rem">After about a minute, either way prints a
     web address. Open it. Choose <b>Publish</b> and select a small test file.
     Click <b>silt link</b> to copy it, then paste it into
     <b>Fetch</b> to download a copy. Keep the terminal open until you’re done.
     Press Ctrl-C to stop the network. Each run starts a new, empty
     network, so a link from one run doesn’t work on the next. The script tells you which directory holds
-    the test data, so you can delete it.</p>
+    the test data, so you can delete it. Docker deletes it with the container.</p>
     <p class="dim" style="margin-top:1rem">Prefer an automatic check? From the repository directory, run</p>
     <pre class="code">./examples/try-a-local-network.sh --check</pre>
     <p class="dim" style="margin-top:1rem">This starts a separate network, publishes a sample file,
@@ -244,8 +250,8 @@
     </div>
     <div style="margin-top:2rem;max-width:62ch">
       <h4>Can it be misused?</h4>
-      <p class="dim">Yes, like any storage. Operators remove content by its hash: each keeps a
-      denylist and can follow takedown lists from curators they trust, such as hotlines. Every
+      <p class="dim">Yes, like any storage. Operators can remove content by its hash: each can keep a
+      denylist and follow takedown lists from curators they trust, such as hotlines. Every
       curator takedown is recorded on the chain; an operator's own denylist is local to its
       node. To report abuse, including illegal content and child sexual abuse material, write to
       <a href="mailto:abuse@silthq.com">abuse@silthq.com</a>; the

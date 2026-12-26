@@ -1,4 +1,4 @@
-// Local UI auth (#89). The daemon mints a per-daemon bearer token and hands
+// Local UI auth. The daemon mints a per-daemon bearer token and hands
 // it to the operator's browser once, on the URL query. This captures it,
 // tucks it into sessionStorage, scrubs it from the visible URL, and then
 // attaches it to same-origin /api/ calls so state-changing requests are

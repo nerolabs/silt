@@ -7,8 +7,8 @@
 # The outcome under test: does the system SURVIVE HARD CRASHES? Unlike durability
 # (permanent loss: containers removed for good) this KILLS daemons with SIGKILL —
 # an abrupt crash, no graceful shutdown — then RESTARTS THE SAME containers, so
-# each reloads its PERSISTED state (chunk store, chain, bond, the #69 proof store).
-# A restarted holder must re-announce its held chunks (#69) so content stays
+# each reloads its PERSISTED state (chunk store, chain, bond, the proof store).
+# A restarted holder must re-announce its held chunks so content stays
 # DISCOVERABLE, and a fetch must come back bit-perfect. No named volumes are used:
 # `docker start` on the un-removed container restores its own filesystem, which is
 # exactly the crash-restart being modelled (same identity, same IP, same store).

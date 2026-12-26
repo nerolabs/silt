@@ -6,8 +6,8 @@ static internal IP + zone) into two artifacts:
 
   topology.json                        — the orchestrator + scenarios address
                                           nodes by role over SSH from this.
-  terraform/topology.auto.tfvars.json  — Terraform materialises one SPOT instance
-                                          per node, each with its fully-rendered
+  terraform/topology.auto.tfvars.json  — Terraform creates one instance per
+                                          node, each with its fully-rendered
                                           `silt` argv baked into the startup script.
 
 Why this works with zero post-apply reconfiguration: `silt id -id-seed N` is
@@ -19,7 +19,7 @@ self-configuring and the swarm converges without a discovery wait.
 Edit NODES to change the topology; re-run to regenerate. Env knobs:
   SILT_BIN    how to invoke silt to compute NodeIDs (default: "go run ./cmd/silt"
               from the repo root; a prebuilt "silt" binary is faster)
-  BOND_MODE   fast (default) | faithful   — see README (mechanism vs economics)
+  BOND_MODE   fast (default) | faithful   — see config.env.example
   SWARM_PORT / RELAY_PORT / REGISTRY_PORT
 """
 import json, os, shlex, subprocess, sys
@@ -101,7 +101,7 @@ NODES = [
 # SMOKE=1 trims the topology to the cheapest set that still exercises the whole
 # terraform → provision → SSH → publish → commit → fetch plumbing (~4 nodes, a
 # few cents). Use it for the FIRST real run to shake out infra before paying for
-# the full 13-node topology. Scenarios that need absent nodes (NAT, adversary,
+# the full topology. Scenarios that need absent nodes (NAT, adversary,
 # 4th validator) skip cleanly rather than fail.
 if os.environ.get("SMOKE") == "1":
     _keep = {"val-a", "val-b", "store-1", "fetch-1"}
@@ -162,7 +162,7 @@ if ECONOMY:
     NODES.append(("store-4", "storage", 6104, "10.20.0.24", PRIMARY_ZONE))
 _INTERNAL_ONLY = {"store-3", "store-4"}  # no-external-IP main-swarm nodes (quota)
 
-# Version-floor advisory grade (opt-in, VERSION_FLOOR=1; TENETS R4, item 19 clause 4). The genesis
+# Version-floor advisory grade (opt-in, VERSION_FLOOR=1; TENETS R4). The genesis
 # names three maintainer keys at threshold 2, so every chain node's consensus flags carry them. Three
 # validators present as upgraded to the next release (-advertise-release); val-d stays on this
 # build's, so an enforced floor removes a quarter of the bond and the chain stays live. The keys are
@@ -264,11 +264,10 @@ for _i in range(SYBILS):
     else:
         NODES.append((f"sybil-{_i+1-_N_MATURERS}", "sybil", 6601 + _i, f"10.20.0.{61+_i}", _z))
 
-# ── The equivocation island (owner directive 2026-08-20; design:
-# ). The ONE destructive
+# ── The equivocation island (2026-08-20). The ONE destructive
 # drill (a proven double-sign is a PERMANENT eviction, F2) runs on EVERY sheet,
 # but in a fully-contained SEPARATE consensus universe so its slash never taxes
-# the main sheet's fault tolerance zero-FT-tail objection).
+# the main sheet's fault tolerance.
 # Four objective validators anchored ONLY to each other (own genesis, own
 # -persistent-peers); no main-swarm node names them and they name no main-swarm
 # node — consensus containment. On GCP they get NO external IP (Cloud NAT egress),
@@ -434,9 +433,8 @@ def main():
     # Size quorum for f=1 crash tolerance: after one validator is down, the
     # proposer + `quorum` attesters must still be reachable. quorum = n_val - 2
     # (min 1) means losing any one validator still leaves proposer + quorum.
-    # (Byzantine-quorum defaults ON for objective validators and may raise the
-    # effective bar; the fault-tolerance scenario records the observed threshold
-    # so the first real run tells you the exact number to pin — see README.)
+    # This is the proposer's gather target. Block validity derives its own bar from
+    # the launch anchors and the bonds, and -quorum cannot lower it.
     quorum = max(1, n_val - 2)
     boot = validators[0]                              # first validator = bootstrap anchor
     bootstrap = f'{nodes[boot]["nodeid"]}@{nodes[boot]["ip"]}:{SWARM_PORT}'
@@ -607,7 +605,7 @@ def main():
                 # The faucet bucket is 64 (not the e2e's 256): the daemon refuses to start above
                 # a DERIVED capacity cap (~327 at today's inputs, cmd/silt/daemon.go), and 256
                 # sat at 78 % of it — a moved input would have refused the boot validator and
-                # lost the whole sheet item 6). 64 covers every identity a
+                # lost the whole sheet. 64 covers every identity a
                 # sheet registers on it with 5x margin below the cap. The other side of that
                 # trade: 64/hour is the boot validator's publish-mint
                 # headroom once the lane is LIVE (17 ft_publish sites x retries); safe today by

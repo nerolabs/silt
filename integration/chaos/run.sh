@@ -6,14 +6,14 @@
 # graceful shutdown — a SIGKILL, the abrupt death of a real process — followed by
 # a restart of the SAME node (same identity, same IP, same on-disk store). After a
 # crash a holder must reload its persisted store AND re-announce its held chunks
-# (#69) so content stays DISCOVERABLE, and a fresh client must fetch it back
+# so content stays DISCOVERABLE, and a fresh client must fetch it back
 # bit-perfect. The registry/chain node, crashed and restarted, must reload its
 # persisted chain. Every assertion keys off real daemon logs + real SHA-256.
 #
 #  phase 1: seed/registry + N holders; publish; baseline cold-fetch bit-perfect.
 #  WAVE 1 (default): SIGKILL every holder (hard crash), restart the SAME
 #  containers, wait for each to re-bootstrap AND log "re-announced N held
-#  chunks" (#69), then cold-fetch bit-perfect — content survived a full
+#  chunks", then cold-fetch bit-perfect — content survived a full
 #  holder crash. This is the robust, well-characterised recovery gate.
 #  WAVE 2 (opt-in, WAVES=2): ALSO SIGKILL the sole seed/registry/bootstrap and
 #  restart it. This surfaces a discoverability gap — the content stays on
@@ -75,7 +75,7 @@ LINK=$(printf '%s' "$ADD" | grep -oE 'silt:v1:[A-Za-z0-9_:-]+' | head -1)
 echo "  link: $LINK"
 
 # Cold fetch from a FRESH ephemeral client via the seed — so it must DISCOVER the
-# providers (the point of the #69 reprovide check), retried against transient miss.
+# providers (the point of the reprovide check), retried against transient miss.
 fetch_ok() {
   local got i
   for i in $(seq 1 "$FETCH_RETRIES"); do
@@ -95,7 +95,7 @@ fetch_ok && echo "  ✓ baseline cold-fetch bit-perfect" || fail "baseline fetch
 # WAVES=1 (default) is the robust, well-characterised crash-recovery gate: crash
 # every holder and prove full recovery. WAVES=2 additionally crashes the SOLE
 # seed/registry/bootstrap — an exploration that surfaces a discoverability gap (see
-# the WAVE 2 block + README); kept opt-in because that gap is entangled with the
+# the WAVE 2 block); kept opt-in because that gap is entangled with the
 # single-bootstrap topology and its root cause is not yet pinned.
 WAVES=${WAVES:-1}
 echo "== WAVE 1: SIGKILL all $HOLDERS holders, restart the same containers =="
@@ -105,7 +105,7 @@ sleep 3
 dead=$(dc ps -q --status running holder | grep -c . || true)
 echo "  killed; running holders now: ${dead:-0}/$HOLDERS (expect 0)"
 for id in $HIDS; do docker start "$id" >/dev/null 2>&1 || true; done
-echo "  restarted the same containers; waiting for re-bootstrap + #69 reprovide…"
+echo "  restarted the same containers; waiting for re-bootstrap + reprovide…"
 reprovided=0
 for id in $HIDS; do
   for _ in $(seq 1 60); do
@@ -113,13 +113,13 @@ for id in $HIDS; do
     sleep 1
   done
 done
-echo "  holders that logged '#69 re-announced held chunks' after crash: $reprovided/$HOLDERS"
-# Gate on ≥ N-1 (not ≥1): after a full-swarm SIGKILL+restart, #69 reprovide must fire on
+echo "  holders that logged 're-announced held chunks' after crash: $reprovided/$HOLDERS"
+# Gate on ≥ N-1 (not ≥1): after a full-swarm SIGKILL+restart, reprovide must fire on
 # essentially EVERY holder, not just one — a single reprovide can mask a systemic gap where
 # most holders never re-announce (blind field test #2 §E). One straggler is tolerated
 # (restart-timing jitter); a silent majority failing to reprovide is a real defect.
 NEED_REPROVIDE=$((HOLDERS > 1 ? HOLDERS - 1 : 1))
-[ "$reprovided" -ge "$NEED_REPROVIDE" ] || fail "only $reprovided/$HOLDERS holders re-announced their held chunks after the crash (need ≥ $NEED_REPROVIDE) — #69 reprovide did not fire swarm-wide"
+[ "$reprovided" -ge "$NEED_REPROVIDE" ] || fail "only $reprovided/$HOLDERS holders re-announced their held chunks after the crash (need ≥ $NEED_REPROVIDE) — reprovide did not fire swarm-wide"
 if fetch_ok; then
   echo "  ✓ WAVE 1: content survived a full holder crash — cold-fetch bit-perfect"
 else
@@ -152,11 +152,11 @@ if [ "$WAVES" -ge 2 ]; then
   else
     # Not recovered. Confirm the MECHANISM: the seed reloads its chain + address book
     # (peers.json) but NOT the provider records, and holders re-announce only on THEIR
-    # OWN restart (#69) — not periodically, and not when a peer restarts. Kick ONE
-    # holder so its #69 reprovide re-announces to the restarted seed; if the fetch
+    # OWN restart — not periodically, and not when a peer restarts. Kick ONE
+    # holder so its reprovide re-announces to the restarted seed; if the fetch
     # then recovers, the finding's mechanism is confirmed.
     echo "  WAVE 2: cold-fetch did NOT recover after the seed crash. Probing the mechanism —"
-    echo "    restarting ONE holder to force its #69 re-announce to the restarted seed…"
+    echo "    restarting ONE holder to force its re-announce to the restarted seed…"
     KICK=$(echo "$HIDS" | awk '{print $1}')
     docker kill --signal=KILL "$KICK" >/dev/null 2>&1 || true; sleep 2; docker start "$KICK" >/dev/null 2>&1 || true
     for _ in $(seq 1 40); do grep -qE 're-announced [0-9]+ held chunks' <<<"$(docker logs "$KICK" 2>&1)" && break; sleep 1; done
@@ -165,7 +165,7 @@ if [ "$WAVES" -ge 2 ]; then
     FINDING=1
     echo "──────────────────────────────────────────────────────"
     echo "RESULT: FINDING ⚠  crashing the SOLE registry/bootstrap breaks fetch DISCOVERABILITY."
-    echo "  WAVE 1 held cleanly: a holder crash recovers fully (#69 re-announce on the holder's own restart,"
+    echo "  WAVE 1 held cleanly: a holder crash recovers fully (re-announce on the holder's own restart,"
     echo "  content fetched bit-perfect). But when the single seed — which is registry AND bootstrap AND a"
     echo "  DHT node — is SIGKILLed and restarted, a fresh client can no longer discover the providers: the"
     echo "  content is safe on disk (WAVE 1 proved that) but the discovery path does not re-form in the window."
@@ -200,7 +200,7 @@ if [ "${FINDING:-0}" = 1 ]; then
   [ "${EXPECT:-}" = pass ] && exit 1 || exit 0
 fi
 echo "RESULT: PASS ✅  crash-recovery holds — the swarm survived a SIGKILL of every holder:"
-echo "  $reprovided/$HOLDERS holder(s) reloaded their persisted store and re-announced held chunks (#69),"
+echo "  $reprovided/$HOLDERS holder(s) reloaded their persisted store and re-announced held chunks,"
 echo "  and a fresh client fetched the content back bit-perfect after the crash, with no crash-loop."
 echo "  (The gate is ≥ N-1 reprovide + a bit-perfect cold fetch; run WAVES=2 for the opt-in seed-crash probe.)"
 exit 0

@@ -65,12 +65,10 @@ honest participation is a security property, not a courtesy: no defense is allow
 the small operator out.
 
 **The curator** removes genuinely harmful content by acting on a **hash**, never on an
-identity and never through a global switch. Every honored takedown is committed to an
-append-only transparency log with inclusion and consistency proofs, so silt can *prove* it
-never flipped a global switch — that some content survived, on some independent hosts.
-Takedown is pluralistic: no single party, and no single machine, can make content vanish
-everywhere. Curators are themselves accountable, and the non-globality of every removal is a
-measured, provable quantity, not a promise.
+identity and never through a global switch. Every takedown a curator lists on chain is committed
+to an append-only transparency log with inclusion and consistency proofs, so anyone can check who
+asked for what, and when. Takedown is pluralistic: no single party, and no single machine, can make content vanish
+everywhere. Curators are themselves accountable: every listing carries its curator's signature.
 
 **The adversary** — the party the whole design is written against — cannot do three things,
 and an outside red-team, not the author, is the one who confirms it: they cannot link a
@@ -99,14 +97,15 @@ cryptographically unlinkable from the bonded identity that did the work.
 No single mechanism can prevent Sybils under free identity minting with no permanent center —
 that is a settled impossibility. The guarantee lives in the **system**. Each part denies one
 economy of scale a Sybil relies on: a size-bound bond denies one plot backing many
-identities; unique-sealed real content denies synthetic bytes standing in for storage;
-witnessed, unlinkable demand receipts deny self-dealt demand; address- and AS-diversity
+identities; a plot sealed to one identity denies borrowed or reused bytes standing in for storage;
+witnessed, unlinkable demand receipts put a price on self-dealt demand; address- and AS-diversity
 buckets deny massing free keys near a target; retention decay denies coasting on stale
 standing. Composed so that every shortcut on one axis trips another axis's check, the target
 makes **forging N standings cost N× of every non-substitutable resource** — which is exactly
 what honest provision costs. Sybil-resistance is therefore *re-pricing plus
-concentration-bounding*, not prevention; the residual — an honest whale who genuinely
-provides that much — is *bounded* by the concentration metric, not eliminated.
+concentration-measuring*, not prevention; the residual is an honest whale who genuinely
+provides that much, and the concentration metric keeps the hand-off waiting until no few hold
+too much.
 
 The finished system holds all three corners because the corners **co-mature**. Privacy is
 architectural from day one. Accountability is content-level and reactive from day one. And
@@ -117,9 +116,10 @@ one-way latch that, once tripped, never re-arms, so a later dip in decentralizat
 hand the launch anchors permanent power. The bet, stated plainly: **maturity is reached
 before the scaffolding can be captured** — and this is a **conditional theorem**, not a
 bare parameterization: under an honest-arrival floor (H), a declared adversary budget (B),
-and a parameter constraint (P), maturity provably precedes capture, and the crossing reduces
-to a single falsifiable inequality — the adversary's spendable bonded budget stays below
-twice the shed threshold's worth of minimum bonds (**`W_A < 2·w_min·M_req`**). It is **not**
+and a parameter constraint (P), maturity comes before capture. The network must hold a floor of
+non-anchor bonded storage, fixed at genesis, before its anchors step aside, and committing alone
+then takes more than two-thirds of that storage. So the bet reduces to a single falsifiable
+inequality: the adversary's bonded storage stays below two-thirds of the floor. It is **not**
 an unconditional theorem: the honest-arrival floor and the adversary budget cannot be
 verified from genesis on chain data alone (the weak-subjectivity wall every proof-of-stake
 system lives behind), and the one-way latch bounds the downside of a lost bet to a
@@ -131,10 +131,10 @@ socially-recoverable re-centralization, never a permanent center.
 
 **Consensus is boring, by policy.** The novelty budget is spent entirely on the Sybil
 composition; the consensus layer is literature-faithful BFT, hardened, not reinvented.
-Finality rests on intersecting quorums by real bonded weight, never head-count. A validator
-never signs twice at a height, and that memory survives restart. The validator set changes
-only at finalized boundaries. Commit and final are distinct, so a young network can make
-optimistic progress at a low quorum without a non-intersecting quorum ever finalizing a fork.
+Finality rests on intersecting quorums: of the launch anchors while a network is young, and by
+real bonded weight, never head-count, after the hand-off. A validator never signs two conflicting
+votes in one round, and that memory survives restart. The validator set changes only at finalized
+boundaries. Every block an open network commits is final.
 Fork-choice is a deterministic total order, and every safety violation is attributable — an
 honest node is never slashed. These five invariants are a closed, published set, asserted under
 adversarial scheduling on a laptop before any expensive run, because the perimeter of BFT
@@ -172,7 +172,7 @@ object's own prepaid or skimmed escrow, never a network mint; reconstruction its
 unpaid caretaker duty. That escrow self-funds repair for hot objects; cold data is durable
 on a funded, renewable horizon rather than a self-sustaining earning.
 Content curation and demand attestation reuse the same unlinkable blind-token primitive that
-keeps publishing private, so the economy never becomes a deanonymization surface.
+keeps publishing private.
 
 **Durability is the default, not a hardening pass.** Every network path assumes the adverse
 internet — jitter, loss, reordering — as the everyday case. Transport deadlines are generous,
@@ -188,8 +188,8 @@ mature proof-of-storage cohort, imported deliberately.
 ## What "done" is checkable against
 
 silt is finished when an external red-team — a party other than the author — runs the
-adversarial suite and **denies all three failure modes**: no publish→identity linkage, no
-identity-level or global takedown, and no Sybil-farmed standing at a discount, where the
+adversarial suite and **cannot produce any of the three failures**: a publish linked to an identity,
+an identity-level or global takedown, or Sybil-farmed standing at a discount, where the
 Sybil mode is the systemic no-discount-plus-no-quiet-capture claim and not a per-primitive
 test. "Did we hold the trilemma?" then has a yes/no answer, on the board, that an outsider
 can check — not a victory the builder declares. Everything in this document is in service of

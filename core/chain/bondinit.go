@@ -1,6 +1,6 @@
 package chain
 
-// STACKED-PLOT INITIALIZATION (bond format v6; third red team, R3-7).
+// STACKED-PLOT INITIALIZATION (bond format v6).
 //
 // A v6 bond is a stacked plot (core/bond/stacked.go): L layers, only the last kept. Its labeling
 // is proved once, layer by layer, before the identity may register the final root:
@@ -12,12 +12,12 @@ package chain
 // (beacon.go) that starts after it, which absorbs reveals from more than a third of the governing
 // weight, so at least one honest reveal made after the root was committed. The challenge is that
 // draw's closing value bound to (identity, layer, committed root). So the prover cannot know
-// or steer the challenge, and drawing another costs a new initialization: a cooldown and, because
-// the plot seed folds in the attempt (BondInitRec.Attempt), a full reseal (MFL Council, 5 Dec 2026;
-// this replaced an RSA-2048 VDF that one factoring would have skipped for every bond).
+// the challenge when it commits, can steer it only by withholding reveals (internal/beacontail), and drawing another costs a new initialization: a cooldown and, because
+// the plot seed folds in the attempt (BondInitRec.Attempt), a full reseal. (An RSA-2048
+// VDF did this job before; one factoring would have skipped it for every bond.)
 // A missed step expires the initialization and puts the identity on a cooldown. Once the last layer is
 // proved, the record is Done and its Root is the only root a v6 BondReg for that identity may
-// register. Spec: deploy/redteam-2/R3-7-stacked-plot-design.md, "Chain protocol spec".
+// register.
 //
 // The state transition is one pure function, bondInitNext, used by every validation path and by
 // apply, so they cannot disagree.
@@ -35,23 +35,22 @@ import (
 )
 
 // Stacked-initialization parameters. Consensus constants: changing one re-derives the proof sizes
-// and soundness in the design note and needs a new activation height.
+// and soundness and needs a new activation height.
 const (
 	// StackLayers is L, the number of layers of a v6 plot.
 	StackLayers = 4
 	// StackInitK is k, the targets opened per layer. An ε-inconsistent layer passes one challenge
 	// with probability (1−ε)^k: at ε = 5%, 7.4e-8. The beacon lets an adversary choose among at
-	// most 2^a challenges per attempt (a = its round-0 designee heights in the draw), and
-	// every attempt costs a reseal and a cooldown, so k is sized as a cost: at a = 12, ε = 4% needs
-	// about 115 attempts (a month per identity) and ε = 5% about 3,282 (two years). That is the
-	// "about 4%" discount bound (deploy/pq/SEQUENTIAL-WORK.md §3.4, MFL Council, 5 Dec 2026).
+	// most 2^a challenges per attempt (internal/beacontail measures a), and
+	// every attempt costs a reseal, and a prove window and a cooldown for the same identity, so k
+	// is sized as a cost: at a = 12, ε = 4% needs about 115 attempts and ε = 5% about 3,282.
 	StackInitK = 320
 )
 
 // The initialization windows. Variables only so a test can shorten them; nothing else assigns them.
 var (
 	// stackProveWindow is W: the Prove must land within W blocks of the Commit. It is generous
-	// because the prover must first run the challenge VDF (minutes) and a busy chain can make
+	// because the prover must first wait for its draw to close, and a busy chain can make
 	// many blocks meanwhile; on an idle chain no blocks pass at all.
 	stackProveWindow uint64 = 14400
 	// stackSealGrace is G: after a layer is proved, the next layer's Commit must land within this
@@ -165,7 +164,7 @@ type BondInitRec struct {
 	FinalSize int64      `cbor:"10,keyasint,omitempty"`
 	// Key 11 is retired: it carried the seed of a challenge VDF. Never reuse it.
 	// Attempt counts this identity's initializations: 0 for its first Layer-0 Commit, one more on
-	// every Layer-0 Commit after (MFL Council, 5 Dec 2026, Must 1). It is folded into the plot seed
+	// every Layer-0 Commit after. It is folded into the plot seed
 	// (core/bond stackSeed) and known before sealing, so a plot sealed for one attempt is invalid
 	// for the next: every retry of a failed initialization is a full reseal, which is what a fresh
 	// challenge draw costs. Every later step of an initialization carries it unchanged.

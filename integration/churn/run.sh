@@ -15,7 +15,7 @@
 # to actually repair, then prove retrieval survived. A field test should run
 # close to real time; we do not rush the sweeps.
 #
-# Usage:./run.sh # build, churn, assert, tear down; exit 0 = PASS, 1 = FAIL, 3 = inconclusive
+# Usage: ./run.sh # build, churn, assert, tear down; exit 0 = PASS, 1 = FAIL, 3 = inconclusive
 #  KEEP=1 ./run.sh # leave the swarm up afterward to poke at
 #  HOLDERS=20 WAVES=3 FILE_BYTES=50000000 ./run.sh # crank it up
 set -uo pipefail

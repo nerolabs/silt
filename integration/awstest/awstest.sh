@@ -3,16 +3,17 @@
 # integration/cloudtest/cloudtest.sh on AWS). Runs the SAME flows by SOURCING
 # ../cloudtest/scenarios.sh + ../cloudtest/gen_report.sh — only the substrate differs.
 #
-# ./awstest.sh setup interactive: pick AWS profile/region → write config.env
-# ./awstest.sh build → topology → apply → run flows → report → DESTROY
-# ./awstest.sh up bring the fleet up and leave it (implies KEEP_UP)
-# ./awstest.sh run run the scenarios against an already-up fleet
-# ./awstest.sh report regenerate the report from results.jsonl
-# ./awstest.sh down terraform destroy
-# ./awstest.sh nuke last-resort: terminate/release billable resources tagged silt:awstest=<run>
+#  ./awstest.sh setup    interactive: pick AWS profile/region → write config.env
+#  ./awstest.sh          build → topology → apply → run flows → report → DESTROY
+#  ./awstest.sh up       bring the fleet up and leave it
+#  ./awstest.sh run      run the scenarios against an already-up fleet
+#  ./awstest.sh report   regenerate the report from results.jsonl
+#  ./awstest.sh down     terraform destroy
+#  ./awstest.sh nuke     last resort: terminate/release billable resources tagged silt:awstest=<run>
 #
-# STATUS: first cut, dry-validated only — see README. Teardown is guaranteed:
-# destroy-on-EXIT + a per-instance `shutdown -h +TTL` (terminate-on-shutdown).
+# STATUS: validated without creating anything; never run on real machines.
+# Teardown: the default run destroys on EXIT, and each instance shuts itself down
+# after the TTL and is terminated. Neither is a guarantee: check afterwards.
 set -euo pipefail
 FT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$FT_DIR/../.." && pwd)"

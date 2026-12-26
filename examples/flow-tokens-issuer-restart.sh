@@ -4,8 +4,8 @@
 # Publisher-privacy path end to end: validators require blind publish tokens
 # (-require-tokens), a client acquires one (-token-quorum) so the committed entry
 # carries a TOKEN and no Publisher, then the issuing validator is RESTARTED and
-# must still issue tokens its peers accept — proving the issuer key persisted
-#  and peers' cached copies of it didn't go stale.
+# must still issue tokens its peers accept — which shows that the issuer key
+# persisted and that peers' copies of it are still right.
 #
 # PASS if:
 #  (negative) with -require-tokens on, a publish WITHOUT a token is REFUSED;
@@ -78,7 +78,7 @@ await_s "$W/dA.stdout" 'committed block' 120 || { echo "FAIL: the anchors commit
 
 echo ""
 echo "################ NEGATIVE: a token-less publish is REFUSED ################"
-dd if=/dev/urandom of="$W/f0.bin" bs=1m count=1 2>/dev/null
+head -c 1048576 /dev/urandom >"$W/f0.bin" || exit 1
 # -token-quorum 0 asks for no token. Without it the client acquires the network's required token
 # by default, and the publish would not be token-less.
 $SILT swarm add "$W/f0.bin" -token-quorum 0 -peers "$PEERA" -registry "$REGA" >"$W/add0.out" 2>&1 || true
@@ -91,8 +91,9 @@ else echo "NEGATIVE: FAIL (token-less publish was not refused)"; exit 1; fi
 
 echo ""
 echo "################ POSITIVE: a tokened publish commits ################"
-dd if=/dev/urandom of="$W/f1.bin" bs=1m count=1 2>/dev/null
-tokened_add "$W/add1.out" "$W/f1.bin" -token-quorum 1 -peers "$PEERA" -registry "$REGA"
+head -c 1048576 /dev/urandom >"$W/f1.bin" || exit 1
+tokened_add "$W/add1.out" "$W/f1.bin" -token-quorum 1 -peers "$PEERA" -registry "$REGA" \
+  || { echo "POSITIVE: FAIL (the tokened publish did not commit: $(tail -1 "$W/add1.out"))"; exit 1; }
 echo "publish output: $(tail -1 "$W/add1.out")"; sleep 3
 H1=$($SILT chain-status -store "$W/dA" | awk '/head height/{print $3}')
 grep -qi 'committed block' "$W/dA.stdout" && [ "${H1:-0}" -ge 1 ] || { echo "POSITIVE: FAIL (tokened publish did not commit)"; exit 1; }
@@ -101,7 +102,7 @@ echo "committed at head height $H1 (tokened, no Publisher)"
 echo ""
 echo "################ RESTART THE ISSUER, then issue again ################"
 KEYHASH_BEFORE=$(shasum -a 256 "$W/dA/issuer/issuer.key" | awk '{print $1}')
-echo "kill A (the issuer)"; kill "${PIDS[1]}" 2>/dev/null; sleep 2   # PIDS[1] = A (B started first)
+echo "kill A (the issuer)"; kill "${PIDS[1]}"; wait "${PIDS[1]}" 2>/dev/null   # PIDS[1] = A (B started first)
 mv "$W/dA.stdout" "$W/dA.boot1.stdout"
 start_val 1 "$PA" dA "$IDB" -serve-registry "127.0.0.1:$PREG" -bootstrap "$PEERB"
 await "$W/dA.stdout" '^registry:'
@@ -112,12 +113,13 @@ echo "A: $(grep -iE 'reloaded.*bond|no re-plot' "$W/dA.stdout" | tail -1)"
 echo "issuer key unchanged: $([ "$KEYHASH_BEFORE" = "$KEYHASH_AFTER" ] && echo yes || echo NO)"
 # The restarted issuer reloads its chain (its key is already committed), so the tokened publish
 # needs no wait beyond the gather readiness tokened_add already allows for.
-dd if=/dev/urandom of="$W/f2.bin" bs=1m count=1 2>/dev/null
-tokened_add "$W/add2.out" "$W/f2.bin" -token-quorum 1 -peers "$PEERA" -registry "$REGA"
+head -c 1048576 /dev/urandom >"$W/f2.bin" || exit 1
+tokened_add "$W/add2.out" "$W/f2.bin" -token-quorum 1 -peers "$PEERA" -registry "$REGA" \
+  || { echo "FLOW: FAIL (the restarted issuer's tokened publish did not commit: $(tail -1 "$W/add2.out"))"; exit 1; }
 echo "publish output: $(tail -1 "$W/add2.out")"; sleep 3
 H2=$($SILT chain-status -store "$W/dA" | awk '/head height/{print $3}')
 
-if [ "$KEYHASH_BEFORE" = "$KEYHASH_AFTER" ] && [ "${H2:-0}" -gt "${H1:-0}" ]; then
+if [ -n "$KEYHASH_BEFORE" ] && [ "$KEYHASH_BEFORE" = "$KEYHASH_AFTER" ] && [ "${H2:-0}" -gt "${H1:-0}" ]; then
   echo ""
   echo "FLOW (issuer survives restart): PASS"
   echo "  issuer key reloaded byte-identical (no re-mint), and a token issued by the"

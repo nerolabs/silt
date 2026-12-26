@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-// THE ARCHIVE-REPLAY PATH (deploy/pq/ATTESTATION-SHED.md, "PrepareQC shed at rest").
+// THE ARCHIVE-REPLAY PATH.
 //
 // An archive keeps every block whole within PrepareQCShedDepth of its own head and, below it,
 // cuts each v5 block's PrepareQC to the one attestation that carries accountability: the author's

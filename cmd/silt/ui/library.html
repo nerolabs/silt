@@ -11,9 +11,10 @@
 <nav>
   <div class="logo">si<span>lt</span></div>
   <a href="library.html" class="active">Library</a>
+  <a href="/">Daemon</a>
   <a href="economy.html">Economy</a>
   <a href="publish.html">Publish</a>
-  <a href="/">Node</a>
+  <a href="fetch.html">Fetch</a>
   <a href="observatory.html">Observatory</a>
   <span id="contrib" class="mono dim" style="margin-left:auto"></span>
 </nav>
@@ -23,13 +24,13 @@
   <h1>Your library</h1>
   <p id="networkid" class="netid" hidden></p>
   <p class="dim" style="margin-bottom:1rem">
-    Files you hold a <b>link</b> for. The network hosts many more identifiers,
+    Files this node has a saved <b>link</b> for. The network may hold many more,
     but a link is a key — without one, a file is noise you can see the shape
     of but never open. Paste links here as you receive them.</p>
 
   <p id="nolibrary" hidden>This node doesn't save links. A link is the key to its file, so a node keeps
     them only when you ask it to: restart it with <span class="mono">-library</span>. You can still
-    download any file on the <a href="fetch.html">Fetch</a> page.</p>
+    download any file you have the link to on the <a href="fetch.html">Fetch</a> page.</p>
   <div class="row" id="addrow">
     <input type="text" id="link" placeholder="paste a silt:v1:… link">
     <input type="text" id="label" placeholder="a name for you (optional)" style="max-width:220px">
@@ -38,7 +39,7 @@
   <div id="msg"></div>
 
   <table id="lib" style="margin-top:1rem"><thead><tr>
-    <th>name</th><th>root</th><th>size</th><th>status</th><th></th>
+    <th>name</th><th>root</th><th title="as registered: padded, so a little larger than the file">size</th><th>status</th><th></th>
   </tr></thead><tbody></tbody></table>
 
   <p class="note" id="opaque"></p>
@@ -55,7 +56,7 @@ async function refresh() {
     if (banner) { const b = siltRender.prereleaseBanner(s); banner.textContent = b; banner.hidden = !b; }
     document.getElementById("contrib").textContent =
       s.capTotal > 0 ? "contributing " + fmtB(s.capUsed) + " / " + fmtB(s.capTotal)
-                     : "consume-only";
+                     : "no storage limit set";
     const lib = await (await fetch("/api/library")).json();
     const none = lib.keepsLinks === false;
     document.getElementById("nolibrary").hidden = !none;
@@ -86,8 +87,8 @@ async function refresh() {
       : !lib.listingKnown
       ? "The registry listing is unavailable. You can still try a download with Get."
       :
-      `The network hosts ${lib.networkFiles} registered identifier(s)` +
-      (lib.linksWithheld ? "." : `; ${lib.opaqueToYou} of them you have no key for (opaque to you, by design).`);
+      `This network's registry lists ${lib.networkFiles} file(s)` +
+      (lib.linksWithheld ? "." : `; this library has no link for ${lib.opaqueToYou} of them, so they are opaque to it, by design.`);
 
     document.querySelectorAll(".get").forEach(b => { b.disabled = disconnected; b.onclick = () => get(b.dataset.link, b); });
     document.querySelectorAll(".rm").forEach(b => b.onclick = () => remove(b.dataset.root));

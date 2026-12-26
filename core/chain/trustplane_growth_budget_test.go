@@ -89,7 +89,7 @@ const beaconTypicalBlocksPerWindow = 16
 // (Track B's beacon), publish keys re-registered at most once per rotation window, and a network
 // that caps its signer count. It is priced at the capped count,
 // 37 on Aslan, and the margin there is stated. N is derived, not asserted: the largest signer count
-// whose total fits. Beyond N, a larger archive or the council's shed tier.
+// whose total fits. Beyond N, a larger archive or a shed tier.
 func TestTrustPlaneGrowthFitsAVolunteerArchivalTier(t *testing.T) {
 	blocksPerYear := (365.0 * 24 * 3600) / secondsPerBlock
 	const maxProbe = 160

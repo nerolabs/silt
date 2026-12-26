@@ -8,7 +8,7 @@ import (
 	"github.com/nerolabs/silt/ports"
 )
 
-// EPOCH-HANDOFF RECORDS (deploy/lightclient/DESIGN.md, phase 2).
+// EPOCH-HANDOFF RECORDS.
 //
 // After the hand-off a block commits by more than two thirds of the weight frozen at the last epoch
 // boundary, and that frozen set lives in state. A light client proves it against the boundary

@@ -1394,7 +1394,7 @@ func cmdDaemon(args []string) error {
 			Maintainers:          maintainerKeys,
 			MaintainerThreshold:  *maintainerThreshold,
 
-			// Stacked bonds (third red team R3-7): genesis config, committed at ConsensusParams keys 23-24.
+			// Stacked bonds: genesis config, committed at ConsensusParams keys 23-24.
 			StackedActivationHeight: stackedActivationHeight,
 			DrawWindowSeconds:       *drawWindow,
 
@@ -3215,9 +3215,8 @@ const stackedFloorFormula = StackedAttackerSpeedup * int64(2) * (int64(AntiRelea
 // What it buys: an attacker 4× faster than this code recomputes 256 MiB in about 5.4 s (this code:
 // 21.7 s in memory), against the 1.5 s -bond-answer-latency at which a validator that answers late
 // every time is flagged (sustained-latency suspicion: soft and disclosed, as with the single-layer
-// floor) and the 2 s compute window. The MFL Council reviewed the derivation on 2 December 2026
-// (a full sequential recompute is the right threat model; keeping part of the final layer saves
-// about 1/(2L); cheaper routes come only from inconsistent labels, which the ε bound prices).
+// floor) and the 2 s compute window. (A full sequential recompute is the right threat model; keeping part of the final layer saves
+// about 1/(2L); cheaper routes come only from inconsistent labels, which the ε bound prices.)
 //
 // Why not the single-layer floor (~1 GiB): measured the same day, a 1 GiB stacked plot cannot be
 // sealed on a 2 GB machine (the layer below and the layer being written share the page cache, and
@@ -3862,7 +3861,7 @@ func beaconFinalityConfigError(objective bool, stackedActivation uint64, byzanti
 
 // stackedActivationHeight is the stacked-bond activation every network this binary mints commits
 // (ConsensusParams key 23): stacked plots from height 1. Single-layer (v5) bonds were removed from
-// the launch era (MFL Council, 5 Dec 2026), so there is no flag: an objective genesis with any
+// the launch era, so there is no flag: an objective genesis with any
 // other value is refused (chain.ErrSingleLayerBonds), and a trusted swarm (-min-rep 0) has no
 // objective chain for it to govern.
 const stackedActivationHeight = 1

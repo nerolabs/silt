@@ -5,7 +5,7 @@
 # observed (their NAT mappings), and both peers simultaneously dial each other
 # from a reused local port. Success ("DIRECT-OK") means the harness's NAT is
 # punchable; with NAT_MODE=symmetric it should fail, which is what forces the
-# relay fallback. This validates the #27 approach against real conntrack before
+# relay fallback. This validates the approach against real conntrack before
 # it's wired into the transport.
 #
 # ./probe.sh # cone NAT (default) — expect DIRECT-OK

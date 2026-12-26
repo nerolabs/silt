@@ -4,7 +4,8 @@
 #
 # PASS if: the same file (convergent → identical root) is served by two
 # independent operators; after operator A loads a -denylist with that root, A
-# purges it and refuses to serve, while operator B still serves it. No global
+# purges it and refuses to serve it but still serves another file, while operator B
+# still serves it. No global
 # switch — takedown is per-hash and per-operator.
 #
 # ./examples/flow8-takedown.sh (or SILT_REPO=/path/to/silt …)
@@ -27,7 +28,8 @@ cleanup(){ for p in "${PIDS[@]:-}"; do kill "$p" 2>/dev/null; done; }
 trap cleanup EXIT
 await(){ local f=$1 pat=$2 i; for i in $(seq 1 40); do grep -q "$pat" "$f" 2>/dev/null && return 0; sleep 0.3; done; return 1; }
 
-dd if=/dev/urandom of="$W/doc.bin" bs=1m count=2 2>/dev/null
+head -c 2097152 /dev/urandom >"$W/doc.bin" || exit 1
+head -c 2097152 /dev/urandom >"$W/other.bin" || exit 1
 LAST_PID=""
 start_seed(){ # seed listen regport store [extra args...]
   local seed=$1 listen=$2 regport=$3 store=$4; shift 4
@@ -50,27 +52,34 @@ echo "=== publish the same file to both (convergent → same root) ==="
 # convergent, both operators hold the SAME root, so the takedown is tested on it.
 $SILT swarm add "$W/doc.bin" -mode convergent -peers "$PEERA" -registry "$REGA" >"$W/addA.out" 2>&1
 $SILT swarm add "$W/doc.bin" -mode convergent -peers "$PEERB" -registry "$REGB" >"$W/addB.out" 2>&1
+$SILT swarm add "$W/other.bin" -peers "$PEERA" -registry "$REGA" >"$W/addO.out" 2>&1; OTHER=$(grep -o 'silt:v1:[^ ]*' "$W/addO.out" | head -1)
 LINK=$(grep -o 'silt:v1:[^ ]*' "$W/addA.out" | head -1); LINKB=$(grep -o 'silt:v1:[^ ]*' "$W/addB.out" | head -1)
 ROOTHEX=$($SILT info "$LINK" -store "$W/opA" 2>/dev/null | awk '/^root:/{print $2}')
 echo "link A: $LINK"; echo "link B: $LINKB"; echo "ROOTHEX=$ROOTHEX"
+[ -n "$LINK" ] && [ "$LINK" = "$LINKB" ] && [ -n "$ROOTHEX" ] && [ -n "$OTHER" ] || { echo "FLOW 8: FAIL (the publishes did not give both operators the same file)"; exit 1; }
+
+fetches(){ # fetches LINK FILE PEER REG — true if the link comes back as FILE
+  rm -f "$W/got.bin"; $SILT swarm get "$1" -o "$W/got.bin" -peers "$3" -registry "$4" >"$W/get.out" 2>&1 && cmp -s "$2" "$W/got.bin"; }
+objects(){ find "$W/$1/objects" -type f 2>/dev/null | wc -l | tr -d ' '; }
 
 echo "=== baseline: both serve ==="
-$SILT swarm get "$LINK"  -o "$W/beforeA.bin" -peers "$PEERA" -registry "$REGA" >/dev/null 2>&1; diff "$W/doc.bin" "$W/beforeA.bin" >/dev/null && echo "A serves: YES" || echo "A serves: NO"
-$SILT swarm get "$LINKB" -o "$W/beforeB.bin" -peers "$PEERB" -registry "$REGB" >/dev/null 2>&1; diff "$W/doc.bin" "$W/beforeB.bin" >/dev/null && echo "B serves: YES" || echo "B serves: NO"
+fetches "$LINK" "$W/doc.bin" "$PEERA" "$REGA" && fetches "$OTHER" "$W/other.bin" "$PEERA" "$REGA" && fetches "$LINKB" "$W/doc.bin" "$PEERB" "$REGB" \
+  || { echo "FLOW 8: FAIL (before any takedown, an operator does not serve its files)"; exit 1; }
+echo "A serves both files, B serves the shared one"
 
 echo "=== deny the root on A only; restart A with -denylist ==="
 echo "$ROOTHEX" > "$W/deny.txt"
-kill "$DA" 2>/dev/null; sleep 2
+A_BEFORE=$(objects opA)
+kill "$DA"; wait "$DA" 2>/dev/null
 mv "$W/opA.stdout" "$W/opA.boot1.stdout"
 start_seed 1 7101 7100 opA -denylist "$W/deny.txt"
-await "$W/opA.stdout" '^registry:'
+await "$W/opA.stdout" '^registry:' || { echo "FLOW 8: FAIL (operator A did not come back)"; exit 1; }
 echo "A: $(grep -iE 'denylist|purged' "$W/opA.stdout" | head -1)"
 
-echo "=== after takedown: A refuses, B still serves ==="
-$SILT swarm get "$LINK"  -o "$W/afterA.bin" -peers "$PEERA" -registry "$REGA" >"$W/getA.out" 2>&1 || true
-$SILT swarm get "$LINKB" -o "$W/afterB.bin" -peers "$PEERB" -registry "$REGB" >/dev/null 2>&1
-A_REFUSED=1; [ -f "$W/afterA.bin" ] && diff "$W/doc.bin" "$W/afterA.bin" >/dev/null 2>&1 && A_REFUSED=0
-B_SERVES=0;  diff "$W/doc.bin" "$W/afterB.bin" >/dev/null 2>&1 && B_SERVES=1
-echo "A objects now: $(find "$W/opA/objects" -type f 2>/dev/null | wc -l | tr -d ' ')  (purged)"
-echo "B objects now: $(find "$W/opB/objects" -type f 2>/dev/null | wc -l | tr -d ' ')  (intact)"
-if [ "$A_REFUSED" = 1 ] && [ "$B_SERVES" = 1 ]; then echo "FLOW 8: PASS (A refuses here, B unaffected — per-hash, per-operator, no global switch)"; else echo "FLOW 8: FAIL (A_REFUSED=$A_REFUSED B_SERVES=$B_SERVES)"; exit 1; fi
+echo "=== after takedown: A refuses that file and serves the other, B still serves ==="
+fetches "$OTHER" "$W/other.bin" "$PEERA" "$REGA" || { echo "FLOW 8: FAIL (A no longer serves the file nobody denied, so its refusal shows nothing)"; exit 1; }
+fetches "$LINK" "$W/doc.bin" "$PEERA" "$REGA" && { echo "FLOW 8: FAIL (A still serves the denied file)"; exit 1; }
+A_AFTER=$(objects opA); echo "A's stored pieces: $A_BEFORE before, $A_AFTER after"
+[ "$A_AFTER" -lt "$A_BEFORE" ] || { echo "FLOW 8: FAIL (A deleted nothing)"; exit 1; }
+fetches "$LINKB" "$W/doc.bin" "$PEERB" "$REGB" || { echo "FLOW 8: FAIL (B stopped serving a file only A denied)"; exit 1; }
+echo "FLOW 8: PASS (A refuses and deleted it, B is unaffected: per hash, per operator, no global switch)"

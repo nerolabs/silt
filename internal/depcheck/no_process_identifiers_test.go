@@ -102,7 +102,7 @@ var processVocabulary = []processTerm{
 		name: "issue or change-request reference",
 		re:   regexp.MustCompile(`#\d{2,}`),
 		why: "a number after a hash is an issue or pull-request in someone's tracker. Direction comes " +
-			"from docs/VISION.md, docs/TENETS.md and the release-candidate list, and from nothing else: a " +
+			"from docs/VISION.md and docs/TENETS.md, and from nothing else: a " +
 			"reader who has to open a tracker to understand a comment is reading a record this project " +
 			"deliberately does not keep. The canon's own numbered items — the immutables, the don'ts, the " +
 			"personas — are single digits or written out, so this pattern cannot reach them.",
