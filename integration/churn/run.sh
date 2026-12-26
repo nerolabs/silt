@@ -41,7 +41,8 @@ FILE_BYTES=${FILE_BYTES:-20000000}
 #  holders leave every stripe a live replica after any few kills (coverage stays
 #  correctly fine and no repair is forced — the small-swarm coverage cliff).
 REPLICATION=${REPLICATION:-1}
-STEP_WAIT=${STEP_WAIT:-120}       # per-kill wait for a repair sweep (2 * 60s cadence + margin)
+STEP_WAIT=${STEP_WAIT:-120}       # wait for the forced repair of phase 3b (2 * 60s cadence + margin)
+KILL_WAIT=${KILL_WAIT:-600}       # limit on the caretaker finishing its answer to one kill
 STEADY_WAIT=${STEADY_WAIT:-75}    # let the caretaker's first sweep pass before baseline
 SETTLE=${SETTLE:-25}              # after 'stripe repaired', let the re-seed land
 
@@ -50,6 +51,23 @@ objcount() { docker exec "$1" sh -c 'find /data/objects -type f 2>/dev/null | wc
 # Repair events are logged at -log info to <store>/debug.log (NOT stdout), same
 # as the NAT harness reads relay splices from there.
 care_count() { docker exec "$CARE_CID" sh -c "grep -c \"$1\" /data/debug.log 2>/dev/null || true" | tr -d ' \r\n'; }
+# Stripes the caretaker saw over the slack in its newest sweep, finished or not.
+# It repairs them only when the next sweep agrees, so these are owed a repair.
+care_pending() { docker exec "$CARE_CID" sh -c "awk '/stripe repair pending confirmation/{p++} /repair pass complete/{last=p; p=0} END{print last+p+0}' /data/debug.log 2>/dev/null" | tr -d ' \r\n'; }
+# Every object name on every live node that can hold a piece. A piece's file is named by its content.
+# A node that can't be listed fails the call: a short list would read as lost pieces.
+live_objects() {
+  local id
+  for id in "$SEED_CID" "$CARE_CID" "$FCARE_CID" "${ALIVE[@]}"; do
+    docker exec "$id" find /data/objects -type f || return 1
+  done | tr -d '\r' | sed 's|.*/||' | sort -u
+}
+# Stripes with more than n-k=6 pieces on no live node, from the file's own stripe map: the ones
+# nothing could rebuild. Prints the count; fails if a node could not be listed.
+lost_stripes() {
+  live_objects > /tmp/churn_live.txt || return 1
+  awk 'FILENAME==ARGV[1]{live[$1]=1; next} !($2 in live){gone[$1]++} END{for (s in gone) if (gone[s]>6) n++; print n+0}' /tmp/churn_live.txt /tmp/churn_layout.txt
+}
 care_last()  { docker exec "$CARE_CID" sh -c "grep \"$1\" /data/debug.log 2>/dev/null | tail -1" | tr -d '\r'; }
 cleanup() { [ "${KEEP:-0}" = 1 ] || dc down -v >/dev/null 2>&1 || true; }
 trap cleanup EXIT
@@ -162,8 +180,9 @@ else
   echo "FAIL: single-stripe file NOT bit-perfect after forced repair (got ${FGOT:-<none>} want $FWANT)"; pass=0
 fi
 
+# Convergent mode, so that adding the same bytes locally gives the same pieces and their stripe map.
 echo "== publish a ${FILE_BYTES}-byte file from an ephemeral client (keeps nothing) =="
-dc exec -T seed sh -c "head -c $FILE_BYTES /dev/urandom > /tmp/f.bin; sha256sum /tmp/f.bin | cut -d' ' -f1 > /tmp/f.sha; silt swarm add /tmp/f.bin -peers '$SEED_PEER' -registry '$SEED_REG' -replication $REPLICATION" >/tmp/churn_add.txt 2>&1
+dc exec -T seed sh -c "head -c $FILE_BYTES /dev/urandom > /tmp/f.bin; sha256sum /tmp/f.bin | cut -d' ' -f1 > /tmp/f.sha; silt swarm add /tmp/f.bin -peers '$SEED_PEER' -registry '$SEED_REG' -mode convergent -replication $REPLICATION" >/tmp/churn_add.txt 2>&1
 LINK=$(grep -oE 'silt:v1:[A-Za-z0-9_:-]+' /tmp/churn_add.txt | head -1)
 CARE=$(grep -oE 'siltcare:[A-Za-z0-9_:-]+' /tmp/churn_add.txt | head -1)
 WANT=$(dc exec -T seed cat /tmp/f.sha | tr -d '\r\n ')
@@ -171,6 +190,14 @@ echo "  link: ${LINK:-<none>}"
 echo "  care: ${CARE:-<none>}"
 echo "  want: ${WANT:-<none>}"
 [ -n "$LINK" ] && [ -n "$CARE" ] && [ -n "$WANT" ] || { echo "FAIL: publish did not yield link+care+hash"; cat /tmp/churn_add.txt; exit 1; }
+# "STRIPE PIECE" lines for the published file.
+dc exec -T seed sh -c "silt add /tmp/f.bin -store /tmp/layout -mode convergent >/dev/null 2>&1 && silt info '$CARE' -store /tmp/layout -shards" >/tmp/churn_info.txt 2>/tmp/churn_layout_err.txt \
+  || { echo "FAIL: could not read the published file's stripe map"; cat /tmp/churn_layout_err.txt; exit 1; }
+dc exec -T seed rm -rf /tmp/layout
+tr -d '\r' < /tmp/churn_info.txt | awk '/^stripe [0-9]+:/{s=$2+0; next} $NF ~ /^[0-9a-f]+$/ && length($NF)==64 && / (data|parity) /{print s, $NF}' > /tmp/churn_layout.txt
+want_pieces=$(sed -nE 's/^stripes: .*\(([0-9]+) data \+ ([0-9]+) parity.*/\1 \2/p' /tmp/churn_info.txt | awk '{print $1+$2}')
+[ -n "$want_pieces" ] && [ "$(wc -l < /tmp/churn_layout.txt | tr -d ' ')" = "$want_pieces" ] || { echo "FAIL: the stripe map lists $(wc -l < /tmp/churn_layout.txt | tr -d ' ') pieces, want ${want_pieces:-<unknown>}"; exit 1; }
+echo "  stripe map: $(cut -d' ' -f1 /tmp/churn_layout.txt | sort -u | wc -l | tr -d ' ') stripes, $(wc -l < /tmp/churn_layout.txt | tr -d ' ') pieces"
 
 echo "== phase 3: caretaker (holds the care link, runs the repair loop) =="
 export CARE_LINK="$CARE"
@@ -252,27 +279,61 @@ for w in $(awk -v n="$WAVES" 'BEGIN{for(i=1;i<=n;i++)print i}'); do
   prerepair=""
   while [ "${#ALIVE[@]}" -gt "$MIN_SURVIVORS" ]; do
     hv=$(heaviest_alive); victim="${hv% *}"; vobj="${hv##* }"
-    docker kill "$victim" >/dev/null 2>&1 || true
+    docker kill "$victim" >/dev/null || { echo "FAIL: could not kill holder ${victim:0:12}; its pieces would be counted as lost."; pass=0; break 2; }
     remove_alive "$victim"
     killed=$((killed + 1))
     prerepair=$(alive_total)
     echo "  killed holder ${victim:0:12} (held $vobj objects; #$killed killed, ${#ALIVE[@]} left); live-swarm objects now $prerepair"
-    echo "    waiting up to ${STEP_WAIT}s for a repair sweep…"
-    waited=0
-    while [ "$waited" -lt "$STEP_WAIT" ]; do
-      now=$(care_count 'stripe repaired')
-      if [ "${now:-0}" -gt "${before:-0}" ]; then forced=1; break; fi
+    # Wait for the caretaker to finish answering this kill before the next one.
+    # A repair takes two sweeps that agree, then a pass over every stripe. A kill
+    # that lands inside that pass takes pieces the repair is about to read, and
+    # the file is lost to the test's timing rather than to a repair defect. The
+    # first pass to finish may have started before the kill, so two must finish.
+    echo "    waiting up to ${KILL_WAIT}s for the caretaker to finish answering this kill…"
+    passes=$(care_count 'repair pass complete')
+    waited=0; answered=0
+    while [ "$waited" -lt "$KILL_WAIT" ]; do
+      done_passes=$(( $(care_count 'repair pass complete') - ${passes:-0} ))
+      if [ "$done_passes" -ge 2 ] && [ "$(care_pending)" = 0 ]; then answered=1; break; fi
       sleep 5; waited=$((waited + 5))
     done
-    [ "$forced" = 1 ] && break
+    now=$(care_count 'stripe repaired')
+    [ "${now:-0}" -gt "${before:-0}" ] && forced=1
+    if [ "$answered" != 1 ]; then
+      echo "FAIL: ${KILL_WAIT}s after a kill the caretaker had not finished answering it (passes=$done_passes pending=$(care_pending) repaired=${now:-0})."
+      finding_dump
+      pass=0; break 2
+    fi
     watching=$(care_count 'within repair slack')
     belowk=$(care_count 'repair below k')
-    # If we killed so hard that a stripe dropped below k reachable shards before a
-    # sweep could catch the repairable window, killing more only digs deeper. Stop.
-    if [ "${belowk:-0}" -gt "${bk_before:-0}" ]; then
-      echo "    ⚠ 'repair below k' — killed past the k-of-n floor before a repair sweep landed (over-killed)."
-      overkilled=1; break
+    if [ "$(care_count 'rebuilt shard hash mismatch')" -gt 0 ]; then
+      echo "FAIL: the caretaker rebuilt a shard whose bytes are not the committed ones."
+      finding_dump
+      pass=0; break 2
     fi
+    # One kill can take a stripe past what the code survives. The caretaker saying so is not
+    # evidence of it: broken repair or retrieval reads the same. So when the file can't be fetched,
+    # look for a stripe whose pieces really are gone.
+    if [ "${belowk:-0}" -gt "${bk_before:-0}" ]; then
+      GOT=$(fetch_sha)
+      [ -n "$GOT" ] || { sleep "$SETTLE"; GOT=$(fetch_sha); }
+      if [ -n "$GOT" ] && [ "$GOT" != "$WANT" ]; then
+        echo "FAIL: a fetch returned the wrong bytes (got $GOT want $WANT)."
+        finding_dump
+        pass=0; break 2
+      fi
+      if [ -z "$GOT" ]; then
+        lost=$(lost_stripes) || { echo "FAIL: could not list the pieces on every live node."; pass=0; break 2; }
+        if [ "$lost" -eq 0 ]; then
+          echo "FAIL: the file cannot be fetched, but every stripe still has enough pieces on live nodes."
+          finding_dump
+          pass=0; break 2
+        fi
+        echo "    ⚠ this kill left $lost stripe(s) with more than 6 pieces on no live node (over-killed)."
+        overkilled=1; forced=0; break
+      fi
+    fi
+    [ "$forced" = 1 ] && break
     echo "    still covered (watching=${watching:-0} belowk=${belowk:-0}) — killing another"
   done
 
