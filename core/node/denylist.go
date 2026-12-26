@@ -100,14 +100,16 @@ func (n *Node) chunkDenied(id ports.ChunkID) bool {
 	if err != nil {
 		return n.honoursTakedowns() // which file it belongs to is unknown, so it is withheld
 	}
-	if ok && n.isDenied(p.Root) {
-		return true // and it stays out of the index, from which this node names what it holds
-	}
 	delete(n.proofsUnread, id)
-	if ok {
-		n.proofMeta[id] = metaOf(p) // read after all, so the announce sweep can place it again
+	if !ok {
+		return false
 	}
-	return false
+	// Read after all. Indexed, the piece can be announced again, or purged if it is taken down. A
+	// proof whose piece is gone is not indexed, or this node would name itself as holding it.
+	if held, _ := n.store.Has(bg(), id); held {
+		n.proofMeta[id] = metaOf(p)
+	}
+	return n.isDenied(p.Root)
 }
 
 // honoursTakedowns reports whether this node takes anything down: a list of its own, or takedowns

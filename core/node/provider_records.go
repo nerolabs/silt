@@ -153,7 +153,16 @@ func (n *Node) holdsKey(key ports.Hash) bool {
 	// ~10^5 entries on every lookup while a node was still reloading or taking new pieces.
 	if n.heldKeys == nil || now >= n.heldKeysAt.Add(heldKeyIndexAge) {
 		idx := make(map[ports.Hash]bool, len(n.proofMeta))
+		denied := make(map[ports.Hash]bool)
 		for id, m := range n.proofMeta {
+			d, known := denied[m.Root]
+			if !known {
+				d = n.isDenied(m.Root)
+				denied[m.Root] = d
+			}
+			if d {
+				continue // taken down and not purged yet: refused when asked for, so not named here
+			}
 			idx[placementKey(m.Root, id, m.Column)] = true
 		}
 		n.heldKeys, n.heldKeysAt, n.heldKeysLen = idx, now, len(n.proofMeta)

@@ -272,11 +272,29 @@ func TestAPieceWhoseProofCannotBeReadIsWithheld(t *testing.T) {
 		t.Fatal("a failed deletion ended the withholding of a piece that is still here")
 	}
 	nd.store, nd.proofs = kept, held
-	// The proof is read after all and names a file taken down: still withheld, and not indexed.
+	// The proof is read after all and names a file taken down: still withheld, not named as held
+	// under its column either, and within the purge's reach.
 	nd.proofs = readable
-	if !nd.chunkDenied(ids[0]) || !nd.announceDenied(ids[0]) || len(nd.proofMeta) != 0 {
-		t.Fatal("a taken-down piece whose proof was read late is offered or indexed")
+	if !nd.chunkDenied(ids[0]) || !nd.announceDenied(ids[0]) || nd.holdsKey(colKey(deniedRoot, 0)) {
+		t.Fatal("a taken-down piece whose proof was read late is offered")
 	}
+	piece, _ := nd.store.Get(bg(), ids[0])
+	proof, _, _ := readable.Get(ids[0])
+	if nd.EnforceDenylist() != 1 {
+		t.Fatal("the purge missed a taken-down piece whose proof was read late")
+	}
+	// A proof left behind by a deletion that took only the piece says nothing is held.
+	if err := readable.Put(ids[0], proof); err != nil {
+		t.Fatal(err)
+	}
+	nd.noteUnreadProof(ids[0])
+	if nd.chunkDenied(ids[0]); len(nd.proofMeta) != 0 {
+		t.Fatal("a proof whose piece is gone was indexed")
+	}
+	if err := nd.store.Put(bg(), piece); err != nil {
+		t.Fatal(err)
+	}
+	nd.noteUnreadProof(ids[0])
 	// The disk recovers, and the file turns out to be one this node may serve.
 	nd.proofs = readable
 	nd.SetDenylist(denylist.New())
