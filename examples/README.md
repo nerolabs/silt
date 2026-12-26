@@ -18,8 +18,8 @@ from the docs walks them on one box. The GCP multi-machine field test lives in
 
 Starts three validators and a storage node on loopback, with the web UI on the first, and prints
 the UI's address and the commands to publish and fetch. Nothing leaves the machine; Ctrl-C stops
-it. `--check` publishes one file, fetches it back and exits. It uses `silt` from `PATH` if there is
-one, and builds it from the repository otherwise.
+it. `--check` publishes one file, fetches it back and exits. It builds `silt` from this repository. Each
+run starts a new, empty network, so a link from one run doesn't work on the next.
 
 ## Run them
 

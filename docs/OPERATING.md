@@ -168,7 +168,7 @@ value as `-ws-checkpoint HEIGHT:HASH`. Without it, the node stops, prints this r
 
 Each of the test network's six nodes serves a peer at most 2 MB a second, and 3 GB a day in all. A node started with
 `-serve-fetched` keeps the films it fetches and serves them to other viewers. It then announces
-itself as a holder of those films, so other nodes can see which films it has watched.
+itself as a holder of those films, so other nodes can see which films it has fetched.
 
 ## Letting others read but not write
 

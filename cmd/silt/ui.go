@@ -78,7 +78,7 @@ type uiServer struct {
 	floorBox      *floorBoxState // nil unless this daemon runs -floor-box
 	started       time.Time
 	peerCount     func() int
-	links         *linkbook.Book                       // client mode only (nil on a plain daemon)
+	links         *linkbook.Book                       // nil on a daemon without -library
 	carePublished bool                                 // daemon repairs content published through its own UI
 	careList      *careList                            // with carePublished: where UI publishes' care links are saved (carelist.go)
 	serveFetched  bool                                 // UI fetches are retained, hosted and announced (consumer==provider)
@@ -823,24 +823,18 @@ func privacyWithheldEconomySelf(full economySelf) economySelf {
 	}
 }
 
-// libraryView is the composition point for GET /api/library. The link is a permanent
-// retrieve-and-decrypt capability (core/link), so it takes the HEADER predicate: with the
-// privacy flag on, a reader that did not present the token in the Authorization header
-// gets every row rebuilt from the allow-list below — root, label, added, onChain,
-// fileSize — with linksWithheld on the document. A row's Link is a string that can never
-// legitimately be empty (link.Parse("") fails), so omitempty on it is a true absence.
+// libraryView is the composition point for GET /api/library. A link is a permanent
+// retrieve-and-decrypt capability (core/link), and a label is the operator's own note about a file,
+// so the rows go only to a reader that presented the token in the Authorization header. That is so
+// whatever -privacy says: that flag governs the node's counters, not the operator's files. Any
+// other reader learns whether this node keeps links and how many files the network lists.
 func (s *uiServer) libraryView(doc libraryDoc, auth readerAuth) libraryDoc {
-	if !(auth.privacy && !auth.tokenHeader) {
+	if auth.tokenHeader {
 		return doc
 	}
-	out := libraryDoc{ListingKnown: doc.ListingKnown, NetworkFiles: doc.NetworkFiles, OpaqueToYou: doc.OpaqueToYou, LinksWithheld: true}
-	out.Library = make([]libraryRow, 0, len(doc.Library))
-	for _, r := range doc.Library {
-		out.Library = append(out.Library, libraryRow{
-			Root: r.Root, Label: r.Label, Added: r.Added, OnChain: r.OnChain, FileSize: r.FileSize,
-		})
-	}
-	return out
+	// OpaqueToYou stays zero: against NetworkFiles it would count the saved links.
+	return libraryDoc{Library: []libraryRow{}, ListingKnown: doc.ListingKnown, NetworkFiles: doc.NetworkFiles,
+		LinksWithheld: true, KeepsLinks: doc.KeepsLinks}
 }
 
 // faucetInfo is the wire form of credit.FaucetStats. Configured false means the
@@ -2059,7 +2053,7 @@ func parseByteRange(spec string, size int64) (off, n int64, err error) {
 // each annotated with what the network/chain currently knows about that
 // root — so the library distinguishes "yours and available" from "yours
 // but the network seems to have lost it".
-// libraryRow is one saved link on GET /api/library. Link is the full silt:v1: handle —
+// libraryRow is one saved link on GET /api/library, served only to the token's holder. Link is the full silt:v1: handle —
 // the retrieve-and-decrypt capability — and is absent with libraryDoc.LinksWithheld when
 // the privacy clause fires (libraryView).
 type libraryRow struct {
@@ -2081,6 +2075,8 @@ type libraryDoc struct {
 	NetworkFiles  int          `json:"networkFiles"`
 	OpaqueToYou   int          `json:"opaqueToYou"`
 	LinksWithheld bool         `json:"linksWithheld,omitempty"`
+	// KeepsLinks is false on a node that saves no links, so the page says so and offers no form.
+	KeepsLinks bool `json:"keepsLinks"`
 }
 
 func (s *uiServer) apiLibrary(w http.ResponseWriter, r *http.Request) {
@@ -2123,13 +2119,15 @@ func (s *uiServer) apiLibrary(w http.ResponseWriter, r *http.Request) {
 			opaque++
 		}
 	}
-	doc := s.libraryView(libraryDoc{Library: rows, ListingKnown: listingKnown, NetworkFiles: networkTotal, OpaqueToYou: opaque}, s.readerAuthFor(r))
+	doc := s.libraryView(libraryDoc{Library: rows, ListingKnown: listingKnown, NetworkFiles: networkTotal, OpaqueToYou: opaque, KeepsLinks: s.links != nil}, s.readerAuthFor(r))
 	writeJSON(w, &doc)
 }
 
+var errNoLibrary = errors.New("this node doesn't save links; restart it with -library to keep a library here")
+
 func (s *uiServer) apiLibraryAdd(w http.ResponseWriter, r *http.Request) {
 	if s.links == nil {
-		httpError(w, 400, fmt.Errorf("no link book (client mode only)"))
+		httpError(w, 400, errNoLibrary)
 		return
 	}
 	root, err := s.links.Add(r.FormValue("link"), r.FormValue("label"))
@@ -2142,7 +2140,7 @@ func (s *uiServer) apiLibraryAdd(w http.ResponseWriter, r *http.Request) {
 
 func (s *uiServer) apiLibraryRemove(w http.ResponseWriter, r *http.Request) {
 	if s.links == nil {
-		httpError(w, 400, fmt.Errorf("no link book"))
+		httpError(w, 400, errNoLibrary)
 		return
 	}
 	if err := s.links.Remove(r.FormValue("root")); err != nil {

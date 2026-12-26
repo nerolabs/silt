@@ -6,8 +6,8 @@ silt is a peer-to-peer storage network. A file is encrypted on your machine, spl
 with redundancy, and spread across other people's nodes; the link you get is both its address and
 its key. Nodes that store pieces cannot read them. Any 10 of every 16 pieces rebuild the file, and a
 node that holds the file's care link repairs lost pieces as nodes come and go. Without a caretaker,
-the file lasts until more than 6 of any 16 pieces are gone. There is **no coin, no token and
-nothing to buy**: a small proof-of-storage chain keeps the shared registry honest. Nodes earn
+the file lasts until more than 6 of any 16 pieces are gone. There is **no coin, no tradeable
+token and nothing to buy**: a small proof-of-storage chain keeps the shared registry honest. Nodes earn
 credit by storing and serving: an accounting unit each node keeps, which can't be bought, sold or
 taken out of silt.
 
@@ -130,15 +130,15 @@ are RSA, and the section below says exactly what that does and doesn't expose.
 | | What it is | How silt differs |
 |---|---|---|
 | IPFS | Content-addressed sharing; files stay up while someone pins them | silt encrypts every file, erasure-codes it so it survives losing 6 of every 16 pieces, and pays nodes in credit for keeping and repairing it |
-| Filecoin | Paid storage deals, settled in its own cryptocurrency | silt has no token: storage is proven, not bought |
+| Filecoin | Paid storage deals, settled in its own cryptocurrency | silt has no tradeable token: storage is proven, not bought |
 | Storj | Paid cloud storage on community nodes, coordinated by central satellites | silt has no permanent coordinator (launch validators step aside once bonded storage outside them passes a bar its genesis sets: 2 TiB on Aslan) and no payment rail |
-| Sia | Encrypted, erasure-coded storage contracts, paid in its own cryptocurrency | silt has no token: nodes earn credit by storing and serving, and nothing is bought |
-| Swarm | Storage and bandwidth incentivised with a token on Ethereum | silt has no token and no external chain |
+| Sia | Encrypted, erasure-coded storage contracts, paid in its own cryptocurrency | silt has no tradeable token: nodes earn credit by storing and serving, and nothing is bought |
+| Swarm | Storage and bandwidth incentivised with a token on Ethereum | silt has no tradeable token and no external chain |
 | Chia | A cryptocurrency secured by proof of space and time | silt uses a proof of space and time to seat validators, but has no coin and is a storage network, not a currency |
 | Tahoe-LAFS | Encrypted, erasure-coded storage across servers you choose | silt is open to anyone, with an on-chain registry and repair economy |
 | Hyphanet (Freenet) | Anonymous publishing and retrieval through routed hops | silt keeps files alive deliberately rather than by popularity, and does not route for anonymity |
-| Arweave | Permanent storage, paid once up front in its own token | silt has no token; a file lasts while a caretaker keeps it repaired, not because it was paid for in advance |
-| Autonomi | Encrypted storage on a peer-to-peer network, paid once in its own token | silt has no token, and its validators are seated by proven storage on a chain rather than by payment |
+| Arweave | Permanent storage, paid once up front in its own token | silt has no tradeable token; a file lasts while a caretaker keeps it repaired, not because it was paid for in advance |
+| Autonomi | Encrypted storage on a peer-to-peer network, paid once in its own token | silt has no tradeable token, and its validators are seated by proven storage on a chain rather than by payment |
 
 ## What silt is
 

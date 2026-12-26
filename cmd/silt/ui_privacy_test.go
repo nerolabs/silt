@@ -151,13 +151,11 @@ func TestPrivacyEconomySelfIsAnAllowList(t *testing.T) {
 	}
 }
 
-// TestPrivacyLibraryLinkTakesTheHeaderPredicate is the Q4 split: a link is a permanent
-// capability, so a QUERY token does not unlock it, the HEADER token does, and with the
-// flag off it is published as before. The withheld rows are rebuilt from the allow-list.
+// TestPrivacyLibraryLinkTakesTheHeaderPredicate: a link is a permanent capability, so a QUERY token does not
+// unlock the library and the HEADER token does, with the privacy flag on or off.
 func TestPrivacyLibraryLinkTakesTheHeaderPredicate(t *testing.T) {
 	s := privacyServer(t, true)
-	dir := t.TempDir()
-	lb, err := linkbook.Open(filepath.Join(dir, "links.json"))
+	lb, err := linkbook.Open(filepath.Join(t.TempDir(), "links.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,31 +165,23 @@ func TestPrivacyLibraryLinkTakesTheHeaderPredicate(t *testing.T) {
 	}
 	s.links = lb
 
-	check := func(auth, query string, wantLink bool) {
+	check := func(auth, query string, wantRows int) {
 		t.Helper()
 		top := privacyGet(t, s, s.apiLibrary, "/api/library", auth, query)
 		var rows []map[string]json.RawMessage
-		if err := json.Unmarshal(top["library"], &rows); err != nil || len(rows) != 1 {
-			t.Fatalf("library rows = %s (err %v)", top["library"], err)
+		if err := json.Unmarshal(top["library"], &rows); err != nil || len(rows) != wantRows {
+			t.Fatalf("auth=%q query=%q privacy=%t: library = %s, want %d row(s) (err %v)", auth, query, s.privacy, top["library"], wantRows, err)
 		}
-		_, hasLink := rows[0]["link"]
-		_, marker := top["linksWithheld"]
-		if hasLink != wantLink || marker == wantLink {
-			t.Fatalf("auth=%q query=%q: link present=%v (want %v), linksWithheld present=%v", auth, query, hasLink, wantLink, marker)
-		}
-		if !wantLink {
-			for k := range rows[0] {
-				if !map[string]bool{"root": true, "label": true, "added": true, "onChain": true, "fileSize": true}[k] {
-					t.Fatalf("withheld row carries key %q outside the allow-list: %s", k, top["library"])
-				}
-			}
+		if _, marker := top["linksWithheld"]; marker == (wantRows > 0) {
+			t.Fatalf("auth=%q query=%q: linksWithheld present=%v with %d row(s)", auth, query, marker, wantRows)
 		}
 	}
-	check("", "", false)
-	check("", "?token=tok", false) // a URL token is a logged token; it cannot unlock a permanent capability
-	check("Bearer tok", "", true)
-	s.privacy = false
-	check("", "", true)
+	for _, on := range []bool{true, false} {
+		s.privacy = on
+		check("", "", 0)
+		check("", "?token=tok", 0) // a URL token is a logged token; it cannot unlock a permanent capability
+		check("Bearer tok", "", 1)
+	}
 }
 
 // TestPrivacyFlagRefusesAnythingButOnOrOff is S5: -privacy is a string flag accepting

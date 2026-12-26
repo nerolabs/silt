@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/nerolabs/silt/adapters/httpregistry"
@@ -53,10 +54,42 @@ func TestLibraryListingKnowledge(t *testing.T) {
 				if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil {
 					t.Fatal(err)
 				}
+				if !operator {
+					if len(doc.Library) != 0 || !doc.LinksWithheld || doc.OpaqueToYou != 0 || strings.Contains(w.Body.String(), "sample") {
+						t.Fatalf("a reader without the token learned about the library: %s", w.Body)
+					}
+					continue
+				}
 				if len(doc.Library) != 1 || doc.ListingKnown != tc.known || doc.Library[0].OnChain != tc.registered || doc.LinksWithheld == operator || (doc.Library[0].Link != "") != operator {
 					t.Fatalf("unexpected library state for operator=%t", operator)
 				}
 			}
 		})
+	}
+}
+
+// A node that saves no links must say so, so its page can explain that instead of offering a form
+// that always fails.
+func TestLibraryPageKnowsWhetherLinksAreKept(t *testing.T) {
+	b, err := linkbook.Open(t.TempDir() + "/links.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, links := range []*linkbook.Book{nil, b} {
+		s := uiServer{links: links, privacy: true, token: "test"}
+		w := httptest.NewRecorder()
+		s.apiLibrary(w, httptest.NewRequest("GET", "/api/library", nil))
+		var doc libraryDoc
+		if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc.KeepsLinks != (links != nil) {
+			t.Fatalf("keepsLinks = %t with library on = %t", doc.KeepsLinks, links != nil)
+		}
+	}
+	w := httptest.NewRecorder()
+	(&uiServer{}).apiLibraryAdd(w, httptest.NewRequest("POST", "/api/library/add", nil))
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "-library") {
+		t.Fatalf("add on a node without a library: %d %s", w.Code, w.Body)
 	}
 }

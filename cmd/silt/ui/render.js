@@ -16,6 +16,12 @@
   if (typeof module === "object" && module.exports) module.exports = api;
   root.siltRender = api;
 })(typeof self !== "undefined" ? self : this, function () {
+  // esc makes a string safe to place in markup. A filename, a label and an error message are all
+  // text someone else can choose.
+  function esc(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
   function fmtB(b) {
     b = Number(b) || 0;
     return b >= 1 << 30 ? (b / (1 << 30)).toFixed(2) + " GB"
@@ -97,7 +103,7 @@
   // LINK_WITHHELD_HINT: the library page's recovery text. The link is a permanent
   // decryption capability, so it is served only to a tab whose token arrived in the
   // Authorization header (the header-only predicate).
-  const LINK_WITHHELD_HINT = "link withheld — this node runs -privacy=on; open the UI from the URL the daemon printed (it carries your token), or run it with -privacy=off";
+  const LINK_WITHHELD_HINT = "your library is shown only to you — open the UI from the URL the daemon printed (it carries your token)";
 
   // libraryGetCell renders the action cell of one library row. Never emits a get button
   // whose data-link is undefined: on a document with linksWithheld the row has no link,
@@ -288,7 +294,7 @@
     el.hidden = !line;
   }
 
-  return { fmtB, fmtDur, withheld, statusCards, prereleaseBanner, otherValidatorWarning, publishingNotice, networkLine, showNetwork, observatoryTotals, servedCell, libraryGetCell,
+  return { esc, fmtB, fmtDur, withheld, statusCards, prereleaseBanner, otherValidatorWarning, publishingNotice, networkLine, showNetwork, observatoryTotals, servedCell, libraryGetCell,
     solvencyCell, economyObjects, marginCard, selfFundingCard, washCard, gossipCell,
     tierShareCell, edgeShareCell, WITHHELD_HINT, LINK_WITHHELD_HINT };
 });
