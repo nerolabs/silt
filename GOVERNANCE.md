@@ -13,8 +13,8 @@ immutable #6 in [docs/TENETS.md](docs/TENETS.md): core resolves hashes, never na
 
 ## The project publishes software. It does not run the network.
 
-AE Laboratories, the maintainer, writes and publishes source code. No
-individual is named as maintainer. There are
+AE Laboratories, the maintainer, writes and publishes source code. Andrew
+Edmond leads the project for it. There are
 no binary releases. For every network but one, that is all it does. It:
 
 - **runs no nodes** on any network but its own closed test network (below),
@@ -78,9 +78,47 @@ minimum-version notice. If they sign it at its enforcing level, validators
 stop accepting consensus messages from older versions after a grace period.
 It never installs anything, and storing, serving and fetching are untouched.
 
+## Who steers silt
+
+Andrew Edmond started silt, leads it, and has the final say on its direction.
+silt is looking for a **core technical group** to steer it with them. The group has no
+other members yet. The work is unpaid.
+
+Access is earned by work anyone can see, in three steps:
+
+1. **Contributor.** Anyone. Changes arrive as pull requests, and so do reviews of other
+   people's.
+2. **Reviewer.** Someone whose contributions or reviews have shown good judgment. A
+   reviewer's approval counts. A reviewer cannot merge.
+3. **Core group.** A reviewer invited by Andrew, and later by the group. Members merge
+   pull requests, prepare releases, and decide the project's direction together. When they
+   can't agree, Andrew decides.
+
+Two rules protect the code. The repository's settings will enforce the first before
+anyone else can merge:
+
+- **No change reaches `main` on one person's word.** Someone other than its author approves it.
+- **No release goes out on one person's word.** Two people in the group check the commit and approve the tag.
+
+They bind every member from the day they join. They bind Andrew's own changes and releases once the group has
+two members besides them, so that one absence can't stop a security fix. Until then, Andrew's changes go in
+as they do today.
+
+Members say what employer or client interest they have in silt. A member can step down at any time,
+and loses their access after six months without activity; they can ask for it back. Andrew or a majority of
+the group can remove a member, and says why in public unless that would harm someone.
+
+The core group is not a company, partnership or association. Members aren't employees or agents of
+AE Laboratories, can't make commitments for it, aren't paid and share in no revenue. Each decides
+what to work on, and when.
+
+AE Laboratories keeps the domain, the accounts and the demo network. None of this gives anyone power over
+a network they don't run: the group steers the source code, and each operator decides
+what to run.
+
 ## Contributing
 
 Anyone may contribute. Nothing reaches `main` without a pull request and
-green CI; the branch is protected to enforce both. The maintainer merges
-every pull request. There is no second human reviewer yet, and the branch
+green CI; the branch is protected to enforce both. Until the core group forms, the maintainer merges
+every pull request, there is no second human reviewer, and the branch
 rules do not require an approving review. See [CONTRIBUTING.md](CONTRIBUTING.md) for the flow.

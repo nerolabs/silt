@@ -46,9 +46,9 @@ branch is protected to enforce both.
    [docs/TENETS.md](docs/TENETS.md) and [docs/VISION.md](docs/VISION.md) still
    describe what the system does. They are the only two documents that govern
    this project; there are no others.
-4. **Merge.** The maintainer reads and merges every pull request. There is no
-   second human reviewer yet. Address any findings; the branch is then
-   squash-merged and deleted.
+4. **Merge.** The maintainer merges every pull request. There is no
+   second human reviewer yet: [who steers silt](GOVERNANCE.md#who-steers-silt)
+   says how to become one. Address any findings; the branch is then merged.
 
 ## Releasing
 
