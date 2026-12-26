@@ -175,7 +175,7 @@ func TestARefusedTakedownKeepsQueuedWork(t *testing.T) {
 	}
 	err := errNoAnswer
 	designee.ProposeRevocation([]ports.Hash{ports.HashBytes([]byte("never published"))}, nil, all, all, 0, func(e error) { err = e })
-	if err == nil || err == errNoAnswer {
+	if !errors.Is(err, chain.ErrRevokeUnknownRoot) {
 		t.Fatalf("premise: the takedown answered %v, want a refusal by its proposer's own rules", err)
 	}
 	if len(designee.pendingBondRegs) != 1 || len(designee.pendingEntries) != 1 {
