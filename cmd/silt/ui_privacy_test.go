@@ -151,9 +151,9 @@ func TestPrivacyEconomySelfIsAnAllowList(t *testing.T) {
 	}
 }
 
-// TestLibraryTakesTheHeaderPredicate: a link is a permanent capability, so a QUERY token does not
+// TestPrivacyLibraryLinkTakesTheHeaderPredicate: a link is a permanent capability, so a QUERY token does not
 // unlock the library and the HEADER token does, with the privacy flag on or off.
-func TestLibraryTakesTheHeaderPredicate(t *testing.T) {
+func TestPrivacyLibraryLinkTakesTheHeaderPredicate(t *testing.T) {
 	s := privacyServer(t, true)
 	lb, err := linkbook.Open(filepath.Join(t.TempDir(), "links.json"))
 	if err != nil {
