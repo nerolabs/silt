@@ -27,6 +27,7 @@ package node
 // half. This file holds the deletion.
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -228,6 +229,14 @@ func TestANodeWithoutADenylistAnnouncesWhileTheIndexLoads(t *testing.T) {
 	}
 }
 
+type undeletable struct{ ports.ChunkStore }
+
+func (undeletable) Delete(context.Context, ports.ChunkID) error { return errors.New("read-only disk") }
+
+type undeletableProofs struct{ ports.ProofStore }
+
+func (undeletableProofs) Delete(ports.ChunkID) error { return errors.New("read-only disk") }
+
 type unreadableProofs struct{ ports.ProofStore }
 
 func (unreadableProofs) Get(ports.ChunkID) (ports.StorageProof, bool, error) {
@@ -254,6 +263,19 @@ func TestAPieceWhoseProofCannotBeReadIsWithheld(t *testing.T) {
 	}
 	if !nd.chunkDenied(ids[0]) || !nd.announceDenied(ids[0]) {
 		t.Fatal("a piece whose file is unknown is offered by a node that takes files down")
+	}
+	// A deletion that fails leaves the piece in the store, so it stays withheld.
+	kept, held := nd.store, nd.proofs
+	nd.store, nd.proofs = undeletable{kept}, unreadableProofs{undeletableProofs{readable}}
+	nd.dropHosted(ids[0])
+	if !nd.chunkDenied(ids[0]) {
+		t.Fatal("a failed deletion ended the withholding of a piece that is still here")
+	}
+	nd.store, nd.proofs = kept, held
+	// The proof is read after all and names a file taken down: still withheld, and not indexed.
+	nd.proofs = readable
+	if !nd.chunkDenied(ids[0]) || !nd.announceDenied(ids[0]) || len(nd.proofMeta) != 0 {
+		t.Fatal("a taken-down piece whose proof was read late is offered or indexed")
 	}
 	// The disk recovers, and the file turns out to be one this node may serve.
 	nd.proofs = readable

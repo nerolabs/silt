@@ -1772,7 +1772,6 @@ func (n *Node) reloadProofBatch(keys []ports.ChunkID, from, loaded int, done fun
 func (n *Node) dropHosted(id ports.ChunkID) {
 	n.store.Delete(bg(), id)
 	delete(n.proofMeta, id)
-	delete(n.proofsUnread, id)
 	n.proofs.Delete(id)
 }
 
