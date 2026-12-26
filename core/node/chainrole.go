@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/fxamacker/cbor/v2"
@@ -1457,6 +1458,17 @@ func (n *Node) foldPeerBondRegs(b *chain.Block) {
 // proposeBlockAt is proposeBlock with an optional caller-supplied view (nil ⇒
 // derive from the round state, exactly as before).
 func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeID, quorum int, view *viewAt, done func(error)) {
+	// refused is called when this node's own rules refuse the block. The registrations and entries it
+	// carried were each valid alone, and one of them may be what the whole block's rules refuse, so
+	// none stays to be folded again at this head. A takedown the caller asked for is checked by
+	// nothing before the block is, so there it is the likelier fault: the queue stays, and if the
+	// fault is in the queue, the next block made of queued work alone finds it.
+	takedown := len(b.Revocations) > 0 || len(b.TakedownAuths) > 0
+	refused := func() {
+		if !takedown {
+			n.dropCommitted(b)
+		}
+	}
 	// `quorum` is the caller's floor only; the gather target is raised to
 	// max(caller's floor, Config.Quorum, RequiredQuorum) inside
 	// gatherTwoPhase, the one choke point every proposal path shares.
@@ -1536,6 +1548,16 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 			if err := chain.CheckEquivocation(&e, n.chainID(), n.eraFloor()); err != nil {
 				delete(n.slashQueued, e.CulpritID())
 				n.logf(ports.LogWarn, "dropping queued equivocation proof that is no longer admissible at this height", "culprit", e.CulpritID(), "height", e.A.Height, "err", err)
+				continue
+			}
+			// THE CULPRIT'S STANDING MOVES TOO. A strict chain refuses evidence against an identity
+			// that is not a qualified validator, and a culprit qualified when the proof was queued
+			// stops being one when its bond lapses or the validator set turns over. One such proof
+			// refused every block this node proposed until it restarted, and the culprit can send it
+			// to every anchor. Dropped, it can be queued again if the culprit bonds again.
+			if !n.chain.SlashAdmissible(e) {
+				delete(n.slashQueued, e.CulpritID())
+				n.logf(ports.LogInfo, "dropping queued slash proof this chain now refuses", "culprit", e.CulpritID())
 				continue
 			}
 			if chain.SlashesEncodedSize([]chain.Equivocation{e}) > chain.SlashesBytesCap {
@@ -1679,13 +1701,13 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 		// condition, not a permanent ceiling. See Chain.HeadCarrier.
 		b.LastCommit = n.chain.HeadCarrier()
 		if err := n.chain.PopulateEra4Roots(b); err != nil {
-			n.dropCommitted(b) // as at the local pre-check below
+			refused()
 			done(fmt.Errorf("propose: era-4 root population: %w", err))
 			return
 		}
 	} else if mv >= chain.BlockVersionStateRoot {
 		if err := n.chain.PopulateEra3Roots(b); err != nil {
-			n.dropCommitted(b) // as at the local pre-check below
+			refused()
 			done(fmt.Errorf("propose: era-3 root population: %w", err))
 			return
 		}
@@ -1697,10 +1719,7 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 	}
 	chain.Sign(b, n.signer)
 	if err := n.chain.ValidateProposal(b); err != nil {
-		// A block this node's own rules refuse would be refused again on every turn at this head.
-		// The registrations and entries it carried were each valid alone, and one of them may be what
-		// the whole block's rules refuse, so none stays to be folded again. Their owners resubmit.
-		n.dropCommitted(b)
+		refused()
 		done(fmt.Errorf("propose: local pre-check: %w", err))
 		return
 	}
@@ -2311,7 +2330,13 @@ func (n *Node) eraFloor() chain.EraFloor {
 // caller has verified e.
 func (n *Node) queueSlash(e chain.Equivocation) {
 	cid := e.CulpritID()
-	if n.chain == nil || n.chain.IsSlashed(cid) || n.slashQueued[cid] {
+	if n.chain == nil || n.chain.IsSlashed(cid) {
+		return
+	}
+	// One proof per culprit, unless the chain has stopped admitting the one held: then a proof it
+	// does admit takes its place.
+	held := slices.IndexFunc(n.pendingSlashes, func(p chain.Equivocation) bool { return p.CulpritID() == cid })
+	if n.slashQueued[cid] && (held < 0 || n.chain.SlashAdmissible(n.pendingSlashes[held])) {
 		return
 	}
 	if n.chain.StrictPayloads() {
@@ -2340,7 +2365,11 @@ func (n *Node) queueSlash(e chain.Equivocation) {
 		n.logf(ports.LogInfo, "slash proof this chain would refuse: not recorded", "culprit", cid)
 		return
 	}
-	n.pendingSlashes = append(n.pendingSlashes, e)
+	if held >= 0 {
+		n.pendingSlashes[held] = e
+	} else {
+		n.pendingSlashes = append(n.pendingSlashes, e)
+	}
 	n.slashQueued[cid] = true
 }
 
