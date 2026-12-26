@@ -1,0 +1,15 @@
+# Only what the build needs. Everything else in a working copy (local notes, stores, keys,
+# built binaries) stays out of the build context.
+*
+!go.mod
+!go.sum
+!LICENSE
+!NOTICE
+!adapters
+!cmd
+!core
+!internal
+!ports
+!sim
+!packaging
+!examples/try-a-local-network.sh

@@ -10,7 +10,9 @@
 #
 # It builds `silt` from this repository, so the network always runs the code you cloned.
 # Set SILT=/path/to/silt to use a binary you built yourself; outside a clone it falls back to
-# `silt` from PATH. Scratch state lives in $SILT_TRY_DIR (default: a fresh temporary directory).
+# `silt` from PATH. Set SILT_TRY_UI=ADDRESS:PORT to choose where the web UI listens; the container
+# image does, and sets SILT_TRY_CONTAINER so the printed commands work from outside it.
+# Scratch state lives in $SILT_TRY_DIR (default: a fresh temporary directory).
 #
 # The validators run the defended configuration — objective, bond-weighted consensus with
 # three launch anchors — with small bonds (8 MiB each) so a laptop seals them in seconds.
@@ -41,7 +43,9 @@ W="${SILT_TRY_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/silt-try.XXXXXX")}"
 PIDS=()
 cleanup() { for p in "${PIDS[@]:-}"; do kill "$p" 2>/dev/null; done; wait 2>/dev/null; }
 goodbye() {
-  trap - EXIT INT TERM; cleanup; echo; echo "The network has stopped. Its test data is in $W; delete that directory when you're done with it."; exit 130
+  trap - EXIT INT TERM; cleanup; echo
+  if [ -n "${SILT_TRY_CONTAINER:-}" ]; then echo "The network has stopped. Its test data is inside the container; remove the container to delete it."; exit 130; fi
+  echo "The network has stopped. Its test data is in $W; delete that directory when you're done with it."; exit 130
 }
 trap cleanup EXIT
 trap goodbye INT TERM
@@ -68,7 +72,7 @@ validator() { # validator NAME SEED ATTESTERS [extra flags…]
 echo "starting the network in $W …"
 # The UI's node keeps a library and cares for what it publishes. Both are off by default on a real
 # network, where they show other nodes, or whoever holds the disk, what you published or can read.
-validator a 9101 "$IDB,$IDC" -serve-registry 127.0.0.1:0 -ui 127.0.0.1:0 -library -care-published
+validator a 9101 "$IDB,$IDC" -serve-registry 127.0.0.1:0 -ui "${SILT_TRY_UI:-127.0.0.1:0}" -library -care-published
 PEERA=$(await "$W/a.out" '^peer:' 30 | awk '{print $2}') || exit 1
 validator b 9102 "$IDA,$IDC" -bootstrap "$PEERA"
 validator c 9103 "$IDA,$IDB" -bootstrap "$PEERA"
@@ -76,6 +80,8 @@ validator c 9103 "$IDA,$IDB" -bootstrap "$PEERA"
 PIDS+=($!)
 REG=$(await "$W/a.out" '^registry:' 30 | sed -E 's/.*serving ([^ ]+).*/\1/') || exit 1
 UI=$(await "$W/a.out" '^ui: http' 30 | awk '{print $2}') || exit 1
+# The UI answers only to a localhost name, whatever address it listens on.
+[ -z "${SILT_TRY_UI:-}" ] || UI="http://localhost:${SILT_TRY_UI##*:}/${UI#http://*/}"
 for n in b c store; do await "$W/$n.out" '^peer:' 30 >/dev/null || exit 1; done
 # The UI accepts a file only once the validators can issue publish tokens. Before that a publish
 # is refused, so the address is printed only after validator a logs that publishing is open.
@@ -93,17 +99,26 @@ if [ "$CHECK" = 1 ]; then
   echo "CHECK FAILED: the fetched file differs from the published one"; exit 1
 fi
 
+RUN="$SILT"; WHERE="on this machine"; FILES=""
+if [ -n "${SILT_TRY_CONTAINER:-}" ]; then
+  RUN="docker exec $SILT_TRY_CONTAINER silt"; WHERE="in this container"
+  FILES="
+  Those commands read and write files inside the container. Copy one in first with:
+    docker cp FILE $SILT_TRY_CONTAINER:/tmp/FILE
+  then use /tmp/FILE and /tmp/OUT in the commands above.
+"
+fi
 cat <<MSG
 
-silt is running on this machine: three validators and one storage node.
+silt is running $WHERE: three validators and one storage node.
 
   Open this in your browser:  $UI
 
 You don't need anything else. To use the command line instead:
 
-  Publish:    $SILT swarm add FILE -peers $PEERA -registry $REG
-  Fetch:      $SILT swarm get LINK -o OUT -peers $PEERA -registry $REG
-
+  Publish:    $RUN swarm add FILE -peers $PEERA -registry $REG
+  Fetch:      $RUN swarm get LINK -o OUT -peers $PEERA -registry $REG
+$FILES
 Each run starts a new, empty network, so a link from this one won't work on the next.
 Node logs are in $W. Press Ctrl-C to stop the network.
 MSG

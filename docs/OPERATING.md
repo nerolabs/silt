@@ -170,6 +170,30 @@ Each of the test network's six nodes serves a peer at most 2 MB a second, and 3 
 `-serve-fetched` keeps the films it fetches and serves them to other viewers. It then announces
 itself as a holder of those films, so other nodes can see which films it has fetched.
 
+## Running a node in Docker
+
+The image runs any silt command you give it. On Linux, use the host's network, so the node sees
+each peer's real address:
+
+```
+docker build -t silt https://github.com/nerolabs/silt.git
+docker run -d --name silt --network host -v silt-data:/data silt \
+  daemon -store /data/node -listen 0.0.0.0:4001 -capacity 2G …
+```
+
+- **Keep the volume.** `/data` holds the node's identity, its bond and the pieces it stores. A node
+  started without its volume comes back as a different node.
+- **The address rules need real addresses.** Docker Desktop on a Mac or Windows PC can hide who is
+  calling behind its own gateway address. `-writers` and `-serve-ip-rate` decide by address, so
+  there, run silt outside Docker if you rely on them.
+- **Without `--network host`,** publish the listen port under the same number (`-p 4001:4001`).
+  Peers dial back the port the node listens on.
+- **To reach the web UI,** add `-ui 127.0.0.1:8080` with `--network host`. The UI answers only
+  requests addressed to localhost.
+
+The process runs as user 10001, not root. A directory mounted in place of the volume must be
+writable by that user.
+
 ## Letting others read but not write
 
 `-writers` lists the addresses (IPs or CIDRs) that may write to your node. Anyone else can

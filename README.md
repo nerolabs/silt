@@ -32,6 +32,16 @@ That starts a small silt network on your own machine — three validators and a 
 loopback only — and prints the address of the web UI and the commands to publish and fetch. Ctrl-C
 stops it. You need Go 1.27.5 or newer to build it from source; there are no binary releases.
 
+Without Go, build and run the same network in Docker, then open the address it prints:
+
+```sh
+docker build -t silt https://github.com/nerolabs/silt.git
+docker run --rm -it -p 127.0.0.1:8080:8080 silt
+```
+
+Keep the `127.0.0.1:` in that command: it keeps the web UI on your own machine. To run a node on
+a real network from the image, see [Running a node in Docker](docs/OPERATING.md#running-a-node-in-docker).
+
 ## Break it
 
 silt makes three claims, stated so you can attack them in [`ADVERSARY.md`](ADVERSARY.md): a publish
