@@ -320,6 +320,9 @@ func cmdLs(args []string) error {
 	fs := flag.NewFlagSet("ls", flag.ExitOnError)
 	storeDir := fs.String("store", ".silt", "store directory")
 	fs.Parse(args)
+	if err := noStrayArgs(fs); err != nil {
+		return err
+	}
 	_, reg, err := openBackend(*storeDir)
 	if err != nil {
 		return err

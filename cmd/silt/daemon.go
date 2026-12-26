@@ -664,8 +664,13 @@ func cmdDaemon(args []string) error {
 	// derivation rather than a literal that drifts when the seal rate is re-measured.
 	// An EXPLICIT sub-floor -bond still refuses, which is the case that means what it
 	// says: an operator asked for a bond that earns no standing.
-	if bsz, err := parseSize(*bondSize); err == nil {
-		if eff, bondDefaulted := effectiveBondSize(bondSet, bsz, objectivePath, effFloor); bondDefaulted {
+	bondBytes, err := parseBond(*bondSize)
+	if err != nil {
+		return fmt.Errorf("-bond: %w", err)
+	}
+	{
+		if eff, bondDefaulted := effectiveBondSize(bondSet, bondBytes, objectivePath, effFloor); bondDefaulted {
+			bondBytes = eff
 			*bondSize = fmt.Sprintf("%d", eff)
 			fmt.Printf("bond: -bond defaulted to %d MiB for this untrusted (objective) swarm — the shipped default is below the anti-release floor armed above, and a bond under that floor earns NO standing. Override with -bond (an explicit bond below the floor is refused, not silently raised).\n", eff>>20)
 		}
@@ -756,7 +761,7 @@ func cmdDaemon(args []string) error {
 		cfg.MinBondBytes = effFloor
 		// Only a node that bonds can earn standing: a storage-only node (a -join joiner, say, which
 		// adopts the network's floor) registers no bond, so its -bond is not judged.
-		if bsz, _ := parseSize(*bondSize); bsz < effFloor && *lowbondPropose == "" && (*validator || *floorBox) {
+		if bondBytes < effFloor && *lowbondPropose == "" && (*validator || *floorBox) {
 			// Fail closed rather than let the operator run a validator that
 			// silently earns nothing — mirrors the -bond/-min-bond check below.
 			// -lowbond-propose is the one exception: that adversary exists to be
@@ -1741,10 +1746,10 @@ func cmdDaemon(args []string) error {
 		}
 		// Only an objective chain carries BondInits, so only there does a stacked bond's size face
 		// the strict-payload bound; a legacy (reputation) network never initializes one on chain.
-		if sz, perr := parseSize(*bondSize); perr == nil && sz > 0 && useObjective && *strictPayloads && (sz%(1<<20) != 0 || sz > 1<<40) {
+		if sz := bondBytes; sz > 0 && useObjective && *strictPayloads && (sz%(1<<20) != 0 || sz > 1<<40) {
 			return fmt.Errorf("-bond %s: on a strict-payloads network a stacked bond is a whole number of MiB, at most 1 TiB", *bondSize)
 		}
-		if sz, perr := parseSize(*bondSize); perr == nil && sz > 0 {
+		if sz := bondBytes; sz > 0 {
 			// A stacked (v6) plot: every layer on disk under <store>/plot/stack-<id>/, memory-mapped
 			// while the next is sealed; the chain walks its initialization through this node's
 			// proposals (core/node/stackedbond.go).
@@ -1767,7 +1772,7 @@ func cmdDaemon(args []string) error {
 		// (via proposeBlock) this validator registers its own bond live as it
 		// proposes. Must follow EnableBond so a bond exists to register.
 		if useObjective {
-			if bsz, _ := parseSize(*bondSize); bsz < minBondBytes {
+			if bondBytes < minBondBytes {
 				if *lowbondPropose == "" {
 					return fmt.Errorf("objective consensus requires -bond (%s) to clear -min-bond (%s)", *bondSize, *minBond)
 				}
@@ -2200,7 +2205,7 @@ func cmdDaemon(args []string) error {
 		reg = freg
 		fmt.Printf("registry: serving %s@https://%s (persisted in %s)\n", id, bound, *storeDir)
 	case *registryURL != "":
-		reg, err = openRegistry(*registryURL)
+		reg, err = openRegistries(*registryURL)
 		if err != nil {
 			return err
 		}
@@ -2982,14 +2987,6 @@ func startupBind(err error) error {
 	return err
 }
 
-func openRegistry(ref string) (ports.Registry, error) {
-	c, err := openRegistryClient(ref)
-	if err != nil {
-		return nil, err
-	}
-	return c, nil
-}
-
 // openRegistries opens a comma-separated list of registry refs. One ref is that
 // registry. Several are a set that starts at a random one, so publishers spread
 // over every listed registry and a publish moves past any that is down.
@@ -3020,6 +3017,11 @@ func openRegistryClient(ref string) (*httpregistry.Client, error) {
 		if err != nil {
 			return nil, fmt.Errorf("registry ref %q: %w", ref, err)
 		}
+		// The proof of identity is part of the TLS handshake, so over plain HTTP the ID would be
+		// checked against nothing.
+		if u, err := url.Parse(ref[at+1:]); err != nil || u.Scheme != "https" || u.Hostname() == "" {
+			return nil, fmt.Errorf("registry %q: after the ID comes https://host:port, as on the daemon's 'registry:' line", ref)
+		}
 		return httpregistry.NewPinnedClient(ref[at+1:], hostID), nil
 	}
 	// A bare https:// URL can't be verified without the host's identity to
@@ -3031,6 +3033,9 @@ func openRegistryClient(ref string) (*httpregistry.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("registry %q: %w", ref, err)
 	}
+	if u.Scheme != "http" {
+		return nil, fmt.Errorf("registry %q: want ID@https://host:port, the form the daemon prints on its 'registry:' line", ref)
+	}
 	// Plain HTTP proves nothing about who answers, so it stays on this computer.
 	if h := u.Hostname(); h != "localhost" {
 		if ip := net.ParseIP(h); ip == nil || !ip.IsLoopback() {
@@ -3038,6 +3043,14 @@ func openRegistryClient(ref string) (*httpregistry.Client, error) {
 		}
 	}
 	return httpregistry.NewClient(ref), nil
+}
+
+// parseBond reads -bond: a size, or 0 for no bond.
+func parseBond(s string) (int64, error) {
+	if strings.TrimSpace(s) == "0" {
+		return 0, nil
+	}
+	return parseSize(s)
 }
 
 // parseSize reads human sizes: 2G, 500M, 64K, or plain bytes.

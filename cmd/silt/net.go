@@ -39,6 +39,9 @@ func cmdNet(args []string) error {
 	size := fs.Int("size", 1<<20, "file size in bytes")
 	seed := fs.Int64("seed", 1, "seed for IDs and file content (network timing stays real)")
 	fs.Parse(args[1:])
+	if err := noStrayArgs(fs); err != nil {
+		return err
+	}
 
 	rng := rand.New(rand.NewSource(*seed))
 	cfg := node.DefaultConfig()

@@ -98,6 +98,7 @@ async function allRoots(u) {
   const rows = [];
   for (;;) {
     const doc = await (await fetch(`${u}/api/roots?limit=500&offset=${rows.length}`)).json();
+    if (Array.isArray(doc)) return doc; // an older daemon answers with the whole list at once
     const page = (doc && doc.rows) || [];
     rows.push(...page);
     if (!page.length || rows.length >= doc.total) return rows;

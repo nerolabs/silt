@@ -40,6 +40,9 @@ func cmdSim(args []string) error {
 	latMin := fs.Int("lat-min", 5, "min link latency, ms")
 	latMax := fs.Int("lat-max", 50, "max link latency, ms")
 	fs.Parse(args[1:])
+	if err := noStrayArgs(fs); err != nil {
+		return err
+	}
 
 	netCfg := simnet.Config{
 		LatencyMin: ports.Duration(*latMin) * ports.Millisecond,

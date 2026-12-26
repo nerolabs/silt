@@ -667,7 +667,7 @@ func (n *Node) fetchColumn(root ports.Hash, col int, ids []ports.ChunkID, done f
 // Trimming refs to k up front would make any k shards being unreachable a failure
 // the judge could have avoided by asking one more holder. The walk still traverses
 // as far as it must; it just stops paying once the need is met.
-func (n *Node) fetchStripeByColumn(root ports.Hash, refs []shardRef, enough func(fetched int) bool, sole soleCandidatePolicy, done func(unfetched []ports.ChunkID, usedDomains map[uint64]int)) {
+func (n *Node) fetchStripeByColumn(root ports.Hash, refs []shardRef, enough func(fetched int) bool, sole soleCandidatePolicy, arrived func(r shardRef, data []byte), done func(unfetched []ports.ChunkID, usedDomains map[uint64]int)) {
 	var unfetched []ports.ChunkID
 	usedDomains := map[uint64]int{}
 	fetched := 0
@@ -683,6 +683,14 @@ func (n *Node) fetchStripeByColumn(root ports.Hash, refs []shardRef, enough func
 		r := refs[i]
 		n.resolveProviders(colKey(root, r.pos), func(provs []ports.NodeID) {
 			n.fetchFromPolicy(r.id, provs, sole, func(ok bool) {
+				if ok && arrived != nil {
+					// Read now, in the turn it arrived. A user's fetch of the same file may hold the
+					// only copy, in scratch, and drops it when it ends.
+					c, err := (workingStore{n}).Get(bg(), r.id)
+					if ok = err == nil; ok {
+						arrived(r, c.Data)
+					}
+				}
 				if !ok {
 					unfetched = append(unfetched, r.id)
 				} else {

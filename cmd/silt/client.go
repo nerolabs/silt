@@ -137,7 +137,7 @@ func cmdClient(args []string) error {
 
 	var reg ports.Registry
 	if *registryURL != "" {
-		if reg, err = openRegistry(*registryURL); err != nil {
+		if reg, err = openRegistries(*registryURL); err != nil {
 			return err
 		}
 	}

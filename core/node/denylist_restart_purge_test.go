@@ -182,3 +182,35 @@ func TestUndeniedRestartPurgesNothing(t *testing.T) {
 		t.Fatalf("store holds %d chunks, want all 8 untouched", len(ids))
 	}
 }
+
+// Until the index is loaded the purge has not run, so the denied bytes are still in the store. The
+// node must already refuse them.
+func TestATakenDownPieceIsRefusedWhileTheIndexLoads(t *testing.T) {
+	var deniedRoot ports.Hash
+	deniedRoot[0] = 0x77
+	nd, _, deniedIDs := restartedHolder(t, deniedRoot, 2, 1)
+	dl := denylist.New()
+	dl.Add(deniedRoot)
+	nd.SetDenylist(dl)
+	nd.StartProofReload(nil)
+	if len(nd.proofMeta) != 0 {
+		t.Fatal("setup: the index is already loaded")
+	}
+	for _, id := range deniedIDs {
+		if !nd.chunkDenied(id) || nd.holdsKey(ports.Hash(id)) {
+			t.Fatalf("piece %s of a taken-down file is still offered before the index has loaded", id)
+		}
+	}
+}
+
+// A consume-only node refuses every fetch, so it must not say that it holds a piece.
+func TestAConsumeOnlyNodeClaimsNoPiece(t *testing.T) {
+	nd, _, ids := restartedHolder(t, ports.Hash{0x77}, 1, 0)
+	if !nd.holdsKey(ports.Hash(ids[0])) {
+		t.Fatal("setup: the node should hold the piece")
+	}
+	nd.SetFreeload(true)
+	if nd.holdsKey(ports.Hash(ids[0])) {
+		t.Fatal("a node that refuses to serve named itself as a provider")
+	}
+}

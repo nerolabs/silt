@@ -88,6 +88,9 @@ func advisoryKeygen(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := noStrayArgs(fs); err != nil {
+		return err
+	}
 	if *out == "" {
 		return errors.New("advisory keygen: -out is required")
 	}
@@ -149,6 +152,9 @@ func advisorySign(args []string) error {
 	grace := fs.Uint64("grace", 0, "blocks after commit before the enforce tier takes effect")
 	note := fs.String("note", "", "what the release fixes and where to get it")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := noStrayArgs(fs); err != nil {
 		return err
 	}
 	if *keyPath == "" || *chainHex == "" || *file == "" {
@@ -221,6 +227,9 @@ func advisoryShow(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := noStrayArgs(fs); err != nil {
+		return err
+	}
 	raw, err := os.ReadFile(*file)
 	if err != nil {
 		return err
@@ -247,6 +256,9 @@ func advisorySubmit(args []string) error {
 	api := fs.String("api", "", "a validator daemon's -ui address, e.g. http://127.0.0.1:8081")
 	token := fs.String("token", "", "that daemon's API token (<store>/ui-token)")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := noStrayArgs(fs); err != nil {
 		return err
 	}
 	if *file == "" || *api == "" || *token == "" {

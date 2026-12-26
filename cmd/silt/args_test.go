@@ -55,3 +55,28 @@ func TestAskingForHelpIsNotAnError(t *testing.T) {
 		}
 	}
 }
+
+// A bond that cannot be read stops the validator. It used to start with no bond at all.
+func TestABondIsReadOrRefused(t *testing.T) {
+	for in, want := range map[string]int64{"0": 0, " 0 ": 0, "8M": 8 << 20} {
+		if got, err := parseBond(in); err != nil || got != want {
+			t.Errorf("parseBond(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"50GB", "", "-1", "0x10"} {
+		if got, err := parseBond(in); err == nil {
+			t.Errorf("parseBond(%q) = %d, want a refusal", in, got)
+		}
+	}
+	if err := cmdDaemon([]string{"-store", t.TempDir(), "-listen", "127.0.0.1:0", "-mdns=false", "-validator", "-min-rep", "0", "-quorum", "0", "-bond", "50GB"}); err == nil || !strings.Contains(err.Error(), "-bond") {
+		t.Errorf("a daemon with -bond 50GB answered %v, want it refused", err)
+	}
+}
+
+// An option after a stray word is refused before anything is signed.
+func TestAdvisorySignRefusesAStrayWord(t *testing.T) {
+	err := advisorySign([]string{"-key", "k", "-chain-id", "c", "-file", "f", "-floor", "5", "-tier", "notice", "stray", "-floor", "10"})
+	if err == nil || !strings.Contains(err.Error(), "stray") {
+		t.Fatalf("got %v, want the stray word refused", err)
+	}
+}
