@@ -14,8 +14,8 @@ import (
 // ends a step that is still inside spec, so a slow-but-healthy commit is
 // reported as a failure — the registry's own budget names that consequence in
 // the comment above it. And it replaces a specific diagnosis with a generic one:
-// the registry is about to say "accepted but not committed within 6m0s — the
-// consensus gather did not finish; see the validators' -log debug", and the
+// the registry is about to say "accepted but not committed within 6m0s — no
+// block has carried it yet, and one still may; see the validators' -log debug", and the
 // caller instead hears "swarm operation timed out". A refusal that names the
 // wrong cause costs more than one that says nothing.
 //

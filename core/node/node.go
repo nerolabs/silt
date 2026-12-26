@@ -828,6 +828,11 @@ type Node struct {
 	// and using DHT routing. Exists so the economy scenario can watch
 	// leeches go broke.
 	freeload bool
+	// proofsLoading is set from StartProofReload until proofMeta holds every stored proof.
+	proofsLoading bool
+	// proofsUnread are the pieces whose stored proof that load could not read. Which file each
+	// belongs to is unknown, so a node that honours takedowns withholds them (denylist.go).
+	proofsUnread map[ports.ChunkID]bool
 	// ephemeral marks this node as a short-lived client (publish/fetch that
 	// keeps nothing): its outgoing messages are stamped so peers don't route
 	// to it. See ports.Message.Ephemeral.
@@ -1639,6 +1644,9 @@ func (n *Node) LoadProofs() {
 			n.logf(ports.LogInfo, "reloading storage proofs", "done", i, "total", total)
 		}
 		p, ok, gerr := n.proofs.Get(id)
+		if gerr != nil {
+			n.noteUnreadProof(id)
+		}
 		if gerr != nil || !ok {
 			continue // an unreadable/absent proof just re-announces under its bare id
 		}
@@ -1676,7 +1684,17 @@ const proofReloadBatch = 128
 // safe to make async — but a ONE-SHOT sweep has no next sweep to correct it. The
 // operator denylist purge is exactly that shape, and it silently purged nothing on
 // every restart until it was moved behind this callback.
-func (n *Node) StartProofReload(done func()) {
+//
+// If the stored proofs can't be listed, done fires then, so that nothing waiting on it is held up,
+// and once more when a later try has filled the index.
+func (n *Node) StartProofReload(done func()) { n.startProofReload(done, true) }
+
+// proofRelistEvery is how long a load that could not list the stored proofs waits to try again.
+const proofRelistEvery = 60 * ports.Second
+
+func (n *Node) startProofReload(done func(), first bool) {
+	n.proofsLoading = true
+	n.proofsUnread = nil
 	// Defer even Keys (a full store listing) off the startup path onto the
 	// loop.
 	n.clock.AfterFunc(0, func() {
@@ -1686,8 +1704,13 @@ func (n *Node) StartProofReload(done func()) {
 		if mi, ok := n.proofs.(ports.ProofMetaIndex); ok {
 			if metas, err := mi.Metas(); err == nil {
 				for id, m := range metas {
+					if m.Unreadable {
+						n.noteUnreadProof(id)
+						continue
+					}
 					n.proofMeta[id] = proofMeta{Root: m.Root, Index: m.Index, Total: m.Total, Column: m.Column}
 				}
+				n.proofsLoading = false
 				n.logf(ports.LogInfo, "reloaded storage proofs (index)", "count", len(metas))
 				if done != nil {
 					done()
@@ -1700,9 +1723,10 @@ func (n *Node) StartProofReload(done func()) {
 		keys, err := n.proofs.Keys()
 		if err != nil {
 			n.logf(ports.LogWarn, "proof reload failed", "err", err)
-			if done != nil {
-				done() // the index is as resident as it will get; sweepers must still run
+			if first && done != nil {
+				done() // the index is as resident as it is for now; sweepers must still run
 			}
+			n.clock.AfterFunc(proofRelistEvery, func() { n.startProofReload(done, false) })
 			return
 		}
 		n.reloadProofBatch(keys, 0, 0, done)
@@ -1720,6 +1744,9 @@ func (n *Node) reloadProofBatch(keys []ports.ChunkID, from, loaded int, done fun
 	}
 	for _, id := range keys[from:end] {
 		p, ok, gerr := n.proofs.Get(id)
+		if gerr != nil {
+			n.noteUnreadProof(id)
+		}
 		if gerr != nil || !ok {
 			continue // an unreadable/absent proof just re-announces under its bare id
 		}
@@ -1730,6 +1757,7 @@ func (n *Node) reloadProofBatch(keys []ports.ChunkID, from, loaded int, done fun
 		n.clock.AfterFunc(0, func() { n.reloadProofBatch(keys, end, loaded, done) })
 		return
 	}
+	n.proofsLoading = false
 	if loaded > 0 {
 		n.logf(ports.LogInfo, "reloaded storage proofs (lazy)", "count", loaded)
 	}
@@ -2517,8 +2545,8 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 		if n.liar {
 			_, ok = n.proofMeta[msg.ChunkID] // "of course I have it"
 		}
-		if n.chunkDenied(msg.ChunkID) {
-			ok = false // taken down: no longer available here
+		if n.freeload || n.chunkDenied(msg.ChunkID) {
+			ok = false // it would refuse the fetch: a consume-only node, or a piece taken down
 		}
 		n.reply(from, msg, ports.Message{Kind: ports.MsgHasChunkReply, Found: ok})
 	case ports.MsgChallenge:

@@ -111,7 +111,7 @@ func checkBountyDisclosureHeadroom(defaultChunk, minChunk int64) error {
 	if defaultChunk >= minChunk {
 		return nil
 	}
-	return fmt.Errorf("the publish default pays a ZERO repair bounty: pipeline.DefaultChunkSize is %d B but a non-zero base needs at least %d B (one shard of witnessed fetch, %d B, less the %d-byte tag — F1,). At a zero shipped base the publish warning's threshold is 0, so every publish reads as at-or-above it and the ZERO warning never fires again — a publisher would have no way to learn its object's repairs pay nothing. Re-derive the delivery price (credit.DeliveryBytesPerCredit); do NOT raise the chunk default, which moves the height-0 block hash",
+	return fmt.Errorf("the publish default pays a ZERO repair bounty: pipeline.DefaultChunkSize is %d B but a non-zero base needs at least %d B (one shard of witnessed fetch, %d B, less the %d-byte tag). At a zero shipped base the publish warning's threshold is 0, so every publish reads as at-or-above it and the ZERO warning never fires again — a publisher would have no way to learn its object's repairs pay nothing. Re-derive the delivery price (credit.DeliveryBytesPerCredit); do NOT raise the chunk default, which moves the height-0 block hash",
 		defaultChunk, minChunk, int64(credit.DeliveryBytesPerCredit), int64(crypto.Overhead))
 }
 

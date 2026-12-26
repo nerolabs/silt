@@ -100,7 +100,11 @@ func (s *Store) Metas() (map[ports.ChunkID]ports.ProofMeta, error) {
 		// In the directory, not in the log (a crash between a proof write and its record):
 		// read just this one.
 		p, ok, gerr := s.getLocked(id)
-		if gerr != nil || !ok {
+		if gerr != nil {
+			out[id] = ports.ProofMeta{Unreadable: true}
+			continue
+		}
+		if !ok {
 			continue
 		}
 		out[id] = ports.ProofMeta{Root: p.Root, Index: p.Index, Total: p.Total, Column: p.Column}
@@ -127,6 +131,9 @@ func (s *Store) writeIndexLocked(m map[ports.ChunkID]ports.ProofMeta) error {
 	defer os.Remove(tmp.Name())
 	w := bufio.NewWriterSize(tmp, 1<<20)
 	for id, meta := range m {
+		if meta.Unreadable {
+			continue // left out of the index, so the next load tries it again
+		}
 		if _, err := w.Write(encodeRecord(opPut, id, meta)); err != nil {
 			tmp.Close()
 			return err

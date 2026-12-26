@@ -27,11 +27,14 @@ import (
 // With `-listen ADDR` it also prints the `peer: ID@ADDR` bootstrap line.
 func cmdID(args []string) error {
 	fs := flag.NewFlagSet("id", flag.ExitOnError)
-	idSeed := fs.Int64("id-seed", 0, "derive the identity from a seed (default: the -store keyfile) — matches `silt daemon -id-seed`")
-	storeDir := fs.String("store", ".silt-daemon", "store directory holding identity.pem (matches `silt daemon -store`)")
+	idSeed := fs.Int64("id-seed", 0, "derive the identity from a seed (default: the -store keyfile) — matches 'silt daemon -id-seed'")
+	storeDir := fs.String("store", ".silt-daemon", "store directory holding identity.pem (matches 'silt daemon -store')")
 	listen := fs.String("listen", "", "if set, also print the peer: ID@ADDR bootstrap line for this address")
 	publishKey := fs.Bool("publish-key", false, "also print this node's publish (token-issuing) key as ID:HEX, the form -token-issuer-keys takes, minted under -store on first use as the daemon would, and its token-issuer ID, the form -token-issuers takes: the hash of its hybrid identity key, which signs its publish endorsements")
 	fs.Parse(args)
+	if err := noStrayArgs(fs); err != nil {
+		return err
+	}
 
 	var ident *identity.Identity
 	if *idSeed != 0 {

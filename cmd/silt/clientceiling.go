@@ -30,6 +30,9 @@ import (
 //
 //	ceiling = registry accept-to-commit budget + preCommitLegs x per-RPC worst case
 //
+// silt swarm add registers its entry after the capped operation, not in it, because a registry that is
+// busy at first may use that budget twice. The cap keeps the budget in it as headroom.
+//
 // Nothing in it is a literal except the leg count, which is named below.
 const preCommitLegs = 4 // bootstrap, issuer ranking, token gather, scatter+confirm
 

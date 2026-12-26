@@ -67,7 +67,7 @@ var (
 	ErrEntryRefused = errors.New("entry refused")
 	// ErrEntryRetryLater means a validator could not check the entry yet (a token signer's
 	// issuer key it does not hold, say): not a refusal, and the same entry may succeed on retry.
-	ErrEntryRetryLater = errors.New("entry not checked yet; retry")
+	ErrEntryRetryLater = errors.New("this validator can't take the entry yet; retry")
 	ErrStoreFull       = errors.New("store capacity exhausted")
 )
 
@@ -107,6 +107,7 @@ type CapacityReporter interface {
 type ProofMeta struct {
 	Root                 Hash
 	Index, Total, Column int
+	Unreadable           bool // a proof is stored, and could not be read: the other fields are empty
 }
 
 // ErrNoMetaIndex reports that a store has no complete proof-metadata index yet.

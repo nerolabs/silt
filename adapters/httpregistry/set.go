@@ -13,7 +13,8 @@ import (
 // to the next only while each answers ErrUnavailable; once one has accepted the
 // entry, the client waits on that registry's commit and never re-sends it
 // elsewhere. A refusal ends the publish, since every honest registry refuses the
-// same entry. Reads take the first registry that answers.
+// same entry. When all are unavailable and one says that will pass, the set asks them all again until
+// PublishCommitBudget runs out. Reads take the first registry that answers.
 //
 // Every validator's registry fronts the same chain, so which one a publisher uses
 // changes where its request lands, never what commits.
@@ -22,7 +23,10 @@ type Set struct {
 	accepted func(base string)
 }
 
-var _ ports.Registry = (*Set)(nil)
+var (
+	_ ports.Registry      = (*Set)(nil)
+	_ ports.AsyncRegistry = (*Set)(nil)
+)
 
 // NewSet orders clients starting at first (mod len), so publishers that each pick
 // a different first registry spread their load across all of them.
@@ -48,9 +52,13 @@ func NewSet(clients []*Client, first int) *Set {
 func (s *Set) OnAccepted(fn func(base string)) { s.accepted = fn }
 
 func (s *Set) Publish(ctx context.Context, e ports.Entry) error {
+	return whileBusy(ctx, func() error { return s.publishOnce(ctx, e) })
+}
+
+func (s *Set) publishOnce(ctx context.Context, e ports.Entry) error {
 	var errs []error
 	for _, c := range s.clients {
-		err := c.Publish(ctx, e)
+		err := c.publishOnce(ctx, e)
 		if err == nil || !errors.Is(err, ErrUnavailable) {
 			return err
 		}
@@ -69,6 +77,12 @@ func (s *Set) Lookup(ctx context.Context, root ports.Hash) (ports.Entry, bool, e
 		errs = append(errs, err)
 	}
 	return ports.Entry{}, false, errors.Join(errs...)
+}
+
+// LookupAsync is Lookup off the caller's thread, as Client.LookupAsync is: a registry that is down
+// must not hold a node's event loop while this one is asked and the next is tried.
+func (s *Set) LookupAsync(ctx context.Context, root ports.Hash, done func(ports.Entry, bool, error)) {
+	go func() { done(s.Lookup(ctx, root)) }()
 }
 
 func (s *Set) All(ctx context.Context) ([]ports.Entry, error) {

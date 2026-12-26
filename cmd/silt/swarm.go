@@ -70,7 +70,7 @@ func rankByCanonical(reachable, canon []ports.NodeID) []ports.NodeID {
 // issuersShortError is the publish refusal for a network that needs k issuer signatures and names
 // only n issuers. It wraps node.ErrTokenAcquire, which callers match on.
 func issuersShortError(k, n int) error {
-	return fmt.Errorf("%w: this network needs %d issuer signatures; only %d validators can issue so far (a fresh network opens to publishing once enough anchors have bonded; try again later)", node.ErrTokenAcquire, k, n)
+	return fmt.Errorf("%w: this network needs %d issuer signatures; only %d validators can issue so far (a fresh network opens to publishing once enough anchors have registered their publish keys; try again later)", node.ErrTokenAcquire, k, n)
 }
 
 func acquirePublishToken(nd *node.Node, validators []ports.NodeID, k int, mark func(string), cont func(*ports.PublishToken, error)) {
@@ -173,8 +173,13 @@ func acquirePublishToken(nd *node.Node, validators []ports.NodeID, k int, mark f
 // short-lived client node: join, do the thing, leave. The swarm keeps
 // the data; the client keeps nothing.
 func cmdSwarm(args []string) error {
+	const use = "usage: silt swarm add|get|holders|announcers|receipt ... -peers ID@ADDR[,...] -registry REF (each has -h for its options)"
 	if len(args) < 1 {
-		return fmt.Errorf("usage: silt swarm add|get|holders|announcers|receipt ... -peers ID@ADDR[,...] -registry URL")
+		return errors.New(use)
+	}
+	if isHelp(args[0]) {
+		fmt.Println(use)
+		return nil
 	}
 	switch args[0] {
 	case "add":
@@ -218,7 +223,7 @@ func swarmHolders(args []string) error {
 		return lerr
 	}
 	defer e.close()
-	reg, err := openRegistry(*regURL)
+	reg, err := openRegistries(*regURL)
 	if err != nil {
 		return err
 	}
@@ -286,7 +291,7 @@ func swarmAnnouncers(args []string) error {
 		}
 	}
 	defer e.close()
-	reg, err := openRegistry(*regURL)
+	reg, err := openRegistries(*regURL)
 	if err != nil {
 		return err
 	}
@@ -398,7 +403,7 @@ func swarmAdd(args []string) error {
 	allowPublisher := fs.Bool("allow-publisher", false, "record this node's durable Publisher identity on the entry (permanent linkage; off by default for privacy — prefer -token-quorum or an ungated publish)")
 	replication := fs.Int("replication", 0, "how many closest holders receive each chunk (0 = default). Parity across holders backstops copies, so even 1 is viable; a lower factor makes shard loss (and thus caretaker repair) reproducible on a small swarm")
 	saveToken := fs.String("save-token", "", "after acquiring a -token-quorum publish token, write it (CBOR) to this file so it can be RE-PRESENTED later with -use-token. A publish-token serial is single-use, so this is the seam that lets a harness drive the DOUBLE-SPEND rejection over the wire ")
-	chainIDHex := fs.String("chain-id", "", "this network's IDENTITY — the genesis block's hash, 64 hex chars, as the daemon prints it at start-up (`network: ... (genesis <hash>)`). A `swarm add` client holds no chain, so it cannot DERIVE which network it is on; this is how an operator tells it. ON THIS BUILD the value is carried and nothing blinds under it yet — the prepaid publish-credit lane binds it under M3. A wrong value can then only DENY this client its own token; it widens nothing any validator accepts. Empty = not declared")
+	chainIDHex := fs.String("chain-id", "", "the network's identity: its genesis hash, 64 hex characters, as 'silt chain-status' prints it. Tokens are bound to it. Normally this client reads it from its peers; set it to require a particular network")
 	useToken := fs.String("use-token", "", "ADVERSARY / TEST-HARNESS: publish carrying a token previously saved by -save-token, instead of minting a fresh one. Presenting the same token a second time re-uses its already-committed serial, which the chain rejects (ErrTokenSpent, double-spend). Never mint-once/publish-twice on a real network")
 	pos := parseFlexible(fs, args)
 	if len(pos) != 1 || *peers == "" || *regURL == "" {
@@ -468,6 +473,10 @@ func swarmAdd(args []string) error {
 	// file that cannot be stat'd prices the geometry alone.
 	warnBountyPrice(*chunkSize, fileSizeOrUnknown(f), os.Stderr)
 	var placed int
+	unconfirmed := false // the pieces are stored, and the registry did not confirm the entry
+	var staged ports.Entry
+	var distErr error
+	scattered := false
 	err = nil
 	if rerr := run(func(done func()) {
 		publish := func(tok *ports.PublishToken) {
@@ -505,12 +514,7 @@ func swarmAdd(args []string) error {
 			distribute := func(entry ports.Entry) {
 				e.nd.Distribute(entry, mf, false, func(p int, derr error) {
 					legs.mark("place")
-					// Publish only on a confirmed scatter; a failed one leaves the
-					// registry untouched so no dangling entry survives.
-					placed, err = pipeline.RegisterAfterDistribute(context.Background(), reg, entry, p, derr)
-					if derr == nil && err == nil {
-						legs.mark("commit")
-					}
+					placed, staged, distErr, scattered = p, entry, derr, true
 					done()
 				})
 			}
@@ -666,19 +670,34 @@ func swarmAdd(args []string) error {
 	}); rerr != nil {
 		return rerr
 	}
+	if err == nil && scattered {
+		// Publish only on a confirmed scatter; a failed one leaves the registry untouched so no
+		// dangling entry survives. It runs outside the operation above, whose ceiling could end it
+		// while the entry was still on its way, and with it the only copy of the link.
+		placed, err = pipeline.RegisterAfterDistribute(context.Background(), reg, staged, placed, distErr)
+		unconfirmed = distErr == nil && err != nil
+		if err == nil {
+			legs.mark("commit")
+		}
+	}
+	if e.networkOK {
+		h.Network = link.NetworkTag(e.network.ID) // the link names the network it was published on
+	}
+	if unconfirmed {
+		// The entry may have reached the validators and still commit, and this link holds the only
+		// key to the file. It goes to stderr: stdout carries a link only when the publish succeeded.
+		fmt.Fprintf(os.Stderr, "the pieces are stored, but the registration was not confirmed. If it completes, this link opens the file; keep it until you know:\n  %s\n", h)
+	}
 	if err != nil {
 		return err
 	}
 	if acceptedBy != "" {
 		fmt.Fprintf(os.Stderr, "publish accepted by registry %s\n", acceptedBy)
 	}
-	if e.networkOK {
-		h.Network = link.NetworkTag(e.network.ID) // the link names the network it was published on
-	}
 	fmt.Fprintf(os.Stderr, "scattered %d chunk replicas into the swarm; client keeps nothing\n", placed)
 	fmt.Fprintf(os.Stderr, "care link (repair rights, no decryption): %s\n", h.Care())
 	fmt.Fprintln(os.Stderr, "note: no caretaker is running for this content yet — its redundancy will")
-	fmt.Fprintln(os.Stderr, "decay as nodes churn. Run a daemon with -care <careLink> to repair it")
+	fmt.Fprintln(os.Stderr, "decay as nodes churn. Run a daemon with -care <careLink> -registry <ref> to repair it")
 	fmt.Fprintln(os.Stderr, "(a daemon started with -care-published also cares for what is published through its UI).")
 	fmt.Println(h)
 	return nil
@@ -706,7 +725,7 @@ func swarmGet(args []string) error {
 		return lerr
 	}
 	defer e.close()
-	reg, err := openRegistry(*regURL)
+	reg, err := openRegistries(*regURL)
 	if err != nil {
 		return err
 	}
@@ -764,8 +783,8 @@ func swarmGet(args []string) error {
 func swarmReceipt(args []string) error {
 	fs := flag.NewFlagSet("swarm receipt", flag.ExitOnError)
 	peers := fs.String("peers", "", "the serving peer, which also issues its retrieval tokens: ID@HOST:PORT (required)")
-	chainIDHex := fs.String("chain-id", "", "the network's identity: its genesis hash, 64 hex characters, as `silt status` on any node you run prints it. With it, this client verifies the issuer's committed key from the network's genesis (light verification) instead of needing a chain. Never take it from the peer you are paying")
-	lightCheckpoint := fs.String("light-checkpoint", "", "with -chain-id: HEIGHT:BLOCKHASH, an epoch boundary of the network past its hand-off, which this client then trusts WITHOUT checking it. Take it only from someone you trust as much as whoever gave you -chain-id, such as `silt status` on a node you run. Needed when this release has no checkpoint for the network and its launch trust has expired, or when this client has not verified anything for over 30 days. It cannot move a client back from what it has already verified")
+	chainIDHex := fs.String("chain-id", "", "the network's identity: its genesis hash, 64 hex characters, as 'silt chain-status' on any node you run prints it. With it, this client verifies the issuer's committed key from the network's genesis (light verification) instead of needing a chain. Never take it from the peer you are paying")
+	lightCheckpoint := fs.String("light-checkpoint", "", "with -chain-id: HEIGHT:BLOCKHASH, an epoch boundary of the network past its hand-off, which this client then trusts WITHOUT checking it. Take it only from someone you trust as much as whoever gave you -chain-id, such as 'silt chain-status -at HEIGHT' on a node you run. Needed when this release has no checkpoint for the network and its launch trust has expired, or when this client has not verified anything for over 30 days. It cannot move a client back from what it has already verified")
 	lightState := fs.String("light-state", "", "with -chain-id: the directory where this client remembers what it has verified (default: your user config directory, silt/light). Keep it: it is what stops a network's retired launch validators from showing this client a forged history")
 	increments := fs.Int64("increments", 1, " how many 256 KiB increments of <root-hash> this client received and content-verified from the peer — the cumulative count the session receipt acknowledges (one credit each; the face funds up to 50,000)")
 	pos := parseFlexible(fs, args)
@@ -889,7 +908,7 @@ const notBankedMarker = "delivery receipt was NOT banked by"
 // E -> key_E binding.
 var errNoCommittedDemandKeyBinding = errors.New(
 	"the issuer served no key that resolves against a committed E->key binding — either it has " +
-		"committed none (the binding needs an era-4/v5 chain: `silt status` shows the block era) " +
+		"committed none (the binding needs an era-4/v5 chain: `silt chain-status` shows the block era) " +
 		"or the keys it served are off-commitment")
 
 // demandKeyResolutionError says WHY a per-epoch demand-key resolution produced

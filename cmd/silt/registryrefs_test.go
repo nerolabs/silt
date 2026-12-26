@@ -27,3 +27,16 @@ func TestOpenRegistries(t *testing.T) {
 		t.Fatalf("a list with an unpinned https ref = %v, want it refused", err)
 	}
 }
+
+// The ID in ID@URL is proved inside the TLS handshake, so any other kind of address proves nothing.
+func TestAnIDInFrontOfAnUnprovableAddressIsRefused(t *testing.T) {
+	id := strings.Repeat("ab", 32)
+	for _, ref := range []string{id + "@http://192.0.2.10:8091", id + "@http://127.0.0.1:8091", id + "@127.0.0.1:8091", id + "@https://", id + "@", "ftp://127.0.0.1:1", "127.0.0.1:8091"} {
+		if _, err := openRegistries(ref); err == nil {
+			t.Errorf("%q was accepted", ref)
+		}
+	}
+	if _, err := openRegistries(id + "@https://192.0.2.10:8091," + id + "@https://192.0.2.11:8091"); err != nil {
+		t.Errorf("two pinned registries: %v", err)
+	}
+}

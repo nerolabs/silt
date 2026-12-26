@@ -172,10 +172,13 @@ func (n *Node) handleRepairClaim(from ports.NodeID, msg ports.Message) {
 		}
 		// (Re)acquire the manifest — mostly a local cache hit for a caretaker — then
 		// judge on the LAYOUT alone (the content keys stay sealed, M11).
-		n.fetchManifest(entry, func(ferr error) {
+		n.fetchManifestToKeep(entry, func(ferr error) {
 			if ferr != nil {
 				deny("manifest unreachable (transient)")
 				return
+			}
+			if opens, ok := n.careHandleThatOpens(entry); ok {
+				ch = opens
 			}
 			n.judgeRepairClaim(from, msg, signed, ch, entry, 0)
 		})
@@ -342,8 +345,8 @@ func (n *Node) judgeRepairClaim(from ports.NodeID, msg ports.Message, signed rep
 		}
 
 		// RETRIEVABILITY leg — challenge the named holder under an identity-bound
-		// seed. `reachable` counts survivors alive PLUS the freshly-placed target,
-		// feeding the rarest-shard bounty multiplier.
+		// seed. `reachable` counts the survivors in hand. The bounty is priced on those, the
+		// freshly placed target, and the rest of the stripe still served (countServed).
 		n.challengeHolderRetrievability(m, ch, claim, func(retrOK bool) {
 			n.logf(ports.LogDebug, "repair claim holder challenge",
 				"root", claim.Root, "holder", claim.Holder, "ok", retrOK)
@@ -364,8 +367,18 @@ func (n *Node) judgeRepairClaim(from ports.NodeID, msg ports.Message, signed rep
 						claim.Stripe, claim.ShardPos))
 					return
 				}
-				n.settleRepairVerdict(from, claim, p, shardBytes, reachable+1, decision)
-				n.reply(from, msg, ports.Message{Kind: ports.MsgRepairVote, OK: true})
+				var unvisited []shardRef
+				for _, r := range survivorRefs {
+					if survivors[r.pos] == nil {
+						unvisited = append(unvisited, r)
+					}
+				}
+				// The padding of a short stripe is never stored and never lost.
+				alive := reachable + 1 + (p.K - realData)
+				n.countServed(m.Root(), unvisited, func(more int) {
+					n.settleRepairVerdict(from, claim, p, shardBytes, alive+more, decision)
+					n.reply(from, msg, ports.Message{Kind: ports.MsgRepairVote, OK: true}) // only once it is paid
+				})
 			})
 		})
 	})
@@ -514,17 +527,22 @@ func (n *Node) fetchSurvivors(root ports.Hash, k int, refs []shardRef, done func
 		borrowed = append(borrowed, r.id)
 	}
 	enough := func(fetched int) bool { return k > 0 && fetched >= k }
-	n.fetchStripeByColumn(root, refs, enough, dialSoleCandidate, func(_ []ports.ChunkID, _ map[uint64]int) {
-		survivors := make(map[int][]byte, len(refs))
+	survivors := make(map[int][]byte, len(refs))
+	arrived := func(r shardRef, data []byte) {
+		// Trust a survivor only as far as its bytes hash to the id the manifest
+		// committed — a survivor whose bytes don't match isn't a survivor.
+		if ports.HashBytes(data) == r.id {
+			survivors[r.pos] = data
+		}
+	}
+	n.fetchStripeByColumn(root, refs, enough, dialSoleCandidate, arrived, func(_ []ports.ChunkID, _ map[uint64]int) {
+		// The walk stops at k. The positions past it that this node already has cost nothing to
+		// read, and each one counted lowers the bounty a stripe short of pieces would be paid.
 		for _, r := range refs {
-			c, err := n.store.Get(bg(), r.id)
-			if err != nil {
-				continue
-			}
-			// Trust a survivor only as far as its bytes hash to the id the manifest
-			// committed — a survivor whose bytes don't match isn't a survivor.
-			if ports.HashBytes(c.Data) == r.id {
-				survivors[r.pos] = c.Data
+			if survivors[r.pos] == nil {
+				if c, err := (workingStore{n}).Get(bg(), r.id); err == nil {
+					arrived(r, c.Data)
+				}
 			}
 		}
 		for _, id := range borrowed {
@@ -709,6 +727,20 @@ func (n *Node) careHandleFor(root ports.Hash) (link.CareHandle, bool) {
 	return link.CareHandle{}, false
 }
 
+// careHandleThatOpens returns the care link whose key opens entry's layout. A node can hold two
+// links for one file, one of them wrong (Care). The manifest must be in the store.
+func (n *Node) careHandleThatOpens(entry ports.Entry) (link.CareHandle, bool) {
+	for _, ch := range n.care {
+		if ch.Root != entry.Root {
+			continue
+		}
+		if _, err := pipeline.LoadLayout(bg(), n.store, entry, ch); err == nil {
+			return ch, true
+		}
+	}
+	return link.CareHandle{}, false
+}
+
 // maxLossSeen bounds Node.lossSeen; lossEvidenceWindow is how long a loss this node's
 // sweep observed stays evidence for a claim. A repair claim follows its loss within a
 // few sweeps; an hour leaves margin for a slow, deferred judgment and no more.
@@ -845,6 +877,32 @@ func (n *Node) priorLoss(claim repairproof.RepairClaim, claimant ports.NodeID, d
 		}
 		n.noneServes(claim, others, done)
 	})
+}
+
+// countServed reports how many of refs another node still holds. The caller has counted the good ones
+// this node holds, so one left in refs that is in its own store is damaged. A judge fetches only the k survivors it
+// needs to check a repair, so without asking about the rest it would price every repair as one of a
+// stripe about to be lost.
+func (n *Node) countServed(root ports.Hash, refs []shardRef, done func(int)) {
+	if !n.cfg.RepairEconomy {
+		done(0) // nothing is paid, so nothing is priced
+		return
+	}
+	served := 0
+	var next func(i int)
+	next = func(i int) {
+		if i == len(refs) {
+			done(served)
+			return
+		}
+		n.probeShard(refs[i].id, colKey(root, refs[i].pos), false, func(ok bool, _ map[uint64]bool, _ map[ports.NodeID]bool) {
+			if ok {
+				served++
+			}
+			next(i + 1)
+		})
+	}
+	next(0)
 }
 
 // noneServes asks each of peers, in order, whether it holds the claimed shard, and reports true

@@ -26,6 +26,7 @@ package node
 import (
 	"testing"
 
+	"github.com/nerolabs/silt/core/credit"
 	"github.com/nerolabs/silt/ports"
 )
 
@@ -246,9 +247,9 @@ func TestRepairJudge_ShortFinalStripeIsJudgeableAndPays(t *testing.T) {
 		t.Fatalf("an honest short-stripe repair was SLASHED (%d) — that is the REFUTED placement's failure mode: deleting the `present` pre-check routes a "+
 			"short-survivor TRANSIENT into Decide(false, …), which bond-slashes an honest paramedic", judge.Stats.FalseRepairSlashes)
 	}
-	if got := s.ledger.Balance(holder.ID()); got <= holderBalance {
-		t.Fatalf("holder balance did not rise: %d <= %d", got, holderBalance)
-	}
+	// Every other piece is served, so this is a routine repair and pays the base price. Neither the
+	// stripe's padding nor the pieces the judge didn't fetch are losses.
+	s.paidTheBasePrice(t, s.ledger.Balance(holder.ID())-holderBalance)
 	t.Logf("B: stripe %d has realData=%d of k=%d (n=%d), %d survivors obtainable — %d short of k — and it now judges and pays",
 		stripe, realData, k, nShards, supplied, k-supplied)
 }
@@ -405,4 +406,53 @@ func TestRepairJudge_ReleaseThatPaidNothingStaysPayable(t *testing.T) {
 			judge.Stats.BountyDuplicatePosition)
 	}
 	t.Logf("D control 2: a release that paid nothing out of an EMPTY escrow left the position payable; after re-endowment it paid %d", s.ledger.EscrowPaid(s.root))
+}
+
+// TestRepairJudge_ARoutineRepairPaysTheBasePrice: a judge that holds none of the stripe fetches only
+// the k pieces it needs. The ones it didn't fetch are still served, so they are not losses, and the
+// repair must not be paid as one of a stripe about to be lost.
+func TestRepairJudge_ARoutineRepairPaysTheBasePrice(t *testing.T) {
+	s := newRepairAdv(t, 1905)
+	s.fundEscrow(5_000_000)
+	judge, holder := s.careJudge(), s.nodes[9]
+	pos, id, leafIdx := s.parityTarget()
+	s.stageShardOn(judge, holder, id, pos, leafIdx)
+	for _, shard := range append(s.m.ChunkIDs(), s.m.ParityIDs()...) {
+		judge.dropHosted(shard)
+	}
+	s.sawLost(judge, 0, pos)
+	before := s.ledger.Balance(holder.ID())
+	s.deliverClaim(judge, s.nodes[2].ID(), repairClaimFor(s.root, 0, pos, id, holder.ID()))
+	if judge.Stats.BountiesReleased != 1 {
+		t.Fatalf("premise: %d bounties released, want 1", judge.Stats.BountiesReleased)
+	}
+	s.paidTheBasePrice(t, s.ledger.Balance(holder.ID())-before)
+}
+
+// paidTheBasePrice fails unless earned is the price of a repair to a stripe with no other loss. The
+// holder also earns a little for serving, so the bound above is the price with one more loss.
+func (s *repairAdv) paidTheBasePrice(t *testing.T, earned int64) {
+	t.Helper()
+	const shard = 524304
+	base := credit.RepairBounty(s.m.K, s.m.N, s.m.N, shard)
+	oneLost := credit.RepairBounty(s.m.K, s.m.N, s.m.N-1, shard)
+	if base == 0 || earned < base || earned >= oneLost {
+		t.Fatalf("a routine repair earned its holder %d credits, want at least the base price %d and less than %d", earned, base, oneLost)
+	}
+}
+
+// A piece the judge holds damaged, and nobody else holds, is lost, whatever its store says it has.
+func TestADamagedLocalPieceIsNotCountedAsServed(t *testing.T) {
+	s := newRepairAdv(t, 1906)
+	judge := s.careJudge()
+	id := ports.ChunkID(ports.HashBytes([]byte("held by nobody else")))
+	if err := judge.store.Put(bg(), ports.Chunk{ID: id, Data: []byte("held by nobody else")}); err != nil {
+		t.Fatal(err)
+	}
+	got := -1
+	judge.countServed(ports.HashBytes([]byte("another file")), []shardRef{{id: id}}, func(n int) { got = n })
+	s.sched.Run()
+	if got != 0 {
+		t.Fatalf("counted %d, want 0", got)
+	}
 }

@@ -23,6 +23,9 @@ func cmdTakedownReceipt(args []string) error {
 	curatorHex := fs.String("curator", "", "the curator whose listing to prove, hex (as the honouring node's log names it); empty for a takedown from before curators")
 	from := fs.Uint64("from", 0, "a checkpoint log size to prove consistency from (an earlier receipt's size); 0 proves from the empty log")
 	fs.Parse(args)
+	if err := noStrayArgs(fs); err != nil {
+		return err
+	}
 
 	root, err := parseRootHex(*rootHex)
 	if err != nil {
@@ -56,6 +59,9 @@ func cmdTakedownVerify(args []string) error {
 	storeDir := fs.String("store", ".silt-daemon", "store directory holding this replica's chain.cbor")
 	raw := fs.String("receipt", "", "the receipt, base64url as printed by an honouring node or takedown-receipt")
 	fs.Parse(args)
+	if err := noStrayArgs(fs); err != nil {
+		return err
+	}
 
 	b, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(*raw))
 	if err != nil {
