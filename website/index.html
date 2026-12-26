@@ -83,7 +83,7 @@
       <div class="layer">
         <div><div class="k">Encrypted at every level</div><h3>Ciphertext describing ciphertext</h3></div>
         <p>Chunks are encrypted. The manifest that reassembles them is itself
-        encrypted. The public name is thirty-two bytes that reveal nothing. The registry also shows a file's size, rounded up to whole chunks. To
+        encrypted. The public name is thirty-two bytes that reveal nothing. The registry also shows roughly how big the file is. To
         open a file you need a <b>link</b> — a key that travels between people, never through the network.</p>
       </div>
       <div class="layer">
@@ -107,7 +107,7 @@
         verify. Connections use the hybrid X25519 + ML-KEM-768 key exchange, and files
         are AES-256-GCM. The one classical part is the blind tokens, which are
         RSA: a quantum computer could forge them and publish on an open
-        network without an issuer's signature, but it could not link a publishing token to its publisher, and on a closed network every
+        network without the issuers' agreement, but it could not link a publishing token to its publisher, and on a closed network every
         entry also needs the issuers' hybrid endorsements. <a href='/docs#crypto'>What is post-quantum, exactly →</a></p>
       </div>
       <div class="layer">
@@ -151,8 +151,8 @@
     </div>
     <ul class="rules">
       <li><span><b>Pledge what you mean.</b> <span class="dim">Start a node with a fixed budget — <span class="mono">silt daemon -capacity 2G</span>. Every node keeps an estimate of the network's total size.</span></span></li>
-      <li><span><b>Serve, don't hoard.</b> <span class="dim">Serving earns <b>credit</b>: an accounting unit each node keeps for the bytes it has served. Publishing doesn’t need it. Paying for repairs with it is built, and off by default. It is not a currency — it can't be bought, sold or taken out of silt. A validator's seat comes from its storage bond, not from credit.</span></span></li>
-      <li><span><b>Prove you hold it.</b> <span class="dim">A validator proves its storage bond on chain, again and again. Drop the data and it has to rebuild the whole bond before the next proof, or its seat lapses.</span></span></li>
+      <li><span><b>Serve, don't hoard.</b> <span class="dim">Serving earns <b>credit</b>: an accounting unit each node keeps for the bytes it has served. You don’t need to have earned any to publish. Paying for repairs with it is built, and off by default. It is not a currency — it can't be bought, sold or taken out of silt. A validator's seat comes from its storage bond, not from credit.</span></span></li>
+      <li><span><b>Prove you hold it.</b> <span class="dim">A validator proves its storage bond on chain, again and again. Drop the data and it has to rebuild the whole bond in time for the next proof, or lose its seat when the last one expires.</span></span></li>
       <li><span><b>Never trust, always verify.</b> <span class="dim">Every shard is hash-checked on receipt; every block is checked by every node that keeps the chain. Lying wastes a round-trip, never corrupts data.</span></span></li>
     </ul>
   </div>

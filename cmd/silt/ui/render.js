@@ -310,7 +310,7 @@
   // fetchError says in plain words why a link opened nothing, where the node's own words don't.
   function fetchError(message) {
     return String(message).includes("root not in registry")
-      ? "This network has no file with that link. If the link is from an earlier run of the local demo, the file went when that run stopped: each run starts a new, empty network."
+      ? "This node could not find that file on its network. If the link is from an earlier run of the local demo, the file is gone: each run starts a new, empty network. Otherwise the registry may be out of reach for now, so try again."
       : String(message);
   }
 

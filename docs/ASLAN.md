@@ -31,9 +31,10 @@ Until then, flixz.com runs on the test network in
 ## What the hand-off bar does and does not buy
 
 Don't expect the hand-off while Aslan is a demo. At most 32 outside validators share the 2 TiB bar, so
-they need 64 GiB each on average, and sealing a bond that size takes about 130 GB of memory. Home
-machines can't do that. A few people with large machines can, and so can one well-funded person
-alone, for roughly €80–100 a month of disk, a machine that big to seal on, and a couple of days. After the hand-off,
+they need 64 GiB each on average. Sealing runs at a good speed only with about twice the bond in memory,
+130 GB here; with less it runs from disk, far slower, and nobody has sealed one that big yet. One
+well-funded person could still reach the bar alone, for roughly €80–100 a month of disk and a
+machine big enough to seal on. After the hand-off,
 every safety figure here is in counted weight: each bond at its size, except AE Laboratories'
 launch validators, counted together at under a third. Whoever holds a third of the
 counted weight can stall Aslan, and whoever holds more than two-thirds can also censor it. Capping

@@ -123,6 +123,7 @@ async function observeOnce() {
         allRoots(u),
         (await fetch(u + "/api/registry")).json(),
       ]);
+      if (!status || !status.network) throw new Error("no status"); // a busy node answers with an error
       return { u, status, roots, registry: registry||[] };
     } catch { return { u, dead: true }; }
   }));

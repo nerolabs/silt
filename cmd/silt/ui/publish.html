@@ -117,18 +117,20 @@ go.onclick = async () => {
 // A saved link is a key kept on this node's disk, so saving is offered and never done unasked. A node
 // started without -library keeps no links, and is not offered it.
 async function offerLibrary(j) {
+  // Taken before the wait: a second publish puts its own button here, and this link must not reach it.
+  const keep = document.getElementById("keep"), save = document.getElementById("save"), note = document.getElementById("savenote");
   try {
-    const lib = await (await fetch("/api/library")).json();
-    if (lib.keepsLinks !== true) return;
+    const r = await fetch("/api/library"), lib = await r.json();
+    if (!r.ok || lib.keepsLinks !== true || lib.linksWithheld) return;
   } catch { return; }
-  const save = document.getElementById("save"), note = document.getElementById("savenote");
-  document.getElementById("keep").hidden = false;
+  keep.hidden = false;
   save.onclick = async () => {
     save.disabled = true;
     const fd = new FormData(); fd.append("link", j.link); fd.append("label", j.name);
     try {
       const r = await fetch("/api/library/add", { method: "POST", body: fd });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+      const saved = await r.json().catch(() => ({}));
+      if (!r.ok || !saved.root) throw new Error(saved.error || "the node did not confirm it (" + r.status + ")");
       note.textContent = "Saved. Anyone who can read this node's disk can read the link.";
     } catch (e) {
       note.textContent = "Not saved: " + e.message;

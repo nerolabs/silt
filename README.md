@@ -134,7 +134,7 @@ are RSA, and the section below says exactly what that does and doesn't expose.
     formed, so against such an issuer blindness rests on those checks.
   - **Unforgeability is classical.** An adversary that can factor an issuer's RSA modulus, as a
     large quantum computer could, can compute the private key and mint tokens under it. On an open
-    network that lets it publish without an issuer's signature. On a closed network it can't publish:
+    network that lets it publish without the issuers' agreement. On a closed network it can't publish:
     there every entry also needs endorsements from the genesis-named issuers, each a hybrid
     signature checked against the issuer's identity, so publishing still needs a forged ML-DSA
     signature. Every closed network minted with this release's defaults (strict payloads) is of

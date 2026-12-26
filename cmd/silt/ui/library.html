@@ -58,12 +58,13 @@ async function refresh() {
     document.getElementById("contrib").textContent =
       s.capTotal > 0 ? "contributing " + fmtB(s.capUsed) + " / " + fmtB(s.capTotal)
                      : "no storage limit set";
-    const lib = await (await fetch("/api/library")).json();
+    const lr = await fetch("/api/library"), lib = await lr.json();
+    if (!lr.ok || !Array.isArray(lib.library)) return; // no answer is not an empty library
     const none = lib.keepsLinks === false;
     document.getElementById("nolibrary").hidden = !none;
     document.getElementById("addrow").style.display = none ? "none" : "";
     document.getElementById("lib").style.display = none ? "none" : "";
-    document.querySelector("#lib tbody").innerHTML = (lib.library||[]).map(f => {
+    document.querySelector("#lib tbody").innerHTML = lib.library.map(f => {
       const status = !lib.listingKnown
         ? '<span class="dim">registration unknown</span>'
         : f.onChain

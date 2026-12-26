@@ -97,7 +97,7 @@ siltcare:v1:<span class="o">&lt;root&gt;</span>:<span class="g">&lt;layout-key&g
   repair and audit) and a <b>content key</b> (the decryption material). Hand a
   caretaker the care link and they can keep your file durable without ever reading a
   byte of it. By default a caretaker repairs without being paid.</p>
-  <p>Nodes earn <b>credit</b> by serving bytes. Publishing doesn't need it. It is an accounting unit, not a
+  <p>Nodes earn <b>credit</b> by serving bytes. You don't need to have earned any to publish. It is an accounting unit, not a
   currency: it can't be bought or taken out of silt, and a node's balance starts again when it restarts.
   silt can also pay for repairs from a credit reserve each file holds. That is off by default
   (<span class="mono">-economy</span>).</p>
@@ -111,10 +111,10 @@ siltcare:v1:<span class="o">&lt;root&gt;</span>:<span class="g">&lt;layout-key&g
   <pre class="code">silt daemon -care CARE_LINK -bootstrap ID@HOST:PORT -registry ID@https://HOST:PORT \
   -store ~/silt-care -log info</pre>
   <p>It prints <span class="mono">caretaking</span> and the file's root once it has started. To see it work, look in
-  <span class="mono">~/silt-care/debug.log</span>: each check ends with
-  <span class="mono">repair sweep complete</span>, with the number of pieces and how many it could reach, and a rebuilt
-  group of pieces is logged as <span class="mono">stripe repaired</span>. It checks about once a minute, and rebuilds a group of 16
-  once more than two of its pieces are missing on two checks in a row.</p>
+  <span class="mono">~/silt-care/debug.log</span>: <span class="mono">repair sweep complete</span> gives the number of pieces it looked for and how many it could reach, and
+  <span class="mono">stripe repaired</span> means that it rebuilt pieces. A line with <span class="mono">skipped</span> or
+  <span class="mono">waiting</span> means that it could not check this time. It waits a minute between checks. When a group of pieces
+  has more than two missing on two checks in a row, it tries to rebuild them, and tries again if that fails.</p>
   <p>After a restart, the same command carries on. For several files, separate the care links with commas.
   A caretaker can't read the file, but other nodes can see that it looks after that root.</p>
 
