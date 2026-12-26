@@ -468,6 +468,7 @@ func swarmAdd(args []string) error {
 	// file that cannot be stat'd prices the geometry alone.
 	warnBountyPrice(*chunkSize, fileSizeOrUnknown(f), os.Stderr)
 	var placed int
+	unconfirmed := false // the pieces are stored, and the registry did not confirm the entry
 	err = nil
 	if rerr := run(func(done func()) {
 		publish := func(tok *ports.PublishToken) {
@@ -508,6 +509,7 @@ func swarmAdd(args []string) error {
 					// Publish only on a confirmed scatter; a failed one leaves the
 					// registry untouched so no dangling entry survives.
 					placed, err = pipeline.RegisterAfterDistribute(context.Background(), reg, entry, p, derr)
+					unconfirmed = derr == nil && err != nil
 					if derr == nil && err == nil {
 						legs.mark("commit")
 					}
@@ -666,14 +668,19 @@ func swarmAdd(args []string) error {
 	}); rerr != nil {
 		return rerr
 	}
+	if e.networkOK {
+		h.Network = link.NetworkTag(e.network.ID) // the link names the network it was published on
+	}
+	if unconfirmed {
+		// The entry may have reached the validators and still commit, and this link holds the only
+		// key to the file. It goes to stderr: stdout carries a link only when the publish succeeded.
+		fmt.Fprintf(os.Stderr, "the pieces are stored, but the registration was not confirmed. If it completes, this link opens the file; keep it until you know:\n  %s\n", h)
+	}
 	if err != nil {
 		return err
 	}
 	if acceptedBy != "" {
 		fmt.Fprintf(os.Stderr, "publish accepted by registry %s\n", acceptedBy)
-	}
-	if e.networkOK {
-		h.Network = link.NetworkTag(e.network.ID) // the link names the network it was published on
 	}
 	fmt.Fprintf(os.Stderr, "scattered %d chunk replicas into the swarm; client keeps nothing\n", placed)
 	fmt.Fprintf(os.Stderr, "care link (repair rights, no decryption): %s\n", h.Care())

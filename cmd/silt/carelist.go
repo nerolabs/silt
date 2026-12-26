@@ -124,6 +124,6 @@ func (s *uiServer) careForPublished(ch link.CareHandle) bool {
 			saved = false
 		}
 	}
-	s.onLoop(func() { s.nd.Care(s.reg, ch) })
+	s.tryLoop(func() { s.nd.Care(s.reg, ch) }) // the publish is done: a busy loop must not cost the user its link
 	return saved
 }

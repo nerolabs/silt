@@ -40,7 +40,17 @@ const repairProbeConcurrency = 32
 // that ARE near, its copies are invisible to provider walks.
 func (n *Node) Care(reg ports.Registry, ch link.CareHandle) {
 	n.reg = reg
-	n.care = append(n.care, ch)
+	// Once per file: a second handle would sweep the file twice in one tick, and the two sweeps
+	// that confirm a loss must be separated in time.
+	listed := false
+	for i := range n.care {
+		if n.care[i].Root == ch.Root {
+			n.care[i], listed = ch, true
+		}
+	}
+	if !listed {
+		n.care = append(n.care, ch)
+	}
 	if !n.repairRunning {
 		n.repairRunning = true
 		n.clock.AfterFunc(n.cfg.RepairInterval, n.repairTick)
@@ -764,7 +774,9 @@ func (n *Node) repairStripeFetch(m *manifest.Layout, p erasure.Params, stripeRef
 		// Build the stripe from whatever actually arrived.
 		shards := make([][]byte, p.N)
 		for _, r := range stripeRefs {
-			if c, err := n.store.Get(bg(), r.id); err == nil {
+			// workingStore, because a user's fetch of the same file may be running: the pieces it
+			// pulls are in scratch, and the fetch above counts them as arrived.
+			if c, err := (workingStore{n}).Get(bg(), r.id); err == nil {
 				shards[r.pos] = c.Data
 			}
 		}
@@ -793,7 +805,7 @@ func (n *Node) repairStripeFetch(m *manifest.Layout, p erasure.Params, stripeRef
 			}
 		}
 		n.Stats.Repairs++
-		n.logf(ports.LogInfo, "stripe repaired", "root", root, "missing", len(unfetched))
+		n.logf(ports.LogInfo, "stripe rebuilt", "root", root, "missing", len(unfetched))
 		missing := make(map[ports.ChunkID]bool, len(unfetched))
 		for _, id := range unfetched {
 			missing[id] = true
@@ -845,9 +857,16 @@ func (n *Node) repairStripeFetch(m *manifest.Layout, p erasure.Params, stripeRef
 			})
 		}
 
+		// "stripe repaired" means the rebuilt pieces are on nodes again, not only reconstructed.
+		reseeded := 0
 		var place func(i int)
 		place = func(i int) {
 			if i == len(toPlace) {
+				if reseeded == len(toPlace) {
+					n.logf(ports.LogInfo, "stripe repaired", "root", root, "placed", reseeded)
+				} else {
+					n.logf(ports.LogWarn, "stripe rebuilt but not all placed", "root", root, "placed", reseeded, "of", len(toPlace))
+				}
 				spread(0)
 				return
 			}
@@ -901,6 +920,7 @@ func (n *Node) repairStripeFetch(m *manifest.Layout, p erasure.Params, stripeRef
 					// name the holder and claim the bounty, verified by the quorum.
 					if placed > 0 || holder != (ports.NodeID{}) {
 						n.Stats.ShardsRebuilt++
+						reseeded++
 						n.emitRepairClaim(root, r, holder, auditable)
 					}
 					place(i + 1)

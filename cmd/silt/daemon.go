@@ -2271,6 +2271,9 @@ func cmdDaemon(args []string) error {
 		if writers != nil {
 			ui.writesRefused = tr.WritesRefused
 		}
+		if ch == nil && joinedID != (ports.Hash{}) {
+			ui.setNetwork(joinedDisplay, joinedID) // it keeps no chain to read its network from
+		}
 		for _, ref := range strings.Split(*registryURL, ",") {
 			if at := strings.Index(strings.TrimSpace(ref), "@"); at > 0 {
 				if rid, err := ports.ParseHash(strings.TrimSpace(ref)[:at]); err == nil {
@@ -2487,6 +2490,77 @@ func cmdDaemon(args []string) error {
 		nd.SetLiar(true) // ADVERSARY HARNESS: keep the proof tags, drop the bytes
 		fmt.Println("ADVERSARY: running as a PoR LIAR (keeps proof tags, drops shard bytes) — never honest")
 	}
+	// checkReachable runs when the node first has peers to ask: at the join, or, when every peer was
+	// down then, when the retry reaches one. A node behind NAT that skipped it would never look for
+	// a relay, and nobody could reach it until its next restart.
+	reachabilityAsked := false
+	checkReachable := func() {
+		if reachabilityAsked {
+			return
+		}
+		reachabilityAsked = nd.Table().Size() > 0
+		// Reachability (AutoNAT): ask a couple of known peers to dial us
+		// back. A public node advertises its direct address; a NATed one
+		// leans on the -relay-via relay, if given.
+		if helpers := nd.Table().Closest(nd.ID(), 3); len(helpers) > 0 {
+			nd.CheckReachability(helpers, func(reachable bool) {
+				switch {
+				case reachable:
+					if host, _, err := net.SplitHostPort(tr.Addr()); err == nil && net.ParseIP(host).IsLoopback() {
+						fmt.Println("reachability: local — nodes on this machine can dial this node; it is not on the internet")
+					} else {
+						fmt.Println("reachability: public — peers can dial this node directly")
+					}
+				case *relayVia != "":
+					fmt.Println("reachability: no peer could dial back — NATed; leaning on the -relay-via relay")
+					leanOnRelay(viaID, viaAddr, nil)
+				default:
+					// No relay configured — but the swarm gossips
+					// relay capability, so one may already be (or soon
+					// become) known. Adopt the first that shows up.
+					fmt.Println("reachability: no peer could dial back — this node looks NATed; watching the swarm for a gossiped relay (-relay-via RELAYID@HOST:PORT skips the wait)")
+					dlog("natted, watching for gossiped relay")
+					// De-herd: pick among the gossiped relays per node
+					// (min over H(self ‖ relayID), so a swarm spreads across its
+					// relays instead of every NATed pony adopting the lowest-ID
+					// relay for life), fail over past a relay that refuses
+					// registration, and commit to the one that registers
+					// (leanOnRelay then reconnects it with backoff for the node's
+					// lifetime, exactly as an explicit -relay-via would).
+					go func() {
+						refused := map[ports.NodeID]bool{}
+						for {
+							r, ok := pickRelay(id, tr.KnownRelays(), refused)
+							if !ok {
+								if len(refused) > 0 && len(tr.KnownRelays()) > 0 {
+									refused = map[ports.NodeID]bool{} // every known relay refused: retry them all
+								}
+								time.Sleep(5 * time.Second)
+								continue
+							}
+							fmt.Printf("relay: discovered %s@%s via gossip — leaning on it\n", r.ID, r.Addr)
+							dlog("gossiped relay adopted", "relay", r.ID, "addr", r.Addr)
+							result := make(chan error, 1)
+							leanOnRelay(r.ID, r.Addr, func(err error) { result <- err })
+							if err := <-result; err != nil {
+								refused[r.ID] = true
+								fmt.Printf("relay: %s refused registration (%v) — picking another\n", r.ID, err)
+								dlog("gossiped relay refused; re-picking", "relay", r.ID, "err", err)
+								continue
+							}
+							return
+						}
+					}()
+				}
+			})
+		} else if *relayVia != "" {
+			// Nobody to ask (a lone node bootstrapping into an empty
+			// swarm): assume the conservative answer and take the relay.
+			fmt.Println("reachability: no peers to check with — assuming NATed; leaning on the -relay-via relay")
+			reachabilityAsked = true // the answer is taken; a later peer must not start a second lean
+			leanOnRelay(viaID, viaAddr, nil)
+		}
+	}
 	loop.Post("bootstrap", func() {
 		// Self-heal if the join races a not-yet-listening bootstrap target: while
 		// the table stays empty, re-run the Kademlia join against the seeds so the
@@ -2494,70 +2568,12 @@ func cmdDaemon(args []string) error {
 		nd.StartBootstrapRetry(func(size int) {
 			fmt.Printf("re-bootstrapped: recovered from an empty routing table (%d table entries)\n", size)
 			dlog("re-bootstrapped from empty table", "table", size)
+			checkReachable()
 		})
 		nd.Bootstrap(seeds, func() {
 			fmt.Printf("bootstrapped (%d table entries)\n", nd.Table().Size())
 			dlog("bootstrapped", "table", nd.Table().Size())
-			// Reachability (AutoNAT): ask a couple of known peers to dial us
-			// back. A public node advertises its direct address; a NATed one
-			// leans on the -relay-via relay, if given.
-			if helpers := nd.Table().Closest(nd.ID(), 3); len(helpers) > 0 {
-				nd.CheckReachability(helpers, func(reachable bool) {
-					switch {
-					case reachable:
-						if host, _, err := net.SplitHostPort(tr.Addr()); err == nil && net.ParseIP(host).IsLoopback() {
-							fmt.Println("reachability: local — nodes on this machine can dial this node; it is not on the internet")
-						} else {
-							fmt.Println("reachability: public — peers can dial this node directly")
-						}
-					case *relayVia != "":
-						fmt.Println("reachability: no peer could dial back — NATed; leaning on the -relay-via relay")
-						leanOnRelay(viaID, viaAddr, nil)
-					default:
-						// No relay configured — but the swarm gossips
-						// relay capability, so one may already be (or soon
-						// become) known. Adopt the first that shows up.
-						fmt.Println("reachability: no peer could dial back — this node looks NATed; watching the swarm for a gossiped relay (-relay-via RELAYID@HOST:PORT skips the wait)")
-						dlog("natted, watching for gossiped relay")
-						// De-herd: pick among the gossiped relays per node
-						// (min over H(self ‖ relayID), so a swarm spreads across its
-						// relays instead of every NATed pony adopting the lowest-ID
-						// relay for life), fail over past a relay that refuses
-						// registration, and commit to the one that registers
-						// (leanOnRelay then reconnects it with backoff for the node's
-						// lifetime, exactly as an explicit -relay-via would).
-						go func() {
-							refused := map[ports.NodeID]bool{}
-							for {
-								r, ok := pickRelay(id, tr.KnownRelays(), refused)
-								if !ok {
-									if len(refused) > 0 && len(tr.KnownRelays()) > 0 {
-										refused = map[ports.NodeID]bool{} // every known relay refused: retry them all
-									}
-									time.Sleep(5 * time.Second)
-									continue
-								}
-								fmt.Printf("relay: discovered %s@%s via gossip — leaning on it\n", r.ID, r.Addr)
-								dlog("gossiped relay adopted", "relay", r.ID, "addr", r.Addr)
-								result := make(chan error, 1)
-								leanOnRelay(r.ID, r.Addr, func(err error) { result <- err })
-								if err := <-result; err != nil {
-									refused[r.ID] = true
-									fmt.Printf("relay: %s refused registration (%v) — picking another\n", r.ID, err)
-									dlog("gossiped relay refused; re-picking", "relay", r.ID, "err", err)
-									continue
-								}
-								return
-							}
-						}()
-					}
-				})
-			} else if *relayVia != "" {
-				// Nobody to ask (a lone node bootstrapping into an empty
-				// swarm): assume the conservative answer and take the relay.
-				fmt.Println("reachability: no peers to check with — assuming NATed; leaning on the -relay-via relay")
-				leanOnRelay(viaID, viaAddr, nil)
-			}
+			checkReachable()
 			// Start challenging peers' storage bonds (and refreshing our own
 			// standing): consensus writes are gated on earned, held storage.
 			// This comes BEFORE chain sync on purpose — a restarted node re-earns

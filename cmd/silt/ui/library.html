@@ -131,6 +131,7 @@ async function get(link, btn) {
     a.href = URL.createObjectURL(blob);
     a.download = (link.split(":")[2]||"file").slice(0,16) + ".bin";
     a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     btn.textContent = "✓ got";
   } catch (e) { btn.textContent = "✗ " + e.message; }
   setTimeout(() => { btn.disabled = false; btn.textContent = "get"; }, 2500);
