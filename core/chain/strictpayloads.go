@@ -224,6 +224,25 @@ func (cfg Config) strictSignerCap() int {
 	return strictUncappedSigners
 }
 
+// strictAnswer is the strict rule for one registration's possession answer. The block rule and the
+// check on a submitted registration share it, so a queue never holds one that no block may carry.
+func strictAnswer(r *BondReg) error {
+	if len(r.Answer) == 0 {
+		return nil
+	}
+	a, err := bond.DecodeAnswer(r.Answer)
+	if err != nil {
+		return fmt.Errorf("answer: %v", err)
+	}
+	if re, err := bond.EncodeAnswer(a); err != nil || !bytes.Equal(re, r.Answer) {
+		return errors.New("the answer is not in its canonical encoding")
+	}
+	if len(a.PK) != 0 && !bytes.Equal(a.PK, r.Validator) {
+		return errors.New("the answer names another key")
+	}
+	return nil
+}
+
 // strictPayload is a strict network's block-local rules: every field a stranger can fill is
 // verified structure, nothing is silently skipped, and every list has a cap. It runs on both
 // validation paths beside the other block-local rules.
@@ -289,19 +308,8 @@ func strictPayload(cfg Config, chainID ports.Hash, b *Block) error {
 	// Registrations: the possession answer decodes to exactly the bytes it was sent as, and names
 	// no key but the registrant's.
 	for i := range b.BondRegs {
-		r := &b.BondRegs[i]
-		if len(r.Answer) == 0 {
-			continue
-		}
-		a, err := bond.DecodeAnswer(r.Answer)
-		if err != nil {
-			return fmt.Errorf("%w: registration %d: answer: %v", ErrStrictPayload, i, err)
-		}
-		if re, err := bond.EncodeAnswer(a); err != nil || !bytes.Equal(re, r.Answer) {
-			return fmt.Errorf("%w: registration %d: the answer is not in its canonical encoding", ErrStrictPayload, i)
-		}
-		if len(a.PK) != 0 && !bytes.Equal(a.PK, r.Validator) {
-			return fmt.Errorf("%w: registration %d: the answer names another key", ErrStrictPayload, i)
+		if err := strictAnswer(&b.BondRegs[i]); err != nil {
+			return fmt.Errorf("%w: registration %d: %v", ErrStrictPayload, i, err)
 		}
 	}
 	// Stacked-plot steps: bounded in number; a commit carries no proof fields; a proof decodes to
