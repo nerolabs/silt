@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"math"
 	mathrand "math/rand/v2"
 	"net"
 	"net/http"
@@ -106,7 +107,7 @@ func cmdDaemon(args []string) error {
 	// community-run) — see the discovery package doc (Part A).
 	dnsSeed := fs.String("dns-seed", "", "domain whose TXT records list bootstrap peers")
 	mdns := fs.Bool("mdns", true, "announce and discover peers on the local network (LAN multicast); needs a non-loopback -listen")
-	denylistPath := fs.String("denylist", "", "operator takedown list: a file of denied root hashes to refuse to store/serve (you choose which lists to honor)")
+	denylistPath := fs.String("denylist", "", "a file of root hashes this node deletes and refuses to store or serve, one per line in hex; a blank line or one starting with # is skipped, and any other line that is not a root hash stops the node from starting")
 	honorCuratorsFlag := fs.String("honor-curators", "", "comma-separated curator IDs whose on-chain takedowns this node honours (drops and refuses the roots they list); \"self\" names this node. Anyone can be a curator, and each takedown names its curator and pays a fee, so following one is a choice of whose judgment to trust. Default: none — following the chain imposes no one's takedowns. The operator-local -denylist is always honoured")
 	honorRevocations := fs.Bool("honor-chain-revocations", false, "honour takedowns committed before curators existed (older chain eras only, which name no curator); on a current chain use -honor-curators")
 	revokeRoot := fs.String("revoke", "", "as a validator, list this root hash for takedown on chain once it is committed, signed by the curator key (-curator-key, default this node) and paid with a publish token where publishing needs one; honoured only by nodes that follow that curator (-honor-curators)")
@@ -213,6 +214,9 @@ func cmdDaemon(args []string) error {
 	carePublished := fs.Bool("care-published", false, "the daemon also repairs content published through its own UI. OFF by default because caring announces this node's durable identity as the new root's caretaker seconds after it commits, which links the publish to this node; hand the care link to another node to run -care instead")
 	economy := fs.Bool("economy", false, "pay for repairs: a node that takes in a rebuilt piece is paid from the file's own reserve, at a price the protocol sets. The node keeps a copy of the chain to judge claims. Off by default. Credits never give standing")
 	fs.Parse(args)
+	if err := noStrayArgs(fs); err != nil {
+		return err
+	}
 	var joinedID ports.Hash
 	var joinedDisplay string
 	var joinedParams *chain.ConsensusParams
@@ -611,9 +615,13 @@ func cmdDaemon(args []string) error {
 			epochSet = true
 		}
 	})
-	explicitFloor, ferr := parseSize(*minBondFloor)
-	if ferr != nil {
-		explicitFloor = 0
+	// 0 is "no floor"; anything else that is not a size is refused, never read as no floor.
+	var explicitFloor int64
+	if *minBondFloor != "0" {
+		var ferr error
+		if explicitFloor, ferr = parseSize(*minBondFloor); ferr != nil {
+			return fmt.Errorf("-min-bond-floor: %w, or 0 for no floor", ferr)
+		}
 	}
 	// objectivePath mirrors the decision made later for the chain config (see
 	// useObjective): objective fork-choice is the default for an untrusted
@@ -931,9 +939,11 @@ func cmdDaemon(args []string) error {
 		// or audit. Without it a disk full of chunks pins one full proof each in
 		// RAM and OOM-crash-loops the daemon (the field-corroborated fix).
 		var ps ports.ProofStore = pf
-		if budget, berr := parseSize(*proofCacheSize); berr != nil {
-			return berr
-		} else if budget > 0 {
+		if *proofCacheSize == "0" {
+			fmt.Println("proof-cache: OFF — every proof read stays in memory")
+		} else if budget, berr := parseSize(*proofCacheSize); berr != nil {
+			return fmt.Errorf("-proof-cache: %w", berr)
+		} else {
 			ps = proofcache.Open(pf, budget)
 			fmt.Printf("proof-cache: %s hot-proof RAM budget (rest page from disk to serve/audit)\n", *proofCacheSize)
 		}
@@ -2212,7 +2222,7 @@ func cmdDaemon(args []string) error {
 		dl := denylist.New()
 		if err := denylist.LoadInto(dl, f); err != nil {
 			f.Close()
-			return err
+			return fmt.Errorf("-denylist %s: %w", *denylistPath, err)
 		}
 		f.Close()
 		nd.SetDenylist(dl)
@@ -2275,13 +2285,7 @@ func cmdDaemon(args []string) error {
 		if ch == nil && joinedID != (ports.Hash{}) {
 			ui.setNetwork(joinedDisplay, joinedID) // it keeps no chain to read its network from
 		}
-		for _, ref := range strings.Split(*registryURL, ",") {
-			if at := strings.Index(strings.TrimSpace(ref), "@"); at > 0 {
-				if rid, err := ports.ParseHash(strings.TrimSpace(ref)[:at]); err == nil {
-					ui.registryValidators = append(ui.registryValidators, rid)
-				}
-			}
-		}
+		ui.registryValidators = registryIDs(*registryURL)
 		if _, ok := reg.(*chainhost.Host); ok {
 			// A UI publish on this validator is handed to every validator — this one included —
 			// from the publish client's throwaway identity, never from this node's.
@@ -3038,6 +3042,7 @@ func openRegistryClient(ref string) (*httpregistry.Client, error) {
 
 // parseSize reads human sizes: 2G, 500M, 64K, or plain bytes.
 func parseSize(s string) (int64, error) {
+	typed := s
 	s = strings.TrimSpace(strings.ToUpper(s))
 	mult := int64(1)
 	switch {
@@ -3050,9 +3055,10 @@ func parseSize(s string) (int64, error) {
 	case strings.HasSuffix(s, "K"):
 		mult, s = 1<<10, strings.TrimSuffix(s, "K")
 	}
-	var n int64
-	if _, err := fmt.Sscanf(s, "%d", &n); err != nil || n <= 0 {
-		return 0, fmt.Errorf("bad size %q (want e.g. 2G, 500M)", s)
+	// The whole of it must be a number: "50GB" read as far as it parses would pledge 50 bytes.
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n <= 0 || n > math.MaxInt64/mult {
+		return 0, fmt.Errorf("bad size %q (want a whole number with K, M, G or T, such as 500M or 2G)", typed)
 	}
 	return n * mult, nil
 }
@@ -3715,6 +3721,22 @@ func parseCheckpoint(s string) (uint64, ports.Hash, error) {
 // Four MiB leaves room for an ordinary block's payload proofs and the whole-set pre-images the
 // state-root recompute folds, well inside the 2 GiB the declared floor spec allows.
 const floorBoxWitnessBudgetBytes = 4 << 20
+
+// registryIDs returns the node IDs in a -registry value: the validators a publish asks for the
+// network's token quorum and signers.
+func registryIDs(refs string) []ports.NodeID {
+	var ids []ports.NodeID
+	for _, ref := range strings.Split(refs, ",") {
+		id, _, ok := strings.Cut(strings.TrimSpace(ref), "@")
+		if !ok {
+			continue
+		}
+		if rid, err := ports.ParseHash(id); err == nil {
+			ids = append(ids, rid)
+		}
+	}
+	return ids
+}
 
 // parseCurators reads -honor-curators: comma-separated curator IDs (hex), where "self" names this
 // node.

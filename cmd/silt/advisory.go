@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -64,7 +65,7 @@ This build is release %d.
 `
 
 func cmdAdvisory(args []string) error {
-	if len(args) == 0 {
+	if len(args) == 0 || isHelp(args[0]) {
 		fmt.Printf(advisoryUsage, release.Number)
 		return nil
 	}
@@ -183,6 +184,9 @@ func advisorySign(args []string) error {
 		t, terr := parseTier(*tier)
 		if terr != nil {
 			return terr
+		}
+		if uint64(*floor) > math.MaxUint32 {
+			return fmt.Errorf("-floor %d is not a release number: the largest is %d", *floor, uint32(math.MaxUint32))
 		}
 		s.Advisory = advisory.Advisory{Seq: *seq, Floor: uint32(*floor), Tier: t, GraceBlocks: *grace, Note: *note}
 	} else {

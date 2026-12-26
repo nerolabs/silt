@@ -113,6 +113,21 @@ func main() {
 	}
 }
 
+// noStrayArgs refuses words left over after the flags. Flag parsing stops at the first word that is
+// not a flag, so without this every option after a stray word would be dropped without a message,
+// a takedown list or a writer list included.
+func noStrayArgs(fs *flag.FlagSet) error {
+	if fs.NArg() == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s: %q is not an option, and everything after it would be ignored (a yes/no option takes its value with =, such as -mdns=false)", fs.Name(), fs.Arg(0))
+}
+
+// isHelp reports whether arg asks for a command's usage.
+func isHelp(arg string) bool {
+	return arg == "-h" || arg == "-help" || arg == "--help" || arg == "help"
+}
+
 // parseFlexible lets flags appear after the positional argument
 // (stdlib flag stops at the first non-flag): parse, keep the leading
 // positional, then parse the remainder as flags again.

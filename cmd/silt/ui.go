@@ -1747,6 +1747,10 @@ func (s *uiServer) apiPublish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer e.close()
+	if err := s.learnNetwork(e, run); err != nil {
+		httpError(w, 502, err)
+		return
+	}
 
 	// The network's publish token, when it requires one, acquired by the throwaway client
 	// before the content is staged: the entry then carries the token and no identity.
@@ -2257,6 +2261,31 @@ func (s *uiServer) apiAdvisory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"queued": true, "seq": adv.Advisory.Seq, "floor": adv.Advisory.Floor})
+}
+
+// learnNetwork gives the publish client e the network's genesis when this node could not. The client
+// joins through this node, and one that keeps no chain (a storage node, or silt client) serves no
+// genesis, so without this it could bind no publish token and collect no endorsement. The validators
+// behind -registry are asked instead. An answer for another network than the one this node is on is
+// refused.
+func (s *uiServer) learnNetwork(e *ephemeral, run func(fn func(done func())) error) error {
+	if e.networkOK || len(s.registryValidators) == 0 {
+		return nil
+	}
+	if err := run(func(done func()) {
+		e.nd.FetchNetworkIdentity(s.registryValidators, func(pn node.PeerNetwork, err error) {
+			if err == nil {
+				e.network, e.networkOK = pn, true
+			}
+			done()
+		})
+	}); err != nil {
+		return err
+	}
+	if mine, known := s.currentNetworkID(); known && e.networkOK && e.network.ID != mine {
+		return fmt.Errorf("the registry is on another network (%s) than this node (genesis %x)", e.network.Display, mine[:6])
+	}
+	return nil
 }
 
 // publishToken acquires, through the publish client e, the publish token the network requires,

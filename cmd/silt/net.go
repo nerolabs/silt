@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"math/rand"
@@ -25,8 +26,13 @@ import (
 // every node gets its own event loop, wall clock, and listener; the
 // core code is byte-for-byte the same code the simulator runs.
 func cmdNet(args []string) error {
+	const use = "usage: silt net demo [-nodes N] [-size B] [-seed S]"
+	if len(args) > 0 && isHelp(args[0]) {
+		fmt.Println(use)
+		return nil
+	}
 	if len(args) < 1 || args[0] != "demo" {
-		return fmt.Errorf("usage: silt net demo [-nodes N] [-size B] [-seed S]")
+		return errors.New(use)
 	}
 	fs := flag.NewFlagSet("net demo", flag.ExitOnError)
 	nNodes := fs.Int("nodes", 5, "number of nodes (each with a real TCP listener)")

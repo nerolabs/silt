@@ -173,8 +173,13 @@ func acquirePublishToken(nd *node.Node, validators []ports.NodeID, k int, mark f
 // short-lived client node: join, do the thing, leave. The swarm keeps
 // the data; the client keeps nothing.
 func cmdSwarm(args []string) error {
+	const use = "usage: silt swarm add|get|holders|announcers|receipt ... -peers ID@ADDR[,...] -registry REF (each has -h for its options)"
 	if len(args) < 1 {
-		return fmt.Errorf("usage: silt swarm add|get|holders|announcers|receipt ... -peers ID@ADDR[,...] -registry URL")
+		return errors.New(use)
+	}
+	if isHelp(args[0]) {
+		fmt.Println(use)
+		return nil
 	}
 	switch args[0] {
 	case "add":

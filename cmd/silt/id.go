@@ -32,6 +32,9 @@ func cmdID(args []string) error {
 	listen := fs.String("listen", "", "if set, also print the peer: ID@ADDR bootstrap line for this address")
 	publishKey := fs.Bool("publish-key", false, "also print this node's publish (token-issuing) key as ID:HEX, the form -token-issuer-keys takes, minted under -store on first use as the daemon would, and its token-issuer ID, the form -token-issuers takes: the hash of its hybrid identity key, which signs its publish endorsements")
 	fs.Parse(args)
+	if err := noStrayArgs(fs); err != nil {
+		return err
+	}
 
 	var ident *identity.Identity
 	if *idSeed != 0 {
