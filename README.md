@@ -39,7 +39,9 @@ docker build -t silt https://github.com/nerolabs/silt.git
 docker run --rm -it -p 127.0.0.1:8080:8080 silt
 ```
 
-Keep the `127.0.0.1:` in that command: it keeps the web UI off your local network. Other
+Keep the `127.0.0.1:` in that command: it keeps the web UI off your local network. (Docker Engine
+before version 28 can still let a machine on the same network segment reach it.) Don't run the demo
+with `--network host`, which would open the UI to your network. Other
 containers on the same Docker network can still read it, so don't start the demo beside containers
 you don't trust. If port 8080 is taken, use `-p 127.0.0.1:9000:8080` and put 9000 in the address it
 prints. To run a node on a real network from the image, see [Running a node in Docker](docs/OPERATING.md#running-a-node-in-docker).

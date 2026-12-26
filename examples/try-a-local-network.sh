@@ -12,7 +12,8 @@
 # Set SILT=/path/to/silt to use a binary you built yourself; outside a clone it falls back to
 # `silt` from PATH. Set SILT_TRY_UI=ADDRESS:PORT to choose where the web UI listens; the container
 # image does, and sets SILT_TRY_CONTAINER so the printed commands work from outside it.
-# Scratch state lives in $SILT_TRY_DIR (default: a fresh temporary directory).
+# Scratch state lives in a new directory for each run, under $SILT_TRY_DIR if you set it. Only you
+# can read it: the logs in it hold the web UI's access token.
 #
 # The validators run the same consensus as a real network, objective and bond-weighted with three
 # launch anchors, but with no bond floor, 8 MiB bonds and a short draw window, so a laptop is
@@ -38,8 +39,9 @@ else
   echo "not inside the silt repository and no silt on PATH"; exit 1
 fi
 
-W="${SILT_TRY_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/silt-try.XXXXXX")}"
-[ -n "$W" ] && mkdir -p "$W" || { echo "could not create a scratch directory"; exit 1; }
+umask 077
+[ -z "${SILT_TRY_DIR:-}" ] || mkdir -p "$SILT_TRY_DIR"
+W="$(mktemp -d "${SILT_TRY_DIR:-${TMPDIR:-/tmp}}/silt-try.XXXXXX")" || { echo "could not create a scratch directory"; exit 1; }
 PIDS=()
 cleanup() { for p in "${PIDS[@]:-}"; do kill "$p" 2>/dev/null; done; wait 2>/dev/null; }
 goodbye() {
@@ -81,10 +83,11 @@ PIDS+=($!)
 REG=$(await "$W/a.out" '^registry:' 30 | sed -E 's/.*serving ([^ ]+).*/\1/') || exit 1
 UI=$(await "$W/a.out" '^ui: http' 30 | awk '{print $2}') || exit 1
 # In a container the UI listens on every address, and is opened through a port published on the
-# host's localhost, which is also the only name it answers to.
+# host's 127.0.0.1. The address is printed in numbers: "localhost" can also mean ::1, where another
+# program may be listening, and the address carries the token.
 if [ -n "${SILT_TRY_CONTAINER:-}" ]; then
   bound="${UI#http://}"; bound="${bound%%/*}"
-  UI="http://localhost:${bound##*:}/${UI#http://*/}"
+  UI="http://127.0.0.1:${bound##*:}/${UI#http://*/}"
 fi
 for n in b c store; do await "$W/$n.out" '^peer:' 30 >/dev/null || exit 1; done
 # The UI accepts a file only once the validators can issue publish tokens. Before that a publish
@@ -126,4 +129,14 @@ $FILES
 Each run starts a new, empty network, so a link from this one won't work on the next.
 Node logs are in $W. Press Ctrl-C to stop the network.
 MSG
-wait
+# Run until Ctrl-C, or say so if a node stops: without its validators the network cannot go on.
+while :; do
+  for i in "${!PIDS[@]}"; do
+    kill -0 "${PIDS[$i]}" 2>/dev/null && continue
+    names=(a b c store)
+    echo "node ${names[$i]} stopped, so the network can't go on. Its last lines, from $W/${names[$i]}.out:" >&2
+    tail -5 "$W/${names[$i]}.out" | sed -E 's/token=[^[:space:]]+/token=REDACTED/' >&2
+    exit 1
+  done
+  sleep 2 & wait $!
+done

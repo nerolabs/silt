@@ -1,7 +1,7 @@
 # Only the files the build needs, so a working copy's stores, keys, tokens, notes and built binaries
-# stay out of the build context. Go files are admitted by extension, tracked or not. The UI's files
-# are listed one by one because the binary embeds and serves whatever is in that directory: a new
-# UI file needs a line here. packaging/check-container.sh checks both.
+# stay out of the build context. Go files are admitted by extension, tracked or not, except in the
+# UI's directory: the binary embeds and serves whatever is there, so everything in it is left out
+# again and its files are listed one by one. A new UI file needs a line here. packaging/check-container.sh checks both.
 *
 !go.mod
 !go.sum
@@ -13,6 +13,7 @@
 !internal/**/*.go
 !ports/**/*.go
 !sim/**/*.go
+cmd/silt/ui
 !cmd/silt/ui/app.js
 !cmd/silt/ui/economy.html
 !cmd/silt/ui/fetch.html
