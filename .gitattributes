@@ -1,0 +1,5 @@
+# These bytes matter: a shell script with Windows line endings does not run, and the manifesto is
+# hashed into every network's first block.
+*.sh text eol=lf
+*.go text eol=lf
+core/genesis/manifesto.txt text eol=lf
