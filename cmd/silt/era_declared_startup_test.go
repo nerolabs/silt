@@ -10,7 +10,7 @@ import (
 	"github.com/nerolabs/silt/ports"
 )
 
-// THE DECLARED-ERA GATES, cmd tier (freeze manifest item 19, second clause: "the daemon prints its
+// THE DECLARED-ERA GATES, cmd tier ("the daemon prints its
 // declared max block era at start-up").
 //
 // WHAT THIS TIER COVERS AND WHAT IT DOES NOT. The RENDER and the four-cell {build} × {chain} matrix

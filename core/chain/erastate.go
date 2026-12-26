@@ -1,6 +1,6 @@
 package chain
 
-// The ERA OBSERVABLE (freeze manifest item 19).
+// The ERA OBSERVABLE.
 //
 // WHY IT EXISTS. Three investigations stalled on the same absence. A the research could not
 // confirm whether the live test networks carry any v4 block, because no shipped command prints a

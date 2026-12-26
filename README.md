@@ -322,7 +322,7 @@ without them a daemon listens on this computer only:
 
 ```sh
 # desktop app: serves and consumes, opens a browser UI
-silt client [-store DIR] [-capacity 5G] [-bootstrap ID@ADDR,...] [-ui ADDR]
+silt client -bootstrap ID@ADDR,... -registry REF [-store DIR] [-capacity 5G] [-ui ADDR]
 
 # headless node joining a network: adopts its name and rules from its genesis
 silt daemon -join -bootstrap ID@ADDR [-expect-network TAG] [-store DIR] [-capacity 2G]
@@ -330,16 +330,17 @@ silt daemon -join -bootstrap ID@ADDR [-expect-network TAG] [-store DIR] [-capaci
 # the same, as a validator (the bond defaults to the network's floor: 256 MiB on a new network)
 silt daemon -join -bootstrap ID@ADDR -validator -listen 0.0.0.0:4001 -advertise HOST:4001
 
-# on a network older than 30 days, add a recent checkpoint: on nodes you trust, run
+# on a network older than 30 days, a validator needs a recent checkpoint: on validators you trust, run
 #   silt chain-status          # prints  checkpoint:   HEIGHT:HASH
-silt daemon -join -bootstrap ID@ADDR -ws-checkpoint HEIGHT:HASH
+silt daemon -join -bootstrap ID@ADDR -validator -ws-checkpoint HEIGHT:HASH -listen 0.0.0.0:4001 -advertise HOST:4001
 
 # create a new network: see docs/NETWORKS.md
 silt daemon -network-name "NAME" -validator -listen 0.0.0.0:4001 -advertise HOST:4001 -anchors ID,ID,ID -attesters ID,ID -persistent-peers ID@HOST:4001,...
 ```
 
-Becoming a validator takes up to about 2 days. Storing, serving, publishing and fetching start
-immediately. A validator's bond is proved on chain in four steps, and each step's challenge comes
+Becoming a validator takes about 2 days at the default settings. Storing, serving and fetching start
+immediately. On a new network, publishing opens once enough launch validators have put their
+publish keys on the chain, which they do in its first blocks. A validator's bond is proved on chain in four steps, and each step's challenge comes
 from a draw that opens at most once per draw window (12 hours by default). The window bounds how
 much bond setup can add to the chain, however many validators are setting up at once. Every new
 validator also holds its storage for that time before it counts.
@@ -367,8 +368,9 @@ silt net demo [-nodes N] [-size B]      # a small network over real TCP
 Run `silt help` for the commands, and `silt COMMAND -h` for all of a command's options.
 
 [`docs/NETWORKS.md`](docs/NETWORKS.md) shows how to create a network with its own name and rules,
-and how to join one in a single step. Like every proof-of-stake chain, joining needs a recent
-checkpoint from sources you trust; any node prints one.
+and how to join one in a single step. As on every proof-of-stake chain, a node that
+keeps the chain needs a recent checkpoint from sources you trust to join an older network;
+`silt chain-status` prints one on any node that keeps the chain.
 
 ## Canon
 

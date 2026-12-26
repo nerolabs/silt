@@ -65,7 +65,7 @@ var ObservableContract = []ContractedString{
 	{"delivery receipt paid NO credit", "core/node/deliverysession.go", "the only signal an operator gets when a receipt settles nothing (B-9: re-homed from the retired flat lane to the session lane's refused settlement)", "TestBankedButUnpaidReceiptLogsTheWarnLine"},
 	{"relay session settled", "core/node/relaytransport.go", "e2e TestPaidRelaySessionEndToEnd and the M0 log audit (TestRelaySettlementLogCarriesNoDurableField) find the settlement line by it", "TestPaidRelaySessionEndToEnd"},
 	{"anchored", "core/node/relaytransport.go", "The settlement line's reason field says the paid session was anchored (min(count, Σ face) settled); the interim's no-anchor value is retired — an unanchored open is refused and never settles", "TestRelayAnchorsAreBoughtOnTheRelaysOwnLedger"},
-	// The era observable (freeze manifest item 19). These are the strings the cloud sheet's
+	// The era observable. These are the strings the cloud sheet's
 	// 13b-delivery-settlement row reads to tell "era-4 dark" from "keys off-commitment". Both
 	// the ACTIVE and the NOT-ON-THIS-CHAIN form are registered: the row's whole content is
 	// that the two RENDER DIFFERENTLY, so deleting either half to make a build green would

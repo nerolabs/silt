@@ -8,7 +8,7 @@ expose a node to the internet. It is not legal advice.
 A storage node keeps encrypted pieces of other people's files and serves them to anyone who asks.
 
 - **You cannot read what you hold.** Each file is encrypted on its publisher's machine, and the key
-  lives only in the file's `silt:` link. A piece on your disk is ciphertext.
+  is in the file's `silt:` link. A piece on your disk is ciphertext to anyone without that link.
 - **You do not choose what you hold.** Placement assigns pieces to nodes by hash. Any file
   published on the network can have pieces on your node.
 - **Your node is visible.** Peers see your IP address, and you see theirs. silt does not hide
@@ -23,29 +23,33 @@ tools silt gives you to meet those duties. Check what applies where you run the 
 
 ## Starting a node
 
-A storage node needs a store directory, a storage pledge and at least one peer to join through:
+A storage node needs at least one peer to join through. Set where it keeps its data and how much
+disk you pledge, too; the defaults are `.silt-daemon` and 5 GiB:
 
 ```sh
-silt daemon -store /var/lib/silt -capacity 50G \
-  -listen 0.0.0.0:4001 -bootstrap ID@HOST:PORT
+silt daemon -join -bootstrap ID@HOST:4001 -expect-network TAG \
+  -store /var/lib/silt -capacity 50G \
+  -listen 0.0.0.0:4001 -advertise PUBLIC_IP:4001
 ```
 
 - `-capacity` is how much disk you pledge. It limits hosted chunk bytes. Allow extra space for metadata, chain state and any validator bond. Reducing the pledge keeps existing chunks and can leave the store over budget until enough space is freed.
-- `-listen` must be reachable from outside for the node to serve. Behind NAT, the node hole-punches
-  where it can and falls back to a relay where it can't.
+- `-advertise` is the address other nodes dial, so open its port in your firewall or router. Without
+  a public address, leave it out: the node hole-punches where it can and uses a relay where it
+  can't, if the network has one. `-relay-via` names one.
 - `silt id -store /var/lib/silt` prints the node's ID, which is what other operators use to name it.
 
 To try silt without exposing anything, run `./examples/try-a-local-network.sh` instead. It runs a
 whole network on loopback.
 
-### The smallest validator: the floor box
+### Checking the chain on a small machine: the floor box
 
-A floor box takes part in consensus without keeping a copy of the chain. It checks each block
-against proofs pulled from other nodes, so it runs on 1 CPU, 2 GB of RAM and 10 GB of disk:
+A floor box checks every new block for itself without keeping a copy of the chain. It doesn't
+propose blocks or vote. It checks each block against proofs pulled from other nodes, so it is built
+for a machine with 1 CPU, 2 GB of RAM and 10 GB of disk:
 
 ```sh
-silt daemon -floor-box -ws-checkpoint HEIGHT:HASH \
-  -witness-from ID1,ID2,ID3 -bootstrap ID@HOST:PORT
+silt daemon -join -bootstrap ID@HOST:4001 -expect-network TAG \
+  -floor-box -ws-checkpoint HEIGHT:HASH -witness-from ID1,ID2,ID3
 ```
 
 The checkpoint is the block your box starts trusting from. Take it from a node you trust:
@@ -56,26 +60,31 @@ without one and names the remedy.
 Name several witness providers. Your box's safety never depends on them: it checks every proof
 against block roots it already trusts. Its liveness does, so a box with one unreachable provider
 stalls until that provider returns. Providers keep the state of their last 8 blocks. A box that
-falls further behind than that, or starts from an older checkpoint, must re-anchor on a newer one.
+falls further behind than that, or starts from an older checkpoint, needs a newer checkpoint.
 
 ## Taking content down
 
 silt removes content by its hash, one file at a time, and only on the nodes whose operators choose
-to remove it. No one can remove a file from the whole network, and nothing acts on a person.
+to remove it. No single operator, curator or maintainer can remove a file from the whole network,
+and nothing acts on a person.
 
 You have two tools. Use either or both.
 
 ### Your own denylist
 
-A denylist is a file of root hashes, one per line, that your node refuses to store or serve:
+A denylist is a file of root hashes, one per line in hex, that your node refuses to store or serve.
+Add it to your daemon's command:
 
 ```sh
-silt daemon ... -denylist /etc/silt/denylist.txt
+-denylist /etc/silt/denylist.txt
 ```
 
-At startup the node deletes every held piece of a listed file, and it refuses those pieces from
-then on. Use this for a notice you receive directly. A file's root hash is in its link; the
-`examples/flow8-takedown.sh` script shows the conversion.
+At startup the node deletes the pieces it holds of a listed file, and it refuses those pieces from
+then on. It reads the file only at startup, so restart it after a change. Use this for a notice you
+receive directly.
+
+A line that is not a root hash stops the node from starting, and the message names the line. If you
+paste a file's link, the message gives the root hash to write instead.
 
 ### Following curators
 
@@ -84,21 +93,26 @@ community moderator, or you. Each takedown names its curator and carries the cur
 Where publishing costs a token, so does a takedown. Every takedown is recorded in an append-only log that anyone
 can audit.
 
-Your node honours the takedowns of the curators you follow, and no one else's:
+Your node honours the takedowns of the curators you follow, and no one else's. Add them to your
+daemon's command:
 
 ```sh
-silt daemon ... -honor-curators CURATOR_ID,CURATOR_ID
+-honor-curators CURATOR_ID,CURATOR_ID
 ```
 
-When a followed curator lists a file, your node deletes its pieces at once and logs the removal
-with a receipt:
+A storage node started with this flag also keeps a copy of the chain, because that is where
+takedowns are listed. A floor box keeps none and can't use it.
+
+When a followed curator lists a file, your node deletes its pieces when the listing's block reaches
+it, and logs the removal with a receipt:
 
 ```
 takedown: honoured root=... curator=... purged=2 ... receipt=...
 ```
 
-The receipt proves the removal was the network's committed record. Anyone holding a copy of the
-chain can check it with `silt takedown-verify -receipt ...`.
+The receipt proves that the curator's listing is on the network's chain. Your log line is the
+record that your node acted on it. Anyone holding a copy of the chain can check a receipt with
+`silt takedown-verify -store DIR -receipt RECEIPT`.
 
 A node that follows no curator honours no on-chain takedown. Following a curator means trusting
 its judgment, so choose curators the way you would choose any blocklist.
@@ -107,7 +121,7 @@ its judgment, so choose curators the way you would choose any blocklist.
 
 A validator lists a file under its own key with `-revoke ROOT`, or under a separate curator key
 with `-revoke ROOT -curator-key FILE`. The key's ID is what operators put in `-honor-curators`.
-Only the curator that listed a file can lift its listing.
+Only that curator can lift a listing, and this release has no command to do it.
 
 ## Reporting abuse
 
@@ -140,8 +154,8 @@ fetch and serve them; only AE Laboratories publishes to it. Its nodes keep logs 
 IP addresses for 30 days.
 
 Its genesis predates stacked bonds, so join it with silt built at commit
-`2ae72212169570070fb1c93dad64a9e50f965303`, the last commit that can join it. Releases after it use
-stacked bonds from height 1 and join stacked networks only. They also give every node a new
+`2ae72212169570070fb1c93dad64a9e50f965303`, which is known to join it. Current releases use
+stacked bonds from height 1 and can't. They also give every node a new
 identity: from the post-quantum release on, a node's ID is derived from a hybrid (Ed25519 +
 ML-DSA-44) key, so the same seed or stored key yields a different node ID than it did on earlier
 builds. A node can't be upgraded in place from such a build; it comes back as a different node.
@@ -151,7 +165,7 @@ genesis: this release refuses a trusted chain whose genesis doesn't name its val
 
 ```
 git checkout 2ae72212169570070fb1c93dad64a9e50f965303 && go build -o silt ./cmd/silt
-silt daemon -network-name silt-experiment -stacked-activation-height=0 -strict-payloads=false \
+./silt daemon -network-name silt-experiment -stacked-activation-height=0 -strict-payloads=false \
   -capacity 2G -listen 0.0.0.0:4001 \
   -registry 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@https://34.83.79.67:4100 \
   -bootstrap 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@34.83.79.67:4001,8c40460b988f10ded0c3e99c32981d2cb8fc1b4bb4cea59f785b753a5f006951@34.83.79.67:4004
@@ -162,9 +176,8 @@ bonds and strict payloads; that commit still has them. To create a
 network of your own, or join one in a single step with `-join`, see
 [Create a new silt network](NETWORKS.md).
 
-Like every proof-of-stake chain, joining needs a recent checkpoint from sources you trust; any node prints one. On a network older
-than 30 days, run `silt chain-status` on several nodes you trust and add the `checkpoint:` line's
-value as `-ws-checkpoint HEIGHT:HASH`. Without it, the node stops, prints this remedy and exits.
+A storage node, as above, needs no checkpoint. A node that keeps the chain does:
+see [How joining works](NETWORKS.md#how-joining-works).
 
 Each of the test network's six nodes serves a peer at most 2 MB a second, and 3 GB a day in all. A node started with
 `-serve-fetched` keeps the films it fetches and serves them to other viewers. It then announces
@@ -216,28 +229,35 @@ writable by that user.
 
 `-writers` lists the addresses (IPs or CIDRs) that may write to your node. Anyone else can
 still join, look files up, fetch, sync the chain, check blocks as a floor box, and serve what
-they hold. They cannot write:
+they hold. They cannot:
 
 - store a piece on your node;
 - get a publish token from it;
-- register a bond or an issuer key with it, which is how an identity gains standing;
-- submit an entry, or publish through its registry.
+- submit an entry, or publish through its registry;
+- register a bond or an issuer key with it, or take part in consensus through it.
 
-```
-silt daemon … -writers 203.0.113.7,10.0.0.0/8
+The last one has an exception. On a network whose genesis names its token issuers, such as the
+planned Aslan, anyone may bond and take part in consensus, because a bond there gives no way to
+publish.
+
+Add the list to your daemon's command:
+
+```sh
+-writers 203.0.113.7,10.0.0.0/8
 ```
 
 Set the same list on every node you run. A node that leaves it out lets anyone write to it.
 A connection through a relay is never a writer, because its address is the relay's. The node's
-status (`writers.refused`) counts what it turned away, and its log names each peer the first
-time it is refused.
+status (`writers.refused`) counts what it turned away. With `-log info`, its log names a peer the first
+time it refuses it.
 
 ## Limiting what you serve
 
-Serving costs you bandwidth, and on a cloud host bandwidth is billed. Three flags put a bound on
+Serving costs you bandwidth, and many cloud hosts bill for it. Three flags put a bound on
 it. Each covers everything your node sends in bulk: pieces, chain sync and witnesses.
 
-- `-serve-rate 2M` limits how many bytes a second one peer identity can be served.
+- `-serve-rate 2M` limits how many bytes a second one peer identity can be served, averaged over a
+  few seconds.
 - `-serve-ip-rate 4M` limits how many bytes a second all the peers connecting directly from one
   address can be served together: one IPv4 address, or one IPv6 /64. A new identity costs nothing
   to make, so this is the rate a stranger actually gets. It defaults to twice `-serve-rate`; `0`
@@ -258,10 +278,11 @@ The node's status counts refusals (`stats.ServeRefusedRate`, `stats.ServeRefused
 
 ## Updates
 
-Maintainers can publish a signed advisory that sets a minimum version. A node below it warns its
-operator in its log. Update when you see one. At the advisory's enforce tier, after its grace
-period, the network refuses consensus messages from nodes below the floor. An old node keeps
-storing, serving and fetching; it stops counting in consensus.
+If a network's genesis names maintainers, they can publish a signed advisory that sets a minimum
+version. A node that keeps the chain and is below it warns its operator on its console and in its
+log. A storage node keeps no chain, so it gives no warning: watch the project's releases. At the advisory's enforce tier, after its grace
+period, validators refuse consensus messages from nodes below the floor. An old node keeps
+storing, serving and fetching, but its votes no longer reach the others.
 
 To update, stop the daemon, replace the binary and start it again with the same flags. A
 validator stopped in the middle of a vote usually rejoins consensus within about two minutes; in
@@ -273,18 +294,20 @@ apart from starting new rounds out of step.
 ## When the chain stops
 
 A chain commits a block only when enough of its validators sign it. When too many are gone, it
-stops committing. It does not fork. Nodes keep storing, serving and fetching what is already
+stops committing rather than splitting in two. Nodes keep storing, serving and fetching what is already
 published; publishing and takedowns wait.
 
 - **Before the hand-off** (launch): with n launch anchors, a block needs at least
   n − ⌊(n−1)/3⌋ qualified participants including the proposer. A strict majority of the
   anchors must participate. With five anchors, that means four participants in total,
   including at least three anchors.
-- **After the hand-off** (mature): a block needs more than two thirds of the bonded weight in the
-  current epoch's frozen validator set. If validators holding at least a third of that weight
+- **After the hand-off** (mature): a block needs more than two thirds of the counted weight in the
+  current epoch's frozen validator set. Each bond counts at its size, except the launch anchors,
+  which together count for under a third. If validators holding at least a third of that weight
   stop, the chain stops until they return.
 
-If they are not coming back (their bonds have lapsed), the chain cannot recover on its own. The
+First try to bring the missing validators back: a stopped chain doesn't let their bonds lapse. If
+they are not coming back, the chain cannot recover on its own. The
 operators recover it together: they confirm out of band that the loss is a real outage and not a
 partition or an attack, agree on one epoch-boundary height, and each restart with
 `-liveness-recovery-height HEIGHT`. Every honest operator must set the same height, or their

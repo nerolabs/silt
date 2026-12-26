@@ -169,7 +169,7 @@ const (
 	// `validatorsSeenRoot\x00` at byte 1 (`e` vs `a`), and no other tag starts with `v`.
 	tagVersionFloor = "versionFloor\x00"
 
-	// revLogSize (era-4 / v5 only) — freeze-manifest item 1, the SAFETY leaf. ONE
+	// revLogSize (era-4 / v5 only), the SAFETY leaf. ONE
 	// scalar leaf whose value is EncodeUint64 of the revocation log's size AFTER this
 	// block's own appends. Certified 2026-09-07 (freeze manifest §4.1), settled the
 	// same day.
@@ -453,8 +453,8 @@ func (c *Chain) boundedLeavesV5() []statehash.Leaf {
 	add(tagEpochStart, nil, statehash.EncodeUint64(c.epochStart))
 	add(tagMatureSince, nil, statehash.EncodeUint64(c.matureSince))
 
-	// revLogSize: one scalar leaf, the revocation log's size AFTER this block's appends
-	// (freeze-manifest item 1). UNCONDITIONAL — C-a always-emit: an empty log commits
+	// revLogSize: one scalar leaf, the revocation log's size AFTER this block's appends.
+	// UNCONDITIONAL — C-a always-emit: an empty log commits
 	// EncodeUint64(0), never an absent leaf. This is the value that makes the parent tree size
 	// m non-forgeable for the box's LogRoot consistency proof; see tagRevLogSize.
 	//

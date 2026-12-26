@@ -211,7 +211,7 @@ func cmdChainStatus(args []string) error {
 }
 
 // printEraObservable prints the era half of chain-status: the block-version census and the two
-// era lines (freeze manifest item 19). It reads the persisted blocks and NOTHING ELSE — no
+// era lines. It reads the persisted blocks and NOTHING ELSE — no
 // config, no flag, no replay. See chain.CensusOf for why.
 //
 // WHAT THIS PATH CANNOT SEE, AND SAYS SO. chain-status holds a []Block, not a chain.Chain, so the

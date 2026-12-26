@@ -69,7 +69,7 @@ var (
 	//
 	// UNTIL tagRevLogSize LANDED this fired on EVERY revocation-bearing block, because there was
 	// no committed size to resolve; a box died permanently at the first takedown after its pin.
-	// The leaf (freeze-manifest item 1) is what turned that terminal stall into a resolvable read,
+	// The leaf is what turned that terminal stall into a resolvable read,
 	// so this sentinel now means "the WITNESS is missing or lying", not "the FORMAT cannot express
 	// it". Named so the stall stays attributable, never a generic "no witness".
 	ErrRevLogSizeUnauthenticated = errors.New("chain: floor-box cannot authenticate the parent revocation-log size (tagRevLogSize) against the parent's committed StateRoot — stall")
@@ -399,7 +399,7 @@ func (v provenView) Scalar(tag string) ([]byte, Availability) {
 // This is the conjunct whose absence was a wrong-accept on the cheapest possible mutation (a
 // forged b.LogRoot on any block).
 // - k ≥ 1: verify the LOG EXTENSION against an AUTHENTICATED parent size m, Resolved from the
-// tagRevLogSize leaf on the parent's committed StateRoot (freeze-manifest item 1). k counts
+// tagRevLogSize leaf on the parent's committed StateRoot. k counts
 // duplicates — the LOG does not dedup a revoke/un-revoke pair the way the STATE write-set
 // does, because apply's two revLog.Append loops are unconditional.
 //

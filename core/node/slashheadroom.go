@@ -37,7 +37,7 @@ import (
 // the configuration must be REFUSED when it violates the derivation — which is what this
 // file does.
 //
-// Timing: this is a VALIDITY rule (freeze manifest item 10), so its
+// Timing: this is a VALIDITY rule, so its
 // deadline is the STAMP RAISE, not the freeze. It is not deferrable past that, because
 // RAISING a cap later is a WIDENING rule change and therefore outside the narrowing
 // exemption that makes post-freeze rule changes cheap — it is a coordinated fleet fork.

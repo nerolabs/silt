@@ -1656,7 +1656,7 @@ func cmdDaemon(args []string) error {
 		if err := applyFullNodeCheckpoint(ch, time.Now()); err != nil {
 			return err
 		}
-		// THE ERA PAIR (freeze manifest item 19). Printed HERE — after the replay and after the
+		// THE ERA PAIR. Printed HERE — after the replay and after the
 		// genesis seed — because both halves must describe the chain this daemon will actually
 		// serve: ahead of the replay it would report an empty chain on every restart, and ahead
 		// of the seed it would report one on every fresh node.
@@ -3598,7 +3598,7 @@ func faucetConfigure(l *credit.Ledger, capacity, perHour, denyFloor int64) error
 	return nil
 }
 
-// eraStartupLines is the daemon's half of the era pair (freeze manifest item 19): what block era
+// eraStartupLines is the daemon's half of the era pair: what block era
 // THIS BUILD declares, printed beside the era the chain it just loaded reports.
 //
 // WHY ONE NUMBER ANSWERS NEITHER QUESTION. Cloud row 13b-delivery-settlement must separate "era-4

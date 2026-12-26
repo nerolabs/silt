@@ -636,7 +636,7 @@ type stateRootWrite struct {
 // revoked leaves are the committed image of those maps (statehash.go), so folding these writes is
 // byte-identical to apply+stateRootLeavesV5 for these classes.
 //
-// THE revLog APPEND IS IN SCOPE FOR ITS SIZE (freeze-manifest item 1). The log's ROOT is a separate
+// THE revLog APPEND IS IN SCOPE FOR ITS SIZE. The log's ROOT is a separate
 // committed root and stays out of the state root, but tagRevLogSize commits the log's SIZE as a v5
 // state leaf, and apply appends exactly one log entry per revocation and per un-revocation
 // (chain.go apply, both loops unconditional — the LOG does not dedup the way the STATE write-set
