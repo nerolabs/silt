@@ -170,6 +170,48 @@ Each of the test network's six nodes serves a peer at most 2 MB a second, and 3 
 `-serve-fetched` keeps the films it fetches and serves them to other viewers. It then announces
 itself as a holder of those films, so other nodes can see which films it has fetched.
 
+## Running a node in Docker
+
+The image runs any silt command you give it. This one joins a network as a storage node, on Linux
+with the host's network. Replace the capitals with the network's own values and your public address:
+
+```
+docker build -t silt https://github.com/nerolabs/silt.git
+docker run -d --name silt --network host -v silt-data:/data silt \
+  daemon -join -bootstrap ID@HOST:4001 -expect-network TAG \
+  -store /data/node -capacity 2G -listen 0.0.0.0:4001 -advertise PUBLIC_IP:4001
+```
+
+- **`-advertise` tells other nodes where to reach yours.** A node listening on `0.0.0.0` puts no
+  direct address in the messages it sends unless you set it. (It still announces itself on your
+  local network; `-mdns=false` turns that off.) Use the IP address and port they can reach from outside, and open
+  that port in your firewall or router. A peer dials back only the IP you connect from. Without a
+  public address, leave `-advertise` out: your node still fetches, and if no peer can dial it back
+  it looks for a relay. `-relay-via` names one.
+- **Without `--network host`,** publish the port, and advertise the number published outside:
+  `-p 5001:4001` goes with `-advertise PUBLIC_IP:5001`.
+- **Keep the volume.** `/data` holds the node's identity and the pieces it stores, and a validator's
+  bond. A node started without its volume comes back as a different node.
+- **To run a validator,** read [How joining works](NETWORKS.md#how-joining-works) first: it needs
+  more flags, and a recent checkpoint on a network older than 30 days.
+- **To use the web UI,** add `-ui 127.0.0.1:8080` with `--network host`. By itself it shows this
+  node's state. To publish and fetch in it, also add `-registry ID@https://HOST:PORT`, a registry of
+  that network. `docker logs silt` then
+  prints its address with the node's access token. Anyone who can read those logs can use that
+  token, so treat them as private. The token is also in `/data/node/ui-token`.
+- **Don't give the UI a wider address.** Reading most of it needs no token. The UI turns away
+  requests not addressed to localhost, and web pages from anywhere but this computer. That doesn't
+  stop a program that can reach the port.
+
+**Don't rely on `-writers` or `-serve-ip-rate` where callers can share an address.** Both act on the
+address a connection comes from. Docker Desktop, a proxy or a NAT in front of the node can make
+many callers look like one gateway. A `-writers` list then refuses the writers you meant to allow,
+and unrelated callers can share one rate. Never add that gateway to `-writers`: everyone behind it could
+then write to your node, and none of the serving limits would apply to them.
+
+The process runs as user 10001, not root. A directory mounted in place of the volume must be
+writable by that user.
+
 ## Letting others read but not write
 
 `-writers` lists the addresses (IPs or CIDRs) that may write to your node. Anyone else can

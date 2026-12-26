@@ -509,6 +509,14 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 scripts/check_scheduled_workflow_proof.py
 
+  container-image:
+    name: Container image — the demo and a node, from the image a newcomer builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./packaging/check-container.sh
+
   try-local-network:
     name: Try silt — the local network a newcomer runs
     runs-on: ubuntu-latest
