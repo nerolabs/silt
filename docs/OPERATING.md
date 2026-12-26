@@ -194,12 +194,14 @@ docker run -d --name silt --network host -v silt-data:/data silt \
   bond. A node started without its volume comes back as a different node.
 - **To run a validator,** read [How joining works](NETWORKS.md#how-joining-works) first: it needs
   more flags, and a recent checkpoint on a network older than 30 days.
-- **To use the web UI,** add `-ui 127.0.0.1:8080` with `--network host`. `docker logs silt` then
+- **To use the web UI,** add `-ui 127.0.0.1:8080` with `--network host`. By itself it shows this
+  node's state. To publish and fetch in it, also add `-registry ID@https://HOST:PORT`, a registry of
+  that network. `docker logs silt` then
   prints its address with the node's access token. Anyone who can read those logs can use that
   token, so treat them as private. The token is also in `/data/node/ui-token`.
 - **Don't give the UI a wider address.** Reading most of it needs no token. The UI turns away
-  requests not addressed to localhost, which stops a hostile web page but not a program that can
-  reach the port.
+  requests not addressed to localhost, and web pages from anywhere but this computer. That doesn't
+  stop a program that can reach the port.
 
 **Don't rely on `-writers` or `-serve-ip-rate` where callers can share an address.** Both act on the
 address a connection comes from. Docker Desktop, a proxy or a NAT in front of the node can make

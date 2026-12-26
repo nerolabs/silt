@@ -10,7 +10,8 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 IMAGE="${IMAGE:-silt-check}"
-DEMO="silt-check-demo-$$"; NODE="silt-check-node-$$"; VOL="silt-check-data-$$"; VOL2="silt-check-data2-$$"
+RUN="$$-$RANDOM$RANDOM" # cleanup removes these names, so they must be this run's own
+DEMO="silt-check-demo-$RUN"; NODE="silt-check-node-$RUN"; VOL="silt-check-data-$RUN"; VOL2="silt-check-data2-$RUN"
 T="$(mktemp -d)"
 # The logs carry the UI's access token; never print it.
 logs() { docker logs "$1" 2>&1; }
@@ -27,7 +28,7 @@ trap cleanup EXIT
 mkdir "$T/copy"
 git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$T/copy"
 for stray in identity.pem ui-token cmd/silt/ui/identity.pem cmd/silt/ui/ui-token cmd/silt/ui/notes.html \
-  cmd/silt/ui/config.js core/.silt-daemon/identity.pem packaging/notes.md; do
+  cmd/silt/ui/config.js cmd/silt/ui/local.go core/.silt-daemon/identity.pem packaging/notes.md; do
   mkdir -p "$T/copy/$(dirname "$stray")"; echo stray >"$T/copy/$stray"
 done
 docker build --target build -t "$IMAGE-build" "$T/copy"
@@ -45,12 +46,12 @@ docker run --rm "$IMAGE" try --check 2>&1 | redact || fail "the demo's own check
 docker run -d --name "$DEMO" -p 127.0.0.1:18080:8080 "$IMAGE" >/dev/null
 for _ in $(seq 1 150); do logs "$DEMO" >"$T/demo.log"; grep -q 'Press Ctrl-C' "$T/demo.log" && break; sleep 1; done
 URL=$(sed -n 's/.*Open this in your browser: *//p' "$T/demo.log")
-case "$URL" in "http://localhost:8080/?token="?*) ;; *) fail "unexpected UI address: '$URL'";; esac
+case "$URL" in "http://127.0.0.1:8080/?token="?*) ;; *) fail "unexpected UI address: '$URL'";; esac
 TOKEN="${URL#*token=}"
-UI=http://localhost:18080
+UI=http://127.0.0.1:18080
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 
-curl -sf "$UI/${URL#http://localhost:8080/}" >"$T/index.html" || fail "the printed address does not open through the published port"
+curl -sf "$UI/${URL#http://127.0.0.1:8080/}" >"$T/index.html" || fail "the printed address does not open through the published port"
 cmp "$T/index.html" cmd/silt/ui/index.html || fail "the printed address opens a different page"
 for f in $(git ls-files cmd/silt/ui); do
   curl -sL "$UI/${f##*/}" >"$T/asset"
