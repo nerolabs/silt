@@ -425,6 +425,9 @@ func swarmAdd(args []string) error {
 		return err
 	}
 	defer f.Close()
+	if fileSizeOrUnknown(f) == 0 {
+		return errEmptyFile
+	}
 
 	// Where the publish's time went, printed whether it succeeded or not: a slow
 	// or failed publish is exactly the one whose legs need reading.
@@ -738,30 +741,24 @@ func swarmGet(args []string) error {
 	posture := node.DeriveFetchPosture(node.SwarmClientConfig(), swarmClientCeiling())
 	fmt.Fprintf(os.Stderr, "fetch posture: %s\n", posture)
 
-	f, err := os.Create(*out)
-	if err != nil {
-		return err
-	}
-	var getErr error
 	started := time.Now()
-	if rerr := run(func(done func()) {
-		e.nd.NetGet(reg, h, f, func(err error) { getErr = err; done() })
-	}); rerr != nil {
-		f.Close()
-		os.Remove(*out)
-		return rerr
-	}
-	if getErr != nil {
-		f.Close()
-		os.Remove(*out)
+	if err := writeOut(*out, func(f *os.File) error {
+		var getErr error
+		if rerr := run(func(done func()) {
+			e.nd.NetGet(reg, h, f, func(err error) { getErr = err; done() })
+		}); rerr != nil {
+			return rerr
+		}
 		return getErr
+	}); err != nil {
+		return err
 	}
 	// What the retrieval actually cost, against the ceiling it was held to. The
 	// pair is the point: an elapsed figure with no bound beside it grades
 	// nothing, and a bound with no measurement beside it is a claim.
 	fmt.Fprintf(os.Stderr, "fetch elapsed: %.3fs of a %.3fs operation ceiling\n",
 		time.Since(started).Seconds(), swarmClientOperationCeiling().Seconds())
-	return f.Close()
+	return nil
 }
 
 // swarmReceipt is the fetcher half of the PoD neutral lane, verifies
