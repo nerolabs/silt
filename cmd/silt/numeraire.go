@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -41,6 +42,11 @@ func fileSizeOrUnknown(f *os.File) int64 {
 	}
 	return fi.Size()
 }
+
+// errEmptyFile refuses a publish of nothing. A file's public name comes from its pieces, so every
+// empty file has the same name, and only the first one registered could ever be opened: the
+// second publish would hand out a link that no key fits.
+var errEmptyFile = errors.New("the file is empty: there is nothing to store")
 
 // warnBountyPrice names, at publish time, a publish whose SHARD short-pays the repair
 // bounty. The base is an integer floor of the witnessed fetch price of the one shard the

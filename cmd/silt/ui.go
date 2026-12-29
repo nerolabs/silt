@@ -1731,6 +1731,10 @@ func (s *uiServer) apiPublish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
+	if hdr.Size == 0 {
+		httpError(w, 400, errEmptyFile)
+		return
+	}
 	mode := crypto.Private // H6: private by default — convergent must be opted into explicitly
 	if r.FormValue("mode") == "convergent" {
 		mode = crypto.Convergent

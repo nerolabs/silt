@@ -177,6 +177,9 @@ func cmdAdd(args []string) error {
 		return err
 	}
 	defer f.Close()
+	if fileSizeOrUnknown(f) == 0 {
+		return errEmptyFile
+	}
 	store, reg, err := openBackend(*storeDir)
 	if err != nil {
 		return err
@@ -226,16 +229,9 @@ func cmdGet(args []string) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.Create(*out)
-	if err != nil {
-		return err
-	}
-	if err := pipeline.Get(context.Background(), store, reg, h, f); err != nil {
-		f.Close()
-		os.Remove(*out) // don't leave a partial, unverified file behind
-		return err
-	}
-	return f.Close()
+	return writeOut(*out, func(f *os.File) error {
+		return pipeline.Get(context.Background(), store, reg, h, f)
+	})
 }
 
 // cmdInfo prints the stripe map of a stored file — which shard IDs make
