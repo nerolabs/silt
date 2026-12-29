@@ -256,6 +256,8 @@ pre.code.wrap { max-width: none; white-space: pre-wrap; overflow-wrap: anywhere;
 .docs main dl { margin-top: 1.5rem; }
 .docs main dt { color: var(--bone); font-weight: 500; margin-top: 1.1rem; }
 .docs main dd { color: var(--drab); max-width: var(--measure); }
+.faq main h3 { font-family: var(--body); font-size: 1.12rem; font-weight: 500; color: var(--bone); letter-spacing: 0; margin-top: 2.2rem; }
+.faq .toc p { letter-spacing: 0.08em; }
 .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem; margin: 1.2rem 0; }
 .cards a { display: block; background: var(--ink-2); border: 1px solid var(--stratum); border-radius: 2px; padding: 1.1rem 1.2rem; }
 .cards a:hover { border-color: var(--ochre); }

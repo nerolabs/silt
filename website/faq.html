@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Questions about silt</title>
+<meta name="description" content="How silt differs from BitTorrent, what it costs to run, who can read your files, and other common questions.">
+<link rel="canonical" href="https://silthq.com/faq">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav>
+  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <span class="spacer"></span>
+  <a href="/#how" class="hide-sm">How it works</a>
+  <a href='/node'>Run a node</a>
+  <a href='/network'>New network</a>
+  <a href='/docs'>Docs</a>
+  <a href='/faq'>FAQ</a>
+  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
+</nav>
+
+<div class="docs faq">
+<main>
+<p class="toc-jump"><a href="#contents">All questions ↓</a></p>
+<h1>Questions</h1>
+<p class="lead">Short answers to what people ask first. If yours isn't here, <a href="https://github.com/nerolabs/silt/issues">ask it</a>.</p>
+
+<h2>The basics</h2>
+<h3 id="what">What is silt, in one paragraph?</h3>
+<p>silt stores files on other people's computers without letting them read the files. It encrypts a file on your
+computer, splits it into pieces with spares, and spreads the pieces over a network of nodes. You get a link. Whoever has the link can
+fetch the file and read it. Any 10 of every 16 pieces are enough to rebuild it. <a href="/docs/how-it-works">How silt works</a>.</p>
+<h3 id="why">Why does the world need this?</h3>
+<p>Most files online depend on one account at one company. When the bill goes unpaid, the account is closed or the company
+changes its mind, the file is gone and its links are dead. Sharing over BitTorrent avoids the company, but a file disappears when the
+last person who has it leaves.</p>
+<p>silt tries a third way: a file that many unrelated people keep alive, that none of them can read, and that no single one of them can
+switch off. We think archives, libraries, small publishers and research groups could use that.</p>
+<p>Whether enough people want it is an open question. This is an experiment, and
+<a href="/docs/ai#feedback">hearing why you would not use it</a> helps us as much as hearing why you would.</p>
+<h3 id="who-for">What would I use it for?</h3>
+<p>Sharing a file that shouldn't depend on your own computer being on. Keeping a collection alive together with other people. Building
+an application that needs storage nobody owns: <a href="https://flixz.com">flixz.com</a>, our test site, streams public-domain films
+from a silt network.</p>
+<p>Today, use it to experiment. Don't use it for anything you can't afford to lose.</p>
+<h3 id="ready">Is it ready to use?</h3>
+<p>No. silt is experimental. No outside security expert has audited it, the format can still change, and there is no
+program to download: you build it from source. You can <a href="/docs/install">try it on your own computer</a> in about ten minutes.</p>
+
+<h2>silt and BitTorrent</h2>
+<h3 id="bittorrent">How is silt different from BitTorrent?</h3>
+<p>BitTorrent moves a file quickly between people who want it. silt keeps a file available on nodes that don't
+know what it is.</p>
+<table class="cmp">
+  <tr><th></th><th>BitTorrent</th><th>silt</th></tr>
+  <tr><td>Who holds the file</td><td>People who downloaded it</td><td>Nodes that offered disk space</td></tr>
+  <tr><td>Can they read it</td><td>Yes</td><td>No, not without the link</td></tr>
+  <tr><td>When it disappears</td><td>When the people online don't have all of it between them</td><td>When more than 6 of any 16 pieces are gone. A
+    <a href="/docs/caretaking">caretaker</a> replaces lost pieces before that, if someone runs one</td></tr>
+  <tr><td>When you close your computer</td><td>The file needs another seeder</td><td>Nothing changes. The network has the pieces</td></tr>
+  <tr><td>Who can see you downloading</td><td>Usually anyone who joins the same torrent</td><td>The nodes that you contact</td></tr>
+  <tr><td>Disk used across the network</td><td>One full copy for each person who has it</td><td>About 4.8 times the file's size, by default</td></tr>
+  <tr><td>Popular files</td><td>Get faster, because downloaders also upload</td><td>Don't get faster by themselves</td></tr>
+  <tr><td>Proven in use</td><td>For more than 20 years, by millions of people</td><td>No. It is an experiment</td></tr>
+</table>
+<h3 id="replace-bittorrent">Is silt a replacement for BitTorrent?</h3>
+<p>No. To send a large, popular, public file to many people quickly, BitTorrent is better, and it works today.</p>
+<p>silt is for the case that BitTorrent handles badly: a file that few people want at any one time, but that should still be there
+next year, or a file that the people who store it shouldn't be able to read.</p>
+<h3 id="dead-torrents">Does silt solve the problem of dead torrents?</h3>
+<p>It changes the problem. On BitTorrent, someone has to keep the whole file and stay online. On silt,
+someone has to run a caretaker, which needs only a care link and can't read the file. If nobody does, a silt file also fades
+as nodes leave. We don't promise that anything lasts forever.</p>
+
+<h2>Compared with other services</h2>
+<h3 id="cloud">Why not use Dropbox, Google Drive or S3?</h3>
+<p>For most people, those are the right choice. They work, they have support, and they are easier.</p>
+<p>silt is different in two ways. The people who store your file can't read it, and no single company can close your account and take the
+file with it. In return, you get no support, no guarantee and rougher tools.</p>
+<h3 id="ipfs">How is it different from IPFS, Filecoin or Storj?</h3>
+<p>IPFS shares files that somebody has chosen to keep, and it doesn't encrypt them for you. silt encrypts every file and
+spreads spare pieces. Filecoin and Storj are storage that you pay for. silt has nothing to buy. The README has
+<a href="https://github.com/nerolabs/silt#how-it-compares">a longer comparison</a>.</p>
+<h3 id="backup">Can I use it as my backup?</h3>
+<p>Not as your only one. silt is experimental, and nobody is under contract to keep your files.</p>
+
+<h2>Cost and money</h2>
+<h3 id="cost">What does it cost to run?</h3>
+<p><b>Trying it is free.</b> The program is open source, and a private network runs on the computer you have.</p>
+<p><b>A node costs what its machine costs.</b> silt is built to run on a small server with one processor, 2&nbsp;GB of memory and
+10&nbsp;GB of disk. You pay your hosting company for that, or use a machine at home. You decide how much disk to offer.</p>
+<p><b>Watch the bandwidth.</b> Many hosts charge for each gigabyte sent. At $0.10 a gigabyte, a node that sends 200&nbsp;GB costs $20
+on top of the machine. By default a node has no limit, so <a href="/docs/operate#limits">set one before you start</a>.</p>
+<h3 id="publish-cost">What does it cost to store a file?</h3>
+<p>No money. There is nothing to pay with. The network carries the cost: by default it uses about 4.8&nbsp;GB of disk for each
+gigabyte that you publish, spread over many nodes. Each network decides who may publish on it.</p>
+<h3 id="earn">Can I earn money by running a node?</h3>
+<p>No. Nodes earn <i>credit</i> for serving pieces. Credit is a number that each node keeps. It can't be bought, sold or
+taken out of silt.</p>
+<h3 id="coin">Is there a coin or a token? Is this crypto?</h3>
+<p>There is no coin, nothing to buy, and none is planned. If somebody sells you a "silt token", it isn't ours.</p>
+<p>silt does use a small blockchain. It records which files exist, which validators have proved that they hold storage, and which
+takedowns were listed. It never holds files or money. Inside the program, "token" means a one-time permission to publish.</p>
+<h3 id="why-chain">Why does it need a blockchain?</h3>
+<p>So that strangers can agree on one list of files without trusting one company to keep it. If you run every node yourself, you
+don't need that part: <span class="mono">silt add</span> and <span class="mono">silt get</span> work with no chain at all.</p>
+
+<h2>Privacy and safety</h2>
+<h3 id="read">Can the people who store my file read it?</h3>
+<p>No, unless they also have its link. The file is encrypted before it leaves your computer, and the key is in the link. So the
+link is what you must protect. <a href="/docs/files#links">The two kinds of link</a>.</p>
+<h3 id="anonymous">Does silt make me anonymous?</h3>
+<p>No. The nodes that you talk to see your IP address. silt is designed so that the chain doesn't record who published a file, and nodes
+keep no record of who fetched one. That isn't anonymity. Don't use silt where being identified could put you at risk.</p>
+<h3 id="lost-link">What if I lose the link?</h3>
+<p>The file can't be recovered. Nobody else has the key, and we can't reset it.</p>
+<h3 id="delete">Can I delete a file after I publish it?</h3>
+<p>Not reliably. Each operator can remove a file from their own node, but nobody can remove it from all of them at once. Anyone who has the
+link may already have a copy. Publish only what you are willing to leave out there.</p>
+<h3 id="illegal">What about illegal files?</h3>
+<p>Every operator can delete a file from their node by its hash, and refuse it from then on. Operators can also follow
+<i>curators</i>, who publish lists of takedowns on the chain. There is no switch that removes a file everywhere, and we can't add one for a government, a
+company or ourselves. Report abuse to <a href="mailto:abuse@silthq.com">abuse@silthq.com</a>.</p>
+<h3 id="liable">Could I get into trouble for running a node?</h3>
+<p>It depends on where you live. In many countries, a node that strangers can reach makes you a hosting provider, with duties when you're told
+about unlawful content. You can't read what you hold, but you can remove it. Read <a href="/docs/operate">Run a node well</a>
+first, and ask a lawyer if you're unsure. A private network on your own computer holds only your own files.</p>
+<h3 id="quantum">Is it safe against quantum computers?</h3>
+<p>Mostly. Signatures, connections and stored files use post-quantum methods. The one-time publishing tokens don't.
+<a href="/docs/cryptography">What that exposes</a>.</p>
+
+<h2>How it behaves</h2>
+<h3 id="nodes-leave">What happens when nodes disappear?</h3>
+<p>By default, three nodes hold each piece, and any 10 of every 16 pieces rebuild the file. When pieces go missing, a caretaker makes new
+ones. You can <a href="/docs/create#break">stop a node yourself</a> and watch what happens.</p>
+<h3 id="speed">How fast is it?</h3>
+<p>On one computer, a small file publishes in about two seconds and comes back almost at once. In our cloud tests in December 2026, with 36
+validators, half of the publishes were confirmed within 23 seconds and all within 30. Fetching doesn't wait for the chain.</p>
+<h3 id="big">Can it grow to thousands of nodes?</h3>
+<p>It is designed to, and nobody has done it. Our largest test had 36 validators.
+<a href="/docs/small-and-large">What would change, and what we haven't solved</a>.</p>
+<h3 id="takeover">Can somebody take over a network?</h3>
+<p>At first, a network depends on its founders, and you have to trust them. Later, votes come from storage that validators
+prove they hold, so taking over means holding a large share of all the bonded storage. <a href="/docs/consensus">How the hand-off works</a>.</p>
+<h3 id="windows">Does it work on Windows, or on my phone?</h3>
+<p>We test on Mac and Linux. The code builds for Windows, but we haven't tested it there. With Docker, you can
+<a href="/docs/install#docker">run the demo without Go</a>. There is no phone app.</p>
+
+<h2>The project</h2>
+<h3 id="public-network">Is there a public network I can use now?</h3>
+<p>Not for publishing. You can <a href="/docs/join#flixz">join the network behind flixz.com</a> and hold pieces of its films, but only we publish
+there. A public demo network, Aslan, is planned. To publish today, <a href="/docs/create">create your own network</a>.</p>
+<h3 id="who">Who makes silt?</h3>
+<p>Andrew Edmond leads it, through AE Laboratories. Claude, Anthropic's AI model, writes most of the code and tests. Andrew is an
+encryption enthusiast, not an expert in everything silt is built from, and is
+<a href="https://github.com/nerolabs/silt#help-steer-silt">looking for people who are</a>.</p>
+<h3 id="ai-code">Why should I trust code that an AI wrote?</h3>
+<p>Don't take it on trust. The code, its tests and the results of three attack reviews are public, including the times they broke
+something. Those reviewers were also AI, and no human audit has been done. <a href="https://github.com/nerolabs/silt/blob/main/ADVERSARY.md">Our claims are written so
+that you can attack them</a>.</p>
+<h3 id="disappear">What if you stop working on it?</h3>
+<p>The code is free to use, change and share under the Apache 2.0 licence. A network belongs to the people who run its nodes, and it doesn't need our servers or
+our permission.</p>
+<h3 id="help">How can I help?</h3>
+<p>Try it and <a href="/docs/ai#feedback">tell us what happened</a>, even if you gave up. Try to
+<a href="https://github.com/nerolabs/silt/blob/main/ADVERSARY.md">break it</a>. Or
+<a href="https://github.com/nerolabs/silt#help-steer-silt">help steer it</a>.</p>
+</main>
+<aside class="toc" id="contents" aria-label="Questions">
+  <p>The basics</p>
+  <ul>
+    <li><a href="#what">What is silt, in one paragraph?</a></li>
+    <li><a href="#why">Why does the world need this?</a></li>
+    <li><a href="#who-for">What would I use it for?</a></li>
+    <li><a href="#ready">Is it ready to use?</a></li>
+  </ul>
+  <p>silt and BitTorrent</p>
+  <ul>
+    <li><a href="#bittorrent">How is silt different from BitTorrent?</a></li>
+    <li><a href="#replace-bittorrent">Is silt a replacement for BitTorrent?</a></li>
+    <li><a href="#dead-torrents">Does silt solve the problem of dead torrents?</a></li>
+  </ul>
+  <p>Compared with other services</p>
+  <ul>
+    <li><a href="#cloud">Why not use Dropbox, Google Drive or S3?</a></li>
+    <li><a href="#ipfs">How is it different from IPFS, Filecoin or Storj?</a></li>
+    <li><a href="#backup">Can I use it as my backup?</a></li>
+  </ul>
+  <p>Cost and money</p>
+  <ul>
+    <li><a href="#cost">What does it cost to run?</a></li>
+    <li><a href="#publish-cost">What does it cost to store a file?</a></li>
+    <li><a href="#earn">Can I earn money by running a node?</a></li>
+    <li><a href="#coin">Is there a coin or a token? Is this crypto?</a></li>
+    <li><a href="#why-chain">Why does it need a blockchain?</a></li>
+  </ul>
+  <p>Privacy and safety</p>
+  <ul>
+    <li><a href="#read">Can the people who store my file read it?</a></li>
+    <li><a href="#anonymous">Does silt make me anonymous?</a></li>
+    <li><a href="#lost-link">What if I lose the link?</a></li>
+    <li><a href="#delete">Can I delete a file after I publish it?</a></li>
+    <li><a href="#illegal">What about illegal files?</a></li>
+    <li><a href="#liable">Could I get into trouble for running a node?</a></li>
+    <li><a href="#quantum">Is it safe against quantum computers?</a></li>
+  </ul>
+  <p>How it behaves</p>
+  <ul>
+    <li><a href="#nodes-leave">What happens when nodes disappear?</a></li>
+    <li><a href="#speed">How fast is it?</a></li>
+    <li><a href="#big">Can it grow to thousands of nodes?</a></li>
+    <li><a href="#takeover">Can somebody take over a network?</a></li>
+    <li><a href="#windows">Does it work on Windows, or on my phone?</a></li>
+  </ul>
+  <p>The project</p>
+  <ul>
+    <li><a href="#public-network">Is there a public network I can use now?</a></li>
+    <li><a href="#who">Who makes silt?</a></li>
+    <li><a href="#ai-code">Why should I trust code that an AI wrote?</a></li>
+    <li><a href="#disappear">What if you stop working on it?</a></li>
+    <li><a href="#help">How can I help?</a></li>
+  </ul>
+</aside>
+</div>
+
+<footer>
+  <div class="wrap">
+    <div class="meta"><span>silthq.com</span><span>·</span><span class="dim">the infrastructure is not the content</span></div>
+  </div>
+</footer>
+</body>
+</html>
