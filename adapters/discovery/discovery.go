@@ -94,8 +94,12 @@ func LoadFile(path string) ([]tcpnet.Peer, error) {
 	return out, nil
 }
 
-// SaveFile persists the address book atomically.
+// SaveFile persists the address book atomically. An empty list never replaces a saved one: a node
+// that is cut off reaches nobody, and the peers it knew are how it gets back.
 func SaveFile(path string, peers []tcpnet.Peer) error {
+	if len(peers) == 0 {
+		return nil
+	}
 	strs := make([]string, len(peers))
 	for i, p := range peers {
 		strs[i] = Format(p)

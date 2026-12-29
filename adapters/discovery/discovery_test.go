@@ -71,3 +71,19 @@ func TestParseTXTIgnoresStrangers(t *testing.T) {
 		t.Fatalf("want exactly the one valid peer, got %+v", got)
 	}
 }
+
+// A node that is cut off reaches nobody. Saving that empty list must not lose the peers it knew,
+// or a restart after an outage would have no way back.
+func TestAnEmptyListKeepsTheSavedPeers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "peers.json")
+	if err := discovery.SaveFile(path, []tcpnet.Peer{peer(1, "203.0.113.7:4001")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := discovery.SaveFile(path, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := discovery.LoadFile(path)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("after saving an empty list, loaded %d peers (err %v), want the 1 saved before", len(got), err)
+	}
+}
