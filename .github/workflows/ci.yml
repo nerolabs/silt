@@ -452,6 +452,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Lint — TENETS.md Sybil-composition must carry design-target qualifier
         run: python3 scripts/check_tenet_qualifiers.py
+      - name: The website's documentation pages list the same contents, and their links open something
+        run: python3 scripts/check_docs_pages.py
       - name: Lint — every cited test name must resolve to a real test, and every symbol-anchored source coordinate must point at its symbol
         # External trees are absent in CI, so this checks the repo only.
         run: python3 scripts/check_cited_tests.py

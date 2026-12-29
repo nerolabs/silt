@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Publish and fetch files with silt</title>
+<meta name="description" content="How silt links and care links work, with commands to publish, fetch and inspect files.">
+<link rel="canonical" href="https://silthq.com/docs/files">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav>
+  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <span class="spacer"></span>
+  <a href="/#how" class="hide-sm">How it works</a>
+  <a href='/node'>Run a node</a>
+  <a href='/network'>New network</a>
+  <a href='/docs'>Docs</a>
+  <a href='/faq'>FAQ</a>
+  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
+</nav>
+
+<div class="docs">
+<main>
+<p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
+<h1>Publish and fetch files</h1>
+<p class="lead">silt turns a file into encrypted pieces and gives you a link. The link is both the file's address and its
+key. This page shows what each kind of link can do, first on your own disk and then on a network.</p>
+<p>The commands assume that you have <a href="/docs/install">built silt</a> and are in its directory.</p>
+
+<h2 id="local">Try it without a network</h2>
+<p><span class="mono">silt add</span> does everything a publish does, but keeps the pieces in a directory on this computer:</p>
+<pre class="code">./silt add photo.jpg -store ./practice</pre>
+<pre class="code out">link to share (lets anyone fetch the file):
+silt:v1:EUeP0APtk2KrBj2MoCYy1sV18nRkfTd5dXA05hT3Iks:fGAOGJMpH9TDSjNHYN9-630-OIZSunwBWZG4k4jzUCI
+care link (repair only, cannot decrypt): siltcare:v1:EUeP0APtk2KrBj2MoCYy1sV18nRkfTd5dXA05hT3Iks:0TOuQ3vZ…</pre>
+<p>Get it back with the link, and compare:</p>
+<pre class="code">./silt get <span class="g">LINK</span> -o copy.jpg -store ./practice
+cmp photo.jpg copy.jpg</pre>
+<p>Look at how the file is stored:</p>
+<pre class="code">./silt info <span class="g">LINK</span> -store ./practice</pre>
+<pre class="code out">root:       8e69b37a67279297be4151a2a122e8a77d6524c6e73d568cf43a0ef290ea5584
+mode:       private
+file size:  700000 bytes
+chunks:     3 (chunk size 262144)
+erasure:    (k=10, n=16) — any 10 of each stripe's shards recover it; up to 6 losses per stripe are survivable
+stripes:    1 (3 data + 6 parity shards)</pre>
+<p>A <b>stripe</b> is a group of up to 16 pieces: 10 hold the data and 6 are spares. Add <span class="mono">-shards</span> to list
+each piece.</p>
+
+<h2 id="links">The two links</h2>
+<table>
+  <tr><th></th><th>silt link</th><th>care link</th></tr>
+  <tr><td>Starts with</td><td class="mono">silt:v1:</td><td class="mono">siltcare:v1:</td></tr>
+  <tr><td>Read the file</td><td>Yes</td><td>No</td></tr>
+  <tr><td>Check and repair its pieces</td><td>Yes</td><td>Yes</td></tr>
+  <tr><td>Give it to</td><td>People who may read the file</td><td>Someone who keeps it alive for you</td></tr>
+</table>
+<p>Try to read a file with its care link, and silt refuses:</p>
+<pre class="code out">silt: that's a care link — repair/audit only, it cannot decrypt content.</pre>
+<p><b>A silt link can't be taken back.</b> Treat it like the file itself. If you lose it, nobody can recover the file for
+you, because nobody else has the key.</p>
+
+<h3>What is inside a link</h3>
+<pre class="code"><span class="c"># retrieve and decrypt</span>
+silt:v1:<span class="o">ROOT</span>:<span class="g">KEY</span>:NETWORK-TAG
+
+<span class="c"># repair and check, but not decrypt</span>
+siltcare:v1:<span class="o">ROOT</span>:<span class="g">LAYOUT-KEY</span></pre>
+<p>The <b>root</b> is the file's public name: a hash that reveals nothing about it. The <b>network tag</b> is the first 12
+characters of the network's genesis hash. Another network refuses the link and names both networks. A link with no
+tag, like the ones above, works anywhere.</p>
+
+<h2 id="network">On a network</h2>
+<p>You need two addresses from whoever runs the network, both printed by a node when it starts:</p>
+<ul>
+  <li>a <b>peer</b>, from the line that starts with <span class="mono">peer:</span>, in the form <span class="mono">ID@HOST:PORT</span>;</li>
+  <li>a <b>registry</b>, from the line that starts with <span class="mono">registry:</span>, in the form
+    <span class="mono">ID@https://HOST:PORT</span>. It records which files exist.</li>
+</ul>
+<pre class="code">./silt swarm add note.txt -peers <span class="g">PEER</span> -registry <span class="g">REGISTRY</span></pre>
+<pre class="code out">network: Example: The Harbour Archive [cd6d0abf7bed] (genesis cd6d0abf7bed125f…)
+publish accepted by registry https://127.0.0.1:4110
+scattered 39 chunk replicas into the swarm; client keeps nothing
+care link (repair rights, no decryption): siltcare:v1:TeYCCUt_RBT7…
+silt:v1:TeYCCUt_RBT7…:56aRA-RezQ5f…:cd6d0abf7bed</pre>
+<p>Always read the <span class="mono">network:</span> line. It tells you which network you reached. Then fetch the file, from this
+computer or any other:</p>
+<pre class="code">./silt swarm get <span class="g">LINK</span> -o note-copy.txt -peers <span class="g">PEER</span> -registry <span class="g">REGISTRY</span></pre>
+
+<h3>See who holds it</h3>
+<pre class="code">./silt swarm holders <span class="g">LINK</span> -peers <span class="g">PEER</span> -registry <span class="g">REGISTRY</span></pre>
+<p>Each <span class="mono">column</span> is one of the 16 positions in a stripe, followed by the IDs of the nodes that hold a piece for
+it. By default three nodes hold each piece. A small file fills only some of the columns.</p>
+
+<h2 id="last">How long a file lasts</h2>
+<p>A file can be read while at least 10 of every 16 pieces can be reached. Nodes come and go, so pieces get
+lost, and nothing replaces them unless someone looks after the file. After each publish silt reminds you:</p>
+<pre class="code out">note: no caretaker is running for this content yet — its redundancy will
+decay as nodes churn.</pre>
+<p>To keep a file, <a href="/docs/caretaking">run a caretaker</a>, or ask someone else to run one.</p>
+
+<h2 id="modes">Private and convergent</h2>
+<p>By default every publish uses a new random key. Publish the same file twice and you get two different links, and
+nobody can check whether a file they have is stored. With <span class="mono">-mode convergent</span> the key comes from the
+file itself, so identical files share storage. The cost: anyone who can guess the file's exact contents can
+confirm that it is there. Use it only for data that isn't secret.</p>
+
+<h2 id="sees">Who can see what</h2>
+<ul>
+  <li><b>Nodes that hold pieces</b> can't read them, because the pieces are encrypted.</li>
+  <li><b>The chain</b> records the file's root, never who published it.</li>
+  <li><b>Nodes you talk to</b> see your IP address. silt doesn't hide it. If that matters, publish from a
+    different network location than the node you run.</li>
+</ul>
+<!-- around -->
+<div class="around">
+  <a href="/docs/install">← Install and first network</a>
+  <a class="next" href="/docs/create">Create a network →</a>
+</div>
+<!-- /around -->
+</main>
+<!-- contents -->
+<aside class="toc" id="contents" aria-label="Documentation pages">
+  <p>Start</p>
+  <ul>
+    <li><a href="/docs">Overview</a></li>
+    <li><a href="/docs/install">Install and first network</a></li>
+    <li><a href="/docs/files" aria-current="page">Publish and fetch files</a></li>
+    <li><a href="/docs/create">Create a network</a></li>
+    <li><a href="/docs/join">Join a network</a></li>
+    <li><a href="/docs/ai">Run silt with AI</a></li>
+  </ul>
+  <p>Understand</p>
+  <ul>
+    <li><a href="/docs/how-it-works">How silt works</a></li>
+    <li><a href="/docs/small-and-large">Small and large networks</a></li>
+    <li><a href="/docs/consensus">Consensus</a></li>
+    <li><a href="/docs/cryptography">Cryptography</a></li>
+  </ul>
+  <p>Run</p>
+  <ul>
+    <li><a href="/docs/operate">Run a node well</a></li>
+    <li><a href="/docs/caretaking">Look after someone's file</a></li>
+    <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+  </ul>
+  <p>Look up</p>
+  <ul>
+    <li><a href="/docs/commands">Commands and options</a></li>
+    <li><a href="/docs/api">HTTP API</a></li>
+    <li><a href="/docs/words">Words we use</a></li>
+  </ul>
+</aside>
+<!-- /contents -->
+</div>
+
+<footer>
+  <div class="wrap">
+    <div class="meta"><span>silthq.com</span><span>·</span><span class="dim">the infrastructure is not the content</span></div>
+  </div>
+</footer>
+<script src="/docs.js" defer></script>
+</body>
+</html>

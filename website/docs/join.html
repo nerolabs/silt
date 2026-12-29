@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Join a silt network</title>
+<meta name="description" content="Join a silt network in one step, check that it worked, restart, and leave. Includes the flixz test network.">
+<link rel="canonical" href="https://silthq.com/docs/join">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav>
+  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <span class="spacer"></span>
+  <a href="/#how" class="hide-sm">How it works</a>
+  <a href='/node'>Run a node</a>
+  <a href='/network'>New network</a>
+  <a href='/docs'>Docs</a>
+  <a href='/faq'>FAQ</a>
+  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
+</nav>
+
+<div class="docs">
+<main>
+<p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
+<h1>Join a network</h1>
+<p class="lead">Joining takes one command. You need the address of one node on the network and, to be sure that you reach the
+right network, its tag.</p>
+
+<h2 id="known">If you only know the name</h2>
+<p>silt has no directory of names, on purpose: anyone can call a network anything, and two networks can share a name.
+What identifies a network is its <b>tag</b>. Get the tag and a peer's address from someone you trust, such as the
+operator's own website. These are the networks we know of:</p>
+<table>
+  <tr><th>Name</th><th>What it is</th><th>Can you join?</th><th>Can you publish?</th></tr>
+  <tr><td><b>flixz</b><br><span class="dim">its name on the network is <span class="mono">silt-experiment</span></span></td><td>AE Laboratories' test network behind
+    <a href="https://flixz.com">flixz.com</a></td><td>Yes, with an older build. <a href="#flixz">See below</a></td><td>No</td></tr>
+  <tr><td><b>Aslan</b></td><td>AE Laboratories' <a href="https://github.com/nerolabs/silt/blob/main/docs/ASLAN.md">planned demo network</a></td><td>Not
+    started yet</td><td>No</td></tr>
+</table>
+<p>We know of no public network that takes files from anyone yet. To publish, <a href="/docs/create">create your own</a>.</p>
+
+<h2 id="join">Join in one step</h2>
+<ol>
+  <li><b><a href="/docs/install">Build silt</a></b> on the machine that will run the node.</li>
+  <li><b>Decide how much disk to offer.</b> <span class="mono">-capacity 20G</span> is a limit, not a reservation.</li>
+  <li><b>Start the node.</b> Replace the capitals:
+<pre class="code">./silt daemon -join \
+  -bootstrap <span class="g">PEER-ID@HOST:4001</span> \
+  -expect-network <span class="g">TAG</span> \
+  -store ~/silt-node -capacity 20G \
+  -listen 0.0.0.0:4001 -advertise <span class="g">YOUR-PUBLIC-ADDRESS:4001</span></pre></li>
+  <li><b>Check that it worked.</b> Look for these lines:
+<pre class="code out">join: adopting the rules committed in the genesis of Example: The Harbour Archive [cd6d0abf7bed] …
+serving; Ctrl-C to stop
+bootstrapped (3 table entries)</pre>
+  The number in <span class="mono">bootstrapped</span> is how many nodes yours knows. Zero means that it found nobody.</li>
+</ol>
+<p>With <span class="mono">-expect-network</span>, your node refuses any other network. Without it, you trust whichever network the peer
+serves.</p>
+
+<h3>At home, behind a router</h3>
+<p>Leave out <span class="mono">-advertise</span>. Your node finds out whether others can reach it, and uses a relay where it
+can't, if the network has one. It says what it found on the line that starts with
+<span class="mono">reachability:</span>. Fetching works either way.</p>
+
+<h3>To publish and fetch in a browser</h3>
+<p>Add a registry of that network and a local web address:</p>
+<pre class="code">  -registry <span class="g">REGISTRY-ID@https://HOST:4100</span> -ui 127.0.0.1:8081</pre>
+<p>The node prints an address that starts with <span class="mono">ui:</span>. It carries your access token, so keep it to yourself.</p>
+
+<h2 id="hold">What your node will hold</h2>
+<p>Your node stores encrypted pieces of files that other people publish. You can't read them, and you don't choose them.
+Peers see your IP address. Before you run a node that strangers can reach, read
+<a href="/docs/operate">Run a node well</a>.</p>
+<p>A new node can hold nothing for a while. Pieces are placed when someone publishes a file or a caretaker repairs
+one.</p>
+
+<h2 id="restart">Stop, restart and leave</h2>
+<ul>
+  <li><b>Stop:</b> Ctrl-C, or <span class="mono">kill</span> the process.</li>
+  <li><b>Restart:</b> run the same command again with the same <span class="mono">-store</span>. Your node keeps its identity and its pieces.</li>
+  <li><b>Leave for good:</b> stop the node, then delete its store directory. You don't need to tell anyone. Other nodes notice
+    that yours is gone, and caretakers replace the pieces that it held. If your node is a validator,
+    <a href="/docs/operate#leaving">tell the network's operators first</a>.</li>
+</ul>
+
+<h2 id="validator">Become a validator</h2>
+<p>A validator keeps the chain and votes on what it records. Add <span class="mono">-validator</span> to the join command. Your node seals a
+storage bond, 256 MiB unless the network asks for more, and proves it in four steps. With default rules that takes up to
+about two days. Storing and serving start at once.</p>
+<p>On a network older than 30 days, a validator also needs a recent checkpoint from people you trust:
+<a href="/node">Run a public node</a> explains how to get one.</p>
+
+<h2 id="flixz">Join the flixz test network</h2>
+<p>Your node helps to store and serve the films on <a href="https://flixz.com">flixz.com</a>. Only AE Laboratories publishes
+there, so it holds no one else's files. Its nodes keep logs that include your IP address for 30 days.</p>
+<p>This network was created before silt's current storage bonds, so it needs an older build. Keep that build in its own
+directory:</p>
+<pre class="code">git clone https://github.com/nerolabs/silt silt-flixz && cd silt-flixz
+git checkout 2ae72212169570070fb1c93dad64a9e50f965303
+go build -o silt ./cmd/silt
+./silt daemon -network-name silt-experiment \
+  -stacked-activation-height=0 -strict-payloads=false \
+  -store ./flixz-node -capacity 2G -listen 0.0.0.0:4001 \
+  -registry 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@https://34.83.79.67:4100 \
+  -bootstrap 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@34.83.79.67:4001,8c40460b988f10ded0c3e99c32981d2cb8fc1b4bb4cea59f785b753a5f006951@34.83.79.67:4004</pre>
+<p>When it prints <span class="mono">bootstrapped</span> with a number above zero, you're in. Within a minute or two
+<a href="https://flixz.com/network">flixz.com/network</a> should count you among the outside nodes that it knows about. That page
+also shows the network's own six nodes.</p>
+<p>This older build can't join newer networks, and newer builds can't join this one. When Aslan replaces it, this page
+will change.</p>
+<!-- around -->
+<div class="around">
+  <a href="/docs/create">← Create a network</a>
+  <a class="next" href="/docs/ai">Run silt with AI →</a>
+</div>
+<!-- /around -->
+</main>
+<!-- contents -->
+<aside class="toc" id="contents" aria-label="Documentation pages">
+  <p>Start</p>
+  <ul>
+    <li><a href="/docs">Overview</a></li>
+    <li><a href="/docs/install">Install and first network</a></li>
+    <li><a href="/docs/files">Publish and fetch files</a></li>
+    <li><a href="/docs/create">Create a network</a></li>
+    <li><a href="/docs/join" aria-current="page">Join a network</a></li>
+    <li><a href="/docs/ai">Run silt with AI</a></li>
+  </ul>
+  <p>Understand</p>
+  <ul>
+    <li><a href="/docs/how-it-works">How silt works</a></li>
+    <li><a href="/docs/small-and-large">Small and large networks</a></li>
+    <li><a href="/docs/consensus">Consensus</a></li>
+    <li><a href="/docs/cryptography">Cryptography</a></li>
+  </ul>
+  <p>Run</p>
+  <ul>
+    <li><a href="/docs/operate">Run a node well</a></li>
+    <li><a href="/docs/caretaking">Look after someone's file</a></li>
+    <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+  </ul>
+  <p>Look up</p>
+  <ul>
+    <li><a href="/docs/commands">Commands and options</a></li>
+    <li><a href="/docs/api">HTTP API</a></li>
+    <li><a href="/docs/words">Words we use</a></li>
+  </ul>
+</aside>
+<!-- /contents -->
+</div>
+
+<footer>
+  <div class="wrap">
+    <div class="meta"><span>silthq.com</span><span>·</span><span class="dim">the infrastructure is not the content</span></div>
+  </div>
+</footer>
+<script src="/docs.js" defer></script>
+</body>
+</html>

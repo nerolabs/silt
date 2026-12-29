@@ -20,6 +20,7 @@
   <a href='/node'>Run a node</a>
   <a href='/network'>New network</a>
   <a href='/docs'>Docs</a>
+  <a href='/faq'>FAQ</a>
   <a class='hide-sm' href='/roadmap'>Roadmap</a>
   <a href="#download">Try locally</a>
   <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
@@ -43,7 +44,7 @@
       get is both its address and its key. A node <b>cannot read what it holds; it
       was built to be unable to</b>, and a node that holds the file's care link repairs it
       as nodes come and go. Signatures, connections and stored files are
-      <b><a href='/docs#crypto'>post-quantum</a></b>. A publish <b>names no author</b>. There is <b>no coin, no
+      <b><a href='/docs/cryptography'>post-quantum</a></b>. A publish <b>names no author</b>. There is <b>no coin, no
       tradeable token and nothing to buy</b>. Meaning lives elsewhere, with whoever holds the keys.
     </p>
     <div class="cta-row settle settle-4">
@@ -108,7 +109,7 @@
         are AES-256-GCM. The one classical part is the blind tokens, which are
         RSA: a quantum computer could forge them and publish on an open
         network without the issuers' agreement, but it could not link a publishing token to its publisher, and on a closed network every
-        entry also needs the issuers' hybrid endorsements. <a href='/docs#crypto'>What is post-quantum, exactly →</a></p>
+        entry also needs the issuers' hybrid endorsements. <a href='/docs/cryptography'>What is post-quantum, exactly →</a></p>
       </div>
       <div class="layer">
         <div><div class="k">Reaches across NATs</div><h3>Two home routers still connect</h3></div>
@@ -170,7 +171,7 @@
       bonded validators do. There is no mining. Because a
       node's identity <em>is</em> its key, a slashed identity can't shed its record
       without becoming a stranger again, with a new bond to earn.</p>
-      <p class="dim" style="max-width:52ch"><a href='/docs#consensus'>How bonds and quorums work →</a></p>
+      <p class="dim" style="max-width:52ch"><a href='/docs/consensus'>How bonds and quorums work →</a></p>
     </div>
     <p class="dim" style="font-size:0.8rem;margin:0 0 0.5rem">An illustration, not live data.</p>
     <div class="chain" aria-label="an illustration of the chain">
@@ -229,6 +230,9 @@ docker run --rm -it -p 127.0.0.1:8080:8080 silt</pre>
     compares the download byte for byte and stops. Look for <b>CHECK PASSED</b>.</p>
     <p class="dim" style="margin-top:1rem">The script builds Silt from this checkout by default.
     <a href="https://github.com/nerolabs/silt/blob/main/examples/README.md">Explore more local examples</a>.</p>
+    <p class="dim" style="margin-top:1rem">The <a href="/docs/install">documentation</a> takes you through this step by step. If you
+    use an AI assistant in your terminal, <a href="/docs/ai">it can do it for you</a> and send us its report. See also
+    <a href="/docs/small-and-large">what a small network and a very large one look like</a>.</p>
   </div>
 </section>
 

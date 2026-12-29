@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem privately
+    url: https://github.com/nerolabs/silt/security/advisories/new
+    about: Don't open a public issue for something that could be exploited.
+  - name: Documentation
+    url: https://silthq.com/docs
+    about: Install, create or join a network, and troubleshooting.

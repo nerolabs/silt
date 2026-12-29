@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Silt commands and options</title>
+<meta name="description" content="The silt commands and the options you are most likely to need.">
+<link rel="canonical" href="https://silthq.com/docs/commands">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav>
+  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <span class="spacer"></span>
+  <a href="/#how" class="hide-sm">How it works</a>
+  <a href='/node'>Run a node</a>
+  <a href='/network'>New network</a>
+  <a href='/docs'>Docs</a>
+  <a href='/faq'>FAQ</a>
+  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
+</nav>
+
+<div class="docs">
+<main>
+<p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
+<h1>Commands and options</h1>
+<p class="lead">silt is one program. This page lists its commands and the options that you are most likely to need. For
+everything else, add <span class="mono">-h</span> to a command.</p>
+
+<h2 id="node">Run a node</h2>
+<table>
+  <tr><th>Command</th><th>What it does</th></tr>
+  <tr><td class="mono">silt daemon …</td><td>Runs a node until you stop it.</td></tr>
+  <tr><td class="mono">silt client …</td><td>Runs a personal node, keeps a library of your links, and opens it in your browser.</td></tr>
+  <tr><td class="mono">silt id -store DIR</td><td>Prints a node's ID without starting it. Creates the identity if there is none.</td></tr>
+</table>
+
+<h2 id="network">Use a network</h2>
+<p>Each of these needs <span class="mono">-peers ID@HOST:PORT</span>. All but the last need
+<span class="mono">-registry ID@https://HOST:PORT</span>.</p>
+<table>
+  <tr><th>Command</th><th>What it does</th></tr>
+  <tr><td class="mono">silt swarm add FILE</td><td>Publishes a file and prints its link and care link.</td></tr>
+  <tr><td class="mono">silt swarm get LINK -o FILE</td><td>Fetches a file.</td></tr>
+  <tr><td class="mono">silt swarm holders LINK</td><td>Shows which nodes hold each piece.</td></tr>
+  <tr><td class="mono">silt swarm announcers LINK</td><td>Shows which nodes announce the file.</td></tr>
+  <tr><td class="mono">silt swarm receipt ROOT</td><td>Pays the node that served you, in credit.</td></tr>
+</table>
+
+<h2 id="local">Work on this computer only</h2>
+<table>
+  <tr><th>Command</th><th>What it does</th></tr>
+  <tr><td class="mono">silt add FILE -store DIR</td><td>Encrypts and splits a file into a local directory, and prints its links.</td></tr>
+  <tr><td class="mono">silt get LINK -o FILE -store DIR</td><td>Rebuilds a file from that directory.</td></tr>
+  <tr><td class="mono">silt info LINK -store DIR</td><td>Shows how a file is stored. <span class="mono">-shards</span> lists each piece.</td></tr>
+  <tr><td class="mono">silt ls -store DIR</td><td>Lists the files in that directory by root.</td></tr>
+</table>
+
+<h2 id="sim">Simulate</h2>
+<p>These run whole networks inside one process, with no real connections. The same seed gives the same run.</p>
+<table>
+  <tr><th>Command</th><th>What it shows</th></tr>
+  <tr><td class="mono">silt sim run scatter -nodes 1000</td><td>Publishing and fetching on a network of that size.</td></tr>
+  <tr><td class="mono">silt sim run churn</td><td>A file surviving as nodes are killed and caretakers repair it.</td></tr>
+  <tr><td class="mono">silt sim run consensus</td><td>Validators agreeing on blocks.</td></tr>
+  <tr><td class="mono">silt sim run takedown</td><td>A takedown that some nodes follow and others don't.</td></tr>
+  <tr><td class="mono">silt net demo</td><td>A small network over real connections on this computer.</td></tr>
+</table>
+<p>Four more scenarios are <span class="mono">economy</span>, <span class="mono">audit</span>, <span class="mono">capacity</span> and
+<span class="mono">bondstanding</span>.</p>
+
+<h2 id="chain">Read a chain</h2>
+<p>These change nothing.</p>
+<table>
+  <tr><th>Command</th><th>What it does</th></tr>
+  <tr><td class="mono">silt chain-status -store DIR</td><td>Prints the network's hash, the head height and hash, and a checkpoint.</td></tr>
+  <tr><td class="mono">silt takedown-receipt -root ROOT</td><td>Makes a receipt that a takedown is on the chain.</td></tr>
+  <tr><td class="mono">silt takedown-verify -receipt TEXT</td><td>Checks such a receipt.</td></tr>
+  <tr><td class="mono">silt genesis -text</td><td>Prints the charter that every network's first block carries.</td></tr>
+</table>
+
+<h2 id="daemon">Options for silt daemon</h2>
+<h3>Joining and connecting</h3>
+<table>
+  <tr><th>Option</th><th>Meaning</th></tr>
+  <tr><td class="mono">-join</td><td>Read the network's rules from a peer and follow them.</td></tr>
+  <tr><td class="mono">-bootstrap ID@HOST:PORT</td><td>Peers to start from, separated by commas.</td></tr>
+  <tr><td class="mono">-expect-network TAG</td><td>Refuse any other network.</td></tr>
+  <tr><td class="mono">-listen ADDRESS:PORT</td><td>Where to accept connections. <span class="mono">0.0.0.0:4001</span> means every address of this machine.</td></tr>
+  <tr><td class="mono">-advertise HOST:PORT</td><td>The public address that others should use.</td></tr>
+  <tr><td class="mono">-relay-via ID@HOST:PORT</td><td>A relay to use if others can't reach this node.</td></tr>
+  <tr><td class="mono">-mdns=false</td><td>Don't announce this node on the local network.</td></tr>
+</table>
+<h3>Storage and bandwidth</h3>
+<table>
+  <tr><th>Option</th><th>Meaning</th></tr>
+  <tr><td class="mono">-store DIR</td><td>Where the node keeps its identity and pieces. Default: <span class="mono">.silt-daemon</span>.</td></tr>
+  <tr><td class="mono">-capacity 50G</td><td>The most disk to give to other people's pieces. Default: 5G.</td></tr>
+  <tr><td class="mono">-serve-rate</td><td>The most bytes a second for one peer. Default: no limit.</td></tr>
+  <tr><td class="mono">-serve-ip-rate</td><td>The most bytes a second for all peers at one address. Default: twice <span class="mono">-serve-rate</span>.</td></tr>
+  <tr><td class="mono">-serve-daily</td><td>The most bytes to send in a day. Default: no limit.</td></tr>
+  <tr><td class="mono">-mem-limit 1500M</td><td>Ask silt to stay below this much memory.</td></tr>
+</table>
+<h3>What this node will hold and do</h3>
+<table>
+  <tr><th>Option</th><th>Meaning</th></tr>
+  <tr><td class="mono">-care CARE_LINK</td><td>Look after these files.</td></tr>
+  <tr><td class="mono">-denylist FILE</td><td>Delete and refuse the files listed there, by root.</td></tr>
+  <tr><td class="mono">-honor-curators ID</td><td>Follow these curators' takedowns.</td></tr>
+  <tr><td class="mono">-writers ADDRESS</td><td>Only these addresses may store on or publish through this node.</td></tr>
+  <tr><td class="mono">-economy</td><td>Pay for repairs from files' credit reserves. Off by default.</td></tr>
+</table>
+<h3>Web pages and logs</h3>
+<table>
+  <tr><th>Option</th><th>Meaning</th></tr>
+  <tr><td class="mono">-ui 127.0.0.1:8081</td><td>Serve the local web pages there.</td></tr>
+  <tr><td class="mono">-registry ID@https://HOST:PORT</td><td>Where the web pages publish and look up files.</td></tr>
+  <tr><td class="mono">-library</td><td>Let the web pages keep your links on this disk. Whoever has the disk can then read those files.</td></tr>
+  <tr><td class="mono">-log info</td><td>Write what happens to <span class="mono">debug.log</span> in the store.</td></tr>
+</table>
+<h3>Validators and new networks</h3>
+<table>
+  <tr><th>Option</th><th>Meaning</th></tr>
+  <tr><td class="mono">-validator</td><td>Keep the chain and vote.</td></tr>
+  <tr><td class="mono">-bond 256M</td><td>How much storage to bond. A bigger bond carries more weight, and needs more memory to prepare.</td></tr>
+  <tr><td class="mono">-serve-registry ADDRESS:PORT</td><td>Let publishers and readers use this node's registry.</td></tr>
+  <tr><td class="mono">-ws-checkpoint HEIGHT:HASH</td><td>A recent block that you trust. Needed on a network older than 30 days.</td></tr>
+  <tr><td class="mono">-network-name, -anchors</td><td>Rules of a new network: its name and its founding validators.</td></tr>
+</table>
+<p>In <span class="mono">silt daemon -h</span>, every option marked <span class="mono">GENESIS CONFIG</span> is a rule of the network. A rule is
+fixed when the network is created, and a node that joins takes it from the network.</p>
+<!-- around -->
+<div class="around">
+  <a href="/docs/troubleshooting">← Troubleshooting</a>
+  <a class="next" href="/docs/api">HTTP API →</a>
+</div>
+<!-- /around -->
+</main>
+<!-- contents -->
+<aside class="toc" id="contents" aria-label="Documentation pages">
+  <p>Start</p>
+  <ul>
+    <li><a href="/docs">Overview</a></li>
+    <li><a href="/docs/install">Install and first network</a></li>
+    <li><a href="/docs/files">Publish and fetch files</a></li>
+    <li><a href="/docs/create">Create a network</a></li>
+    <li><a href="/docs/join">Join a network</a></li>
+    <li><a href="/docs/ai">Run silt with AI</a></li>
+  </ul>
+  <p>Understand</p>
+  <ul>
+    <li><a href="/docs/how-it-works">How silt works</a></li>
+    <li><a href="/docs/small-and-large">Small and large networks</a></li>
+    <li><a href="/docs/consensus">Consensus</a></li>
+    <li><a href="/docs/cryptography">Cryptography</a></li>
+  </ul>
+  <p>Run</p>
+  <ul>
+    <li><a href="/docs/operate">Run a node well</a></li>
+    <li><a href="/docs/caretaking">Look after someone's file</a></li>
+    <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+  </ul>
+  <p>Look up</p>
+  <ul>
+    <li><a href="/docs/commands" aria-current="page">Commands and options</a></li>
+    <li><a href="/docs/api">HTTP API</a></li>
+    <li><a href="/docs/words">Words we use</a></li>
+  </ul>
+</aside>
+<!-- /contents -->
+</div>
+
+<footer>
+  <div class="wrap">
+    <div class="meta"><span>silthq.com</span><span>·</span><span class="dim">the infrastructure is not the content</span></div>
+  </div>
+</footer>
+<script src="/docs.js" defer></script>
+</body>
+</html>

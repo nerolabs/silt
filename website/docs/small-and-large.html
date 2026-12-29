@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Small and large silt networks</title>
+<meta name="description" content="A six-node silt network today, compared with what thousands of nodes worldwide might look like.">
+<link rel="canonical" href="https://silthq.com/docs/small-and-large">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav>
+  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <span class="spacer"></span>
+  <a href="/#how" class="hide-sm">How it works</a>
+  <a href='/node'>Run a node</a>
+  <a href='/network'>New network</a>
+  <a href='/docs'>Docs</a>
+  <a href='/faq'>FAQ</a>
+  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
+</nav>
+
+<div class="docs">
+<main>
+<p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
+<h1>Small and large networks</h1>
+<p class="lead">The network behind flixz.com has six nodes, all run by us. silt is designed so that the same program could run a
+network of thousands of nodes around the world. Nobody has done that yet. This page shows what would change, what wouldn't, and
+what we still have to solve.</p>
+
+<div class="pair">
+  <figure>
+    <figcaption><b>Today: a small network</b><span>Like the one behind flixz.com</span></figcaption>
+    <svg viewBox="0 0 480 400" role="img" aria-labelledby="sm-t sm-d"><title id="sm-t">A small network</title><desc id="sm-d">Six nodes, all linked to each other: three validators and three storage nodes. The website flixz.com fetches films from them for its viewers.</desc><path class="ln" d="M342 98L240 46M342 202L240 46M342 202L342 98M240 254L240 46M240 254L342 98M240 254L342 202M138 202L240 46M138 202L342 98M138 202L342 202M138 202L240 254M138 98L240 46M138 98L342 98M138 98L342 202M138 98L240 254M138 98L138 202"/><path class="ln hot" d="M240 312V270"/><rect class="box" x="165" y="312" width="150" height="34" rx="3"/><text x="240" y="334" text-anchor="middle">flixz.com</text><circle class="v" cx="240" cy="46" r="17"/><circle class="s" cx="342" cy="98" r="17"/><circle class="v" cx="342" cy="202" r="17"/><circle class="s" cx="240" cy="254" r="17"/><circle class="v" cx="137" cy="202" r="17"/><circle class="s" cx="137" cy="97" r="17"/><path class="r" d="M120 378h0M150 378h0M180 378h0M210 378h0M240 378h0M270 378h0M300 378h0M330 378h0M360 378h0"/><path class="ln" d="M240 346V366"/></svg>
+    <p class="cap">Three validators and three storage nodes. Every node knows every other. Viewers use the website, which fetches
+    films from the nodes for them.</p>
+  </figure>
+  <figure>
+    <figcaption><b>A design goal: a very large network</b><span>About 10,000 nodes. Never run</span></figcaption>
+    <svg viewBox="0 0 480 400" role="img" aria-labelledby="lg-t lg-d"><title id="lg-t">A very large network</title><desc id="lg-d">A thousand dots, each standing for about ten nodes. A few are validators. One file's 48 pieces are scattered among them. A reader finds one piece in four steps.</desc><path class="s d" d="M81 207h0M375 123h0M70 166h0M303 276h0M105 70h0M342 221h0M408 249h0M224 142h0M457 155h0M141 70h0M255 188h0M187 165h0M280 244h0M389 192h0M50 225h0M64 157h0M59 172h0M127 194h0M461 170h0M340 60h0M198 241h0M226 213h0M254 73h0M319 91h0M437 134h0M342 172h0M369 114h0M379 160h0M261 91h0M349 219h0M428 141h0M321 225h0M284 195h0M267 108h0M102 134h0M309 298h0M361 265h0M347 241h0M267 252h0M170 312h0M274 268h0M348 72h0M418 265h0M258 82h0M383 237h0M137 249h0M389 144h0M56 106h0M276 229h0M408 94h0M240 241h0M226 19h0M311 317h0M367 89h0M177 196h0M451 209h0M254 304h0M231 315h0M141 123h0M325 292h0M336 204h0M152 117h0M327 137h0M355 181h0M189 185h0M300 258h0M168 147h0M104 286h0M419 156h0M179 59h0M266 195h0M450 189h0M174 24h0M415 189h0M51 187h0M147 315h0M386 225h0M225 40h0M297 26h0M130 277h0M408 86h0M69 242h0M350 82h0M143 103h0M90 111h0M448 166h0M221 74h0M224 52h0M406 241h0M409 195h0M134 181h0M80 72h0M239 189h0M182 295h0M267 234h0M390 100h0M156 286h0M286 270h0M313 30h0M340 105h0M132 128h0M343 256h0M346 48h0M188 23h0M225 236h0M130 93h0M159 305h0M388 160h0M275 185h0M272 149h0M197 57h0M168 303h0M321 179h0M206 179h0M292 104h0M138 95h0M117 79h0M200 107h0M147 182h0M392 179h0M219 107h0M222 264h0M95 81h0M85 259h0M295 146h0M412 117h0M120 255h0M384 75h0M382 135h0M182 114h0M205 31h0M122 68h0M48 140h0M149 308h0M321 99h0M368 224h0M55 129h0M260 135h0M140 293h0M294 219h0M302 157h0M269 285h0M193 303h0M137 84h0M332 74h0M188 262h0M359 48h0M293 313h0M398 149h0M151 141h0M87 147h0M211 156h0M79 255h0M96 129h0M219 134h0M101 148h0M446 131h0M222 280h0M325 35h0M116 185h0M311 146h0M246 149h0M133 270h0M390 255h0M354 251h0M153 160h0M290 292h0M307 112h0M342 121h0M155 311h0M284 327h0M302 134h0M236 221h0M311 83h0M260 118h0M89 247h0M153 35h0M314 161h0M47 167h0M262 211h0M89 136h0M280 237h0M359 39h0M301 150h0M440 230h0M51 205h0M170 268h0M95 162h0M219 161h0M178 34h0M303 269h0M213 170h0M396 84h0M112 106h0M438 157h0M229 323h0M296 80h0M174 42h0M157 263h0M372 178h0M127 76h0M264 325h0M175 93h0M150 71h0M182 41h0M273 169h0M234 272h0M333 194h0M191 207h0M239 322h0M82 93h0M446 215h0M322 264h0M316 269h0M199 147h0M376 137h0M71 152h0M161 235h0M233 190h0M241 205h0M347 286h0M78 267h0M239 137h0M455 161h0M429 239h0M101 219h0M27 150h0M214 65h0M180 140h0M255 207h0M70 217h0M115 121h0M229 95h0M398 270h0M278 50h0M92 104h0M242 103h0M241 328h0M420 97h0M293 182h0M189 137h0M396 239h0M272 262h0M309 197h0M304 56h0M252 100h0M140 209h0M290 83h0M114 43h0M165 276h0M235 20h0M119 214h0M410 257h0M296 194h0M250 129h0M281 297h0M211 42h0M428 97h0M280 90h0M433 112h0M241 267h0M151 243h0M130 232h0M297 284h0M326 71h0M326 115h0M398 188h0M79 139h0M415 145h0M359 279h0M175 109h0M276 308h0M48 153h0M138 229h0M77 177h0M324 58h0M361 59h0M411 139h0M55 152h0M286 75h0M166 201h0M176 218h0M183 322h0M355 204h0M374 256h0M255 106h0M379 213h0M57 96h0M311 184h0M153 130h0M287 249h0M178 280h0M303 72h0M351 125h0M32 127h0M83 152h0M206 327h0M103 274h0M288 224h0M191 244h0M349 89h0M96 53h0M223 287h0M354 285h0M441 173h0M354 54h0M340 213h0M226 124h0M89 185h0M403 139h0M316 104h0M275 73h0M351 292h0M193 254h0M349 212h0M350 233h0M213 97h0M461 182h0M202 260h0M99 253h0M397 132h0M271 129h0M283 210h0M158 53h0M190 196h0M261 30h0M217 182h0M367 183h0M142 279h0M375 105h0M146 261h0M399 163h0M196 31h0M171 122h0M76 111h0M138 306h0M143 254h0M396 282h0M379 285h0M134 142h0M426 87h0M311 60h0M385 272h0M190 317h0M286 113h0M181 159h0M332 185h0M149 53h0M326 249h0M127 162h0M124 134h0M213 148h0M200 119h0M100 191h0M109 80h0M250 35h0M19 186h0M117 228h0M47 111h0M48 234h0M218 205h0M208 24h0M241 85h0M191 149h0M100 170h0M415 214h0M133 159h0M245 213h0M136 45h0M401 254h0M245 171h0M245 258h0M199 155h0M184 276h0M441 109h0M141 184h0M318 130h0M309 92h0M401 64h0M315 310h0M221 116h0M168 28h0M261 258h0M139 51h0M114 264h0M402 115h0M210 297h0M426 256h0M194 166h0M239 314h0M244 94h0M210 287h0M322 310h0M281 170h0M146 172h0M36 167h0M176 68h0M328 152h0M156 124h0M58 223h0M285 35h0M254 282h0M198 172h0M224 313h0M91 123h0M315 242h0M360 195h0M124 93h0M293 242h0M339 283h0M336 50h0M372 210h0M172 227h0M324 167h0M56 210h0M346 191h0M145 226h0M254 251h0M208 141h0M354 102h0M96 267h0M292 233h0M274 277h0M423 167h0M363 135h0M266 160h0M180 260h0M421 246h0M151 295h0M155 220h0M323 188h0M300 229h0M57 115h0M360 159h0M138 39h0M131 38h0M313 116h0M115 235h0M330 284h0M244 220h0M339 270h0M190 60h0M230 149h0M387 209h0M110 116h0M370 97h0M130 263h0M422 123h0M207 314h0M277 155h0M194 103h0M404 173h0M366 154h0M121 294h0M167 295h0M178 49h0M334 277h0M239 57h0M198 231h0M261 64h0M236 285h0M213 84h0M109 130h0M336 241h0M188 106h0M185 77h0M223 195h0M154 235h0M303 35h0M211 269h0M273 218h0M342 140h0M163 176h0M158 113h0M262 281h0M336 117h0M324 204h0M301 313h0M98 182h0M394 214h0M386 54h0M263 168h0M43 148h0M290 41h0M310 168h0M130 53h0M169 238h0M235 99h0M154 256h0M411 271h0M267 271h0M359 143h0M150 99h0M167 84h0M104 101h0M319 146h0M23 203h0M71 257h0M427 117h0M296 170h0M368 75h0M305 120h0M276 64h0M250 313h0M367 193h0M374 64h0M310 217h0M439 241h0M375 78h0M299 294h0M92 93h0M292 211h0M402 127h0M179 227h0M347 272h0M61 237h0M25 166h0M256 292h0M173 77h0M233 50h0M38 228h0M328 124h0M126 216h0M328 40h0M107 267h0M413 80h0M118 191h0M158 64h0M456 143h0M379 167h0M237 126h0M217 34h0M437 121h0M391 262h0M359 256h0M120 165h0M196 191h0M282 131h0M291 122h0M95 241h0M330 268h0M172 319h0M113 58h0M121 49h0M29 171h0M433 216h0M381 178h0M108 95h0M304 188h0M239 254h0M330 95h0M302 93h0M422 220h0M408 209h0M219 154h0M225 166h0M146 30h0M269 69h0M241 75h0M101 206h0M333 232h0M157 71h0M298 207h0M42 116h0M325 277h0M279 261h0M308 252h0M111 249h0M366 161h0M205 100h0M140 136h0M425 228h0M81 223h0M241 121h0M421 201h0M425 130h0M256 52h0M223 92h0M210 249h0M223 256h0M302 127h0M126 44h0M442 223h0M278 144h0M179 166h0M146 161h0M110 156h0M200 74h0M404 152h0M321 237h0M145 286h0M443 125h0M375 53h0M85 101h0M279 176h0M434 185h0M227 293h0M267 83h0M230 286h0M281 60h0M50 253h0M178 210h0M41 194h0M212 201h0M207 235h0M252 58h0M131 136h0M73 203h0M326 83h0M247 193h0M67 193h0M99 230h0M218 235h0M164 141h0M352 145h0M391 247h0M145 269h0M104 163h0M396 173h0M372 232h0M63 186h0M86 179h0M110 170h0M274 241h0M451 152h0M161 42h0M288 92h0M248 323h0M131 289h0M407 223h0M325 108h0M251 15h0M184 133h0M286 28h0M141 234h0M181 244h0M236 93h0M286 187h0M408 132h0M72 225h0M104 53h0M213 305h0M259 46h0M26 196h0M68 112h0M365 216h0M169 182h0M70 182h0M277 317h0M121 198h0M175 303h0M90 277h0M233 86h0M269 309h0M62 266h0M194 38h0M238 305h0M382 92h0M191 310h0M121 106h0M23 143h0M206 166h0M389 62h0M288 203h0M200 85h0M83 120h0M345 166h0M270 295h0M368 298h0M57 232h0M397 106h0M394 73h0M107 297h0M73 86h0M424 189h0M200 287h0M158 247h0M88 169h0M228 199h0M290 53h0M165 52h0M235 66h0M116 147h0M414 233h0M131 306h0M174 154h0M166 111h0M314 48h0M283 159h0M22 177h0M119 249h0M40 201h0M267 221h0M101 261h0M214 255h0M240 32h0M295 263h0M293 271h0M229 267h0M298 115h0M119 140h0M367 173h0M206 115h0M285 20h0M159 207h0M44 129h0M270 206h0M197 217h0M82 165h0M315 193h0M437 164h0M203 275h0M288 172h0M127 201h0M99 282h0M152 84h0M400 90h0M159 294h0M392 200h0M241 289h0M165 260h0M315 209h0M312 73h0M157 97h0M411 152h0M369 268h0M98 101h0M149 42h0M106 255h0M348 131h0M276 253h0M235 145h0M409 166h0M249 45h0M359 150h0M100 212h0M344 206h0M207 126h0M333 162h0M334 144h0M63 208h0M215 194h0M351 264h0M263 305h0M256 128h0M191 272h0M65 80h0M245 307h0M183 236h0M104 177h0M234 208h0M293 33h0M389 89h0M242 48h0M218 25h0M388 126h0M401 71h0M339 230h0M137 114h0M364 167h0M306 178h0M288 303h0M264 145h0M265 245h0M422 106h0M31 183h0M193 82h0M251 178h0M80 239h0M208 208h0M325 27h0M230 180h0M352 112h0M215 126h0M123 304h0M117 86h0M385 288h0M234 246h0M184 288h0M207 60h0M434 227h0M126 285h0M242 15h0M170 162h0M201 208h0M202 131h0M244 163h0M71 272h0M336 259h0M276 103h0M303 242h0M133 72h0M408 184h0M403 100h0M165 102h0M351 37h0M221 98h0M372 189h0M138 147h0M326 298h0M222 242h0M52 92h0M206 50h0M391 151h0M311 129h0M20 155h0M142 90h0M363 248h0M78 193h0M121 179h0M298 236h0M107 211h0M258 328h0M221 319h0M98 118h0M36 176h0M178 274h0M288 277h0M183 147h0M390 170h0M194 322h0M155 167h0M363 240h0M234 110h0M254 228h0M371 151h0M131 82h0M153 92h0M181 105h0M115 96h0M213 279h0M419 83h0M270 91h0M409 123h0M353 226h0M311 234h0M52 246h0M211 55h0M98 67h0M91 192h0M315 257h0M43 240h0M369 129h0M336 67h0M63 144h0M223 224h0M438 197h0M324 284h0M358 91h0M280 279h0M95 222h0M343 198h0M269 18h0M342 86h0M262 200h0M232 120h0M240 156h0M422 239h0M448 144h0M112 65h0M212 320h0M334 108h0M230 308h0M32 143h0M156 146h0M131 207h0M410 264h0M140 155h0M322 157h0M232 79h0M307 263h0M162 31h0M233 167h0M445 194h0M269 38h0M291 158h0M98 59h0M336 251h0M270 302h0M355 131h0M232 239h0M333 59h0M333 302h0M396 207h0M297 321h0M89 225h0M56 259h0M151 154h0M392 222h0M276 41h0M428 151h0M164 228h0M61 252h0M376 239h0M64 93h0M307 105h0M79 278h0M261 297h0M259 220h0M99 293h0M260 158h0M48 105h0M44 220h0M201 66h0M252 163h0M303 143h0M279 109h0M354 61h0M353 299h0M149 212h0M312 99h0M253 144h0M85 267h0M313 279h0M33 220h0M285 264h0M114 207h0M181 87h0M186 120h0M356 76h0"/><path class="h d" d="M126 271h0M230 131h0M90 214h0M52 158h0M268 98h0M93 202h0M305 86h0M259 38h0M47 181h0M434 202h0M377 197h0M362 301h0M75 102h0M283 218h0M288 318h0M173 247h0M252 92h0M185 177h0M106 143h0M409 202h0M303 288h0M191 89h0M184 219h0M121 277h0M91 65h0M62 125h0M49 119h0M33 120h0M102 109h0M339 180h0M317 170h0M108 243h0M248 294h0M152 188h0M201 303h0M28 209h0M167 59h0M178 176h0M100 91h0M181 187h0M268 59h0M274 194h0M249 268h0M306 209h0M315 154h0M436 146h0M72 133h0M225 82h0"/><path class="v d2" d="M112 278h0M332 312h0M288 61h0M109 190h0M264 126h0M163 162h0M299 251h0M231 72h0M228 30h0M386 83h0M190 66h0M446 201h0M29 136h0M96 152h0M398 228h0M56 199h0M226 301h0M59 86h0M252 221h0M284 313h0M172 254h0M121 112h0M348 159h0M181 309h0M260 266h0M329 212h0M342 250h0M362 120h0M196 201h0M382 263h0M418 172h0M126 227h0"/><path class="ln hot" d="M30 362L183 236L342 172L408 184L436 146"/><path class="r" d="M30 362h0"/><text x="46" y="378">a reader</text></svg>
+    <p class="cap">Each dot stands for about ten nodes. The bright dots hold one file's pieces. The line is a reader finding one of them in
+    a few steps.</p>
+  </figure>
+</div>
+<p class="key"><span class="k-v">Validator</span><span class="k-s">Storage node</span><span class="k-h">Holds a piece of one file</span><span class="k-r">Someone reading</span></p>
+
+<h2 id="compare">Side by side</h2>
+<table class="cmp">
+  <tr><th></th><th>Small, like flixz</th><th>Very large, as designed</th></tr>
+  <tr><td>Who runs it</td><td>Mostly one operator</td><td>Thousands of people and companies who don't know each other</td></tr>
+  <tr><td>Who decides what goes on the chain</td><td>The founders' validators</td><td>Validators who earned a seat by bonding storage, after the hand-off</td></tr>
+  <tr><td>Who may publish</td><td>On flixz, only us</td><td>Whoever its rules allow, which can be anyone</td></tr>
+  <tr><td>One small file's pieces</td><td>Up to 48 copies of 16 pieces on six nodes, so each node holds several</td><td>The same 48 copies, on up to 48 different nodes</td></tr>
+  <tr><td>Finding a piece</td><td>Every node knows every other</td><td>A few steps. Doubling the network adds at most about one</td></tr>
+  <tr><td>One node goes away</td><td>A sixth of the network is gone</td><td>One ten-thousandth is gone</td></tr>
+  <tr><td>One operator goes away</td><td>The network can stop</td><td>Little changes, unless that operator holds a large share of the bonds</td></tr>
+  <tr><td>Taking a file down</td><td>One operator can do it</td><td>Each operator chooses which takedown lists to follow. Nobody can do it everywhere</td></tr>
+</table>
+
+<h2 id="same">What stays the same</h2>
+<ul>
+  <li><b>Any 10 of every 16 pieces rebuild the file,</b> however many nodes there are.</li>
+  <li><b>No node can read what it holds,</b> unless its operator also has the link.</li>
+  <li><b>Every piece is checked against its name,</b> so it doesn't matter who sends it.</li>
+  <li><b>It is the same program</b> with the same commands. A storage node keeps no chain, so its work doesn't grow with the
+    number of files on the network, only with the pieces that it holds.</li>
+</ul>
+
+<h2 id="unsolved">What we still have to solve</h2>
+<p>Storage and the chain grow in different ways. More storage nodes make room for more files. They don't make the chain faster, because
+every publish on a network goes through one chain.</p>
+<table class="cmp">
+  <tr><th>Question</th><th>What we know today</th></tr>
+  <tr><td>How many validators can one network have?</td><td>We have tested 32 outside validators beside 4 launch validators, on cloud machines. Every
+    validator has to receive the others' storage proofs, so the number can't grow without limit. We don't know the limit.</td></tr>
+  <tr><td>How many files a second can it record?</td><td>In a cloud test in November 2026, a network kept up with 5 a second and fell behind at 10. A
+    worldwide network would need more, or would have to be many networks.</td></tr>
+  <tr><td>How big does the chain get?</td><td>We calculate about 488&nbsp;GiB after five years with 37 validators and full blocks. Only nodes
+    that keep the whole history need that space.</td></tr>
+  <tr><td>Does finding pieces work with thousands of real nodes?</td><td>It works in a simulator with 5,000 nodes on one computer. That isn't
+    proof. Real nodes are slow, leave without warning, and sometimes lie.</td></tr>
+  <tr><td>What if one attacker runs thousands of nodes?</td><td>A vote costs bonded storage, so extra identities don't buy votes. Surrounding a file's
+    location with hostile nodes is a separate attack, and our defense against it only counts what it would refuse today.</td></tr>
+</table>
+<p>If one of these is your field, <a href="https://github.com/nerolabs/silt#help-steer-silt">we'd like your help</a>.</p>
+
+<h2 id="many">One big network, or many</h2>
+<p>We expect both. Anyone can create a network with its own name and rules: a family archive, a research group, a library. Links say
+which network they belong to, and one computer can run nodes on several. Networks don't share files or votes.</p>
+
+<h2 id="try">Try both sizes yourself</h2>
+<p>A small one, for real, on your own computer:</p>
+<pre class="code">./examples/live-network.sh</pre>
+<p>A large one, simulated in about a second:</p>
+<pre class="code">./silt sim run scatter -nodes 5000</pre>
+<pre class="code out">scatter: 5000 nodes, 1048576-byte file, loss 0.0%, kill 0, seed 1
+scatter: OK — bit-perfect
+  placed 105 chunk replicas | net: 196982 sent, 196982 delivered, 0 dropped | 0 timeouts</pre>
+<p>Run it with <span class="mono">-nodes 6</span> too. The file takes the same 105 copies on both.</p>
+<!-- around -->
+<div class="around">
+  <a href="/docs/how-it-works">← How silt works</a>
+  <a class="next" href="/docs/consensus">Consensus →</a>
+</div>
+<!-- /around -->
+</main>
+<!-- contents -->
+<aside class="toc" id="contents" aria-label="Documentation pages">
+  <p>Start</p>
+  <ul>
+    <li><a href="/docs">Overview</a></li>
+    <li><a href="/docs/install">Install and first network</a></li>
+    <li><a href="/docs/files">Publish and fetch files</a></li>
+    <li><a href="/docs/create">Create a network</a></li>
+    <li><a href="/docs/join">Join a network</a></li>
+    <li><a href="/docs/ai">Run silt with AI</a></li>
+  </ul>
+  <p>Understand</p>
+  <ul>
+    <li><a href="/docs/how-it-works">How silt works</a></li>
+    <li><a href="/docs/small-and-large" aria-current="page">Small and large networks</a></li>
+    <li><a href="/docs/consensus">Consensus</a></li>
+    <li><a href="/docs/cryptography">Cryptography</a></li>
+  </ul>
+  <p>Run</p>
+  <ul>
+    <li><a href="/docs/operate">Run a node well</a></li>
+    <li><a href="/docs/caretaking">Look after someone's file</a></li>
+    <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+  </ul>
+  <p>Look up</p>
+  <ul>
+    <li><a href="/docs/commands">Commands and options</a></li>
+    <li><a href="/docs/api">HTTP API</a></li>
+    <li><a href="/docs/words">Words we use</a></li>
+  </ul>
+</aside>
+<!-- /contents -->
+</div>
+
+<footer>
+  <div class="wrap">
+    <div class="meta"><span>silthq.com</span><span>·</span><span class="dim">the infrastructure is not the content</span></div>
+  </div>
+</footer>
+<script src="/docs.js" defer></script>
+</body>
+</html>

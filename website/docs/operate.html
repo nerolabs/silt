@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run a silt node well</title>
+<meta name="description" content="Limits, monitoring, backups, takedown notices, updates and leaving, for people who run a silt node.">
+<link rel="canonical" href="https://silthq.com/docs/operate">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav>
+  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <span class="spacer"></span>
+  <a href="/#how" class="hide-sm">How it works</a>
+  <a href='/node'>Run a node</a>
+  <a href='/network'>New network</a>
+  <a href='/docs'>Docs</a>
+  <a href='/faq'>FAQ</a>
+  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
+</nav>
+
+<div class="docs">
+<main>
+<p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
+<h1>Run a node well</h1>
+<p class="lead">A node that strangers can reach stores their data and spends your bandwidth. This page covers the limits to
+set, the notices you may get, and what to do when something stops.</p>
+<p>It is a summary. The <a href="https://github.com/nerolabs/silt/blob/main/docs/OPERATING.md">operator guide</a> has the
+details. Neither is legal advice.</p>
+
+<h2 id="know">Know what you're taking on</h2>
+<ul>
+  <li><b>You can't read what you hold,</b> and you don't choose it.</li>
+  <li><b>Peers see your IP address.</b> silt is not an anonymity network.</li>
+  <li><b>In many countries you become a hosting provider,</b> with duties when someone tells you that something you host is
+    unlawful. Check the rules where the node runs.</li>
+  <li><b>Use a separate machine or a server,</b> not a computer that holds anything you care about.</li>
+</ul>
+
+<h2 id="limits">Set limits before you start</h2>
+<table>
+  <tr><th>Limit</th><th>Option</th><th>Example</th></tr>
+  <tr><td>Disk for other people's pieces</td><td class="mono">-capacity</td><td class="mono">-capacity 50G</td></tr>
+  <tr><td>Speed for one peer</td><td class="mono">-serve-rate</td><td class="mono">-serve-rate 2M</td></tr>
+  <tr><td>Speed for everyone at one address</td><td class="mono">-serve-ip-rate</td><td class="mono">-serve-ip-rate 4M</td></tr>
+  <tr><td>Total sent in a day</td><td class="mono">-serve-daily</td><td class="mono">-serve-daily 200G</td></tr>
+  <tr><td>Who may store on or publish through this node</td><td class="mono">-writers</td><td class="mono">-writers 203.0.113.7</td></tr>
+</table>
+<p>Without these, a node has no bandwidth limit. Many cloud hosts charge for each gigabyte sent, so set
+<span class="mono">-serve-daily</span> on any machine you pay for. If a proxy, a NAT or Docker Desktop sits in front of the node,
+many callers can look like one address. Don't rely on <span class="mono">-writers</span> or <span class="mono">-serve-ip-rate</span> there.</p>
+
+<h2 id="service">Keep it running</h2>
+<p>On a Linux server, let the system start the node and restart it. Save this as
+<span class="mono">/etc/systemd/system/silt.service</span> and replace the capitals:</p>
+<pre class="code">[Unit]
+Description=silt node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=silt
+ExecStart=/usr/local/bin/silt daemon -join \
+  -bootstrap <span class="g">PEER-ID@HOST:4001</span> -expect-network <span class="g">TAG</span> \
+  -store /var/lib/silt -capacity 50G -serve-daily 200G \
+  -listen 0.0.0.0:4001 -advertise <span class="g">YOUR-PUBLIC-ADDRESS:4001</span>
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target</pre>
+<pre class="code">sudo useradd --system --home-dir /var/lib/silt --create-home silt
+sudo systemctl daemon-reload
+sudo systemctl enable --now silt
+journalctl -u silt -f</pre>
+
+<h2 id="watch">Watch it</h2>
+<ul>
+  <li><b>In a browser on the same machine:</b> add <span class="mono">-ui 127.0.0.1:8081</span>. Never give the web pages a wider
+    address. To see them from your laptop, use <span class="mono">ssh -L 8081:127.0.0.1:8081 YOUR-SERVER</span>.</li>
+  <li><b>In a script:</b> <span class="mono">curl http://127.0.0.1:8081/api/status</span> returns JSON. See <a href="/docs/api">HTTP API</a>.</li>
+  <li><b>On a validator:</b> <span class="mono">silt chain-status -store /var/lib/silt</span> prints the head height and hash. Two validators
+    with the same height and hash hold the same history.</li>
+</ul>
+
+<h2 id="backup">Back up the identity</h2>
+<p>A node <i>is</i> its key, in <span class="mono">identity.pem</span> in the store. Keep a copy somewhere safe and private. A node
+that starts without it comes back as a different node. A validator also keeps a record of what it has signed in the same store.
+Restore the whole store, not only the key, and never run two copies at once: a validator that signs two
+different blocks for one height loses its bond.</p>
+
+<h2 id="takedown">Handle a takedown notice</h2>
+<p>You remove content by its hash, on your own node:</p>
+<ol>
+  <li>Get the file's root or link from the notice. Don't open the link.</li>
+  <li>Put the root on a line of its own in a text file, such as <span class="mono">/etc/silt/denylist.txt</span>.</li>
+  <li>Add <span class="mono">-denylist /etc/silt/denylist.txt</span> to your command and restart. The node deletes the pieces that it holds and
+    refuses them from then on.</li>
+</ol>
+<p>You can also follow curators, who publish takedown lists on the chain:
+<span class="mono">-honor-curators CURATOR_ID</span>. Nobody can remove a file from everyone's node at once. To report abuse to the
+project, write to <a href="mailto:abuse@silthq.com">abuse@silthq.com</a>.</p>
+
+<h2 id="update">Update silt</h2>
+<pre class="code">cd silt && git pull && go build -o silt ./cmd/silt</pre>
+<p>Stop the node, replace the program, and start it with the same command. Read the <a href="/changelog">changelog</a>
+first. silt is experimental, and some versions can't join older networks.</p>
+
+<h2 id="stops">When the chain stops</h2>
+<p>If too many validators are away, the chain stops. Fetching still works. Publishing and takedowns wait. Bring the
+missing validators back, and the chain carries on by itself. If they are gone for good, the remaining operators have to
+agree on a recovery together: see
+<a href="https://github.com/nerolabs/silt/blob/main/docs/OPERATING.md#when-the-chain-stops">When the chain stops</a>.</p>
+
+<h2 id="leaving">Leave</h2>
+<p>A storage node can stop at any time. A validator should warn the other operators first, because on a small network
+one missing validator can stop the chain. Before the hand-off, an anchor can't be replaced: the network's rules name it.
+When you're sure, stop the node and delete its store.</p>
+<!-- around -->
+<div class="around">
+  <a href="/docs/cryptography">← Cryptography</a>
+  <a class="next" href="/docs/caretaking">Look after someone's file →</a>
+</div>
+<!-- /around -->
+</main>
+<!-- contents -->
+<aside class="toc" id="contents" aria-label="Documentation pages">
+  <p>Start</p>
+  <ul>
+    <li><a href="/docs">Overview</a></li>
+    <li><a href="/docs/install">Install and first network</a></li>
+    <li><a href="/docs/files">Publish and fetch files</a></li>
+    <li><a href="/docs/create">Create a network</a></li>
+    <li><a href="/docs/join">Join a network</a></li>
+    <li><a href="/docs/ai">Run silt with AI</a></li>
+  </ul>
+  <p>Understand</p>
+  <ul>
+    <li><a href="/docs/how-it-works">How silt works</a></li>
+    <li><a href="/docs/small-and-large">Small and large networks</a></li>
+    <li><a href="/docs/consensus">Consensus</a></li>
+    <li><a href="/docs/cryptography">Cryptography</a></li>
+  </ul>
+  <p>Run</p>
+  <ul>
+    <li><a href="/docs/operate" aria-current="page">Run a node well</a></li>
+    <li><a href="/docs/caretaking">Look after someone's file</a></li>
+    <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+  </ul>
+  <p>Look up</p>
+  <ul>
+    <li><a href="/docs/commands">Commands and options</a></li>
+    <li><a href="/docs/api">HTTP API</a></li>
+    <li><a href="/docs/words">Words we use</a></li>
+  </ul>
+</aside>
+<!-- /contents -->
+</div>
+
+<footer>
+  <div class="wrap">
+    <div class="meta"><span>silthq.com</span><span>·</span><span class="dim">the infrastructure is not the content</span></div>
+  </div>
+</footer>
+<script src="/docs.js" defer></script>
+</body>
+</html>

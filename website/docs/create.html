@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Create a silt network</title>
+<meta name="description" content="Build a three-validator silt network by hand, publish to it, break it on purpose, then run it for real.">
+<link rel="canonical" href="https://silthq.com/docs/create">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav>
+  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <span class="spacer"></span>
+  <a href="/#how" class="hide-sm">How it works</a>
+  <a href='/node'>Run a node</a>
+  <a href='/network'>New network</a>
+  <a href='/docs'>Docs</a>
+  <a href='/faq'>FAQ</a>
+  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
+</nav>
+
+<div class="docs">
+<main>
+<p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
+<h1>Create a network</h1>
+<p class="lead">Build a three-validator network by hand on one computer, publish to it, and break it on purpose. Then use the
+same commands on real machines.</p>
+<p>The <a href="/docs/install">demo script</a> hides these steps. Here you do each one yourself, with silt's default rules,
+so what you learn holds for a real network.</p>
+
+<h2 id="plan">Before you start</h2>
+<ul>
+  <li><a href="/docs/install">Build silt</a> first. These commands expect it in <span class="mono">~/silt</span>; change the first line if yours is
+    somewhere else.</li>
+  <li>Keep 4&nbsp;GB of disk free. Each validator sets aside about 1&nbsp;GB.</li>
+  <li>Use one terminal for all of it, because the later steps use names that the first ones set.</li>
+</ul>
+
+<h2 id="ids">1. Give each validator an identity</h2>
+<pre class="code" id="s1">SILT=~/silt/silt
+mkdir -p ~/silt-practice && cd ~/silt-practice
+for n in a b c; do $SILT id -store ./$n > $n.id; done
+A=$(cat a.id); B=$(cat b.id); C=$(cat c.id)
+echo "$A $B $C"</pre>
+<p>You see three IDs of 64 characters. Each one is the hash of a key that silt has just created in
+<span class="mono">a</span>, <span class="mono">b</span> and <span class="mono">c</span>.</p>
+
+<h2 id="start">2. Start the three validators</h2>
+<p>These founding validators are called <b>anchors</b>. All three get the same name and the same list of anchors. Those
+are part of the network's rules, and one difference would create a different network.</p>
+<pre class="code" id="s2">anchor() { # name, port, the other two IDs, their addresses, extra options
+  name=$1; port=$2; others=$3; peers=$4; shift 4
+  nohup $SILT daemon -store ./$name -network-name "My first network" \
+    -validator -anchors $A,$B,$C -attesters $others -persistent-peers $peers \
+    -listen 127.0.0.1:$port -advertise 127.0.0.1:$port "$@" > $name.log 2>&1 &
+  echo $! > $name.pid
+}
+anchor a 4001 $B,$C $B@127.0.0.1:4002,$C@127.0.0.1:4003 -serve-registry 127.0.0.1:4100
+anchor b 4002 $A,$C $A@127.0.0.1:4001,$C@127.0.0.1:4003
+anchor c 4003 $A,$B $A@127.0.0.1:4001,$B@127.0.0.1:4002</pre>
+
+<h2 id="agree">3. Check that they agree</h2>
+<pre class="code" id="s3">sleep 20; grep -h '^network: My' a.log b.log c.log</pre>
+<p>All three lines must be identical, including the 12 characters in square brackets. That is your network's
+<b>tag</b>. Yours differs from anyone else's, even if they chose the same name, because it depends on your three
+IDs.</p>
+<pre class="code out">network: My first network [cd6d0abf7bed] (genesis cd6d0abf7bed125f9632ca7f…)</pre>
+
+<h2 id="open">4. Wait until publishing opens</h2>
+<pre class="code" id="s4">until grep '^publishing: open' a.log; do sleep 2; done</pre>
+<p>Each validator first fills its storage bond, 256 MiB by default. On a recent laptop this takes about half a minute. On a small
+cloud machine it takes about 11 minutes.</p>
+
+<h2 id="use">5. Publish and fetch</h2>
+<pre class="code" id="s5">PEER=$A@127.0.0.1:4001
+REGISTRY=$A@https://127.0.0.1:4100
+echo "hello from my network" > note.txt
+$SILT swarm add note.txt -peers $PEER -registry $REGISTRY | tee publish.log
+LINK=$(grep -o '^silt:v1:[^ ]*' publish.log)
+$SILT swarm get $LINK -o copy.txt -peers $PEER -registry $REGISTRY
+cmp note.txt copy.txt && echo "same file"</pre>
+<p>The link ends with your network's tag.</p>
+
+<h2 id="join">6. Join it as someone else would</h2>
+<p>A joiner needs one peer and the tag. It reads every rule from the network itself:</p>
+<pre class="code" id="s6">TAG=$(sed -n 's/^network: My first network \[\([0-9a-f]*\)\].*/\1/p' a.log | head -1)
+nohup $SILT daemon -join -bootstrap $PEER -expect-network $TAG \
+  -store ./joiner -capacity 2G -listen 127.0.0.1:4004 -advertise 127.0.0.1:4004 \
+  -registry $REGISTRY -ui 127.0.0.1:8081 > joiner.log 2>&1 &
+echo $! > joiner.pid
+sleep 8; grep -E '^(join|ui|bootstrapped)' joiner.log</pre>
+<p>Open the <span class="mono">ui:</span> address in a browser to see this node's dashboard.</p>
+
+<h2 id="break">7. Break it on purpose</h2>
+<p>Stop one of the three validators, then fetch:</p>
+<pre class="code" id="s7">kill $(cat c.pid)
+$SILT swarm get $LINK -o copy2.txt -peers $PEER -registry $REGISTRY && echo "fetching still works"</pre>
+<p>Fetching still works, because the other nodes hold enough pieces. Now try to publish:</p>
+<pre class="code">$SILT swarm add note.txt -peers $PEER -registry $REGISTRY</pre>
+<p>This one waits. With three anchors, a block needs all three. Press Ctrl-C, or let it give up after six minutes. This is by
+design: silt stops recording rather than risk two different histories.</p>
+<p>Start the third validator again with the same command as before, from the same directory:</p>
+<pre class="code" id="s8">anchor c 4003 $A,$B $A@127.0.0.1:4001,$B@127.0.0.1:4002</pre>
+<p>Run the publish command again. This time it prints a link, usually within a minute after a short stop, and within several minutes after a long one.</p>
+<p>With four anchors, a block needs three, so one can be away. That is why a real network should have at least four.</p>
+<table>
+  <tr><th>Anchors</th><th>Needed for a block</th><th>How many can be away</th></tr>
+  <tr><td>2</td><td>2</td><td>0</td></tr>
+  <tr><td>3</td><td>3</td><td>0</td></tr>
+  <tr><td>4</td><td>3</td><td>1</td></tr>
+  <tr><td>5</td><td>4</td><td>1</td></tr>
+  <tr><td>7</td><td>5</td><td>2</td></tr>
+</table>
+
+<h2 id="stop">8. Stop and delete it</h2>
+<pre class="code" id="s9">kill $(cat a.pid b.pid c.pid joiner.pid)</pre>
+<p>When you no longer want the network, delete <span class="mono">~/silt-practice</span>. That deletes its identities, so the
+network can't be started again.</p>
+
+<h2 id="real">From practice to real machines</h2>
+<p>The commands are the same. What changes:</p>
+<ul>
+  <li><b>One machine for each anchor</b>, each with a public address, 2&nbsp;GB of memory and 2&nbsp;GB of free disk. If one
+    machine runs them all, whoever controls it controls the network.</li>
+  <li><b>Listen on every address:</b> <span class="mono">-listen 0.0.0.0:4001</span>, and give <span class="mono">-advertise</span> the machine's
+    public address. Open that port in the firewall, and the registry's port on the machine that has one.</li>
+  <li><b>Choose the name with care.</b> It can't be changed, and neither can any other rule.</li>
+  <li><b>Copy each validator's store somewhere safe</b> while the validator is stopped. If you lose the identities of too many
+    anchors, the network stops for good.</li>
+  <li><b>Read <a href="/docs/operate">Run a node well</a></b> first. Other people's data will be on your machines.</li>
+</ul>
+<p>The full guide, with every rule you can choose, is <a href="/network">Create a new silt network</a>.</p>
+
+<h2 id="who">Who may publish</h2>
+<p>On a network with the default rules, anyone who can reach it may publish. Two settings change that:</p>
+<table>
+  <tr><th>You want</th><th>Setting</th></tr>
+  <tr><td>Only you publish; anyone can join and serve</td><td><span class="mono">-token-issuers</span> with your validators' issuer IDs, on every anchor from
+    the start. It is a rule, so it can't be added later. <span class="mono">silt id -publish-key</span> prints the issuer ID.</td></tr>
+  <tr><td>One node takes writes only from certain addresses</td><td><span class="mono">-writers</span> on that node, at any time.</td></tr>
+</table>
+<!-- around -->
+<div class="around">
+  <a href="/docs/files">← Publish and fetch files</a>
+  <a class="next" href="/docs/join">Join a network →</a>
+</div>
+<!-- /around -->
+</main>
+<!-- contents -->
+<aside class="toc" id="contents" aria-label="Documentation pages">
+  <p>Start</p>
+  <ul>
+    <li><a href="/docs">Overview</a></li>
+    <li><a href="/docs/install">Install and first network</a></li>
+    <li><a href="/docs/files">Publish and fetch files</a></li>
+    <li><a href="/docs/create" aria-current="page">Create a network</a></li>
+    <li><a href="/docs/join">Join a network</a></li>
+    <li><a href="/docs/ai">Run silt with AI</a></li>
+  </ul>
+  <p>Understand</p>
+  <ul>
+    <li><a href="/docs/how-it-works">How silt works</a></li>
+    <li><a href="/docs/small-and-large">Small and large networks</a></li>
+    <li><a href="/docs/consensus">Consensus</a></li>
+    <li><a href="/docs/cryptography">Cryptography</a></li>
+  </ul>
+  <p>Run</p>
+  <ul>
+    <li><a href="/docs/operate">Run a node well</a></li>
+    <li><a href="/docs/caretaking">Look after someone's file</a></li>
+    <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+  </ul>
+  <p>Look up</p>
+  <ul>
+    <li><a href="/docs/commands">Commands and options</a></li>
+    <li><a href="/docs/api">HTTP API</a></li>
+    <li><a href="/docs/words">Words we use</a></li>
+  </ul>
+</aside>
+<!-- /contents -->
+</div>
+
+<footer>
+  <div class="wrap">
+    <div class="meta"><span>silthq.com</span><span>·</span><span class="dim">the infrastructure is not the content</span></div>
+  </div>
+</footer>
+<script src="/docs.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Words we use in silt</title>
+<meta name="description" content="Short meanings for the words in silt's documentation and output.">
+<link rel="canonical" href="https://silthq.com/docs/words">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav>
+  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <span class="spacer"></span>
+  <a href="/#how" class="hide-sm">How it works</a>
+  <a href='/node'>Run a node</a>
+  <a href='/network'>New network</a>
+  <a href='/docs'>Docs</a>
+  <a href='/faq'>FAQ</a>
+  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
+</nav>
+
+<div class="docs">
+<main>
+<p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
+<h1>Words we use</h1>
+<p class="lead">Short meanings for the words that come up in these pages and in silt's output.</p>
+<dl>
+  <dt id="anchor">Anchor</dt><dd>A founding validator, named in the network's first block. A new network depends on its anchors until the hand-off.</dd>
+  <dt id="bond">Bond</dt><dd>Disk space that a validator fills with data only it could have made, and proves again and again that it still holds.</dd>
+  <dt id="care-link">Care link</dt><dd>A link that lets its holder check and repair a file, but not read it. Starts with <span class="mono">siltcare:</span>.</dd>
+  <dt id="caretaker">Caretaker</dt><dd>A node that looks after files by their care links.</dd>
+  <dt id="checkpoint">Checkpoint</dt><dd>The height and hash of a recent block, taken from someone you trust. A validator that joins an older network needs one.</dd>
+  <dt id="chunk">Chunk</dt><dd>One encrypted part of a file, 256&nbsp;KiB by default.</dd>
+  <dt id="curator">Curator</dt><dd>Someone who publishes a list of takedowns on the chain. Each node's operator chooses which curators to follow.</dd>
+  <dt id="epoch">Epoch</dt><dd>A run of blocks, eight by default. After the hand-off, the set of validators can change only between epochs.</dd>
+  <dt id="floor-box">Floor box</dt><dd>A small node that checks every new block but keeps no chain and doesn't vote.</dd>
+  <dt id="genesis">Genesis</dt><dd>A network's first block. It holds the network's name and rules, and its hash is the network's identity.</dd>
+  <dt id="hand-off">Hand-off</dt><dd>The moment when the bonded validators take over from the anchors.</dd>
+  <dt id="link">Link</dt><dd>A file's address and key in one line of text. Starts with <span class="mono">silt:</span>. Whoever has it can read the file.</dd>
+  <dt id="peer">Peer</dt><dd>Another node. Written <span class="mono">ID@HOST:PORT</span>.</dd>
+  <dt id="piece">Piece</dt><dd>A chunk, or one of the spares computed from chunks. silt's output also says <i>shard</i>.</dd>
+  <dt id="registry">Registry</dt><dd>The service on a node that says whether a file exists and accepts new entries.</dd>
+  <dt id="root">Root</dt><dd>A file's public name: one hash that stands for the whole file.</dd>
+  <dt id="standing">Standing</dt><dd>A validator's right to have its vote counted. It comes from its bond and from nothing else.</dd>
+  <dt id="store">Store</dt><dd>The directory where a node keeps its identity, its pieces and its records.</dd>
+  <dt id="stripe">Stripe</dt><dd>A group of up to 16 pieces: 10 data and 6 spares. Any 10 rebuild the group.</dd>
+  <dt id="swarm">Swarm</dt><dd>The nodes of a network, taken together.</dd>
+  <dt id="tag">Tag</dt><dd>The first 12 characters of a network's genesis hash. It tells apart two networks with one name.</dd>
+  <dt id="validator">Validator</dt><dd>A node that keeps the chain and votes on what goes in it.</dd>
+</dl>
+<!-- around -->
+<div class="around">
+  <a href="/docs/api">← HTTP API</a>
+</div>
+<!-- /around -->
+</main>
+<!-- contents -->
+<aside class="toc" id="contents" aria-label="Documentation pages">
+  <p>Start</p>
+  <ul>
+    <li><a href="/docs">Overview</a></li>
+    <li><a href="/docs/install">Install and first network</a></li>
+    <li><a href="/docs/files">Publish and fetch files</a></li>
+    <li><a href="/docs/create">Create a network</a></li>
+    <li><a href="/docs/join">Join a network</a></li>
+    <li><a href="/docs/ai">Run silt with AI</a></li>
+  </ul>
+  <p>Understand</p>
+  <ul>
+    <li><a href="/docs/how-it-works">How silt works</a></li>
+    <li><a href="/docs/small-and-large">Small and large networks</a></li>
+    <li><a href="/docs/consensus">Consensus</a></li>
+    <li><a href="/docs/cryptography">Cryptography</a></li>
+  </ul>
+  <p>Run</p>
+  <ul>
+    <li><a href="/docs/operate">Run a node well</a></li>
+    <li><a href="/docs/caretaking">Look after someone's file</a></li>
+    <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+  </ul>
+  <p>Look up</p>
+  <ul>
+    <li><a href="/docs/commands">Commands and options</a></li>
+    <li><a href="/docs/api">HTTP API</a></li>
+    <li><a href="/docs/words" aria-current="page">Words we use</a></li>
+  </ul>
+</aside>
+<!-- /contents -->
+</div>
+
+<footer>
+  <div class="wrap">
+    <div class="meta"><span>silthq.com</span><span>·</span><span class="dim">the infrastructure is not the content</span></div>
+  </div>
+</footer>
+<script src="/docs.js" defer></script>
+</body>
+</html>

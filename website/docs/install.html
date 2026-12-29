@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install silt and run your first network</title>
+<meta name="description" content="Build silt from source, run a private network on your computer, and publish a file. About ten minutes.">
+<link rel="canonical" href="https://silthq.com/docs/install">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav>
+  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <span class="spacer"></span>
+  <a href="/#how" class="hide-sm">How it works</a>
+  <a href='/node'>Run a node</a>
+  <a href='/network'>New network</a>
+  <a href='/docs'>Docs</a>
+  <a href='/faq'>FAQ</a>
+  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
+</nav>
+
+<div class="docs">
+<main>
+<p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
+<h1>Install silt and run your first network</h1>
+<p class="lead">In about ten minutes you build silt, run a private network on your own computer, publish a file
+and get it back. Nothing leaves your machine.</p>
+
+<h2 id="need">1. Check what you have</h2>
+<p>You need a Mac or Linux computer with Git, Bash and Go 1.27.5 or newer. An older Go, from 1.21 on, downloads the
+right version for you. There are no ready-made programs to download yet: silt is experimental, and you build it
+from source. <a href="#docker">Docker works too</a>, without Go.</p>
+<pre class="code">git --version
+go version</pre>
+<p>If <span class="mono">go</span> is missing, install it from <a href="https://go.dev/dl/">go.dev/dl</a>.</p>
+
+<h2 id="get">2. Get the code</h2>
+<pre class="code">git clone https://github.com/nerolabs/silt
+cd silt</pre>
+
+<h2 id="check">3. Run the automatic check</h2>
+<pre class="code">./examples/try-a-local-network.sh --check</pre>
+<p>This builds silt, starts three validators and a storage node, publishes a file, fetches it back, compares the two
+byte for byte, and stops. It takes about half a minute after the first build. You should see:</p>
+<pre class="code out">building silt…
+starting the network in /tmp/silt-try.mlQZr5 …
+waiting for the validators to set up their storage; this usually takes about half a minute…
+CHECK PASSED: published and fetched back bit-perfect</pre>
+<p>If you see <span class="mono">CHECK FAILED</span>, go to <a href="/docs/troubleshooting">Troubleshooting</a>.</p>
+
+<h2 id="run">4. Start it again and keep it running</h2>
+<pre class="code">./examples/try-a-local-network.sh</pre>
+<p>After about a minute it prints a web address. Open it in your browser. The address carries your access token, so
+don't paste it anywhere public. Leave the terminal open.</p>
+
+<h2 id="browser">5. Publish and fetch in the browser</h2>
+<ol>
+  <li>Choose <b>Publish</b> and pick a small file.</li>
+  <li>Wait for the <b>silt link</b>, which starts with <span class="mono">silt:v1:</span>. Click it to copy it. Anyone with this link can
+    read the file.</li>
+  <li>Choose <b>Fetch</b>, paste the link, and download your copy.</li>
+  <li>Open <b>Library</b> to find the link again, and <b>Observatory</b> to see the file's pieces spread over the four
+    nodes.</li>
+</ol>
+
+<h2 id="terminal">6. Do the same from the terminal</h2>
+<p>The script also printed two commands with your network's addresses filled in. Open a second terminal in the same
+directory, copy each command, and replace <span class="mono">FILE</span>, <span class="mono">LINK</span> and
+<span class="mono">OUT</span>:</p>
+<pre class="code">./silt swarm add <span class="g">FILE</span> -peers <span class="g">ID@HOST:PORT</span> -registry <span class="g">ID@https://HOST:PORT</span>
+./silt swarm get <span class="g">LINK</span> -o <span class="g">OUT</span> -peers <span class="g">ID@HOST:PORT</span> -registry <span class="g">ID@https://HOST:PORT</span></pre>
+<p>Then compare the two files. No output means that they are identical:</p>
+<pre class="code">cmp <span class="g">FILE</span> <span class="g">OUT</span></pre>
+
+<h2 id="stop">7. Stop and clean up</h2>
+<p>Press Ctrl-C in the first terminal. The network stops, and the script names the directory with its test data. Delete
+that directory when you're done. Every run starts a new, empty network, so a link from one run doesn't work on the
+next.</p>
+
+<h2 id="docker">Without Go: use Docker</h2>
+<pre class="code">docker build -t silt https://github.com/nerolabs/silt.git
+docker run --rm -it -p 127.0.0.1:8080:8080 silt</pre>
+<p>Keep the <span class="mono">127.0.0.1:</span> in that command. It keeps the web pages off your local network. If port 8080 is
+taken, see <a href="https://github.com/nerolabs/silt#try-it">more about the Docker way</a>.</p>
+
+<h2 id="bigger">See a busier network</h2>
+<p>This runs three validators, four storage nodes, three floor boxes and four simulated people who publish and fetch
+files. It prints one address that shows all of them at work:</p>
+<pre class="code">./examples/live-network.sh</pre>
+
+<h2 id="next">What next</h2>
+<ul>
+  <li><a href="/docs/files">Learn what links and care links do</a>, with commands you can run without any network.</li>
+  <li><a href="/docs/create">Create a network of your own</a>, by hand this time.</li>
+  <li><a href="/docs/ai">Let your command-line AI do this for you</a>, and send us what it finds.</li>
+</ul>
+<!-- around -->
+<div class="around">
+  <a href="/docs">← Overview</a>
+  <a class="next" href="/docs/files">Publish and fetch files →</a>
+</div>
+<!-- /around -->
+</main>
+<!-- contents -->
+<aside class="toc" id="contents" aria-label="Documentation pages">
+  <p>Start</p>
+  <ul>
+    <li><a href="/docs">Overview</a></li>
+    <li><a href="/docs/install" aria-current="page">Install and first network</a></li>
+    <li><a href="/docs/files">Publish and fetch files</a></li>
+    <li><a href="/docs/create">Create a network</a></li>
+    <li><a href="/docs/join">Join a network</a></li>
+    <li><a href="/docs/ai">Run silt with AI</a></li>
+  </ul>
+  <p>Understand</p>
+  <ul>
+    <li><a href="/docs/how-it-works">How silt works</a></li>
+    <li><a href="/docs/small-and-large">Small and large networks</a></li>
+    <li><a href="/docs/consensus">Consensus</a></li>
+    <li><a href="/docs/cryptography">Cryptography</a></li>
+  </ul>
+  <p>Run</p>
+  <ul>
+    <li><a href="/docs/operate">Run a node well</a></li>
+    <li><a href="/docs/caretaking">Look after someone's file</a></li>
+    <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+  </ul>
+  <p>Look up</p>
+  <ul>
+    <li><a href="/docs/commands">Commands and options</a></li>
+    <li><a href="/docs/api">HTTP API</a></li>
+    <li><a href="/docs/words">Words we use</a></li>
+  </ul>
+</aside>
+<!-- /contents -->
+</div>
+
+<footer>
+  <div class="wrap">
+    <div class="meta"><span>silthq.com</span><span>·</span><span class="dim">the infrastructure is not the content</span></div>
+  </div>
+</footer>
+<script src="/docs.js" defer></script>
+</body>
+</html>

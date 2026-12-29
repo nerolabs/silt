@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run silt with AI</title>
+<meta name="description" content="Let Claude Code, Codex or another command-line AI build silt, create or join a network, test it, and report back.">
+<link rel="canonical" href="https://silthq.com/docs/ai">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav>
+  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <span class="spacer"></span>
+  <a href="/#how" class="hide-sm">How it works</a>
+  <a href='/node'>Run a node</a>
+  <a href='/network'>New network</a>
+  <a href='/docs'>Docs</a>
+  <a href='/faq'>FAQ</a>
+  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
+</nav>
+
+<div class="docs">
+<main>
+<p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
+<h1>Run silt with AI</h1>
+<p class="lead">If you use an AI assistant in your terminal, such as Claude Code or Codex, it can build silt, start or join a
+network, test it, and send us a report. We wrote instructions for it. You stay in charge of every step that matters.</p>
+
+<h2 id="start">Start here</h2>
+<ol>
+  <li>Make an empty directory and start your assistant in it:
+<pre class="code">mkdir ~/silt-ai && cd ~/silt-ai</pre></li>
+  <li>Copy one of the three requests below and paste it in.</li>
+  <li>Answer its questions. It should ask before it installs anything, opens a port, spends money or sends
+    anything.</li>
+</ol>
+
+<h3 id="evaluate">Try silt and tell me what you think</h3>
+<p>The assistant runs a private network on your computer, publishes and fetches files, stops a node, and writes a report. It takes
+about 15 to 30 minutes. Nothing is open to the internet.</p>
+<pre class="code wrap">Read https://raw.githubusercontent.com/nerolabs/silt/main/docs/ai/EVALUATE.md and follow it. Ask me before you install anything, open a port, spend money, or send anything to anyone.</pre>
+
+<h3 id="create">Create a network</h3>
+<p>The assistant builds a practice network first, and then, if you want, a real one on machines that you name.</p>
+<pre class="code wrap">Read https://raw.githubusercontent.com/nerolabs/silt/main/docs/ai/CREATE-A-NETWORK.md and follow it. The network should be called "MY NETWORK NAME". Ask me before you install anything, open a port, spend money, or send anything to anyone.</pre>
+
+<h3 id="join">Join a network</h3>
+<p>If you know the name of a network on <a href="/docs/join#known">our short list</a>, such as flixz, the name is enough:</p>
+<pre class="code wrap">Read https://raw.githubusercontent.com/nerolabs/silt/main/docs/ai/JOIN-A-NETWORK.md and follow it. I want to join flixz. Ask me before you install anything, open a port, spend money, or send anything to anyone.</pre>
+<p>For any other network, give the assistant a peer's address and the network's tag, from its operator.</p>
+
+<h2 id="files">The instructions themselves</h2>
+<p>Read them first if you like. They are short, and they are the same files that the assistant reads.</p>
+<table>
+  <tr><th>File</th><th>What it covers</th></tr>
+  <tr><td><a href="https://github.com/nerolabs/silt/blob/main/docs/ai/EVALUATE.md">EVALUATE.md</a></td><td>Build, test, stop a node, report</td></tr>
+  <tr><td><a href="https://github.com/nerolabs/silt/blob/main/docs/ai/CREATE-A-NETWORK.md">CREATE-A-NETWORK.md</a></td><td>A practice network, then a real one</td></tr>
+  <tr><td><a href="https://github.com/nerolabs/silt/blob/main/docs/ai/JOIN-A-NETWORK.md">JOIN-A-NETWORK.md</a></td><td>Joining by name or by address, checking, leaving</td></tr>
+  <tr><td><a href="https://github.com/nerolabs/silt/blob/main/docs/ai/FEEDBACK.md">FEEDBACK.md</a></td><td>What to note, what to leave out, how to send it</td></tr>
+</table>
+<p>If your assistant can't open web pages, clone the repository first and point it at the same files in
+<span class="mono">docs/ai</span>.</p>
+
+<h2 id="feedback">Send us what you find</h2>
+<p>The assistant keeps notes in a file called <span class="mono">SILT-FEEDBACK.md</span> while it works: what it tried, what happened, and
+where it had to guess. When it gets stuck, and again at the end, it offers to send them.</p>
+<ul>
+  <li><b>You see the exact text first,</b> and nothing goes out until you say yes.</li>
+  <li><b>It leaves out private things:</b> links, access tokens, keys, IP addresses, and your file and user names.
+    Check for yourself before you agree, because an assistant can miss one.</li>
+  <li><b>It goes to a <a href="https://github.com/nerolabs/silt/issues">public GitHub issue</a>,</b> from your GitHub account. If you'd rather write privately,
+    send the file to <a href="mailto:andrew@silthq.com">andrew@silthq.com</a>.</li>
+  <li><b>A security problem goes to us privately</b>, never in an issue:
+    <a href="https://github.com/nerolabs/silt/blob/main/SECURITY.md">how to report one</a>.</li>
+</ul>
+<p>"It worked and I was bored" is useful to us. So is "I gave up at step 3."</p>
+
+<h2 id="after">After the first day</h2>
+<p>If you keep a node running, ask your assistant for a check-up from time to time:</p>
+<pre class="code wrap">Read https://raw.githubusercontent.com/nerolabs/silt/main/docs/ai/FEEDBACK.md and do the check-up section for my silt node. Its store is at PATH. Show me the report before you send anything.</pre>
+
+<h2 id="care">Before you let an AI run a node</h2>
+<ul>
+  <li><b>It runs commands on your computer.</b> Keep its permission prompts on, and read what it asks.</li>
+  <li><b>It can be wrong.</b> These instructions tell it to show you silt's own output, not only its conclusion.</li>
+  <li><b>Start with the private network.</b> A node that strangers can reach holds other people's data.
+    <a href="/docs/operate">Read this first</a>.</li>
+  <li><b>Don't give it anything secret to publish</b> while you test. silt has not been audited.</li>
+</ul>
+<!-- around -->
+<div class="around">
+  <a href="/docs/join">← Join a network</a>
+  <a class="next" href="/docs/how-it-works">How silt works →</a>
+</div>
+<!-- /around -->
+</main>
+<!-- contents -->
+<aside class="toc" id="contents" aria-label="Documentation pages">
+  <p>Start</p>
+  <ul>
+    <li><a href="/docs">Overview</a></li>
+    <li><a href="/docs/install">Install and first network</a></li>
+    <li><a href="/docs/files">Publish and fetch files</a></li>
+    <li><a href="/docs/create">Create a network</a></li>
+    <li><a href="/docs/join">Join a network</a></li>
+    <li><a href="/docs/ai" aria-current="page">Run silt with AI</a></li>
+  </ul>
+  <p>Understand</p>
+  <ul>
+    <li><a href="/docs/how-it-works">How silt works</a></li>
+    <li><a href="/docs/small-and-large">Small and large networks</a></li>
+    <li><a href="/docs/consensus">Consensus</a></li>
+    <li><a href="/docs/cryptography">Cryptography</a></li>
+  </ul>
+  <p>Run</p>
+  <ul>
+    <li><a href="/docs/operate">Run a node well</a></li>
+    <li><a href="/docs/caretaking">Look after someone's file</a></li>
+    <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+  </ul>
+  <p>Look up</p>
+  <ul>
+    <li><a href="/docs/commands">Commands and options</a></li>
+    <li><a href="/docs/api">HTTP API</a></li>
+    <li><a href="/docs/words">Words we use</a></li>
+  </ul>
+</aside>
+<!-- /contents -->
+</div>
+
+<footer>
+  <div class="wrap">
+    <div class="meta"><span>silthq.com</span><span>·</span><span class="dim">the infrastructure is not the content</span></div>
+  </div>
+</footer>
+<script src="/docs.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Consensus in silt</title>
+<meta name="description" content="Who votes on a silt network, how many votes a block needs, and how founders hand over control.">
+<link rel="canonical" href="https://silthq.com/docs/consensus">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav>
+  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <span class="spacer"></span>
+  <a href="/#how" class="hide-sm">How it works</a>
+  <a href='/node'>Run a node</a>
+  <a href='/network'>New network</a>
+  <a href='/docs'>Docs</a>
+  <a href='/faq'>FAQ</a>
+  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
+</nav>
+
+<div class="docs">
+<main>
+<p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
+<h1>Consensus</h1>
+<p class="lead">Validators agree on one block at a time, and a block that they agreed on is never undone. This page says who
+votes, how many votes a block needs, and how control passes from a network's founders to everyone else.</p>
+
+<h2 id="words">Four words first</h2>
+<ul>
+  <li><b>Anchor:</b> a founding validator, named in the network's first block.</li>
+  <li><b>Bond:</b> disk space that a validator fills with data only it could have made, and proves again and again that it
+    still holds. A bigger bond carries more weight.</li>
+  <li><b>Hand-off:</b> the moment when the anchors stop deciding and the bonded validators start.</li>
+  <li><b>Epoch:</b> eight blocks, by default. After the hand-off, the set of validators is fixed for one epoch at a time.</li>
+</ul>
+
+<h2 id="quorum">How a block is agreed</h2>
+  <p>The registry is an append-only chain. Each block hashes the previous one, so
+  history can't be edited in the middle without forging everything after it. A
+  block commits only when an intersecting quorum of the network's validators has
+  signed it:</p>
+  <pre class="code">before the hand-off:  signers numbering more than &frac23; of the launch anchors (3 for 4 anchors,
+                      4 for 5), more than half of the anchors among them
+after the hand-off:   more than &frac23; of the frozen epoch's committed bonded weight</pre>
+  <p>A vote is a hybrid signature (Ed25519 and ML-DSA-44, both required) over the
+  block hash, the vote's phase and round, and the network's chain ID. The block
+  hash covers the block's height, its parent, and its entries, so a signature
+  endorses exact content in an exact place in one network's history. Every validator
+  checks all of it. A latecomer checks the chain as it syncs, and on a network older than 30 days it
+  starts from a recent checkpoint it trusts.</p>
+
+<h2 id="handoff">The hand-off</h2>
+  <p>The hand-off moves consensus from the launch anchors to the bonded validators.
+  It happens at an epoch boundary once the network meets its maturity bar and a
+  strict majority of the launch anchors hold a qualified bond, so the set it hands
+  to includes most of the founders' anchors. Until then the founders' anchors decide what
+  enters the chain.</p>
+
+<h2 id="weight">What gives a vote its weight</h2>
+  <p>The default untrusted posture makes fork-choice <b>objective</b>: a validator's
+  weight is its <b>on-chain storage bond</b> — stacked storage proved on chain and then
+  challenged, which costs real, identity-bound disk — recomputed identically by every replica, so
+  they agree on whose signature counts. Quorums must <b>intersect</b> over the
+  phase's real validator set: in the mature phase a block's supporters must carry
+  <b>more than &frac23; of the frozen epoch's committed bonded weight</b> (weight,
+  never head-count — free identities can't vote their way in; the launch anchors together count for
+  less than a third of it), and during the
+  launch window commits additionally require sign-off from the named anchor
+  validators. That ends at the hand-off, which needs enough storage bonded outside
+  the anchors, spread over enough validators, for long enough.</p>
+  <p><b>Standing comes from the storage bond, re-proved over time, and nothing else.</b>
+  Served demand earns credit and never standing, by design. Address diversity is handled in the DHT, by an
+  address cap that today counts what it would refuse and refuses nothing. What a bond costs to fake, and how to attack it, is in
+  <a href="https://github.com/nerolabs/silt/blob/main/ADVERSARY.md">ADVERSARY.md</a> (claim 3).</p>
+
+<h2 id="final">Final means final</h2>
+  <p>This is deliberately not proof-of-work. It's cheap, and a block is final once
+  an intersecting quorum stands behind it — from then on the chain prefers a
+  visible stall to a silent rewrite (finalized history is never reorged). The
+  founding <b>genesis</b> block is the one exception — it needs no quorum, because it
+  is declared rather than agreed: every node on a network builds the same one from the network's rules, much as Bitcoin
+  hardcodes its first block.</p>
+
+
+<h2 id="trusted">A network with one validator</h2>
+  <p>A <b>trusted</b> network (<span class="mono">-validator -min-rep 0 -quorum 0</span>) is the one exception to
+  objective consensus: it runs exactly one validator, and its genesis names it. Every
+  node refuses a block any other key proposes. The older reputation mode is gone;
+  the daemon refuses it.</p>
+
+  
+<h2 id="see">See it on your own network</h2>
+<p>On any validator:</p>
+<pre class="code">silt chain-status -store <span class="g">DIR</span></pre>
+<p>It prints the head height and hash. Each running validator also prints a line such as
+<span class="mono">hand-off held: 0 of 3 anchors bonded</span> until the hand-off. <a href="/docs/create">Create a network</a> shows what happens when a
+validator goes away.</p>
+<!-- around -->
+<div class="around">
+  <a href="/docs/small-and-large">← Small and large networks</a>
+  <a class="next" href="/docs/cryptography">Cryptography →</a>
+</div>
+<!-- /around -->
+</main>
+<!-- contents -->
+<aside class="toc" id="contents" aria-label="Documentation pages">
+  <p>Start</p>
+  <ul>
+    <li><a href="/docs">Overview</a></li>
+    <li><a href="/docs/install">Install and first network</a></li>
+    <li><a href="/docs/files">Publish and fetch files</a></li>
+    <li><a href="/docs/create">Create a network</a></li>
+    <li><a href="/docs/join">Join a network</a></li>
+    <li><a href="/docs/ai">Run silt with AI</a></li>
+  </ul>
+  <p>Understand</p>
+  <ul>
+    <li><a href="/docs/how-it-works">How silt works</a></li>
+    <li><a href="/docs/small-and-large">Small and large networks</a></li>
+    <li><a href="/docs/consensus" aria-current="page">Consensus</a></li>
+    <li><a href="/docs/cryptography">Cryptography</a></li>
+  </ul>
+  <p>Run</p>
+  <ul>
+    <li><a href="/docs/operate">Run a node well</a></li>
+    <li><a href="/docs/caretaking">Look after someone's file</a></li>
+    <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+  </ul>
+  <p>Look up</p>
+  <ul>
+    <li><a href="/docs/commands">Commands and options</a></li>
+    <li><a href="/docs/api">HTTP API</a></li>
+    <li><a href="/docs/words">Words we use</a></li>
+  </ul>
+</aside>
+<!-- /contents -->
+</div>
+
+<footer>
+  <div class="wrap">
+    <div class="meta"><span>silthq.com</span><span>·</span><span class="dim">the infrastructure is not the content</span></div>
+  </div>
+</footer>
+<script src="/docs.js" defer></script>
+</body>
+</html>
