@@ -38,6 +38,9 @@
     <li><b>A page of common questions.</b> <a href="/faq">The FAQ</a> covers BitTorrent, cost, privacy and more.</li>
     <li><b>Run silt with your AI assistant.</b> <a href="/docs/ai">Instructions for command-line AIs</a> cover testing silt,
       creating a network, joining one, and sending us a report that you approve first.</li>
+    <li><b>Fixed: a failed fetch deleted the file that was already there.</b> silt now replaces a file only after a
+      complete, checked fetch.</li>
+    <li><b>Empty files are refused.</b> Before, a second empty file on a network got a link that nothing could open.</li>
     <li><b>Fixed: two nodes could use one store at once.</b> A second silt process on the same store now stops with a message.</li>
     <li><b>Fixed: a node that was cut off could forget its peers.</b> It keeps the list that it saved, so it can restart without
       <code>-bootstrap</code>.</li>
