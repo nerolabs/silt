@@ -21,7 +21,7 @@ network, test it honestly, and write down what happened. It takes about 15 to 30
 uname -sm; git --version; go version; df -h .
 ```
 
-You need macOS or Linux, Git, Bash, 4 GB of free disk, and Go 1.27.5 or newer (from 1.21 on, Go downloads the
+You need macOS or Linux, Git, Bash, 6 GB of free disk, and Go 1.27.5 or newer (from 1.21 on, Go downloads the
 right version by itself). If Go is missing, ask the person whether to install it or to use Docker:
 <https://silthq.com/docs/install#docker>.
 
@@ -31,7 +31,7 @@ at the end.
 ## 2. Build silt and run the automatic check
 
 ```sh
-git clone https://github.com/nerolabs/silt && cd silt
+cd ~ && git clone https://github.com/nerolabs/silt && cd silt
 git rev-parse --short HEAD
 time ./examples/try-a-local-network.sh --check
 ```
@@ -53,15 +53,15 @@ Do each test, and note the result with its output.
 | A file comes back unchanged | Publish files of 1 byte, 1 MB and 50 MB. Fetch each, and compare with `cmp` | Identical |
 | Publishing twice gives two links | Publish one file twice | Different links, by default |
 | A care link can't read a file | `silt swarm get CARE_LINK …` | Refused, with a message that says why |
-| A link names its network | Change the last 12 characters of a link, then fetch | Refused, naming both networks |
-| Fetching survives a lost node | Stop one validator, then fetch | Still works |
-| The chain stops rather than splits | With one of three validators stopped, publish | Waits, then gives up after 6 minutes. No new block |
-| The chain recovers | Start that validator again | Publishing resumes, usually within a minute |
+| A link names its network | Replace the last 12 characters of a link with `000000000000`, then fetch | Refused, naming both networks |
+| Fetching survives a lost node | Stop `c`, then fetch. Not `a`: it is the peer and the registry that these commands use | Still works |
+| The chain stops rather than splits | With `c` still stopped, publish. Run it in the background, because it takes 6 minutes | Waits, then gives up after 6 minutes. No new block |
+| The chain recovers | From `~/silt-practice`, with the same variables set, run the `anchor c …` line from step 2 again | Publishing resumes, usually within a minute after a short stop, and within several minutes after a long one |
 | Validators agree | Stop them all, then run `silt chain-status -store DIR` for each | Same head hash at the same height |
-| A node can't read what it holds | Publish a file with a rare word in it, then `grep -r` for the word in every store | Not found |
+| A node can't read what it holds | Publish a file with a rare word in it, then `grep -r WORD a b c` in `~/silt-practice` | Not found |
 
 Then try something that isn't in the table: a strange file name, an empty file, two publishes at once, a kill in the middle of a
-publish. Failures here are the most useful thing you can send us.
+publish. Keep extra files under 100 MB in all: every file takes about five times its size. Failures here are the most useful thing you can send us.
 
 ## 5. Read it as a sceptic
 

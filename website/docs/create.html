@@ -104,10 +104,9 @@ $SILT swarm get $LINK -o copy2.txt -peers $PEER -registry $REGISTRY && echo "fet
 <pre class="code">$SILT swarm add note.txt -peers $PEER -registry $REGISTRY</pre>
 <p>This one waits. With three anchors, a block needs all three. Press Ctrl-C, or let it give up after six minutes. This is by
 design: silt stops recording rather than risk two different histories.</p>
-<p>Start the third validator again with the same command as before, and publishing resumes, usually within a
-minute:</p>
+<p>Start the third validator again with the same command as before, from the same directory:</p>
 <pre class="code" id="s8">anchor c 4003 $A,$B $A@127.0.0.1:4001,$B@127.0.0.1:4002</pre>
-<p>Wait a minute, then run the publish command again. This time it prints a link.</p>
+<p>Run the publish command again. This time it prints a link, usually within a minute after a short stop, and within several minutes after a long one.</p>
 <p>With four anchors, a block needs three, so one can be away. That is why a real network should have at least four.</p>
 <table>
   <tr><th>Anchors</th><th>Needed for a block</th><th>How many can be away</th></tr>

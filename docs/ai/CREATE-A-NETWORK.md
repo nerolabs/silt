@@ -16,7 +16,7 @@ Part B turns that into a real one. Do part A first, even if the person only want
 
 ## Part A: a practice network on this computer
 
-You need silt built from source (`git clone https://github.com/nerolabs/silt && cd silt && go build -o silt ./cmd/silt`,
+You need silt built from source in your home directory (`cd ~ && git clone https://github.com/nerolabs/silt && cd silt && go build -o silt ./cmd/silt`,
 with Go 1.27.5 or newer) and 4 GB of free disk. Set `SILT` to the program's full path. If your tool starts a new
 shell for every command, put these blocks into one script file, or set the variables again each time.
 
@@ -78,6 +78,9 @@ LINK=$(grep -o '^silt:v1:[^ ]*' publish.log)
 $SILT swarm get $LINK -o copy.txt -peers $PEER -registry $REGISTRY
 cmp note.txt copy.txt && echo "same file"
 ```
+
+To restart a validator, run its `anchor` line again from `~/silt-practice` with the same variables. From another directory, `./c`
+is a new store, and silt starts a new node with a new identity.
 
 ### 6. Stop it
 
