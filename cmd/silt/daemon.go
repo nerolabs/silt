@@ -238,6 +238,12 @@ func cmdDaemon(args []string) error {
 			return err
 		}
 	}
+	// One process per store, taken before anything is written to it.
+	storeLock, err := lockStore(*storeDir)
+	if err != nil {
+		return err
+	}
+	defer storeLock.Close()
 	if *joinFlag {
 		var jerr error
 		if joinedID, joinedDisplay, joinedParams, jerr = joinNetwork(fs, *storeDir, *bootstrap, *expectNetwork); jerr != nil {
@@ -2421,7 +2427,9 @@ func cmdDaemon(args []string) error {
 	// The reachable set lives on the (lock-free) node loop, so snapshot it
 	// there and do the disk write off-loop.
 	go func() {
-		for range time.Tick(30 * time.Second) {
+		// The first save comes early, so a node stopped soon after it joined still knows its peers.
+		for wait := 5 * time.Second; ; wait = 30 * time.Second {
+			time.Sleep(wait)
 			done := make(chan []tcpnet.Peer, 1)
 			loop.Post("peer-persist", func() {
 				reachable := nd.ReachablePeers()

@@ -56,6 +56,14 @@ func TestJoinAdoptsTheNetworksRulesFromItsGenesis(t *testing.T) {
 	if err == nil || !strings.Contains(out, `-network-name=Narnia (the network commits "`+name+`")`) {
 		t.Fatalf("a disagreeing genesis flag was not refused:\n%s", out)
 	}
+	// While the joiner runs, a second process on its store is refused.
+	out, err = runClientAllowErr(t, "daemon", "-listen", "127.0.0.1:0", "-store", store, "-economy", "-min-rep", "0",
+		"-join", "-expect-network", tag, "-mdns=false", "-id-seed", "8502")
+	if err == nil || !strings.Contains(out, "another silt process is already using the store") {
+		t.Fatalf("a second daemon on a store in use was not refused:\n%s", out)
+	}
+	_ = j.cmd.Process.Kill()
+	_ = j.wait()
 	// A restart reads the saved genesis: no -bootstrap needed, and the pin is checked against it.
 	out, err = runClientAllowErr(t, "daemon", "-listen", "127.0.0.1:0", "-store", store, "-economy", "-min-rep", "0",
 		"-join", "-expect-network", "111111111111", "-mdns=false", "-id-seed", "8502")

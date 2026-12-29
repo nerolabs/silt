@@ -70,9 +70,11 @@ func cmdClient(args []string) error {
 		return err
 	}
 
-	if err := os.MkdirAll(*storeDir, 0o755); err != nil {
+	storeLock, err := lockStore(*storeDir)
+	if err != nil {
 		return err
 	}
+	defer storeLock.Close()
 	ident, err := identity.LoadOrCreate(filepath.Join(*storeDir, "identity.pem"))
 	if err != nil {
 		return err
@@ -181,7 +183,8 @@ func cmdClient(args []string) error {
 		addSeeds(ps, "peers.json")
 	}
 	go func() {
-		for range time.Tick(30 * time.Second) {
+		for wait := 5 * time.Second; ; wait = 30 * time.Second {
+			time.Sleep(wait)
 			discovery.SaveFile(peersPath, tr.Peers())
 		}
 	}()
