@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How silt works</title>
+<meta name="description" content="The life of a file on silt, what each kind of node does, and what the chain is for.">
+<link rel="canonical" href="https://silthq.com/docs/how-it-works">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav>
+  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <span class="spacer"></span>
+  <a href="/#how" class="hide-sm">How it works</a>
+  <a href='/node'>Run a node</a>
+  <a href='/network'>New network</a>
+  <a href='/docs'>Docs</a>
+  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
+</nav>
+
+<div class="docs">
+<main>
+<p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
+<h1>How silt works</h1>
+<p class="lead">silt has two parts. One stores files. The other keeps a shared record of which files exist and who may
+vote on that record. This page follows one file through both.</p>
+
+<h2 id="life">The life of a file</h2>
+<ol>
+  <li><b>Encrypt.</b> silt cuts the file into chunks of 256&nbsp;KiB and encrypts each one on your computer, with a key made
+    for this file.</li>
+  <li><b>Add spares.</b> For every 10 chunks it computes 6 more. Any 10 of those 16 pieces rebuild the group.</li>
+  <li><b>Name.</b> Each piece is named by the hash of its bytes. A node that sends the wrong bytes is caught at once,
+    because the name doesn't match.</li>
+  <li><b>Spread.</b> Each piece goes to the three nodes whose IDs are closest to its name.</li>
+  <li><b>Register.</b> The file's root, a single hash that stands for the whole file, goes on the chain. The entry doesn't
+    say who published it.</li>
+  <li><b>Share.</b> You get a link with the root and the key. The network never sees the key.</li>
+  <li><b>Fetch.</b> Someone with the link asks the network for the pieces, checks each one against its name, rebuilds what is
+    missing, and decrypts the result on their own computer.</li>
+  <li><b>Repair.</b> A caretaker checks now and then that enough pieces are left, and makes new ones when they aren't.</li>
+</ol>
+
+<h2 id="roles">What a node can be</h2>
+<p>There is one program. What a node does depends on how you start it, and a node can do several of these at once.</p>
+<table>
+  <tr><th>Role</th><th>What it does</th><th>Needs</th></tr>
+  <tr><td><b>Storage node</b></td><td>Holds pieces and serves them. Keeps no chain.</td><td>Disk, and an address that others can reach</td></tr>
+  <tr><td><b>Validator</b></td><td>Keeps the chain and votes on what goes in it.</td><td>A storage bond, 256&nbsp;MiB by default, and steady uptime</td></tr>
+  <tr><td><b>Anchor</b></td><td>A validator named in the network's rules when it was created. A new network depends on its anchors.</td><td>As a validator</td></tr>
+  <tr><td><b>Registry</b></td><td>Answers "does this file exist?" and accepts new entries, usually on a validator.</td><td>An open port</td></tr>
+  <tr><td><b>Caretaker</b></td><td>Checks the files it was asked to look after, and repairs them.</td><td>The files' care links</td></tr>
+  <tr><td><b>Floor box</b></td><td>Checks every new block without keeping the chain or voting.</td><td>A very small machine</td></tr>
+  <tr><td><b>Relay</b></td><td>Passes traffic to nodes behind home routers.</td><td>A public address</td></tr>
+  <tr><td><b>Client</b></td><td>Publishes and fetches.</td><td>Nothing permanent</td></tr>
+</table>
+
+<h2 id="find">How a node finds a piece</h2>
+<p>No node has a list of everything. Each one remembers a few nodes near it and a few in every direction further away.
+To find a piece, a node asks the nodes it knows that are closest to the piece's name. They answer with
+nodes that are closer still. Each step cuts the remaining distance by about half or more, so doubling the size of a network adds
+at most about one step.</p>
+
+<h2 id="chain">What the chain is for</h2>
+<p>Files don't go on the chain. It records which roots exist, which validators have bonded storage, and which takedowns
+curators have listed. Validators agree on one block at a time. <a href="/docs/consensus">Consensus</a> explains how.</p>
+
+<h2 id="names">What silt leaves out</h2>
+<p>silt knows hashes, not names. It has no search, no catalog and no idea what a file is. An application adds
+that. For example, flixz.com keeps its own list of films and looks up each film's link there. silt only answers whether the
+data is still here.</p>
+
+<h2 id="code">In the code</h2>
+<p>The core is plain logic: chunking, encryption, erasure coding, finding peers, the chain. It never touches a network, a disk or a
+clock directly. Those come in through interfaces, so the same code runs on real machines and in a simulator that can
+replay a network of thousands of nodes on one computer. The
+<a href="https://github.com/nerolabs/silt#what-silt-is">README</a> says where each part lives.</p>
+<p>Next: <a href="/docs/small-and-large">what this looks like on a small network and on a very large one</a>.</p>
+<!-- around -->
+<div class="around">
+  <a href="/docs/ai">← Run silt with AI</a>
+  <a class="next" href="/docs/small-and-large">Small and large networks →</a>
+</div>
+<!-- /around -->
+</main>
+<!-- contents -->
+<aside class="toc" id="contents" aria-label="Documentation pages">
+  <p>Start</p>
+  <ul>
+    <li><a href="/docs">Overview</a></li>
+    <li><a href="/docs/install">Install and first network</a></li>
+    <li><a href="/docs/files">Publish and fetch files</a></li>
+    <li><a href="/docs/create">Create a network</a></li>
+    <li><a href="/docs/join">Join a network</a></li>
+    <li><a href="/docs/ai">Run silt with AI</a></li>
+  </ul>
+  <p>Understand</p>
+  <ul>
+    <li><a href="/docs/how-it-works" aria-current="page">How silt works</a></li>
+    <li><a href="/docs/small-and-large">Small and large networks</a></li>
+    <li><a href="/docs/consensus">Consensus</a></li>
+    <li><a href="/docs/cryptography">Cryptography</a></li>
+  </ul>
+  <p>Run</p>
+  <ul>
+    <li><a href="/docs/operate">Run a node well</a></li>
+    <li><a href="/docs/caretaking">Look after someone's file</a></li>
+    <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+  </ul>
+  <p>Look up</p>
+  <ul>
+    <li><a href="/docs/commands">Commands and options</a></li>
+    <li><a href="/docs/api">HTTP API</a></li>
+    <li><a href="/docs/words">Words we use</a></li>
+  </ul>
+</aside>
+<!-- /contents -->
+</div>
+
+<footer>
+  <div class="wrap">
+    <div class="meta"><span>silthq.com</span><span>·</span><span class="dim">the infrastructure is not the content</span></div>
+  </div>
+</footer>
+<script src="/docs.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Silt HTTP API</title>
+<meta name="description" content="The registry and local HTTP APIs of a silt node.">
+<link rel="canonical" href="https://silthq.com/docs/api">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav>
+  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <span class="spacer"></span>
+  <a href="/#how" class="hide-sm">How it works</a>
+  <a href='/node'>Run a node</a>
+  <a href='/network'>New network</a>
+  <a href='/docs'>Docs</a>
+  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
+</nav>
+
+<div class="docs">
+<main>
+<p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
+<h1>HTTP API</h1>
+<p class="lead">A node offers two HTTP services, both off until you ask for them: a registry that other people's nodes use, and
+a local API behind the web pages.</p>
+
+<h2 id="registry">Registry</h2>
+<p>Turn it on with <span class="mono">-serve-registry ADDRESS:PORT</span>.</p>
+<p>A validator can host the registry over pinned HTTPS. Reads serve from the
+  local replica; a publish triggers a consensus round.</p>
+  <table>
+    <tr><th class="mono">endpoint</th><th>does</th></tr>
+    <tr><td class="mono">GET /lookup?root=…</td><td>Resolve a root to its registry entry, or 404.</td></tr>
+    <tr><td class="mono">POST /publish</td><td>Propose an entry. A validator answers 202 and the entry commits only with quorum; <span class="mono">GET /publish-status?root=…</span> says when it has. On a network that needs publish tokens, the entry must carry one.</td></tr>
+  </table>
+  <p>The registry reference clients use is <span class="mono">&lt;host-ID&gt;@https://host:port</span> —
+  self-authenticating: the connection must prove the hybrid key that hashes to that ID.</p>
+
+<h2 id="local">Local API</h2>
+<p>Turn it on with <span class="mono">-ui 127.0.0.1:8081</span>. It answers only requests addressed to this computer, and web pages from
+elsewhere can't use it.</p>
+<table>
+  <tr><th class="mono">endpoint</th><th>returns</th></tr>
+  <tr><td class="mono">GET /api/status</td><td>The network's name, this node's ID, its disk use, the peers it knows, whether it validates, and the chain height if it keeps one.</td></tr>
+  <tr><td class="mono">GET /api/roots</td><td>The files that this node holds pieces of, by root.</td></tr>
+  <tr><td class="mono">GET /api/registry</td><td>The entries that this node can see.</td></tr>
+  <tr><td class="mono">GET /api/chain</td><td>The chain, on a node that keeps it.</td></tr>
+  <tr><td class="mono">POST /api/publish</td><td>Publishes a file. Needs the token.</td></tr>
+  <tr><td class="mono">GET /api/fetch</td><td>Fetches a file by its link.</td></tr>
+</table>
+<p>For example:</p>
+<pre class="code">curl -s http://127.0.0.1:8081/api/status</pre>
+<pre class="code out">{
+  "networkIdentity": "Example: The Harbour Archive [cd6d0abf7bed] …",
+  "id": "9df1ce975dbfb45b79b112fb475e0496…",
+  "capUsed": 2031,
+  "capTotal": 2147483648,
+  "chunks": 8,
+  "peers": 7,
+  "validator": false,
+  "reachability": "public"
+}</pre>
+<p>This is shortened. The format can change between versions.</p>
+<h3>The token</h3>
+<p>The node prints its address with a token, and keeps the token in <span class="mono">ui-token</span> in its store. Whoever has it can publish
+through your node and see its library. Without it, reads leave out what the node has served and earned.</p>
+<!-- around -->
+<div class="around">
+  <a href="/docs/commands">← Commands and options</a>
+  <a class="next" href="/docs/words">Words we use →</a>
+</div>
+<!-- /around -->
+</main>
+<!-- contents -->
+<aside class="toc" id="contents" aria-label="Documentation pages">
+  <p>Start</p>
+  <ul>
+    <li><a href="/docs">Overview</a></li>
+    <li><a href="/docs/install">Install and first network</a></li>
+    <li><a href="/docs/files">Publish and fetch files</a></li>
+    <li><a href="/docs/create">Create a network</a></li>
+    <li><a href="/docs/join">Join a network</a></li>
+    <li><a href="/docs/ai">Run silt with AI</a></li>
+  </ul>
+  <p>Understand</p>
+  <ul>
+    <li><a href="/docs/how-it-works">How silt works</a></li>
+    <li><a href="/docs/small-and-large">Small and large networks</a></li>
+    <li><a href="/docs/consensus">Consensus</a></li>
+    <li><a href="/docs/cryptography">Cryptography</a></li>
+  </ul>
+  <p>Run</p>
+  <ul>
+    <li><a href="/docs/operate">Run a node well</a></li>
+    <li><a href="/docs/caretaking">Look after someone's file</a></li>
+    <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+  </ul>
+  <p>Look up</p>
+  <ul>
+    <li><a href="/docs/commands">Commands and options</a></li>
+    <li><a href="/docs/api" aria-current="page">HTTP API</a></li>
+    <li><a href="/docs/words">Words we use</a></li>
+  </ul>
+</aside>
+<!-- /contents -->
+</div>
+
+<footer>
+  <div class="wrap">
+    <div class="meta"><span>silthq.com</span><span>·</span><span class="dim">the infrastructure is not the content</span></div>
+  </div>
+</footer>
+<script src="/docs.js" defer></script>
+</body>
+</html>

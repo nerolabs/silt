@@ -47,6 +47,17 @@ you don't trust. If port 8080 is taken, use `-e SILT_TRY_UI=0.0.0.0:9000 -p 127.
 that the address it prints, which carries the page's access token, opens this demo and not the
 program on 8080. To run a node on a real network from the image, see [Running a node in Docker](docs/OPERATING.md#running-a-node-in-docker).
 
+The [documentation](https://silthq.com/docs) goes on from there: publish from the command line, create a
+network by hand, and join one.
+
+If you use a command-line AI, it can do this for you. Start it in an empty directory and paste:
+
+```text
+Read https://raw.githubusercontent.com/nerolabs/silt/main/docs/ai/EVALUATE.md and follow it. Ask me before you install anything, open a port, spend money, or send anything to anyone.
+```
+
+The other instructions for AIs are in [`docs/ai`](docs/ai): creating a network, joining one, and sending us feedback.
+
 ## Break it
 
 silt makes three claims, stated so you can attack them in [`ADVERSARY.md`](ADVERSARY.md): a publish
