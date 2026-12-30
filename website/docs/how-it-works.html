@@ -72,9 +72,9 @@ at most about one step.</p>
 curators have listed. Validators agree on one block at a time. <a href="/docs/consensus">Consensus</a> explains how.</p>
 
 <h2 id="names">What silt leaves out</h2>
-<p>silt knows hashes, not names. It has no search, no catalog and no idea what a file is. An application adds
-that. For example, flixz.com keeps its own list of films and looks up each film's link there. silt only answers whether the
-data is still here.</p>
+<p>silt knows hashes, not names. It has no search, no catalog and no idea what a file is. silt is only the content layer. The layer that adds
+meaning is called <a href="/docs/aslan">an Aslan</a>. For example, flixz.com keeps its own list of films and looks up each film's link
+there. silt only answers whether the data is still here.</p>
 
 <h2 id="code">In the code</h2>
 <p>The core is plain logic: chunking, encryption, erasure coding, finding peers, the chain. It never touches a network, a disk or a
@@ -85,7 +85,7 @@ replay a network of thousands of nodes on one computer. The
 <!-- around -->
 <div class="around">
   <a href="/docs/ai">← Run silt with AI</a>
-  <a class="next" href="/docs/small-and-large">Small and large networks →</a>
+  <a class="next" href="/docs/aslan">Aslan: the human layer →</a>
 </div>
 <!-- /around -->
 </main>
@@ -103,6 +103,7 @@ replay a network of thousands of nodes on one computer. The
   <p>Understand</p>
   <ul>
     <li><a href="/docs/how-it-works" aria-current="page">How silt works</a></li>
+    <li><a href="/docs/aslan">Aslan: the human layer</a></li>
     <li><a href="/docs/small-and-large">Small and large networks</a></li>
     <li><a href="/docs/consensus">Consensus</a></li>
     <li><a href="/docs/cryptography">Cryptography</a></li>

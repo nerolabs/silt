@@ -58,6 +58,16 @@ Read https://raw.githubusercontent.com/nerolabs/silt/main/docs/ai/EVALUATE.md an
 
 The other instructions for AIs are in [`docs/ai`](docs/ai): creating a network, joining one, and sending us feedback.
 
+## Two layers: silt and Aslan
+
+silt is only the content layer. It finds bytes by their hash and has no idea what they are. Names, search,
+descriptions and catalogs belong to a layer on top, which we call an **Aslan**. silt will never do that part itself, so
+it needs people to build Aslans.
+
+[flixz.com](https://flixz.com) is the first: a catalog of free films. flixz knows the titles and which silt link leads to
+each film; silt holds the encrypted pieces and can't tell that they are films. Read
+[how the layers fit](docs/ASLAN.md), or [build a very small one](https://silthq.com/docs/aslan#build).
+
 ## Break it
 
 silt makes three claims, stated so you can attack them in [`ADVERSARY.md`](ADVERSARY.md): a publish

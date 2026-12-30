@@ -8,7 +8,7 @@ used for. It is neutral, content-blind storage — the code cannot know or
 attach meaning to what it carries. Any application built *on top* of Silt
 that maps human meaning to opaque roots (a resolver: names, search,
 catalogues) is a separate product in a separate codebase; Silt ships none of
-it. The boundary is
+it. We call such an application an [Aslan](docs/ASLAN.md); flixz.com is the first. The boundary is
 immutable #6 in [docs/TENETS.md](docs/TENETS.md): core resolves hashes, never names.
 
 ## The project publishes software. It does not run the network.
@@ -50,8 +50,8 @@ in particular:
   not bought and not granted. The exception is launch: a network's genesis
   names its first validators, the anchors, and they decide what enters the
   chain until the hand-off. A network's genesis may also name the only
-  identities that issue publish tokens; Aslan, the planned demo network, will
-  name AE Laboratories' alone (see [docs/ASLAN.md](docs/ASLAN.md)).
+  identities that issue publish tokens; the planned flixz network will
+  name AE Laboratories' alone (see [docs/FLIXZ-NETWORK.md](docs/FLIXZ-NETWORK.md)).
 - **Takedown** of a published identifier is a *curator's* signed
   listing, paid for with the same token a publish costs and committed
   through the same quorum: an append-only record, naming its curator,

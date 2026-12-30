@@ -10,7 +10,7 @@ changes, and read the [threat model](../ADVERSARY.md) first.
 
 The first block of every network, its **genesis**, fixes three things for good:
 
-- **Its name**, the label people see, such as *Aslan: The Silt Demo Network*.
+- **Its name**, the label people see, such as *Example: The Harbour Archive*.
 - **Its rules**: the founding validators (the *anchors*), how many votes commit a block, the
   smallest storage bond a validator may hold, how bonds are proved, and more. Every flag marked
   `GENESIS CONFIG` in `silt daemon -h` is a rule.

@@ -45,7 +45,8 @@
       was built to be unable to</b>, and a node that holds the file's care link repairs it
       as nodes come and go. Signatures, connections and stored files are
       <b><a href='/docs/cryptography'>post-quantum</a></b>. A publish <b>names no author</b>. There is <b>no coin, no
-      tradeable token and nothing to buy</b>. Meaning lives elsewhere, with whoever holds the keys.
+      tradeable token and nothing to buy</b>. What the files mean lives
+      in <a href='/docs/aslan'>a separate layer on top</a>.
     </p>
     <div class="cta-row settle settle-4">
       <a href="#download" class="btn">Try Silt locally</a>
@@ -98,7 +99,7 @@
         network's token issuers, designed so <b>the record names no one</b> and can't be linked
         to who made it. On a network that leaves issuing to its validators, anyone can publish.
         That's a claim under test: see the <a href="https://github.com/nerolabs/silt#break-it">red-team table</a>.
-        Aslan, the demo network we plan to start, will have one publisher, AE Laboratories, so it won't show this.
+        The network behind flixz.com has one publisher, AE Laboratories, so it can't show this.
         The claim stops at the network layer: the publish leaves from the publisher's
         IP address, so publish from a different place than your bonded node.</p>
       </div>
@@ -257,6 +258,18 @@ docker run --rm -it -p 127.0.0.1:8080:8080 silt</pre>
         question: is the data still here?</p>
       </div>
     </div>
+    <h3 style="font-size:1.5rem;margin-top:3rem">The layer on top is called an Aslan</h3>
+    <p class="dim" style="max-width:62ch;margin-top:0.8rem">People look for a film or a photo, not a hash. An Aslan is any catalog or
+      application that turns one into the other. Silt depends on people building them.
+      <a href="https://flixz.com">flixz.com</a>, a catalog of free films, is the first, and it is how we demonstrate Silt.</p>
+    <div class="layers" role="img" aria-label="Three layers. A person picks a title. An Aslan, such as flixz, turns the title into a silt link. silt turns the link into the file.">
+      <div class="you"><b>You</b><span>"I want to watch <i>Nosferatu</i>."</span></div>
+      <p>↓ a title</p>
+      <div class="hum"><b>An Aslan: the human layer</b><span>flixz.com is one. It knows titles, posters, descriptions and licences, and keeps a list: this film, that silt link.</span></div>
+      <p>↓ a silt link</p>
+      <div class="con"><b>silt: the content layer</b><span>Encrypted pieces on many computers. It knows hashes only. It can't tell that this is a film.</span></div>
+    </div>
+    <p class="dim"><a href="/docs/aslan">How the two layers fit, and how to build your own →</a></p>
     <div style="margin-top:2rem;max-width:62ch">
       <h4>Can it be misused?</h4>
       <p class="dim">Yes, like any storage. Operators can remove content by its hash: each can keep a

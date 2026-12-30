@@ -149,7 +149,7 @@ To report a security problem in the software itself, see [`SECURITY.md`](../SECU
 
 ## Joining the test network
 
-AE Laboratories' test network serves the [flixz.com](https://flixz.com) films. Anyone may join it to
+AE Laboratories' test network stores the films in the [flixz.com](https://flixz.com) catalog. Anyone may join it to
 fetch and serve them; only AE Laboratories publishes to it. Its nodes keep logs that include peers'
 IP addresses for 30 days.
 
@@ -238,7 +238,7 @@ they hold. They cannot:
 - register a bond or an issuer key with it, or take part in consensus through it.
 
 The last one has an exception. On a network whose genesis names its token issuers, such as the
-planned Aslan, anyone may bond and take part in consensus, because a bond there gives no way to
+[next flixz network](FLIXZ-NETWORK.md), anyone may bond and take part in consensus, because a bond there gives no way to
 publish.
 
 Add the list to your daemon's command:

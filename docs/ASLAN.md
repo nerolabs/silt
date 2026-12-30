@@ -1,101 +1,72 @@
-# Aslan: The Silt Demo Network
+# Aslan: the layer above silt
 
-**Aslan has not started yet.** It is the network AE Laboratories plans to run for the public, for the
-films on [flixz.com](https://flixz.com). This page says what it will be, what you can test on it, and
-what you can't. It describes the planned genesis; the join command is published when Aslan starts.
-Until then, flixz.com runs on the test network in
-[OPERATING.md](OPERATING.md#joining-the-test-network).
+**silt is the content layer. An Aslan is the human layer built on top of it.**
 
-## What Aslan is
+silt stores encrypted bytes and finds them again by their hash. It doesn't know what a file is called,
+what it is about, or whether it is a film or a spreadsheet. People don't look for hashes. They look for a film, a photo or
+a court record. Something has to connect the two, and silt leaves that job to others on purpose.
 
-- **AE Laboratories is the only publisher.** Aslan's genesis names AE Laboratories' nodes as its
-  only token issuers, so no one else can publish to it, whoever proposes the blocks. Its nodes
-  hold only AE Laboratories' own files.
-- **Anyone can join.** A joiner fetches and serves the films. With the published join command
-  (it lists AE Laboratories' addresses in `-writers`), a joiner stores only pieces AE Laboratories
-  places. A node run without that flag can be sent anyone's pieces; that is its operator's choice.
-- **Anyone can become a validator.** Bond storage and your node takes part in consensus. Aslan
-  seats at most 32 validators besides AE Laboratories' launch validators. When the seats are full,
-  a bigger bond takes the smallest one's seat.
-- **AE Laboratories' launch validators are required until the hand-off.** They stop being required
-  once Aslan holds 2 TiB of bonded storage outside them, spread over enough separate bonds and
-  declared domains, for the window its genesis sets. Those are the chain's estimate of separate
-  operators; it can't tell who runs them. After that they stay, and the chain counts them at under a third of
-  the validators' weight, however much they bond: they help keep the chain running but cannot
-  commit or block alone. It can't see other identities anyone runs, AE Laboratories included; that
-  AE Laboratories runs no others is a promise.
-- **The hand-off also needs 3 of AE Laboratories' 5 launch validators bonded.** Until the hand-off,
-  the founders' anchors decide what enters the chain; a network hands off when its founders let it.
-  silt makes that visible on chain; it can't force it.
+We call anything that does it an **Aslan**: any catalog, application or service that maps things people
+care about to silt links. silt depends on Aslans for its use. Without one, all you can do is
+pass links to each other by hand.
 
-## What the hand-off bar does and does not buy
+| | silt: the content layer | An Aslan: the human layer |
+|---|---|---|
+| Knows | Hashes, sizes, and which nodes hold the pieces | Names, descriptions, pictures, licences, who the audience is |
+| Answers | "Is this data still here?" | "What is there, and which one do I want?" |
+| Holds | Encrypted pieces | A list: this name, that silt link |
+| Decides | Nothing about content | What to publish, what to show, and to whom |
+| How many | One program, many networks | As many as people build, for any purpose |
 
-Don't expect the hand-off while Aslan is a demo. At most 32 outside validators share the 2 TiB bar, so
-they need 64 GiB each on average. Sealing slows down a lot when the bond doesn't fit in memory, and
-nobody has sealed one that big yet, so we don't know how long it takes. One well-funded person could
-still reach the bar alone, for roughly €80–100 a month of disk and a machine to seal on. After the hand-off,
-every safety figure here is in counted weight: each bond at its size, except AE Laboratories'
-launch validators, counted together at under a third. Whoever holds a third of the
-counted weight can stall Aslan, and whoever holds more than two-thirds can also censor it. Capping
-AE Laboratories' count raises everyone else's share: if AE Laboratories bonds as much as all other
-validators together, a group holding just over half of the other validators' bonds can stall
-Aslan, where it would otherwise need two-thirds of them. Censoring means leaving AE Laboratories'
-publishes out of the blocks they commit: each publish is an entry carrying AE Laboratories' token
-and issuer endorsements, and a group holding more than two-thirds can commit blocks without it.
-There is no key registration to hold back: Aslan's genesis pins AE Laboratories' publish keys, and
-they do not expire. Censors cannot publish, change a file, or change Aslan's rules: the genesis
-fixes those.
-Because a bigger bond takes the smallest seat, holding the validator set costs about 32 times
-the largest honest bond, and at least the bar.
+## The example: flixz
 
-## What you can test on Aslan
+[flixz.com](https://flixz.com) is the first Aslan, and the one we use to demonstrate silt. It is a catalog of films.
 
-- Bonding, joining the validator set, and the cost of a seat.
-- The hand-off from AE Laboratories' launch validators, and what it takes to capture the network
-  after it (claim 3 in the [red-team table](../README.md#break-it)).
-- Fetching, serving and the durability of the films.
+1. You choose *Nosferatu* from its shelves. The title, poster, description and licence are all flixz's.
+2. flixz looks up *Nosferatu* in its own list and finds silt links, one for each quality.
+3. flixz asks a silt node for the data behind a link. The node collects the encrypted pieces from the network,
+   checks them, and decrypts the part you are watching.
+4. flixz plays it in your browser.
 
-Aslan has one publisher, so it cannot show that a publish can't be linked to who made it (claim 1):
-every publish on it is AE Laboratories'. To test claim 1, or anything that needs strangers
-publishing, run your own network: [Create a new silt network](NETWORKS.md). See
-[SECURITY.md](../SECURITY.md) for what testing is welcome on Aslan.
+Nothing in the pieces tells a node that they belong to a film. If flixz disappeared, its films would still be
+on the network, and nobody could find or open them without the links. If the network disappeared, flixz would be a list of titles.
 
-## If AE Laboratories' nodes stop
+"flixz" can mean two things, so we keep them apart: **flixz** is the catalog, and **the flixz network** is the silt
+network underneath it. See [FLIXZ-NETWORK.md](FLIXZ-NETWORK.md).
 
-- **Before the hand-off,** Aslan stops committing blocks, and nothing new is published.
-- **After the hand-off,** Aslan keeps running if the other validators hold more than two-thirds of
-  the counted weight, but nothing new is published: only AE Laboratories publishes.
-- **The films last only as long as joiners hold enough pieces.** AE Laboratories' nodes are the
-  films' caretakers, so nothing repairs lost pieces unless someone else has a film's care link.
-- **Paid delivery from a client that holds no chain** keeps working for 30 days from the release
-  date it was built from. After that the client asks to be updated.
+## The boundary
 
-## What a stranger can put on Aslan's chain
+The two layers meet at one point, the **silt link**: `silt:v1:ROOT:KEY`, followed by the network's tag.
 
-Aslan's genesis turns on strict payloads: every block field a stranger can fill is a checked
-structure with a size limit. What anyone can still choose is small and listed here:
+- **An Aslan depends only on links.** It needs no knowledge of chunks, pieces, blocks or validators.
+- **silt knows nothing of Aslans.** They don't register with it, and it can't list them.
+- **They don't belong to each other.** One network can carry many Aslans, and one Aslan can use several networks. Two Aslans can
+  describe the same file differently.
 
-- **Stacked-plot commitments.** A block carries at most four. AE Laboratories' nodes accept a
-  starting commitment only from a peer that has passed their audit of a real plot of that size, and
-  hold at most one at a time per address; a validator proposing its own block can include its own.
-  Each is 32 bytes that should be a hash of a plot's root. It is checked only when the proof
-  arrives, so someone willing to abandon the attempt can write any 32 bytes. Its state record is deleted when the initialization expires; the hash stays in the
-  block history. Each carries a size in
-  whole MiB up to 1 TiB: about 20 free bits.
-- **Vote rounds.** A validator's vote carries its round: at most two chosen bytes.
-- **A bond's domain.** Eight bytes per bond registration, each the price of a sealed bond.
-- **Slash evidence.** Two 32-byte values the culprit signed: 64 chosen bytes per slash, at the
-  cost of the culprit's validator seat and bond. The identity is barred from bonding again.
+This is a founding rule, number 6 in [TENETS.md](TENETS.md): the core carries zero meaning, forever. A change that
+teaches silt what a file is will be refused.
 
-- **Beacon commitments.** A validator that proposes without a live beacon chain writes a 32-byte
-  commitment to a new one. Nothing checks it until its first reveal.
-- **Block times.** Each block carries its proposer's timestamp.
+## What makes something an Aslan
 
-Everything else a stranger can put in a block is a signature, a public key, or a proof that must
-verify. A stranger cannot publish
-files or names to Aslan.
+It does three things:
 
-## Before you bond
+1. **Keeps the map.** It records which name, search or place leads to which silt links.
+2. **Hands over the link.** A silt node does the fetching, checking and decrypting.
+3. **Answers for the content.** What to publish, licences, credits, complaints and removals are its
+   decisions. silt can't make them, because it can't tell what anything is. This doesn't lift the duties of
+   people who run nodes: see [OPERATING.md](OPERATING.md).
 
-Your bond registration, and any domain you declare, are public and permanent on Aslan's chain.
-Domains are optional; don't declare a personal one.
+Everything else is up to you: the data, the design, the language, whether it is a website or an app, open or private. A family
+photo album, a library catalog, a dataset index and a music player would share no code, only links.
+
+## Before you build one
+
+- **An Aslan sees more than silt does.** It holds the links, so it can read every file it lists. If it fetches for its visitors, as
+  flixz does, it can also see who asks for what. silt's privacy claims stop at the link.
+- **A link can't be taken back.** To give someone a link is to give them the file.
+- **A listing isn't storage.** A file lasts while enough of its pieces do.
+  [Run a caretaker](https://silthq.com/docs/caretaking) for what you list.
+- **You need a network that takes your files.** Only AE Laboratories publishes on the flixz network, so
+  [create your own](NETWORKS.md).
+
+The smallest possible one is a text file. [Build it in five minutes](https://silthq.com/docs/aslan#build).

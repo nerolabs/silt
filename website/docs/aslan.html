@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aslan: the human layer</title>
+<meta name="description" content="silt stores bytes and knows nothing about them. An Aslan is the layer on top that gives them meaning. flixz.com is the first one.">
+<link rel="canonical" href="https://silthq.com/docs/aslan">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav>
+  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <span class="spacer"></span>
+  <a href="/#how" class="hide-sm">How it works</a>
+  <a href='/node'>Run a node</a>
+  <a href='/network'>New network</a>
+  <a href='/docs'>Docs</a>
+  <a href='/faq'>FAQ</a>
+  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
+</nav>
+
+<div class="docs">
+<main>
+<p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
+<h1>Aslan: the human layer</h1>
+<p class="lead">silt stores bytes and knows nothing about them. People want a film, a photo or a document, not a hash. An
+<b>Aslan</b> is whatever connects the two: a catalog, an application or a service built on top of silt.</p>
+
+<div class="layers" role="img" aria-label="Three layers. A person picks a title. An Aslan, such as flixz, turns the title into a silt link. silt turns the link into the file.">
+  <div class="you"><b>You</b><span>"I want to watch <i>Nosferatu</i>."</span></div>
+  <p>↓ a title</p>
+  <div class="hum"><b>An Aslan: the human layer</b><span>flixz.com is one. It knows titles, posters, descriptions and licences, and keeps a list: this film, that silt link.</span></div>
+  <p>↓ a silt link</p>
+  <div class="con"><b>silt: the content layer</b><span>Encrypted pieces on many computers. It knows hashes only. It can't tell that this is a film.</span></div>
+</div>
+
+<h2 id="layers">Two layers, two jobs</h2>
+<table class="cmp">
+  <tr><th></th><th>silt, the content layer</th><th>An Aslan, the human layer</th></tr>
+  <tr><td>Knows</td><td>Hashes, sizes, and which nodes hold the pieces</td><td>Names, descriptions, pictures, licences</td></tr>
+  <tr><td>Answers</td><td>"Is this data still here?"</td><td>"What is there, and which one do I want?"</td></tr>
+  <tr><td>Holds</td><td>Encrypted pieces</td><td>A list: this name, that silt link</td></tr>
+  <tr><td>Decides</td><td>Nothing about content</td><td>What to publish, what to show, and to whom</td></tr>
+</table>
+<p>silt will never learn names. That is <a href="https://github.com/nerolabs/silt/blob/main/docs/TENETS.md">a founding rule</a>, not a
+missing feature. So silt depends on other people to build Aslans. Without one, all you can do is pass links to each other by
+hand.</p>
+
+<h2 id="flixz">The example: flixz</h2>
+<p><a href="https://flixz.com">flixz.com</a> is the first Aslan, and the one we use to demonstrate silt. It is a catalog of
+public-domain and Creative Commons films.</p>
+<ol>
+  <li><b>You choose <i>Nosferatu</i>.</b> The title, poster, description and licence are all flixz's.</li>
+  <li><b>flixz looks it up in its own list,</b> and finds silt links, one for each quality.</li>
+  <li><b>A silt node fetches what is behind the link.</b> It collects encrypted pieces from the network, checks them, and decrypts the
+    part that you are watching.</li>
+  <li><b>flixz plays it</b> in your browser.</li>
+</ol>
+<p>Nothing in the pieces tells a node that they belong to a film. If flixz disappeared, its films would still be on the network, and
+nobody could find or open them without the links. If the network disappeared, flixz would be a list of titles.</p>
+<p><b>flixz and the flixz network are two things.</b> flixz is the catalog. The flixz network is the silt network underneath it, which
+we also run. <a href="/docs/join#flixz">Join that network</a> and your node helps to store the films. It won't have the
+catalog.</p>
+
+<h2 id="boundary">Where they meet</h2>
+<p>The two layers touch at one point, the <a href="/docs/files#links">silt link</a>.</p>
+<ul>
+  <li><b>An Aslan depends only on links.</b> It doesn't need to know about pieces, blocks or validators.</li>
+  <li><b>silt doesn't know which Aslans exist.</b> They don't register with it, and it can't list them.</li>
+  <li><b>Neither belongs to the other.</b> One network can carry many Aslans. One Aslan can use several networks. Two Aslans can
+    describe the same file differently.</li>
+</ul>
+
+<h2 id="build">Build the smallest one</h2>
+<p>An Aslan can be a text file. Follow <a href="/docs/create">Create a network</a> up to step 5, and stay in the same terminal,
+because these commands use the names that it sets. Put a photo called <span class="mono">harbour.jpg</span> in that directory. Publish it,
+and write down what it is beside its link:</p>
+<pre class="code">link=$($SILT swarm add harbour.jpg -peers "$PEER" -registry "$REGISTRY" | grep '^silt:v1:')
+printf '%s\t%s\n' "The harbour in 1923" "$link" &gt;&gt; catalog.tsv</pre>
+<p>Now anyone who has your list can ask for the photo by name:</p>
+<pre class="code">link=$(grep '^The harbour in 1923' catalog.tsv | cut -f2)
+$SILT swarm get "$link" -o harbour-copy.jpg -peers "$PEER" -registry "$REGISTRY"</pre>
+<p>silt never saw the words "The harbour in 1923". Add pictures, a search box and a web page, and you have what flixz is.</p>
+
+<h2 id="duties">What you take on</h2>
+<ul>
+  <li><b>You answer for what you list.</b> What to publish, licences, credits, complaints and removals are your decisions. silt can't make
+    them, because it can't tell what anything is. People who run nodes <a href="/docs/operate">have duties of their own</a>.</li>
+  <li><b>You see more than silt does.</b> You hold the links, so you can read every file that you list. If you fetch for your visitors, as
+    flixz does, you can also see who asks for what. Tell them.</li>
+  <li><b>You can't take a link back.</b> To give someone a link is to give them the file.</li>
+  <li><b>A listing isn't storage.</b> <a href="/docs/caretaking">Run a caretaker</a> for the files that you list.</li>
+  <li><b>You need a network that takes your files.</b> Only we publish on the flixz network, so
+    <a href="/docs/create">create your own</a>.</li>
+</ul>
+<p>A family photo album, a library catalog, a dataset index and a music player would share no code, only links. If you build one,
+<a href="https://github.com/nerolabs/silt/issues">tell us</a>.</p>
+<!-- around -->
+<div class="around">
+  <a href="/docs/how-it-works">← How silt works</a>
+  <a class="next" href="/docs/small-and-large">Small and large networks →</a>
+</div>
+<!-- /around -->
+</main>
+<!-- contents -->
+<aside class="toc" id="contents" aria-label="Documentation pages">
+  <p>Start</p>
+  <ul>
+    <li><a href="/docs">Overview</a></li>
+    <li><a href="/docs/install">Install and first network</a></li>
+    <li><a href="/docs/files">Publish and fetch files</a></li>
+    <li><a href="/docs/create">Create a network</a></li>
+    <li><a href="/docs/join">Join a network</a></li>
+    <li><a href="/docs/ai">Run silt with AI</a></li>
+  </ul>
+  <p>Understand</p>
+  <ul>
+    <li><a href="/docs/how-it-works">How silt works</a></li>
+    <li><a href="/docs/aslan" aria-current="page">Aslan: the human layer</a></li>
+    <li><a href="/docs/small-and-large">Small and large networks</a></li>
+    <li><a href="/docs/consensus">Consensus</a></li>
+    <li><a href="/docs/cryptography">Cryptography</a></li>
+  </ul>
+  <p>Run</p>
+  <ul>
+    <li><a href="/docs/operate">Run a node well</a></li>
+    <li><a href="/docs/caretaking">Look after someone's file</a></li>
+    <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+  </ul>
+  <p>Look up</p>
+  <ul>
+    <li><a href="/docs/commands">Commands and options</a></li>
+    <li><a href="/docs/api">HTTP API</a></li>
+    <li><a href="/docs/words">Words we use</a></li>
+  </ul>
+</aside>
+<!-- /contents -->
+</div>
+
+<footer>
+  <div class="wrap">
+    <div class="meta"><span>silthq.com</span><span>·</span><span class="dim">the infrastructure is not the content</span></div>
+  </div>
+</footer>
+<script src="/docs.js" defer></script>
+</body>
+</html>
