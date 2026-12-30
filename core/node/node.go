@@ -2782,6 +2782,9 @@ func (n *Node) onUndeliverable(u ports.Undeliverable) {
 		// delivered still changes nothing.
 		if e, sent := n.expiredReqs[u.RID]; sent && e.to == u.To && e.kind == u.Kind {
 			delete(n.expiredReqs, u.RID)
+			if n.onlyWayIn(u.To) {
+				return // its ladder goes on (onlyWayIn)
+			}
 			n.coolUnreachable(u.To, u.Kind)
 			n.logf(ports.LogDebug, "late dial failure: peer cooled", "to", u.To, "kind", u.Kind, "err", u.Err)
 		}
@@ -2800,13 +2803,27 @@ func (n *Node) onUndeliverable(u ports.Undeliverable) {
 	// A timed-out dial to a peer's only address is not retried: unlike a refusal (which a peer
 	// still starting gives), it says the host is not there, and a retry would wait out the same
 	// silence. A fetch that re-dialled each departed holder this way spent most of 55 s on them.
-	if p.retry != nil && !errors.Is(u.Err, ports.ErrDialTimedOut) && p.retry() {
-		n.logf(ports.LogDebug, "request retry after a refused dial", "to", u.To, "kind", u.Kind)
+	// The one exception is the only way in (onlyWayIn).
+	if p.retry != nil && (!errors.Is(u.Err, ports.ErrDialTimedOut) || n.onlyWayIn(u.To)) && p.retry() {
+		n.logf(ports.LogDebug, "request retry after a failed dial", "to", u.To, "kind", u.Kind, "err", u.Err)
 		return
 	}
 	n.coolUnreachable(u.To, u.Kind)
 	n.logf(ports.LogDebug, "request failed at once: no path to the peer", "to", u.To, "kind", u.Kind, "err", u.Err)
 	p.cb(ports.Message{}, fmt.Errorf("%w (to %s): %v", ErrPeerUnreachable, u.To, u.Err))
+}
+
+// onlyWayIn says that id is a configured seed and the one peer in the routing table. A timed-out
+// dial usually means the host is gone, and giving up on it at once costs nothing while other peers
+// remain. Giving up on the only one ends everything this node could do, and a dial times out for a
+// lost packet as well, so requests to it keep their whole ladder. When the ladder is spent the peer
+// leaves the table, and is then treated as any other.
+func (n *Node) onlyWayIn(id ports.NodeID) bool {
+	if !slices.Contains(n.bootstrapSeeds, id) {
+		return false
+	}
+	peers := n.table.Closest(id, 2)
+	return len(peers) == 1 && peers[0] == id
 }
 
 // expiredReq is a request that ended by timeout: whom it went to and what it asked.
