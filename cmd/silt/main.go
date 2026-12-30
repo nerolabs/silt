@@ -28,6 +28,7 @@ Run a node or the desktop app:
   silt client [-bootstrap ID@HOST:PORT,...] [-registry REF] [-store DIR] [-capacity 5G] [-ui ADDR]
                                            (the desktop app: publish, fetch and share in a browser)
   silt id     [-store DIR] [-listen ADDR]  (print this node's ID without starting it)
+  silt version                             (print the release and the commit this program was built from)
 
 Use a network from the command line (REF is a registry: ID@https://HOST:PORT):
   silt swarm add <file>             -peers ID@HOST:PORT[,...] -registry REF
@@ -98,6 +99,8 @@ func main() {
 		err = cmdSwarm(os.Args[2:])
 	case "advisory":
 		err = cmdAdvisory(os.Args[2:])
+	case "version", "-version", "--version":
+		cmdVersion()
 	case "-h", "--help", "help":
 		fmt.Print(usage)
 	default:

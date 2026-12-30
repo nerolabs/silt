@@ -165,15 +165,14 @@ genesis: this release refuses a trusted chain whose genesis doesn't name its val
 
 ```
 git checkout 2ae72212169570070fb1c93dad64a9e50f965303 && go build -o silt ./cmd/silt
-./silt daemon -network-name silt-experiment -stacked-activation-height=0 -strict-payloads=false \
+./silt daemon -join -expect-network 98ba145dca81 \
   -capacity 2G -listen 0.0.0.0:4001 \
   -registry 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@https://34.83.79.67:4100 \
   -bootstrap 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@34.83.79.67:4001,8c40460b988f10ded0c3e99c32981d2cb8fc1b4bb4cea59f785b753a5f006951@34.83.79.67:4004
 ```
 
-The `-stack…` and `-strict-payloads` flags match this network's genesis, which predates stacked
-bonds and strict payloads; that commit still has them. To create a
-network of your own, or join one in a single step with `-join`, see
+`98ba145dca81` is this network's tag. `-join` reads the network's rules from the peer, and refuses a network with another
+tag. To create a network of your own, see
 [Create a new silt network](NETWORKS.md).
 
 A storage node, as above, needs no checkpoint. A node that keeps the chain does:

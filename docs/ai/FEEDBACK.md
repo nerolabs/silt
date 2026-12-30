@@ -35,7 +35,7 @@ Offer to send a report **as soon as** one of these happens, and don't wait for t
 ```markdown
 **Written by:** ASSISTANT and MODEL, with a person reviewing it
 **What we did:** evaluated locally / created a network / joined a network
-**silt commit:** output of `git rev-parse --short HEAD`
+**silt version:** output of `silt version`
 **System:** output of `uname -sm`, Go version, memory, free disk
 **Time:** from the first command to the first file fetched back
 

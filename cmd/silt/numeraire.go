@@ -196,8 +196,7 @@ func bountyPriceWarning(chunkBytes, objectBytes int64) string {
 	cause := fmt.Sprintf("-chunk-size %d gives a %d-byte shard", chunkBytes, shardBytes)
 	fix := fmt.Sprintf("use -chunk-size >= %d for a non-zero bounty; the shipped default %d pays %d", minBountyChunkBytes(), pipeline.DefaultChunkSize, shippedBountyBase())
 	if shortFrame {
-		cause = fmt.Sprintf("this object is %d B, which fits in ONE frame, so it is stored at its true length and its shard is %d B", objectBytes, shardBytes)
-		fix = "NO chunk size changes this — the shard IS the object; under a repair economy this object's durability is prepay-only (fund its escrow), because its serves are also too small to skim a credit"
+		return fmt.Sprintf("note: at %d bytes, this file is too small to earn a repair payment. That matters only where nodes are paid for repairs (-economy): there, its repairs go unpaid unless someone funds them in advance. No -chunk-size changes this.", objectBytes)
 	}
 	if base == 0 {
 		return fmt.Sprintf("warning: this publish pays a ZERO repair bounty: %s, which is below one credit of fetch (%d B), so under a repair economy (-economy) a repair of it pays NOTHING; %s",

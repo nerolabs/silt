@@ -80,8 +80,7 @@
   <pre class="code">git clone https://github.com/nerolabs/silt silt-flixz &amp;&amp; cd silt-flixz
 git checkout 2ae72212169570070fb1c93dad64a9e50f965303 &amp;&amp; <span class="o">go</span> build -o silt ./cmd/silt
 <span class="o">./silt</span> daemon \
-  -network-name silt-experiment \
-  -stacked-activation-height=0 -strict-payloads=false \
+  -join -expect-network 98ba145dca81 \
   -capacity 2G -listen 0.0.0.0:4001 \
   -registry 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@https://34.83.79.67:4100 \
   -bootstrap 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@34.83.79.67:4001</pre>
