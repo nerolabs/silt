@@ -3,6 +3,7 @@
    (data). The through-line is deposition: layers accumulating downward. */
 
 :root {
+  color-scheme: dark; /* the browser's own scrollbars and controls match the page */
   --ink:      #14110e;   /* warm near-black — wet sediment */
   --ink-2:    #1c1813;   /* raised surface */
   --ink-3:    #241f18;   /* card */
