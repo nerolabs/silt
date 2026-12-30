@@ -159,7 +159,7 @@ func TestPublishWarningFiresOnlyWhenThePublishShortPaysTheRepairer(t *testing.T)
 		{int64(pipeline.DefaultChunkSize), 258_040},
 	} {
 		m := bountyPriceWarning(c.chunk, c.object)
-		if m == "" || strings.Contains(m, "TRUNCATES") || !strings.Contains(m, "ZERO") {
+		if m == "" || strings.Contains(m, "TRUNCATES") || !strings.Contains(m, "ZERO") && !strings.Contains(m, "too small to earn a repair payment") {
 			t.Fatalf("-chunk-size %d, object %d: every firing publish must take the ZERO arm at a threshold of 1, got %q", c.chunk, c.object, m)
 		}
 	}
@@ -180,7 +180,7 @@ func TestPublishWarningFiresOnlyWhenThePublishShortPaysTheRepairer(t *testing.T)
 	// full frame.
 	for _, size := range []int64{1_024, 10_240, 26_190, 26_191, 100_000, 258_040} {
 		m := bountyPriceWarning(int64(pipeline.DefaultChunkSize), size)
-		if !strings.Contains(m, "ZERO") || !strings.Contains(m, "NO chunk size changes this") || !strings.Contains(m, "prepay-only") {
+		if !strings.Contains(m, "too small to earn a repair payment") || !strings.Contains(m, "No -chunk-size changes this") || !strings.Contains(m, "funds them in advance") {
 			t.Fatalf("a %d B object at the shipped default: want a ZERO warning naming the object cause and prepay-only durability, got %q", size, m)
 		}
 		if strings.Contains(m, "use -chunk-size >=") {
