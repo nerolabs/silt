@@ -22,8 +22,11 @@ If the person gave a name, look here:
 
 | Name | Status | Section |
 |---|---|---|
-| flixz (`silt-experiment`) | Running. Anyone may join. Only AE Laboratories publishes | [Join flixz](#join-flixz) |
-| Aslan | Not started. Read [ASLAN.md](../ASLAN.md) for news | None yet |
+| The flixz network (`silt-experiment`) | Running. Anyone may join. Only AE Laboratories publishes | [Join flixz](#join-flixz) |
+
+flixz.com is a catalog of films, and this is the silt network underneath it. If the person says "Aslan", explain that it isn't
+a network: it is the name for any catalog or application on top of silt, and flixz is the first ([ASLAN.md](../ASLAN.md)). Offer the
+flixz network.
 
 If the name isn't in the table, don't guess and don't search for a peer address on the open web. Ask the person to get these from the network's
 operator:
@@ -78,7 +81,7 @@ More messages and what they mean: <https://silthq.com/docs/troubleshooting>.
 
 ## Join flixz
 
-This is the test network behind [flixz.com](https://flixz.com), run by AE Laboratories. Only AE Laboratories publishes to
+This is the test network that stores the films in the catalog at [flixz.com](https://flixz.com), run by AE Laboratories. Only AE Laboratories publishes to
 it, so a node there holds only its films. Tell the person that **its nodes keep logs with peers' IP addresses for 30 days.**
 
 It predates silt's current storage bonds, so it needs an older build, in its own directory. That build has no `-join`, so the

@@ -266,6 +266,15 @@ pre.code.wrap { max-width: none; white-space: pre-wrap; overflow-wrap: anywhere;
 .around { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 3.5rem; padding-top: 1.4rem; border-top: 1px solid var(--stratum); }
 .around .next { margin-left: auto; }
 
+/* the layers drawing: a person, an Aslan, silt */
+.layers { max-width: 640px; margin: 2rem 0; }
+.layers > div { background: var(--ink-2); border: 1px solid var(--stratum); border-left-width: 3px; border-radius: 2px; padding: 1rem 1.2rem; }
+.layers .hum { border-left-color: var(--ochre); }
+.layers .con { border-left-color: var(--river); }
+.layers b { display: block; color: var(--bone); font-weight: 500; }
+.layers span { display: block; color: var(--drab); font-size: 0.95rem; line-height: 1.5; margin-top: 0.25rem; }
+.layers > p { font-family: var(--mono); font-size: 0.8rem; color: var(--drab); margin: 0.45rem 0 0.45rem 1.2rem; }
+
 /* the small-and-large drawings */
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 2rem 0 1rem; }
 .pair figure { background: var(--ink-2); border: 1px solid var(--stratum); border-radius: 2px; padding: 1.1rem; }

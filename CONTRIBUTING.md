@@ -96,5 +96,5 @@ security@silthq.com; see [`SECURITY.md`](SECURITY.md).
 
 Silt is infrastructure only. Anything that resolves opaque identifiers
 into human meaning — search, browsing, catalogs, names — belongs to a
-separate layer, not this repository. PRs that blur that line will be
+separate layer, an [Aslan](docs/ASLAN.md), not this repository. PRs that blur that line will be
 asked to move.

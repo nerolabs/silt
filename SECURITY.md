@@ -46,7 +46,8 @@ A network you start yourself is the place to attack silt: you control every node
 attack consensus, bonds and takedowns as hard as you like. See
 [`docs/NETWORKS.md`](docs/NETWORKS.md).
 
-AE Laboratories plans a public demo network, Aslan. Once it runs, this testing is welcome on it:
+AE Laboratories plans a new public demo network under flixz.com, described in
+[`docs/FLIXZ-NETWORK.md`](docs/FLIXZ-NETWORK.md). Once it runs, this testing is welcome on it:
 
 - joining it, fetching from it and serving what you fetched;
 - reading its chain and checking every claim you can from what it sends you;

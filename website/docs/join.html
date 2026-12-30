@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Join a silt network</title>
-<meta name="description" content="Join a silt network in one step, check that it worked, restart, and leave. Includes the flixz test network.">
+<meta name="description" content="Join a silt network in one step, check that it worked, restart, and leave. Includes the network behind flixz.com.">
 <link rel="canonical" href="https://silthq.com/docs/join">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -34,14 +34,14 @@ right network, its tag.</p>
 <h2 id="known">If you only know the name</h2>
 <p>silt has no directory of names, on purpose: anyone can call a network anything, and two networks can share a name.
 What identifies a network is its <b>tag</b>. Get the tag and a peer's address from someone you trust, such as the
-operator's own website. These are the networks we know of:</p>
+operator's own website. We know of one public network:</p>
 <table>
   <tr><th>Name</th><th>What it is</th><th>Can you join?</th><th>Can you publish?</th></tr>
-  <tr><td><b>flixz</b><br><span class="dim">its name on the network is <span class="mono">silt-experiment</span></span></td><td>AE Laboratories' test network behind
-    <a href="https://flixz.com">flixz.com</a></td><td>Yes, with an older build. <a href="#flixz">See below</a></td><td>No</td></tr>
-  <tr><td><b>Aslan</b></td><td>AE Laboratories' <a href="https://github.com/nerolabs/silt/blob/main/docs/ASLAN.md">planned demo network</a></td><td>Not
-    started yet</td><td>No</td></tr>
+  <tr><td><b>The flixz network</b><br><span class="dim">its name on the network is <span class="mono">silt-experiment</span></span></td><td>AE
+    Laboratories' test network. It stores the films in the <a href="https://flixz.com">flixz.com</a> catalog</td><td>Yes, with an older
+    build. <a href="#flixz">See below</a></td><td>No</td></tr>
 </table>
+<p>flixz itself is not a network. It is a catalog that sits on top of one: <a href="/docs/aslan">an Aslan</a>.</p>
 <p>We know of no public network that takes files from anyone yet. To publish, <a href="/docs/create">create your own</a>.</p>
 
 <h2 id="join">Join in one step</h2>
@@ -96,8 +96,9 @@ about two days. Storing and serving start at once.</p>
 <p>On a network older than 30 days, a validator also needs a recent checkpoint from people you trust:
 <a href="/node">Run a public node</a> explains how to get one.</p>
 
-<h2 id="flixz">Join the flixz test network</h2>
-<p>Your node helps to store and serve the films on <a href="https://flixz.com">flixz.com</a>. Only AE Laboratories publishes
+<h2 id="flixz">Join the flixz network</h2>
+<p>Your node helps to store and serve the films in the <a href="https://flixz.com">flixz.com</a> catalog. It holds encrypted
+pieces, not the catalog. Only AE Laboratories publishes
 there, so it holds no one else's files. Its nodes keep logs that include your IP address for 30 days.</p>
 <p>This network was created before silt's current storage bonds, so it needs an older build. Keep that build in its own
 directory:</p>
@@ -112,8 +113,9 @@ go build -o silt ./cmd/silt
 <p>When it prints <span class="mono">bootstrapped</span> with a number above zero, you're in. Within a minute or two
 <a href="https://flixz.com/network">flixz.com/network</a> should count you among the outside nodes that it knows about. That page
 also shows the network's own six nodes.</p>
-<p>This older build can't join newer networks, and newer builds can't join this one. When Aslan replaces it, this page
-will change.</p>
+<p>This older build can't join newer networks, and newer builds can't join this one. We plan to
+<a href="https://github.com/nerolabs/silt/blob/main/docs/FLIXZ-NETWORK.md">replace it with a new network</a> on the current build. This page
+will change when we do.</p>
 <!-- around -->
 <div class="around">
   <a href="/docs/create">← Create a network</a>
@@ -135,6 +137,7 @@ will change.</p>
   <p>Understand</p>
   <ul>
     <li><a href="/docs/how-it-works">How silt works</a></li>
+    <li><a href="/docs/aslan">Aslan: the human layer</a></li>
     <li><a href="/docs/small-and-large">Small and large networks</a></li>
     <li><a href="/docs/consensus">Consensus</a></li>
     <li><a href="/docs/cryptography">Cryptography</a></li>

@@ -19,7 +19,8 @@ SITE = ROOT / "website"
 PAGES = [
     ("Start", [("", "Overview"), ("install", "Install and first network"), ("files", "Publish and fetch files"),
                ("create", "Create a network"), ("join", "Join a network"), ("ai", "Run silt with AI")]),
-    ("Understand", [("how-it-works", "How silt works"), ("small-and-large", "Small and large networks"),
+    ("Understand", [("how-it-works", "How silt works"), ("aslan", "Aslan: the human layer"),
+                    ("small-and-large", "Small and large networks"),
                     ("consensus", "Consensus"), ("cryptography", "Cryptography")]),
     ("Run", [("operate", "Run a node well"), ("caretaking", "Look after someone's file"),
              ("troubleshooting", "Troubleshooting")]),
