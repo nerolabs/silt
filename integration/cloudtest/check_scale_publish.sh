@@ -28,12 +28,13 @@ cat > "$tmp/silt" <<'EOF'
 sleep "${STUB_SLEEP:-0.15}"
 i="$(basename "$3" .bin)"
 if [ "${STUB_FAIL_EVERY:-0}" -gt 0 ] && [ $(( i % STUB_FAIL_EVERY )) -eq 0 ]; then
-  echo "publish elapsed: join 0.010s total 0.010s" >&2
+  echo "  silt:v1:unconfirmed$i" >&2 # indented: the client's link for a publish it could not confirm
+  echo "publish elapsed: join 0.010s unfinished 0.010s total 0.020s" >&2
   echo "swarm add: could not gather enough publish-token signatures" >&2; exit 1
 fi
 echo "publish elapsed: join 0.010s place 0.020s commit 0.030s total 0.060s" >&2
 echo "publish accepted by registry https://10.0.0.$(( i % 2 + 1 )):8443" >&2
-echo "published silt:v1:stub$i"
+echo "silt:v1:stub$i"
 EOF
 chmod +x "$tmp/silt"
 export SCALE_SILT="$tmp/silt"

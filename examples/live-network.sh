@@ -112,7 +112,7 @@ for _ in $(seq 1 60); do
   "$SILT" swarm add "$W/warm.bin" -peers "$PEERA" -registry "$REG" >"$W/warm.out" 2>&1 && break
   sleep 2
 done
-grep -qE 'silt:v1:' "$W/warm.out" || { echo "the network never committed a first publish"; tail -5 "$W/warm.out"; exit 1; }
+grep -qE '^silt:v1:' "$W/warm.out" || { echo "the network never committed a first publish"; tail -5 "$W/warm.out"; exit 1; }
 
 # The floor boxes' checkpoint: validator A's head, as an operator would take it from a node they
 # trust. Each box follows the chain from there by its own verdicts.
@@ -150,7 +150,7 @@ person() { # person NAME ENTRY SEED
       local sum; sum=$(shasum -a 256 "$f" | awk '{print $1}')
       local t0=$SECONDS out link
       out=$("$SILT" swarm add "$f" -peers "$entry" -registry "$REG" 2>&1)
-      link=$(printf '%s' "$out" | grep -oE 'silt:v1:[^ ]+' | head -1)
+      link=$(printf '%s' "$out" | grep -oE '^silt:v1:[^ ]+' | head -1)
       if [ -n "$link" ]; then
         echo "$me $sum $kb $link" >>"$W/links.txt"
         log "$me published a ${kb} KiB file ($(( SECONDS - t0 ))s)"

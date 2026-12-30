@@ -22,7 +22,7 @@ uname -sm; git --version; go version; df -h .
 ```
 
 You need macOS or Linux, Git, Bash, 6 GB of free disk, and Go 1.27.5 or newer (from 1.21 on, Go downloads the
-right version by itself). If Go is missing, ask the person whether to install it or to use Docker:
+right version by itself, about 250 MB; tell the person before you run step 2 if that will happen). If Go is missing, ask the person whether to install it or to use Docker:
 <https://silthq.com/docs/install#docker>.
 
 Start a notes file called `SILT-FEEDBACK.md`, as [FEEDBACK.md](FEEDBACK.md) describes. Add to it as you go, not from memory

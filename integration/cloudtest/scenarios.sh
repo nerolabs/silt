@@ -173,7 +173,7 @@ ft_publish() { # ft_publish NODE SIZE_BYTES
     # if the redirect happens remotely.
     out="$(ssh_node "$node" "/usr/local/bin/silt swarm add /tmp/ft_src.bin -peers '$PEERS' -registry '$REGREF' -token-quorum $TOKEN_QUORUM -chunk-size 65536 2>&1" || true)"
     [ -n "$(printf '%s' "$out" | tr -d '[:space:]')" ] && any_output=1
-    link="$(printf '%s' "$out" | grep -oE 'silt:v1:\S+' | head -1)"
+    link="$(printf '%s' "$out" | grep -oE '^silt:v1:\S+' | head -1)"
     [ -n "$link" ] && { printf '%s %s\n' "$link" "$sha"; return 0; }
     lasterr="$(printf '%s' "$out" | grep -iE 'could not gather|not enough|no canonical|token|refus|unreachable|timed? ?out' | head -2 | tr '\n' ';')"
     # The allow-list above was built for the KNOWN failure modes and silently
@@ -1414,7 +1414,7 @@ flow_impaired_commit() {
     # outlast it, so it rides the same IMPAIR_PUBLISH_S the wall is floored at.
     lastout="$(SSH_NODE_TIMEOUT=$IMPAIR_PUBLISH_S ssh_node val-a "head -c 8192 </dev/urandom >/tmp/ft_imp.bin; /usr/local/bin/silt swarm add /tmp/ft_imp.bin -peers '$PEERS' -registry '$REGREF' -token-quorum $TOKEN_QUORUM -chunk-size 65536 2>&1 || true")"
     pubs=$(( pubs + 1 ))
-    grep -qE 'silt:v1:' <<<"$lastout" && pub_ok=$(( pub_ok + 1 ))
+    grep -qE '^silt:v1:' <<<"$lastout" && pub_ok=$(( pub_ok + 1 ))
     h="$(imp_ceiling)"; h="${h:-$last_h}"
     now="$(date +%s)"
     if [ "$h" -gt "$last_h" ] 2>/dev/null; then
@@ -3032,7 +3032,7 @@ wait_network_warm() {
   echo "  warming the network (≤${WARMUP_S}s): retrying a throwaway publish from $boot until the chain commits…"
   while [ "$(date +%s)" -lt "$deadline" ]; do
     out="$(ssh_node "$boot" "head -c 4096 </dev/urandom >/tmp/ft_warm.bin; /usr/local/bin/silt swarm add /tmp/ft_warm.bin -peers '$PEERS' -registry '$REGREF' -token-quorum $TOKEN_QUORUM -chunk-size 65536 2>&1 || true")"
-    link="$(printf '%s' "$out" | grep -oE 'silt:v1:\S+' | head -1)"
+    link="$(printf '%s' "$out" | grep -oE '^silt:v1:\S+' | head -1)"
     [ -n "$link" ] && { echo "    network warm after $(( $(date +%s) - t0 ))s (first publish committed)"; return 0; }
     sleep 8
   done
@@ -3075,7 +3075,7 @@ wait_publisher_warm() { # wait_publisher_warm NODE
   echo "  warming publisher $node (≤${PUBLISHER_WARMUP_S}s): a fresh non-validator must discover the canonical issuer set + issuer keys before it can gather a publish token…"
   while [ "$(date +%s)" -lt "$deadline" ]; do
     out="$(ssh_node "$node" "head -c 4096 </dev/urandom >/tmp/ft_pwarm.bin; /usr/local/bin/silt swarm add /tmp/ft_pwarm.bin -peers '$PEERS' -registry '$REGREF' -token-quorum $TOKEN_QUORUM -chunk-size 65536 2>&1 || true")"
-    link="$(printf '%s' "$out" | grep -oE 'silt:v1:\S+' | head -1)"
+    link="$(printf '%s' "$out" | grep -oE '^silt:v1:\S+' | head -1)"
     [ -n "$link" ] && { echo "    publisher $node warm after $(( $(date +%s) - t0 ))s"; FETCH_PUBLISH_DEGRADED=0; return 0; }
     sleep 6
   done
@@ -3171,7 +3171,7 @@ flow_economy_repair() {
     # shipped with, caught for $0 on docker).
     out="$(ssh_node fetch-1 "/usr/local/bin/silt swarm add /tmp/ft_econ.bin -peers '$PEERS' -registry '$REGREF' -token-quorum $TOKEN_QUORUM -chunk-size 262144 -replication 1 2>&1" || true)"
     [ -n "$(printf '%s' "$out" | tr -d '[:space:]')" ] && econ_any_output=1
-    link="$(printf '%s' "$out" | grep -oE 'silt:v1:\S+' | head -1)"
+    link="$(printf '%s' "$out" | grep -oE '^silt:v1:\S+' | head -1)"
     carelink="$(printf '%s' "$out" | grep -oE 'siltcare:\S+' | head -1)"
     { [ -n "$link" ] && [ -n "$carelink" ]; } && break
     [ "$(date +%s)" -ge "$econ_deadline" ] && break
@@ -3800,7 +3800,7 @@ flow_soak_publish_drain() {
       lastout="$(ssh_node val-a "head -c 8192 </dev/urandom >/tmp/ft_soak.bin; /usr/local/bin/silt swarm add /tmp/ft_soak.bin -peers '$PEERS' -registry '$REGREF' -token-quorum $TOKEN_QUORUM -chunk-size 65536 2>&1 || true")"
     fi
     pubs=$(( pubs + 1 ))
-    grep -qE 'silt:v1:' <<<"$lastout" && pub_ok=$(( pub_ok + 1 ))
+    grep -qE '^silt:v1:' <<<"$lastout" && pub_ok=$(( pub_ok + 1 ))
     # The drain stream runs at its natural TTL cadence — nothing to schedule.
     h="$(soak_ceiling)"; h="${h:-$last_h}"
     now="$(date +%s)"

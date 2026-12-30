@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/nerolabs/silt/adapters/diskstore"
 	"github.com/nerolabs/silt/adapters/fileregistry"
@@ -132,6 +133,10 @@ func isHelp(arg string) bool {
 // (stdlib flag stops at the first non-flag): parse, keep the leading
 // positional, then parse the remainder as flags again.
 func parseFlexible(fs *flag.FlagSet, args []string) []string {
+	if name := fileReadAsFlag(fs, args); name != "" {
+		fmt.Fprintf(os.Stderr, "silt: the file name %q starts with \"-\", so it reads as a flag. Write it as %q.\n", name, "./"+name)
+		os.Exit(2)
+	}
 	fs.Parse(args)
 	var positionals []string
 	for fs.NArg() > 0 {
@@ -139,6 +144,32 @@ func parseFlexible(fs *flag.FlagSet, args []string) []string {
 		fs.Parse(fs.Args()[1:])
 	}
 	return positionals
+}
+
+// fileReadAsFlag returns the first argument that names an existing file but that fs would refuse as
+// an unknown flag, or "". The value of a flag, and anything after "--", is not read as a flag.
+func fileReadAsFlag(fs *flag.FlagSet, args []string) string {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return ""
+		}
+		if len(a) < 2 || a[0] != '-' {
+			continue
+		}
+		name, _, hasValue := strings.Cut(strings.TrimPrefix(a[1:], "-"), "=")
+		if f := fs.Lookup(name); f != nil {
+			b, ok := f.Value.(interface{ IsBoolFlag() bool })
+			if !hasValue && !(ok && b.IsBoolFlag()) {
+				i++ // the next argument is this flag's value
+			}
+			continue
+		}
+		if _, err := os.Lstat(a); err == nil {
+			return a
+		}
+	}
+	return ""
 }
 
 func openBackend(storeDir string) (ports.ChunkStore, ports.Registry, error) {
