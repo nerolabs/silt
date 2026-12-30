@@ -49,6 +49,8 @@ nohup ./silt daemon -join -bootstrap PEER -expect-network TAG \
 
 - Add `-advertise PUBLIC_ADDRESS:4001` if the machine has a public address and the port is open. At home, leave it out.
 - Leave out `-registry` if there is none.
+- The node also announces itself on the person's local network, so that silt nodes there find each other. Tell them. Add
+  `-mdns=false` to turn that off.
 - Add `-validator` only if the person asked to vote on the chain. It takes a 256 MiB bond and up to about two days.
 
 ## 3. Check it
@@ -84,22 +86,22 @@ More messages and what they mean: <https://silthq.com/docs/troubleshooting>.
 This is the test network that stores the films in the catalog at [flixz.com](https://flixz.com), run by AE Laboratories. Only AE Laboratories publishes to
 it, so a node there holds only its films. Tell the person that **its nodes keep logs with peers' IP addresses for 30 days.**
 
-It predates silt's current storage bonds, so it needs an older build, in its own directory. That build has no `-join`, so the
-command carries the network's rules:
+It predates silt's current storage bonds, so it needs an older build, in its own directory. Go 1.26.5 or newer builds it. Its
+tag is `98ba145dca81`. Ask the person about disk and daily data first, as in step 2, and change `2G` and `50G` to their answers:
 
 ```sh
 git clone https://github.com/nerolabs/silt silt-flixz && cd silt-flixz
 git checkout 2ae72212169570070fb1c93dad64a9e50f965303
 go build -o silt ./cmd/silt
-nohup ./silt daemon -network-name silt-experiment \
-  -stacked-activation-height=0 -strict-payloads=false \
-  -store ./flixz-node -capacity 2G -listen 0.0.0.0:4001 \
+nohup ./silt daemon -join -expect-network 98ba145dca81 \
+  -store ./flixz-node -capacity 2G -serve-daily 50G \
+  -listen 0.0.0.0:4001 -ui 127.0.0.1:8081 \
   -registry 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@https://34.83.79.67:4100 \
   -bootstrap 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@34.83.79.67:4001,8c40460b988f10ded0c3e99c32981d2cb8fc1b4bb4cea59f785b753a5f006951@34.83.79.67:4004 \
   > flixz.log 2>&1 &
 ```
 
-Check for `bootstrapped (N table entries)` with N above zero. The network's own nodes are at
+Check it as in step 3, with `flixz.log` as the log. The `join:` line must name `silt-experiment [98ba145dca81]`. The network's own nodes are at
 <https://flixz.com/network>. Don't try to publish: this network refuses it.
 
 When you're done, follow [FEEDBACK.md](FEEDBACK.md).
