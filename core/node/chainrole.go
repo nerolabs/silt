@@ -1353,14 +1353,50 @@ func (n *Node) unqueueable(e ports.Entry) error {
 // curator's signature and, where publishing needs a token, a token as the fee). It needs the same
 // quorum as a publication, the record is immutable and replicated, and it names its curator;
 // whether any node drops the bytes is up to each operator, by the curators it follows.
+//
+// The takedowns are queued first (takedownpool.go), and every block this node proposes carries them
+// until one commits. A block is proposed at once unless that would only race the round's designated
+// proposer, in which case done gets ErrTakedownWaiting. Calling again for the same listing is safe:
+// it replaces the queued one.
 func (n *Node) ProposeRevocation(roots []ports.Hash, auths []chain.TakedownAuth, attesters, broadcast []ports.NodeID, quorum int, done func(error)) {
 	if n.chain == nil {
 		done(ErrNoChain)
 		return
 	}
 	prev, height := n.chain.Head()
-	n.proposeBlock(&chain.Block{Version: chain.BlockVersion, Height: height, Prev: prev, Revocations: roots, TakedownAuths: auths},
-		n.withGovernedEpoch(attesters, height), broadcast, quorum, done)
+	for i, root := range roots {
+		p := pendingTakedown{Root: root}
+		if i < len(auths) {
+			auth := auths[i]
+			p.Auth = &auth
+		}
+		err := n.takedownRefused(p, height)
+		if err == nil {
+			err = n.queueTakedown(p)
+		}
+		if err != nil {
+			done(fmt.Errorf("propose: takedown of %s: %w", root, err))
+			return
+		}
+	}
+	if n.takedownMustWait(height) {
+		done(ErrTakedownWaiting)
+		return
+	}
+	b := &chain.Block{Version: chain.BlockVersion, Height: height, Prev: prev}
+	n.proposeBlock(b, n.withGovernedEpoch(attesters, height), broadcast, quorum, func(err error) {
+		// The block may have committed without a takedown whose fee an entry in it spends.
+		for i := 0; err == nil && i < len(roots); i++ {
+			p := pendingTakedown{Root: roots[i]}
+			if i < len(auths) {
+				p.Auth = &auths[i]
+			}
+			if !carriesListing(b, p) {
+				err = ErrTakedownWaiting
+			}
+		}
+		done(err)
+	})
 }
 
 // proposeBlock signs b, gathers attestations to quorum, commits locally,
@@ -1491,14 +1527,15 @@ func (n *Node) foldPeerBondRegs(b *chain.Block) {
 func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeID, quorum int, view *viewAt, done func(error)) {
 	// refused is called when this node's own rules refuse the block. The registrations and entries it
 	// carried were each valid alone, and one of them may be what the whole block's rules refuse, so
-	// none stays to be folded again at this head. A takedown the caller asked for is checked by
-	// nothing before the block is, so there it is the likelier fault: the queue stays, and if the
-	// fault is in the queue, the next block made of queued work alone finds it.
-	takedown := len(b.Revocations) > 0 || len(b.TakedownAuths) > 0
+	// none stays to be folded again at this head. Takedowns go first: whoever asked for one asks
+	// again until it commits, and if the fault is elsewhere the next block, made without them,
+	// finds it.
 	refused := func() {
-		if !takedown {
-			n.dropCommitted(b)
+		if len(b.Revocations) > 0 {
+			n.dropTakedowns(b)
+			return
 		}
+		n.dropCommitted(b)
 	}
 	// `quorum` is the caller's floor only; the gather target is raised to
 	// max(caller's floor, Config.Quorum, RequiredQuorum) inside
@@ -1541,6 +1578,7 @@ func (n *Node) proposeBlockAt(b *chain.Block, attesters, broadcast []ports.NodeI
 	// this height — drain sweep, new-view re-proposal, or a direct
 	// ProposeEntry — carries the queued entries with it.
 	n.foldPendingEntries(b)
+	n.foldPendingTakedowns(b)
 	// Record any equivocations we detected on-chain, so every replica evicts
 	// the culprit from the objective set in lockstep (F2). Drop only records
 	// the chain already confirms (IsSlashed); everything else RIDES THIS
@@ -2984,7 +3022,7 @@ func (n *Node) proposeDrain(early bool) {
 	// A committed layer waiting for its challenge draw is designee work too (chain beacon.go):
 	// on an idle chain nothing else would move the beacon, and the initialization would expire.
 	beaconDue := n.beaconWorkDue(nextH)
-	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !ownDue && !issuerKeysDue && !n.advisoryPending() && !initDue && !n.peerBondInitsDue() && !beaconDue {
+	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingTakedowns) == 0 && len(n.pendingSlashes) == 0 && !ownDue && !issuerKeysDue && !n.advisoryPending() && !initDue && !n.peerBondInitsDue() && !beaconDue {
 		n.drainWaitSweeps = 0
 		return // nothing pending — stay quiet (B6)
 	}
@@ -3009,9 +3047,9 @@ func (n *Node) proposeDrain(early bool) {
 		// regs + a blocked slot, sweep after sweep, is the wedge signature —
 		// the one line that would have named the field stall on the first run.
 		// maybeAdvanceRound (same sweep cadence) is what unblocks it.
-		if len(n.pendingBondRegs) > 0 || len(n.pendingEntries) > 0 || issuerKeysDue {
+		if len(n.pendingBondRegs) > 0 || len(n.pendingEntries) > 0 || len(n.pendingTakedowns) > 0 || issuerKeysDue {
 			n.logf(ports.LogInfo, "bond-reg drain blocked at own sign slot — awaiting round advance ",
-				"height", height, "round", rs.Round, "mark_height", n.signMark.Height, "mark_round", n.signMark.Round, "pending", len(n.pendingBondRegs), "pending_entries", len(n.pendingEntries), "issuer_keys_due", issuerKeysDue)
+				"height", height, "round", rs.Round, "mark_height", n.signMark.Height, "mark_round", n.signMark.Round, "pending", len(n.pendingBondRegs), "pending_entries", len(n.pendingEntries), "pending_takedowns", len(n.pendingTakedowns), "issuer_keys_due", issuerKeysDue)
 		}
 		return
 	}
@@ -3106,7 +3144,7 @@ func (n *Node) proposeDrain(early bool) {
 		// head, and the eviction has nowhere else to ride. Omitting it here would arm
 		// the sweep above and then hand the proof back to a designee that is not
 		// proposing.
-		if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !issuerKeysDue && !n.advisoryPending() && !beaconDue {
+		if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingTakedowns) == 0 && len(n.pendingSlashes) == 0 && !issuerKeysDue && !n.advisoryPending() && !beaconDue {
 			// Own renewal only, and we are not the designated proposer:
 			// submit, never propose (Q2b-2). The reg reaches the chain via
 			// the designated proposer's queue; nothing to take over for.

@@ -126,7 +126,7 @@ func TestHonouredTakedownCarriesAReceiptAnAuditorVerifies(t *testing.T) {
 		c.cmd.Process.Kill()
 		_ = c.wait()
 		c = startDaemon(t, fmt.Sprintf("takedown-C-revoker-%d", seed), cArgs("-revoke", root, "-curator-key", curatorKey(seed))...)
-		c.waitFor(t, regexp.MustCompile(`proposed on-chain revocation of `+root), 90*time.Second)
+		c.waitFor(t, regexp.MustCompile(`proposed on-chain revocation of `+root), 5*time.Minute)
 	}
 	reHonoured := func(root ports.Hash) *regexp.Regexp {
 		return regexp.MustCompile(`takedown: honoured root=` + root.String() + ` curator=(\S+) purged=(\d+) .*receipt=([A-Za-z0-9_-]+)`)

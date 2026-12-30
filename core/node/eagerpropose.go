@@ -17,9 +17,9 @@ package node
 // which is what batches them into a block.
 
 // offerProposal arms one early proposal ProposeDelay from now, if none is armed and
-// there is entry work to carry.
+// there is an entry or a takedown to carry.
 func (n *Node) offerProposal() {
-	if n.cfg.ProposeDelay <= 0 || n.proposeArmed || n.chain == nil || len(n.pendingEntries) == 0 {
+	if n.cfg.ProposeDelay <= 0 || n.proposeArmed || n.chain == nil || len(n.pendingEntries)+len(n.pendingTakedowns) == 0 {
 		return
 	}
 	n.proposeArmed = true

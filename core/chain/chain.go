@@ -4160,6 +4160,17 @@ func (c *Chain) validateTakedowns(b *Block) error {
 	return nil
 }
 
+// ValidateTakedown checks one listing of root alone, as a block at height would carry it: the same
+// rule validateTakedowns applies, for a proposer deciding what to put in its block. Where that
+// block's era takes no curator authority, auth is ignored, as the proposer strips it.
+func (c *Chain) ValidateTakedown(root ports.Hash, auth *TakedownAuth, height uint64) error {
+	b := &Block{Version: c.MintVersion(height), Height: height, Revocations: []ports.Hash{root}}
+	if auth != nil && curated(b) {
+		b.TakedownAuths = []TakedownAuth{*auth}
+	}
+	return c.validateTakedowns(b)
+}
+
 // ValidateCommit checks a full block under ITS OWN rule era.
 //
 // Era 1 (legacy): a quorum of distinct, qualified, non-proposer bare-hash

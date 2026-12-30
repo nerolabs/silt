@@ -1276,6 +1276,9 @@ type Node struct {
 	// root — a resubmission of a queued root is a no-op that keeps the
 	// original position, so resubmitting cannot queue-jump.
 	pendingEntries []pendingEntry
+	// pendingTakedowns are this node's own listings waiting to commit (takedownpool.go).
+	pendingTakedowns []pendingTakedown
+	takedownWait     takedownWait
 	// signMark is this validator's monotonic last-signed watermark: the
 	// height and hash of the newest consensus signature it has released —
 	// PROPOSAL or attestation alike, committed or not — so it NEVER signs a

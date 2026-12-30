@@ -408,7 +408,7 @@ func (n *Node) maybeAdvanceRound() {
 	// An own stacked-plot initialization step is owed work too (stackedbond.go): when the
 	// height's designee has nothing to carry, only a round change brings it to this node.
 	_, nextH := n.chain.Head()
-	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingSlashes) == 0 && !n.advisoryPending() && !n.bondDrainInFlight && !rs.Armed && !n.ownBondInitDue(nextH) && !n.peerBondInitsDue() {
+	if len(n.pendingBondRegs) == 0 && len(n.pendingEntries) == 0 && len(n.pendingTakedowns) == 0 && len(n.pendingSlashes) == 0 && !n.advisoryPending() && !n.bondDrainInFlight && !rs.Armed && !n.ownBondInitDue(nextH) && !n.peerBondInitsDue() {
 		return // truly idle — quiesce (B6), counter held
 	}
 	rs.Sweeps++
@@ -661,6 +661,9 @@ func (n *Node) mempoolSig() uint64 {
 	}
 	if n.advisoryPending() {
 		sig |= 1 << 2
+	}
+	if len(n.pendingTakedowns) > 0 {
+		sig |= 1 << 3
 	}
 	if n.bond != nil && n.chain.BondRenewalDue(n.id) {
 		sig |= 2
