@@ -121,7 +121,7 @@ echo "  publishing WITH -allow-publisher against the trusted (allow=true) chain�
 OUT0=$(publish dcc -allow-publisher); echo "$OUT0" | sed 's/^/    /'
 sleep 4
 c0_after=$(commit_count dcc valA); e0_after=$(entries_count dcc valA); e0_after=${e0_after:-0}
-if grep -qoE 'silt:v1:[A-Za-z0-9_:-]+' <<<"$OUT0" && [ "${c0_after:-0}" -gt "${c0_before:-0}" ]; then
+if grep -qoE '^silt:v1:[A-Za-z0-9_:-]+' <<<"$OUT0" && [ "${c0_after:-0}" -gt "${c0_before:-0}" ]; then
   echo "  P0 PASS: allow=true chain COMMITTED the -allow-publisher entry (commits ${c0_before}→$c0_after, entries ${e0_before}→$e0_after) — the Publisher gate is real policy"
 else
   fail "P0 allow=true chain did not commit an -allow-publisher entry (commits ${c0_before}→$c0_after) — cannot trust P2's refusal as policy"
@@ -142,7 +142,7 @@ echo ""
 echo "== P1 the private (unlinkable) path works — commit + bit-perfect fetch =="
 c1_before=$(commit_count dc valA)
 OUT1=$(publish dc); echo "$OUT1" | sed 's/^/    /'
-LINK=$(echo "$OUT1" | grep -oE 'silt:v1:[A-Za-z0-9_:-]+' | head -1)
+LINK=$(echo "$OUT1" | grep -oE '^silt:v1:[A-Za-z0-9_:-]+' | head -1)
 sleep 4
 c1_after=$(commit_count dc valA)
 if [ -n "$LINK" ] && [ "${c1_after:-0}" -gt "${c1_before:-0}" ]; then
@@ -196,7 +196,7 @@ echo ""
 echo "== P3 authorized yet unlinkable — a blind-signed -token-quorum publish commits =="
 c3_before=$(commit_count dc valA)
 OUT3=$(publish dc -token-quorum 2); echo "$OUT3" | sed 's/^/    /'
-LINK3=$(echo "$OUT3" | grep -oE 'silt:v1:[A-Za-z0-9_:-]+' | head -1)
+LINK3=$(echo "$OUT3" | grep -oE '^silt:v1:[A-Za-z0-9_:-]+' | head -1)
 sleep 4
 c3_after=$(commit_count dc valA)
 # GATE: a -token-quorum publish that produces a real

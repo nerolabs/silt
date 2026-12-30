@@ -143,7 +143,7 @@ ALLPEERS="$SEED_ID@10.130.0.10:4001,$HA_ID@10.130.0.11:4001,$HB_ID@10.130.0.12:4
 # ── publish an erasure-coded file on V1, capture link + sha ──────────────────
 echo "== publish a ${FILE_BYTES}-byte EC file from holderA (V1) =="
 dcs exec -T holderA sh -c "head -c $FILE_BYTES /dev/urandom > /data/pub.bin; sha256sum /data/pub.bin | cut -d' ' -f1 > /data/pub.sha; silt-v1 swarm add /data/pub.bin -peers '$ALLPEERS' -registry '$REG'" >/tmp/up_add.txt 2>&1
-LINK=$(grep -oE 'silt:v1:[A-Za-z0-9_:.-]+' /tmp/up_add.txt | head -1)
+LINK=$(grep -oE '^silt:v1:[A-Za-z0-9_:.-]+' /tmp/up_add.txt | head -1)
 SCATTERED=$(grep -oE 'scattered [0-9]+ chunk' /tmp/up_add.txt | grep -oE '[0-9]+' | head -1)
 WANT=$(dcs exec -T holderA cat /data/pub.sha | tr -d '\r\n ')
 echo "  link: ${LINK:-<none>}"
@@ -157,7 +157,7 @@ echo "  want sha: $WANT"
 PUBLISHES=${PUBLISHES:-3}
 for i in $(seq 2 "$PUBLISHES"); do
   dcs exec -T holderA sh -c "head -c 200000 /dev/urandom > /data/extra$i.bin; silt-v1 swarm add /data/extra$i.bin -peers '$ALLPEERS' -registry '$REG'" >/tmp/up_add$i.txt 2>&1
-  grep -qE 'silt:v1:' /tmp/up_add$i.txt || fail "publish $i of $PUBLISHES returned no link"
+  grep -qE '^silt:v1:' /tmp/up_add$i.txt || fail "publish $i of $PUBLISHES returned no link"
 done
 
 # A "get" the harness can trust in a tiny swarm. The DHT provider-discovery in

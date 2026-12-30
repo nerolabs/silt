@@ -222,7 +222,7 @@ publish() { # publish <svc> <name> <boot> <reg> [budget_s] [per_attempt_s]
     # sweep, so the suite can look like it merely lost a link.
     out=$(timeout "$attempt" docker compose exec -T "$svc" sh -c "head -c 32768 /dev/urandom > /tmp/$name.bin; \
       silt swarm add /tmp/$name.bin -peers '$boot' -registry '$reg' 2>&1")
-    grep -qoE 'silt:v1:[A-Za-z0-9_:-]+' <<<"$out" && { echo "$out" | grep -oE 'silt:v1:[A-Za-z0-9_:-]+' | head -1; return 0; }
+    grep -qoE '^silt:v1:[A-Za-z0-9_:-]+' <<<"$out" && { echo "$out" | grep -oE '^silt:v1:[A-Za-z0-9_:-]+' | head -1; return 0; }
     sleep 1
   done
   echo ""

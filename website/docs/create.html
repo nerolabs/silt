@@ -102,7 +102,8 @@ sleep 8; grep -E '^(join|ui|bootstrapped)' joiner.log</pre>
 $SILT swarm get $LINK -o copy2.txt -peers $PEER -registry $REGISTRY && echo "fetching still works"</pre>
 <p>Fetching still works, because the other nodes hold enough pieces. Now try to publish:</p>
 <pre class="code">$SILT swarm add note.txt -peers $PEER -registry $REGISTRY</pre>
-<p>This one waits. With three anchors, a block needs all three. Press Ctrl-C, or let it give up after six minutes. This is by
+<p>This one waits. With three anchors, a block needs all three. Press Ctrl-C, or let it give up after six minutes. Either way it prints
+a link to keep, because a later block may still record the file. This is by
 design: silt stops recording rather than risk two different histories.</p>
 <p>Start the third validator again with the same command as before, from the same directory:</p>
 <pre class="code" id="s8">anchor c 4003 $A,$B $A@127.0.0.1:4001,$B@127.0.0.1:4002</pre>

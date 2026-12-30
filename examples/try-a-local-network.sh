@@ -13,7 +13,7 @@
 # `silt` from PATH. Set SILT_TRY_UI=ADDRESS:PORT to choose where the web UI listens; the container
 # image does, and sets SILT_TRY_CONTAINER so the printed commands work from outside it.
 # Scratch state lives in a new directory for each run, under $SILT_TRY_DIR if you set it. Only you
-# can read it: the logs in it hold the web UI's access token.
+# can read it: the logs in it hold the web UI's access token. A check that passes deletes it.
 #
 # The validators run the same consensus as a real network, objective and bond-weighted with three
 # launch anchors, but with no bond floor, 8 MiB bonds and a short draw window, so a laptop is
@@ -111,11 +111,14 @@ if [ "$CHECK" = 1 ]; then
   head -c 300000 /dev/urandom >"$W/hello.bin"
   # One attempt, as a person would make it: once publishing is open, the first publish must work.
   out=$("$SILT" swarm add "$W/hello.bin" -peers "$PEERA" -registry "$REG" 2>&1)
-  link=$(printf '%s' "$out" | grep -oE 'silt:v1:[^ ]+' | head -1)
+  link=$(printf '%s' "$out" | grep -oE '^silt:v1:[^ ]+' | head -1)
   [ -n "$link" ] || { echo "CHECK FAILED: the first publish after publishing opened was refused"; printf '%s\n' "$out" | tail -5; exit 1; }
   "$SILT" swarm get "$link" -o "$W/hello.out" -peers "$PEERA" -registry "$REG" >/dev/null 2>&1
   alive || { echo "CHECK FAILED: a node stopped during the check"; exit 1; }
-  if cmp -s "$W/hello.bin" "$W/hello.out"; then echo "CHECK PASSED: published and fetched back bit-perfect"; exit 0; fi
+  if cmp -s "$W/hello.bin" "$W/hello.out"; then
+    cleanup; PIDS=(); rm -rf "$W"
+    echo "CHECK PASSED: published and fetched back bit-perfect"; exit 0
+  fi
   echo "CHECK FAILED: the fetched file differs from the published one"; exit 1
 fi
 

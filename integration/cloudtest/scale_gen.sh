@@ -41,7 +41,7 @@ one() {
   o="$("$silt" swarm add "$f" -peers "$peers" -registry "$reg" -token-quorum "$tq" -chunk-size 65536 2>&1)"; rc=$?
   e="$(date +%s%N)"
   rm -f "$f"
-  link="$(printf '%s' "$o" | grep -oE 'silt:v1:[^[:space:]]+' | head -1)"
+  link="$(printf '%s' "$o" | grep -oE '^silt:v1:[^[:space:]]+' | head -1)"
   legs="$(printf '%s\n' "$o" | sed -n 's/^publish elapsed: //p' | tail -1 |
     awk '{ for (j = 1; j < NF; j += 2) { v = $(j + 1); sub(/s$/, "", v); printf "%s%s=%s", (j > 1 ? "," : ""), $j, v } }')"
   took="$(printf '%s\n' "$o" | sed -n 's/^publish accepted by registry //p' | tail -1)"

@@ -7,9 +7,11 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/fxamacker/cbor/v2"
@@ -432,7 +434,13 @@ func swarmAdd(args []string) error {
 	// Where the publish's time went, printed whether it succeeded or not: a slow
 	// or failed publish is exactly the one whose legs need reading.
 	legs := newPublishLegs(time.Now())
-	defer func() { fmt.Fprintf(os.Stderr, "publish elapsed: %s\n", legs) }()
+	recorded := false
+	defer func() {
+		if !recorded {
+			legs.mark("unfinished") // the time that went into the leg that failed
+		}
+		fmt.Fprintf(os.Stderr, "publish elapsed: %s\n", legs)
+	}()
 	e, run, err := joinSwarm(*peers, *replication)
 	if err != nil {
 		return err
@@ -677,9 +685,18 @@ func swarmAdd(args []string) error {
 		// Publish only on a confirmed scatter; a failed one leaves the registry untouched so no
 		// dangling entry survives. It runs outside the operation above, whose ceiling could end it
 		// while the entry was still on its way, and with it the only copy of the link.
-		placed, err = pipeline.RegisterAfterDistribute(context.Background(), reg, staged, placed, distErr)
+		// From here the file can be recorded whatever becomes of this process, so a stop signal ends
+		// the wait instead of the process, and the link is still printed.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err = waitForRecord(ctx, os.Stderr, publishWaitNotice, func(ctx context.Context) error {
+			var rerr error
+			placed, rerr = pipeline.RegisterAfterDistribute(ctx, reg, staged, placed, distErr)
+			return rerr
+		})
+		stop()
 		unconfirmed = distErr == nil && err != nil
 		if err == nil {
+			recorded = true
 			legs.mark("commit")
 		}
 	}

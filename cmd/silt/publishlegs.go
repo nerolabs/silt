@@ -19,6 +19,8 @@ import (
 //	submit   POST the entry until the registry accepts it
 //	commit   wait for the entry to land in a committed block
 //
+// A publish that fails ends with one more leg, "unfinished": the time since the last leg it completed.
+//
 // Each leg is the time since the previous mark, so the legs sum to the total. A
 // leg that did not run (no -token-quorum, or a publish that failed early) is
 // absent rather than zero.
