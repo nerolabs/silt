@@ -2815,10 +2815,10 @@ func cmdDaemon(args []string) error {
 										lastRevokeErr = msg
 										fmt.Printf("revoke: proposal of %s not committed (%v); retrying every 2s\n", root, err)
 									}
-									if errors.Is(err, publishtoken.ErrInsufficientSigs) {
-										// Its signers left the epoch set at a boundary: resending it is
-										// refused for good, so the retry acquires a new fee token from
-										// the current canonical issuers.
+									if errors.Is(err, publishtoken.ErrInsufficientSigs) || errors.Is(err, chain.ErrTokenSpent) {
+										// Its signers left the epoch set at a boundary, or something else
+										// spent it: resending it is refused for good, so the retry acquires
+										// a new fee token from the current canonical issuers.
 										fee = nil
 									}
 									clk.AfterFunc(2*ports.Second, tryRevoke) // no quorum yet; retry

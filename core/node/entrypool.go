@@ -304,6 +304,7 @@ func (n *Node) queuePendingBondReg(reg chain.BondReg) bool {
 func (n *Node) dropCommitted(b *chain.Block) {
 	n.dropBondRegs(b.BondRegs)
 	n.dropEntries(b.Entries)
+	n.dropTakedowns(b)
 }
 
 // dropEntries takes entries off the queue, by root as the queue dedups them, and with them, where
