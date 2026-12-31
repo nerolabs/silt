@@ -292,17 +292,28 @@ pre.code.wrap { max-width: none; white-space: pre-wrap; overflow-wrap: anywhere;
 .pair figcaption span, .docs main .pair .cap { color: var(--drab); font-size: 0.88rem; line-height: 1.5; }
 .pair svg { display: block; width: 100%; height: auto; margin: 0.8rem 0; }
 .pair text { font-family: var(--body); font-size: 15px; fill: var(--bone); }
-.pair circle.v { fill: var(--ochre); } .pair circle.s { fill: var(--river); }
-.pair path { fill: none; stroke-linecap: round; }
-.pair path.s { stroke: var(--river); opacity: 0.42; } .pair path.v { stroke: var(--ochre); }
-.pair path.h { stroke: var(--bone); } .pair path.r { stroke: var(--rust); stroke-width: 11; }
-.pair path.d { stroke-width: 4; } .pair path.d2 { stroke-width: 8; } .pair path.h.d { stroke-width: 5.5; }
-.pair path.ln { stroke: var(--stratum); stroke-width: 1.5; } .pair path.ln.hot { stroke: var(--rust); stroke-width: 2; }
-.pair .box { fill: var(--ink-3); stroke: var(--stratum); }
+.pair .num { font-size: 14px; font-weight: 600; text-anchor: middle; fill: var(--ink); }
+.pair .nd { fill: var(--river); }
+.pair .ring { fill: none; stroke: var(--ochre); stroke-width: 2.5; }
+.pair .pc, .strip .pc { fill: var(--ochre); stroke: var(--ink); stroke-width: 1; }
+.pair .me { fill: var(--ink-3); stroke: var(--bone); stroke-width: 1.8; }
+.pair path { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 2; }
+.pair .mel { stroke: var(--bone); stroke-width: 1.8; }
+.pair .far { stroke: var(--river); stroke-width: 3.2; opacity: 0.5; }
+.pair .ask, .pair .askh { stroke: var(--bone); stroke-width: 1.6; }
+.pair .ask { stroke-dasharray: 4 5; }
+.pair .get { stroke: var(--ochre); stroke-width: 3; }
+.one { display: flex; align-items: center; gap: 1.4rem; margin-top: 2rem; }
+.one .strip { flex: 0 0 min(20rem, 45%); }
+.one p { font-size: 0.95rem; }
+.strip .d { fill: #8a6a35; } .strip .sp { fill: none; stroke: #8a6a35; stroke-width: 1.5; }
 .docs main .key { display: flex; flex-wrap: wrap; gap: 0.4rem 1.6rem; font-size: 0.88rem; max-width: none; }
 .key span::before { content: ""; display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 50%; margin-right: 0.5rem; }
-.key .k-v::before { background: var(--ochre); } .key .k-s::before { background: var(--river); }
-.key .k-h::before { background: var(--bone); } .key .k-r::before { background: var(--rust); }
+.key .k-n::before { background: var(--river); }
+.key .k-c::before { background: var(--ochre); border-radius: 2px; outline: 2px solid var(--ochre); outline-offset: 2px; margin-right: 0.7rem; }
+.key .k-a::before { width: 1.6rem; height: 0; border-radius: 0; border-top: 2px dashed var(--bone); vertical-align: middle; }
+.key .k-g::before { width: 1.6rem; height: 0; border-radius: 0; border-top: 3px solid var(--ochre); vertical-align: middle; }
+@media (max-width: 700px) { .one { display: block; } .one .strip { width: 100%; max-width: 21rem; } }
 
 @media (max-width: 860px) {
   .docs { display: block; }
