@@ -2193,22 +2193,30 @@ flow_validator_crash() {
   require_nodes "13-validator-crash" major val-a val-b val-c val-d fetch-1 || return
   flow_evidence_nodes val-a val-b val-c val-d
   local victim=val-a releaser=val-b staller=val-d crashes=2 t_start; t_start="$(date +%s)"
-  local marks="" k fail_detail=""
+  local marks="" k=1 fail_detail="" misses=0 unsigned=0 aimf; aimf="$(mktemp)"
   release_all() { svc "$releaser" start >/dev/null 2>&1; svc "$staller" start >/dev/null 2>&1; restore_argv "$victim" >/dev/null 2>&1; }
-  for k in $(seq 1 "$crashes"); do
+  while [ "$k" -le "$crashes" ]; do
     local res link root
     res="$(ft_publish fetch-1 65536 || true)"; link="${res%% *}"
     if [ -z "$link" ]; then fail_detail="crash $k: the setup publish landed no link"; break; fi
     root="$(b64url_to_hex "$(printf '%s' "$link" | cut -d: -f3)")"
     svc "$staller" stop >/dev/null 2>&1; svc "$releaser" stop >/dev/null 2>&1
     local t0; t0="$(date +%s)"
-    relaunch_with "$victim" "-revoke $root" >/dev/null 2>&1
+    # The watcher is on the node BEFORE the relaunch, waiting for the process that
+    # carries this root. In a large epoch the two stopped validators hold nothing
+    # up: the proposal commits within a second of being signed, sooner than a new
+    # ssh session opens.
     # Aim on the node: poll the durable mark against the last committed height every
     # 20 ms. The committed height is read from the whole log once, then from its
     # tail: with two validators down the log fills with dial failures.
-    local aim
-    aim="$(SSH_NODE_TIMEOUT=420 ssh_node "$victim" "sudo bash -c '
+    local aim aim_pid
+    SSH_NODE_TIMEOUT=540 ssh_node "$victim" "sudo bash -c '
       L=/var/lib/silt/debug.log; M=/var/lib/silt/signmark.json
+      w=\$(( \$(date +%s) + 180 ))
+      until pgrep -f \"^/usr/local/bin/silt daemon.*-revoke $root\" >/dev/null; do
+        [ \$(date +%s) -lt \$w ] || { echo NOAIM; exit 0; }
+        sleep 0.05
+      done
       end=\$(( \$(date +%s) + 300 ))
       c=\$(grep -oE \"block committed height=[0-9]+\" \$L | tail -1 | grep -oE \"[0-9]+\\$\")
       while [ \$(date +%s) -lt \$end ]; do
@@ -2230,10 +2238,30 @@ flow_validator_crash() {
             echo KILLED \$h \$r \$p \$x \$((c + 1)) \$n; exit 0
           fi
         fi
+        pgrep -f \"^/usr/local/bin/silt daemon.*-revoke $root\" >/dev/null || break
         sleep 0.02
-      done; echo NOAIM'" 2>/dev/null | grep -E '^(KILLED|NOAIM)' | tail -1)"
+      done; echo NOAIM'" >"$aimf" 2>/dev/null </dev/null &
+    aim_pid=$!
+    sleep 10   # let the watcher's session open before the process it waits for starts
+    relaunch_with "$victim" "-revoke $root" >/dev/null 2>&1
+    # A takedown that has committed is never proposed again, so the watcher would
+    # wait out its deadline for nothing: stop it, and aim at a fresh root. On the node
+    # it ends by itself when the process carrying this root is gone.
+    local landed=""
+    while kill -0 "$aim_pid" 2>/dev/null; do
+      landed="$(waitfor_since "$victim" "takedown: proposed on-chain revocation of $root" "$t0" 5 || true)"
+      [ -n "$landed" ] && { sleep 5; kill "$aim_pid" 2>/dev/null; break; }
+      sleep 1
+    done
+    wait "$aim_pid" 2>/dev/null
+    aim="$(grep -E '^(KILLED|NOAIM)' "$aimf" | tail -1)"
     if [ "${aim%% *}" != KILLED ]; then
       release_all
+      if [ -n "$landed" ] && [ "$misses" -lt 3 ]; then
+        misses=$((misses + 1))
+        echo "  crash $k: the takedown committed before the kill landed (miss $misses); aiming again at a fresh root"
+        continue
+      fi
       fail_detail="crash $k: $victim never signed its own takedown proposal above its committed head within 300s — the kill could not be aimed"
       break
     fi
@@ -2252,10 +2280,15 @@ flow_validator_crash() {
     fi
     # val-b returns: three can commit, and the height waits only for val-a.
     svc "$releaser" start >/dev/null 2>&1
+    # In an epoch of more than four, the others can finish the height while the victim
+    # restarts. It then adopts their block and has nothing left to sign there: the row
+    # requires the commit, counts the unsigned height, and says so.
+    local wide=0 seats; seats="$(printf '%s' "$rest" | grep -oE 'epochSet=[0-9]+' | cut -d= -f2)"
+    [ "${seats:-0}" -gt 4 ] && wide=1
     local deadline=$(( $(date +%s) + 300 )) resigned=0 committed=0
     while [ "$(date +%s)" -lt "$deadline" ]; do
       [ "$resigned" = 1 ] || { ssh_node "$victim" "sudo grep 'sign: mark recorded' /var/lib/silt/debug.log | tail -n +$((lines + 1)) | grep -qE 'height=$mh '" 2>/dev/null && resigned=1; }
-      if [ "$resigned" = 1 ]; then
+      if [ "$resigned" = 1 ] || [ "$wide" = 1 ]; then
         local sv; sv="$(waitfor_since "$victim" 'chain: saved [0-9]+ block' "$t0" 5 | grep -oE 'saved [0-9]+' | grep -oE '[0-9]+' || true)"
         [ -n "$sv" ] && [ "$sv" -gt "$mh" ] && { committed=1; break; }
       fi
@@ -2263,10 +2296,13 @@ flow_validator_crash() {
     done
     svc "$staller" start >/dev/null 2>&1
     restore_argv "$victim" >/dev/null 2>&1
+    if [ "$resigned" != 1 ] && [ "$wide" = 1 ] && [ "$committed" = 1 ]; then unsigned=$((unsigned + 1)); resigned=1; fi
     if [ "$resigned" != 1 ]; then fail_detail="crash $k: the restarted $victim never signed at the crash height $mh within 300s"; break; fi
     if [ "$committed" != 1 ]; then fail_detail="crash $k: the restarted $victim signed at h=$mh but did not commit it within 300s"; break; fi
-    echo "  crash $k: killed at its own proposal's mark h=$mh r=$mr phase=$mp with $saved saved; restored $restored; re-signed and committed $(( $(date +%s) - t0 ))s after the kill"
+    echo "  crash $k: killed at its own proposal's mark h=$mh r=$mr phase=$mp with $saved saved; restored $restored; committed $(( $(date +%s) - t0 ))s after the relaunch"
+    k=$((k + 1))
   done
+  rm -f "$aimf"
   if [ -n "$fail_detail" ]; then record "13-validator-crash" fail major "$fail_detail"; return; fi
 
   # The audit trail across every lifetime, plus each crash mark as signed.
@@ -2277,7 +2313,7 @@ flow_validator_crash() {
     | awk -F: '{ k=$1":"$2":"$3; if (k in h && h[k] != $4) { print k" "h[k]" "$4; exit } h[k]=$4 }')"
   local slashed; slashed="$(ssh_node val-b "/usr/local/bin/silt chain-status -store /var/lib/silt 2>/dev/null" | grep -oE 'slashed:[[:space:]]*[0-9]+' | grep -oE '[0-9]+$')"
   local ok=0; [ -z "$twice" ] && [ "$slashed" = 0 ] && ok=1
-  slo_assert "13-validator-crash" major "$victim SIGKILLed ${crashes}× at its own proposal's prepare (marks:$marks), restarted with the same command line and no human, restored its saved chain, re-signed at each crash height and committed it; no slot signed twice${twice:+ — SIGNED TWICE: $twice}; slashed on val-b: ${slashed:-?}" "$ok" $(( $(date +%s) - t_start ))
+  slo_assert "13-validator-crash" major "$victim SIGKILLed ${crashes}× at its own proposal's prepare (marks:$marks), restarted with the same command line and no human, restored its saved chain, re-signed at $((crashes - unsigned)) of $crashes crash heights and committed all of them$([ "$unsigned" = 0 ] || echo " (the rest of a large epoch finished $unsigned without it)"); no slot signed twice${twice:+ — SIGNED TWICE: $twice}; slashed on val-b: ${slashed:-?}" "$ok" $(( $(date +%s) - t_start ))
 }
 
 # ── client/UI: the web-UI local-security guard over a real VM ─────────
@@ -3159,6 +3195,12 @@ flow_economy_repair() {
   # always generated its source once. (The 10s client deadline itself is a
   # build-immutable #5 magic-constant limitation in adapters/httpregistry — a
   # separate product fix; this makes the harness retry actually idempotent.)
+  # One more thing is decided by placement: which nodes hold the object. An observer
+  # that holds no column serves nothing, so the skim leg could not be graded. A landed
+  # object that misses both observers is replaced by a fresh one, up to four times.
+  local judge="relay" placements=0 id_c id_j
+  id_c="$(node_field "$care" nodeid 2>/dev/null | tr -d '[:space:]')"
+  id_j="$(node_field "$judge" nodeid 2>/dev/null | tr -d '[:space:]')"
   ssh_node fetch-1 "head -c 4194304 </dev/urandom >/tmp/ft_econ.bin" >/dev/null 2>&1
   local econ_deadline=$(( $(date +%s) + ${ECONOMY_PUBLISH_RETRY_S:-300} ))
   while :; do
@@ -3173,7 +3215,18 @@ flow_economy_repair() {
     [ -n "$(printf '%s' "$out" | tr -d '[:space:]')" ] && econ_any_output=1
     link="$(printf '%s' "$out" | grep -oE '^silt:v1:\S+' | head -1)"
     carelink="$(printf '%s' "$out" | grep -oE 'siltcare:\S+' | head -1)"
-    { [ -n "$link" ] && [ -n "$carelink" ]; } && break
+    if [ -n "$link" ] && [ -n "$carelink" ]; then
+      placements=$((placements + 1))
+      [ "$placements" -ge 5 ] && break
+      [ ${#id_c} -eq 64 ] && [ ${#id_j} -eq 64 ] || break
+      local placed; placed="$(ssh_node fetch-1 "/usr/local/bin/silt swarm holders '$link' -peers '$PEERS' -registry '$REGREF' 2>&1" || true)"
+      grep -qE "column [0-9]+:.*($id_c|$id_j)" <<<"$placed" && break
+      echo "    placement $placements put no column on $care or $judge: publishing a fresh object"
+      link=""; carelink=""
+      ssh_node fetch-1 "head -c 4194304 </dev/urandom >/tmp/ft_econ.bin" >/dev/null 2>&1
+      econ_deadline=$(( $(date +%s) + ${ECONOMY_PUBLISH_RETRY_S:-300} ))
+      continue
+    fi
     [ "$(date +%s)" -ge "$econ_deadline" ] && break
     attempt=$((attempt+1))
     # Verbosity/honesty (2026-08-20 clobber lesson): distinguish an EMPTY response
@@ -3214,7 +3267,6 @@ flow_economy_repair() {
   #  killable role set, so arming it costs zero killable shard-holders.
   #  -registry is REQUIRED: -care without one now refuses to start (it used to
   #  silently never caretake — the shape this scenario shipped in run 2323b09).
-  local judge="relay"
   econ_restore() { restore_argv "$care"; restore_argv "$judge"; return 0; }
   # -repair-interval 2s mirrors the GREEN local proof EXACTLY (e2e arms 2s and
   # pays within 180s; run the field run ran the 60s default and its caretakers
@@ -3309,7 +3361,7 @@ flow_economy_repair() {
   sk_num() { printf '%s' "$1" | grep -oE "\"$2\":[0-9]+" | grep -oE '[0-9]+' | sort -rn | head -1; }
   sk_oa_base_c="$(sk_num "$(ssh_node "$care" "curl -s -H 'Authorization: Bearer $sk_tok_c' http://127.0.0.1:8098/api/status" 2>/dev/null)" serveBytesObjectAware)"; sk_oa_base_c="${sk_oa_base_c:-0}"
   sk_oa_base_j="$(sk_num "$(ssh_node "$judge" "curl -s -H 'Authorization: Bearer $sk_tok_j' http://127.0.0.1:8098/api/status" 2>/dev/null)" serveBytesObjectAware)"; sk_oa_base_j="${sk_oa_base_j:-0}"
-  sk_oa_c="$sk_oa_base_c"; sk_oa_j="$sk_oa_base_j"; sk_sk_c=0; sk_sk_j=0; sk_fetches=0
+  sk_oa_c="$sk_oa_base_c"; sk_oa_j="$sk_oa_base_j"; sk_sk_c=0; sk_sk_j=0; sk_fetches=0; sk_failed=0
   # sk_poll: read both observers once; sets sk_seen_* (funded), sk_oa_* (object-aware bytes served)
   # and sk_sk_* (skimmed credits, all objects) to the max seen.
   sk_poll() {
@@ -3325,7 +3377,7 @@ flow_economy_repair() {
     return 0
   }
   sk_served_enough() { [ $((sk_oa_c - sk_oa_base_c)) -ge $((2 * sk_need)) ] || [ $((sk_oa_j - sk_oa_base_j)) -ge $((2 * sk_need)) ]; }
-  sk_served_detail() { echo "object-aware bytes served in the window (node-wide): $care +$((sk_oa_c - sk_oa_base_c)), $judge +$((sk_oa_j - sk_oa_base_j)) (one skim credit per $sk_need on a lane); skimmedCredits $care $sk_sk_c, $judge $sk_sk_j; $sk_fetches driven fetches"; }
+  sk_served_detail() { echo "object-aware bytes served in the window (node-wide): $care +$((sk_oa_c - sk_oa_base_c)), $judge +$((sk_oa_j - sk_oa_base_j)) (one skim credit per $sk_need on a lane); skimmedCredits $care $sk_sk_c, $judge $sk_sk_j; $sk_fetches driven fetches landed, $sk_failed failed"; }
   sk_grew() { [ "$sk_seen_c" -gt "$sk_base_c" ] 2>/dev/null || [ "$sk_seen_j" -gt "$sk_base_j" ] 2>/dev/null; }
   sk_verdict_detail() {
     if [ "$sk_seen_c" -gt "$sk_base_c" ] 2>/dev/null; then
@@ -3341,8 +3393,7 @@ flow_economy_repair() {
   sk_window() {
     local sk_t0; sk_t0="$(date +%s)"
     while ! sk_grew && ! sk_served_enough && [ $(( $(date +%s) - sk_t0 )) -lt "${SKIM_WINDOW_S:-600}" ]; do
-      ssh_node fetch-1 "/usr/local/bin/silt swarm get '$link' -o /tmp/ft_econ_skim.bin -peers '$PEERS' -registry '$REGREF' >/dev/null 2>&1" || true
-      sk_fetches=$((sk_fetches + 1))
+      ssh_node fetch-1 "/usr/local/bin/silt swarm get '$link' -o /tmp/ft_econ_skim.bin -peers '$PEERS' -registry '$REGREF' >/dev/null 2>&1" && sk_fetches=$((sk_fetches + 1)) || sk_failed=$((sk_failed + 1))
       sk_poll
       sk_grew && break
       sleep 6
