@@ -3,308 +3,196 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Silt — the infrastructure is not the content</title>
-<meta name="description" content="Silt is resilient, content-blind, neutral storage infrastructure — owned by none, run by its participants, funded by no speculative external token. Nodes store and serve encrypted ciphertext they cannot read. Run a node, or build on it.">
+<title>Silt: the infrastructure is not the content</title>
+<meta name="description" content="Silt is open-source, experimental peer-to-peer storage for files, videos, documents, data sets and more. Storing a file doesn’t let a computer read it. Try it on your own machine.">
 <link rel="canonical" href="https://silthq.com/">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="/style.css">
+<style>
+  main a:not(.btn), footer a { text-decoration: underline; text-underline-offset: .22em; text-decoration-thickness: 1px; }
+  section, footer { padding-block: clamp(2.4rem, 5vw, 4.5rem); }
+  .duo { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: 6%; align-items: center; }
+  .eyebrow { letter-spacing: .14em; line-height: 1.5; }
+  h1 { font-size: clamp(2.7rem, 5.7vw, 4.8rem); letter-spacing: -.03em; line-height: 1.02; margin: .3em 0 .4em; }
+  h1 em { color: var(--ochre); font-weight: normal; }
+  .intro { font-size: clamp(1.09rem, 1.55vw, 1.26rem); line-height: 1.55; max-width: 46ch; }
+  .method, figcaption, .trial p, .example p:not(.eyebrow) { color: #c5b9a5; }
+  .method { margin-top: 1em; font-size: .96rem; }
+  .method a { display: block; width: fit-content; margin-top: .35rem; }
+  figure { text-align: center; }
+  figure svg { width: 100%; display: block; max-width: 29rem; margin: 0 auto; }
+  figcaption { max-width: 35ch; margin: .6rem auto 0; font-size: 1rem; line-height: 1.5; text-wrap: balance; }
+  figcaption strong { color: var(--bone); font-weight: 600; }
+  .trial { background: var(--ink-2); padding-block: clamp(2rem, 4vw, 3.2rem); }
+  .trial p { max-width: 49ch; line-height: 1.6; }
+  .trial strong { color: var(--bone); }
+  .trial .limit { border-left: 2px solid var(--rust); padding-left: 1.25rem; }
+  .btn { transition: none; margin-top: 1.2rem; font-weight: 600; gap: 1rem; justify-content: center; }
+  .btn:hover { background: var(--bone); border-color: var(--bone); transform: none; }
+  h2 { font-size: clamp(2rem, 3.6vw, 3rem); margin: .9rem 0 1.2rem; letter-spacing: -.025em; }
+  h2 em { color: var(--ochre); }
+  .example p + p { margin-top: .75rem; }
+  .more { list-style: none; padding: 0; }
+  .more li { border-top: 1px solid var(--stratum); }
+  .more li:last-child { border-bottom: 1px solid var(--stratum); }
+  .more a { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 0; }
+  .more a span, .btn span { font-size: 1.25rem; line-height: 1; }
+  footer { padding-block: 2rem; }
+  footer .cols { gap: 1rem 2rem; font-size: .95rem; }
+  footer .meta { margin-top: 1.5rem; font-size: .8rem; }
+  details { margin-top: 1rem; font-size: .9rem; color: #c5b9a5; }
+  summary { cursor: pointer; width: fit-content; padding: .5em 0; }
+  summary:hover { color: var(--bone); }
+  details code { font: .85rem var(--mono); overflow-wrap: anywhere; }
+  @media (max-width: 860px) {
+    .duo { grid-template-columns: minmax(0, 1fr); gap: 2rem; max-width: 36rem; }
+    h1 { font-size: clamp(2.7rem, 12vw, 4.6rem); }
+    figure svg { max-width: 22rem; }
+  }
+  @media (max-width: 600px) {
+    .eyebrow { font-size: .68rem; letter-spacing: .1em; }
+    section:first-child { padding-block: 1.65rem; }
+    .duo { gap: 1.4rem; }
+    figure { display: grid; grid-template-columns: 37% minmax(0, 1fr); align-items: center; gap: .75rem; }
+    figcaption { text-align: left; font-size: .94rem; margin: 0; text-wrap: pretty; }
+    .btn { width: 100%; }
+    .trial .limit { padding-left: 1rem; }
+    footer .cols { flex-direction: column; }
+  }
+</style>
 </head>
 <body>
-
+<a class="skip" href="#main">Skip to content</a>
 <nav>
-  <span class="wordmark">Sil<b>t</b></span>
+  <a href="/" class="wordmark" aria-label="Silt home">Sil<b>t</b></a>
   <span class="spacer"></span>
-  <a href="#how" class="hide-sm">How it works</a>
-  <a href='/node'>Run a node</a>
-  <a href='/network'>New network</a>
-  <a href='/docs'>Docs</a>
-  <a href='/faq'>FAQ</a>
-  <a class='hide-sm' href='/roadmap'>Roadmap</a>
-  <a href="#download">Try locally</a>
+  <a href="/how-it-works">How it works</a>
+  <a href="/docs/install">Try it</a>
+  <a href="/docs">Docs</a>
+  <a href="/faq">FAQ</a>
+  <a href="/roadmap">Roadmap</a>
   <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
 </nav>
 
-<!-- HERO -->
-<section class="hero">
-  <div class="wrap">
-    <div class="core" aria-hidden="true">
-      <i style="height:11%;background:#2a2118"></i><i style="height:6%;background:#37291a"></i>
-      <i style="height:14%;background:#211c15"></i><i style="height:5%;background:#4a3720"></i>
-      <i style="height:9%;background:#2a2118"></i><i style="height:17%;background:#1d1913"></i>
-      <i style="height:4%;background:#6e5124"></i><i style="height:12%;background:#241f18"></i>
-      <i style="height:8%;background:#332619"></i><i style="height:14%;background:#1d1913"></i>
+<main id="main" tabindex="-1">
+  <section aria-labelledby="title">
+    <div class="wrap duo">
+      <div>
+        <p class="eyebrow">Open-source peer-to-peer storage · Experimental</p>
+        <h1 id="title">The infrastructure is <em>not</em> the content.</h1>
+        <p class="intro">silt stores files, videos, documents, data sets and more on other people’s computers. Your file is encrypted before it leaves yours, and holding a piece of it gives nobody the key. You get a link that contains the key. Anyone with the link who can reach the network can open the file.</p>
+        <p class="method">No coin. Nothing to buy. <a href="/docs/cryptography#summary">Post-quantum signatures, connections and file encryption</a></p>
+      </div>
+      <figure>
+        <svg viewBox="0 0 500 326" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="stone" x2=".25" y2="1">
+              <stop stop-color="#f8d68b"/><stop offset="1" stop-color="#c58737"/>
+            </linearGradient>
+            <pattern id="grain" width="5" height="5" patternUnits="userSpaceOnUse">
+              <circle cx="2" cy="2" r=".8" fill="#b9a179"/>
+            </pattern>
+            <pattern id="stripes" width="3" height="4" patternUnits="userSpaceOnUse">
+              <path d="M1 0v4" stroke="#382611" stroke-width=".8"/>
+            </pattern>
+            <path id="face" d="M0 -26 46 0 0 26 -46 0Z"/>
+            <g id="piece">
+              <path d="M-46 0 0 26 46 0v17L0 43 -46 17Z" fill="#915523" stroke="#c1853b"/>
+              <path d="M0 26 46 0v17L0 43Z" fill="#5f3d23"/>
+              <path d="M-46 0 0 26 46 0v17L0 43 -46 17Z" fill="url(#stripes)"/>
+              <use href="#face" fill="url(#stone)" stroke="#ffdf95"/>
+              <path d="M-46 13 0 39 46 13M0 26v17" stroke="#e1a34b" opacity=".65" fill="none"/>
+            </g>
+            <g id="missing">
+              <use href="#face" y="17" fill="url(#grain)" opacity=".55"/>
+              <use href="#face" y="17" stroke="#a69676" stroke-dasharray="4 4" fill="none"/>
+            </g>
+            <clipPath id="surface"><path d="M250 23l46 26 -46 26 -46 -26Z M198 53l46 26 -46 26 -46 -26Z M250 83l46 26 -46 26 -46 -26Z M354 83l46 26 -46 26 -46 -26Z M94 113l46 26 -46 26 -46 -26Z M198 113l46 26 -46 26 -46 -26Z M406 113l46 26 -46 26 -46 -26Z M250 143l46 26 -46 26 -46 -26Z M302 173l46 26 -46 26 -46 -26Z M250 203l46 26 -46 26 -46 -26Z"/></clipPath>
+            <path id="contour" d="M26 0C135 -106 165 44 227 -6S278 -49 336 -12S406 11 478 -13"/>
+            <g id="ridge" fill="none" stroke="#74421d" stroke-width="1">
+              <use href="#contour"/><use href="#contour" y="5"/><use href="#contour" y="10"/>
+              <use href="#contour" y="15"/><use href="#contour" y="20"/><use href="#contour" y="25"/>
+            </g>
+          </defs>
+          <g transform="translate(0 13)">
+            <g stroke="#524431" fill="none">
+              <path d="M16 123 278 -28M484 123 222 -28M16 185 278 336M484 185 222 336" stroke-dasharray="2 5"/>
+              <path d="M14 156 250 20 486 156 250 292Z"/>
+              <path d="M14 149v14m-7 -7h14m465 -7v14m-7 -7h14M243 292h14m-7 -7v14" stroke="#c39958"/>
+            </g>
+            <use href="#missing" x="302" y="79"/>
+            <use href="#missing" x="146" y="109"/>
+            <use href="#missing" x="302" y="139"/>
+            <use href="#missing" x="146" y="169"/>
+            <use href="#missing" x="354" y="169"/>
+            <use href="#missing" x="198" y="199"/>
+            <use href="#piece" x="250" y="49"/>
+            <use href="#piece" x="198" y="79"/>
+            <use href="#piece" x="250" y="109"/>
+            <use href="#piece" x="354" y="109"/>
+            <use href="#piece" x="94" y="139"/>
+            <use href="#piece" x="198" y="139"/>
+            <use href="#piece" x="406" y="139"/>
+            <use href="#piece" x="250" y="169"/>
+            <use href="#piece" x="302" y="199"/>
+            <use href="#piece" x="250" y="229"/>
+            <g clip-path="url(#surface)" opacity=".47">
+              <use href="#ridge" y="10"/><use href="#ridge" y="40"/><use href="#ridge" y="70"/>
+              <use href="#ridge" y="100"/><use href="#ridge" y="130"/><use href="#ridge" y="160"/>
+              <use href="#ridge" y="190"/><use href="#ridge" y="220"/><use href="#ridge" y="250"/>
+              <use href="#ridge" y="280"/>
+            </g>
+          </g>
+        </svg>
+        <figcaption>One full group is 16 pieces. Here six are lost. <strong>Any ten are enough</strong> to rebuild the group. <a href="/docs/caretaking">How repair works</a></figcaption>
+      </figure>
     </div>
-    <p class="eyebrow settle">Content-blind by architecture · no coin, nothing to buy · experimental</p>
-    <h1 class="thesis settle settle-2">The infrastructure is <em>not</em> the content.</h1>
-    <p class="sub settle settle-3">
-      Silt is peer-to-peer storage. A file is encrypted on your machine, split into
-      pieces with redundancy, and spread across other people's nodes; the link you
-      get is both its address and its key. A node <b>cannot read what it holds; it
-      was built to be unable to</b>, and a node that holds the file's care link repairs it
-      as nodes come and go. Signatures, connections and stored files are
-      <b><a href='/docs/cryptography'>post-quantum</a></b>. A publish <b>names no author</b>. There is <b>no coin, no
-      tradeable token and nothing to buy</b>. What the files mean lives
-      in <a href='/docs/aslan'>a separate layer on top</a>.
-    </p>
-    <div class="cta-row settle settle-4">
-      <a href="#download" class="btn">Try Silt locally</a>
-      <a class='btn ghost' href='/node'>Run a public node</a>
-    </div>
-    <p class="dim settle settle-4" style="margin-top:0.9rem;font-size:0.92rem;max-width:52ch">No public network that we know of
-      takes your files yet. You can try silt on your own computer, or start a network.</p>
-    <div class="genesis settle settle-4" title="the founding file every fresh network carries">
-      <b>// genesis</b> — every Silt network is born carrying one file: this charter.<br>
-      root&nbsp;&nbsp; f175832cfc9c3166dfcc4bf64071a54c2c3a620753ed4c11cfc265e96f9bc032<br>
-      link&nbsp;&nbsp; silt:v1:8XWDLPycMWbf…:_3gEODxpJCT9…
-    </div>
-  </div>
-</section>
+  </section>
 
-<!-- PRINCIPLES -->
-<section id="how" class="plane">
-  <div class="wrap">
-    <div class="stratum-label">Surface · what it is</div>
-    <div class="strata">
-      <div class="layer">
-        <div><div class="k">Content-addressed</div><h3>A file's name is its hash</h3></div>
-        <p>Every fragment is named by the SHA-256 of its bytes. Verification is
-        intrinsic — you never have to trust a host, because a chunk that doesn't
-        hash to its name is rejected on sight. <b>Trust is replaced by arithmetic.</b></p>
-      </div>
-      <div class="layer">
-        <div><div class="k">Erasure-coded</div><h3>Any 10 of 16 rebuild the whole</h3></div>
-        <p>Files are Reed-Solomon coded into stripes: lose any six fragments of
-        sixteen and the file reconstructs, bit-perfect. A node that holds the file's
-        care link watches for decay and rebuilds what's missing; it need not be the
-        publisher, and it cannot read the file. <b>Losing a few machines costs redundancy, not the file.</b>
-        Without a caretaker, nothing rebuilds it, and it lasts until more than six of
-        any sixteen fragments are gone.</p>
-      </div>
-      <div class="layer">
-        <div><div class="k">Encrypted at every level</div><h3>Ciphertext describing ciphertext</h3></div>
-        <p>Chunks are encrypted. The manifest that reassembles them is itself
-        encrypted. The public name is thirty-two bytes that reveal nothing. The registry also shows roughly how big the file is. To
-        open a file you need a <b>link</b> — a key that travels between people, never through the network.</p>
-      </div>
-      <div class="layer">
-        <div><div class="k">Governed by earned standing</div><h3>A validator's seat is earned, not bought</h3></div>
-        <p>The registry is a chain the validators keep together. A file is registered
-        when a quorum of validators commits it, and a validator earns its seat by
-        proving it holds real storage — an <b>identity-bound storage bond</b>, sealed in
-        layers and proved on chain when it joins, then challenged again and again. It costs
-        real disk. Nothing is bought.
-        <b>Publishing names no one:</b> by default each publish carries a blind token signed by the
-        network's token issuers, designed so <b>the record names no one</b> and can't be linked
-        to who made it. On a network that leaves issuing to its validators, anyone can publish.
-        That's a claim under test: see the <a href="https://github.com/nerolabs/silt#break-it">red-team table</a>.
-        The network behind flixz.com has one publisher, AE Laboratories, so it can't show this.
-        The claim stops at the network layer: the publish leaves from the publisher's
-        IP address, so publish from a different place than your bonded node.</p>
-      </div>
-      <div class="layer">
-        <div><div class="k">Post-quantum</div><h3>Built for an adversary with a quantum computer</h3></div>
-        <p>Every signature a node makes with its identity is hybrid, Ed25519 and ML-DSA-44, and both must
-        verify. Connections use the hybrid X25519 + ML-KEM-768 key exchange, and files
-        are AES-256-GCM. The one classical part is the blind tokens, which are
-        RSA: a quantum computer could forge them and publish on an open
-        network without the issuers' agreement, but it could not link a publishing token to its publisher, and on a closed network every
-        entry also needs the issuers' hybrid endorsements. <a href='/docs/cryptography'>What is post-quantum, exactly →</a></p>
-      </div>
-      <div class="layer">
-        <div><div class="k">Reaches across NATs</div><h3>Two home routers still connect</h3></div>
-        <p>Nodes behind ordinary home routers find each other and move data through a
-        content-blind relay, which any reachable node can run. Where their routers allow it they
-        upgrade to a direct, hole-punched link. <b>With a relay on the network, you need no public IP or port forwarding.</b></p>
+  <section class="trial plane" id="download" aria-label="Local trial">
+    <div class="wrap duo">
+      <p class="limit"><strong>We know of no <a href="/faq#public-network">public silt network</a> you can publish to yet.</strong> No human has <a href="/faq#ai-code">audited silt’s security</a>. silt <a href="/faq#anonymous">doesn’t hide your IP address</a>. Don’t keep your only copy of anything in it.</p>
+      <div>
+        <p>Run a test network with Go or Docker. Publish a file, get it back and compare it byte for byte. All of it runs on your computer, and you don’t need an account.</p>
+        <a class="btn" href="/docs/install">Try silt on your computer <span aria-hidden="true">→</span></a>
       </div>
     </div>
-  </div>
-</section>
+  </section>
 
-<!-- PIPELINE -->
-<section class="plane">
-  <div class="wrap">
-    <div class="stratum-label">Deposition · the path of a file</div>
-    <h2 style="font-size:clamp(1.8rem,4vw,2.6rem);max-width:16ch">From your disk to the swarm, and back again.</h2>
-    <div class="flow">
-      <div class="step"><div class="s">A</div><h4>Chunk</h4><p>The file is split into fixed-size fragments, each framed so it rejoins exactly.</p></div>
-      <div class="step"><div class="s">B</div><h4>Encrypt</h4><p>Every fragment is encrypted, by default under a random key. An optional mode lets identical files share storage, but anyone who guesses the file can then confirm it.</p></div>
-      <div class="step"><div class="s">C</div><h4>Erasure-code</h4><p>Fragments are grouped into stripes with parity, so any k of n reconstruct.</p></div>
-      <div class="step"><div class="s">D</div><h4>Scatter</h4><p>Pieces in the same position of each stripe go together, and each position goes to different nodes where it can, so losing one node costs little.</p></div>
-      <div class="step"><div class="s">E</div><h4>Register</h4><p>The file's root is committed to the chain. Retrieval reverses every step, verifying all.</p></div>
-    </div>
-    <p class="dim" style="margin-top:1.2rem;max-width:60ch">Retrieval is the mirror image: resolve who holds the shards, fetch them,
-    verify every hash, rebuild what's missing from parity, decrypt with the key in your link, reassemble.</p>
-  </div>
-</section>
-
-<!-- RUN A NODE -->
-<section class="plane">
-  <div class="wrap split">
-    <div>
-      <div class="stratum-label">Bedrock · carry the network</div>
-      <h2 style="font-size:clamp(1.9rem,4.5vw,2.8rem);max-width:14ch">Pledge storage. Earn standing. Hold the network up.</h2>
-      <p class="dim" style="margin-top:1.2rem;max-width:52ch">A public node contributes a slice of disk and bandwidth and serves
-      encrypted shards to whoever asks. Add an identity-bound storage bond, prove it
-      on chain and keep proving it, and your node becomes a validator that helps write
-      the network's history. There is no sign-up: your node makes its own key.</p>
-      <div class="cta-row"><a class='btn' href='/node'>Read the operator guide</a></div>
-    </div>
-    <ul class="rules">
-      <li><span><b>Pledge what you mean.</b> <span class="dim">Start a node with a fixed budget — <span class="mono">silt daemon -capacity 2G</span>. Every node keeps an estimate of the network's total size.</span></span></li>
-      <li><span><b>Serve, don't hoard.</b> <span class="dim">Serving earns <b>credit</b>: an accounting unit each node keeps for the bytes it has served. You don’t need to have earned any to publish. Paying for repairs with it is built, and off by default. It is not a currency — it can't be bought, sold or taken out of silt. A validator's seat comes from its storage bond, not from credit.</span></span></li>
-      <li><span><b>Prove you hold it.</b> <span class="dim">A validator proves its storage bond on chain, again and again. Drop the data and it has to rebuild the whole bond in time for the next proof, or lose its seat when the last one expires.</span></span></li>
-      <li><span><b>Never trust, always verify.</b> <span class="dim">Every shard is hash-checked on receipt; every block is checked by every node that keeps the chain. Lying wastes a round-trip, never corrupts data.</span></span></li>
-    </ul>
-  </div>
-</section>
-
-<!-- CONSENSUS / CHAIN -->
-<section class="plane">
-  <div class="wrap split">
-    <div>
-      <div class="stratum-label">Strata · the registry chain</div>
-      <h2 style="font-size:clamp(1.8rem,4vw,2.6rem);max-width:15ch">History by earned agreement, not by mining.</h2>
-      <p class="dim" style="margin-top:1.2rem;max-width:52ch">The list of what the network hosts is an append-only chain the operators
-      keep together. A block commits only when a quorum of validators
-      signs it. On a new network the founders' launch validators decide; after the hand-off, the
-      bonded validators do. There is no mining. Because a
-      node's identity <em>is</em> its key, a slashed identity can't shed its record
-      without becoming a stranger again, with a new bond to earn.</p>
-      <p class="dim" style="max-width:52ch"><a href='/docs/consensus'>How bonds and quorums work →</a></p>
-    </div>
-    <p class="dim" style="font-size:0.8rem;margin:0 0 0.5rem">An illustration, not live data.</p>
-    <div class="chain" aria-label="an illustration of the chain">
-      <div class="block gen"><span class="lbl">genesis</span><span class="h">the founding charter · declared, not agreed</span><span class="att">held by all</span></div>
-      <div class="block"><span class="lbl">block 1</span><span class="h">3 files registered</span><span class="att">✓ 4 attestations</span></div>
-      <div class="block"><span class="lbl">block 2</span><span class="h">1 file registered</span><span class="att">✓ 5 attestations</span></div>
-      <div class="block"><span class="lbl">block 3</span><span class="h">2 files registered</span><span class="att">✓ 4 attestations</span></div>
-    </div>
-  </div>
-</section>
-
-<!-- DOWNLOAD -->
-<section id="download" class="plane">
-  <div class="wrap">
-    <div class="stratum-label">Get Silt · build it from source</div>
-    <div style="margin:0 0 1.6rem;padding:1rem 1.2rem;border:1px solid var(--ochre);border-radius:8px;max-width:60ch">
-      <b style="color:var(--ochre)">Experimental — build from source.</b>
-      <span class="dim">silt has no binary release and has not been audited. Don't keep
-      your only copy of anything in it, and don't use it where being identified could put
-      you at risk: it does not hide your IP address from the nodes you talk to. It has
-      been through three red-team passes, each an AI agent given only the repository, and every
-      finding is fixed. The latest fixes have not been re-tested by anyone else, and nothing built
-      since the last pass has been red-teamed: that includes stacked bonds, the light client, the
-      genesis-replacement fix and the post-quantum build. No human security audit has been done. Please read the
-      <a href="https://github.com/nerolabs/silt/blob/main/ADVERSARY.md">threat model</a>
-      — finding a way to break a promise it makes is exactly the review we most
-      want.</span>
-      <p class="dim" style="margin:0.8rem 0 0"><b style="color:var(--bone)">Who builds silt.</b>
-      AE Laboratories maintains silt and makes its decisions. It is built with Claude,
-      Anthropic's AI model, which writes most of the code and the tests. The source is
-      Apache-2.0 on <a href="https://github.com/nerolabs/silt">GitHub</a>.</p>
-    </div>
-    <h2 style="font-size:clamp(1.9rem,4.5vw,2.8rem);max-width:16ch">Try Silt on your computer</h2>
-    <p class="dim" style="margin-top:1rem;max-width:58ch">Start a private test network with three validators and one storage node.
-    They talk to each other on this computer only. Silt is experimental and unaudited.
-    There are no binary releases yet, so you build it from source. You’ll need Git, Bash and Go 1.27.5 or newer (an older Go from 1.21 on downloads it for you).</p>
-    <pre class="code">git clone https://github.com/nerolabs/silt
-cd silt
-./examples/try-a-local-network.sh</pre>
-    <p class="dim" style="margin-top:1rem">Without Go, build and run the same network in Docker:</p>
-    <pre class="code">docker build -t silt https://github.com/nerolabs/silt.git
-docker run --rm -it -p 127.0.0.1:8080:8080 silt</pre>
-    <p class="dim" style="margin-top:1rem">Keep the <span class="mono">127.0.0.1:</span> in that command: it keeps the web
-    UI off your local network. Docker Engine before version 28 can still let a machine on the same network
-    segment reach it. If port 8080 is taken, see <a href="https://github.com/nerolabs/silt#try-it">more about the Docker way</a>.</p>
-    <p class="dim" style="margin-top:1rem">After about a minute, either way prints a
-    web address. Open it, and don't share it: it carries your access token. Choose <b>Publish</b> and select a small test file.
-    Click the box under <b>silt link</b> to copy it, then paste it into
-    <b>Fetch</b> to download a copy. Keep the terminal open until you’re done.
-    Press Ctrl-C to stop the network. Each run starts a new, empty
-    network, so a link from one run doesn’t work on the next. The script tells you which directory holds
-    the test data, so you can delete it. Docker deletes it with the container.</p>
-    <p class="dim" style="margin-top:1rem">Prefer an automatic check? From the repository directory, run</p>
-    <pre class="code">./examples/try-a-local-network.sh --check</pre>
-    <p class="dim" style="margin-top:1rem">This starts a separate network, publishes a sample file,
-    compares the download byte for byte and stops. Look for <b>CHECK PASSED</b>.</p>
-    <p class="dim" style="margin-top:1rem">The script builds Silt from this checkout by default.
-    <a href="https://github.com/nerolabs/silt/blob/main/examples/README.md">Explore more local examples</a>.</p>
-    <p class="dim" style="margin-top:1rem">The <a href="/docs/install">documentation</a> takes you through this step by step. If you
-    use an AI assistant in your terminal, <a href="/docs/ai">it can do it for you</a> and send us its report. See also
-    <a href="/docs/small-and-large">what a small network and a very large one look like</a>.</p>
-  </div>
-</section>
-
-<!-- BOUNDARY -->
-<section class="boundary">
-  <div class="wrap">
-    <div class="stratum-label">The line · what Silt is and is not</div>
-    <h2>Silt carries bytes. It does not know, or care, what they mean.</h2>
-    <div class="cols">
-      <div class="is">
-        <h4>What Silt is</h4>
-        <p>Neutral infrastructure. It stores, serves, verifies, heals, and proves
-        that encrypted fragments are still here — the way a road moves traffic and
-        a wire moves current: faithfully, without opinion about the cargo.</p>
+  <section class="plane example" id="how" aria-labelledby="bytes">
+    <div class="wrap duo">
+      <div>
+        <h2 id="bytes">The network doesn’t know <em>what it’s storing</em></h2>
+        <p>To the network, a home video, a contract and a climate data set are all the same thing: encrypted pieces, each named by a fingerprint of its bytes.</p>
+        <p>Titles, search and meaning are left to whatever people build on top.</p>
       </div>
-      <div class="isnot">
-        <h4>What Silt is not</h4>
-        <p>It is not a place to browse, search, or discover what exists. It attaches
-        no names, no descriptions, no meaning to anything. Resolving a file's
-        identity into what it actually <em>is</em> belongs to a separate layer, built
-        by others — the way DNS sits above IP. Silt answers a smaller, honest
-        question: is the data still here?</p>
-      </div>
+      <ul class="more">
+        <li><a href="/how-it-works">How it works <span aria-hidden="true">→</span></a></li>
+        <li><a href="/faq#bittorrent">How silt compares with BitTorrent <span aria-hidden="true">→</span></a></li>
+        <li><a href="/docs/join">Run a node <span aria-hidden="true">→</span></a></li>
+        <li><a href="/docs/api">Build on silt <span aria-hidden="true">→</span></a></li>
+        <li><a href="/docs/ai">Try it with your AI assistant <span aria-hidden="true">→</span></a></li>
+      </ul>
     </div>
-    <h3 style="font-size:1.5rem;margin-top:3rem">The layer on top is called an Aslan</h3>
-    <p class="dim" style="max-width:62ch;margin-top:0.8rem">People look for a film or a photo, not a hash. An Aslan is any catalog or
-      application that turns one into the other. Silt depends on people building them.
-      <a href="https://flixz.com">flixz.com</a>, a catalog of free films, is the first, and it is how we demonstrate Silt.</p>
-    <div class="layers" role="img" aria-label="Three layers. A person picks a title. An Aslan, such as flixz, turns the title into a silt link. silt turns the link into the file.">
-      <div class="you"><b>You</b><span>"I want to watch <i>Nosferatu</i>."</span></div>
-      <p>↓ a title</p>
-      <div class="hum"><b>An Aslan: the human layer</b><span>flixz.com is one. It knows titles, posters, descriptions and licences, and keeps a list: this film, that silt link.</span></div>
-      <p>↓ a silt link</p>
-      <div class="con"><b>silt: the content layer</b><span>Encrypted pieces on many computers. It knows hashes only. It can't tell that this is a film.</span></div>
-    </div>
-    <p class="dim"><a href="/docs/aslan">How the two layers fit, and how to build your own →</a></p>
-    <div style="margin-top:2rem;max-width:62ch">
-      <h4>Can it be misused?</h4>
-      <p class="dim">Yes, like any storage. Operators can remove content by its hash: each can keep a
-      denylist and follow takedown lists from curators they trust, such as hotlines. Every
-      curator takedown is recorded on the chain; an operator's own denylist is local to its
-      node. To report abuse, including illegal content and child sexual abuse material, write to
-      <a href="mailto:abuse@silthq.com">abuse@silthq.com</a>; the
-      <a href="https://github.com/nerolabs/silt/blob/main/docs/OPERATING.md">operator guide</a>
-      says what operators can do.</p>
-    </div>
-  </div>
-</section>
+  </section>
+</main>
 
 <footer>
   <div class="wrap">
     <div class="cols">
-      <div>
-        <p class="line">Held by all.<br>Owned by none.</p>
-      </div>
-      <nav>
-        <a href="#how">How it works</a>
-        <a href='/node'>Run a node</a>
-        <a href='/docs'>Documentation</a>
-        <a href='/changelog'>Changelog</a>
-        <a href='/buildlog'>Build log</a>
-        <a href="https://github.com/nerolabs/silt">Source (GitHub)</a>
-      </nav>
+      <span><a href="/faq#who">Who builds silt</a> · <a href="https://github.com/nerolabs/silt#break-it">What reviewers found</a> · <a href="/changelog">Changelog</a> · <a href="/buildlog">Build log</a></span>
+      <span>Report abuse to <a href="mailto:abuse@silthq.com">abuse@silthq.com</a></span>
     </div>
-    <div class="meta">
-      <span>silthq.com</span><span>·</span>
-      <span>© 2026 AE Laboratories · Apache-2.0</span><span>·</span>
-      <span class="dim">the infrastructure is not the content</span>
-    </div>
+    <details>
+      <summary>Check the founding charter</summary>
+      <p>Every silt network starts with the same founding document. Run <a href="/docs/commands#chain"><code>silt genesis</code></a> to check its fingerprint and link:</p>
+      <p><code>f175832cfc9c3166dfcc4bf64071a54c2c3a620753ed4c11cfc265e96f9bc032</code></p>
+      <p><code>silt:v1:8XWDLPycMWbf…:_3gEODxpJCT9…</code></p>
+    </details>
+    <div class="meta"><span>silthq.com</span><span>© 2026 AE Laboratories</span><span>Apache-2.0</span></div>
   </div>
 </footer>
-
 </body>
 </html>

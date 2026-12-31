@@ -12,20 +12,20 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 <nav>
-  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <a href="/" class="wordmark" aria-label="Silt home">Sil<b>t</b></a>
   <span class="spacer"></span>
-  <a href="/#how" class="hide-sm">How it works</a>
-  <a href='/node'>Run a node</a>
-  <a href='/network'>New network</a>
-  <a href='/docs'>Docs</a>
-  <a href='/faq'>FAQ</a>
-  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="/how-it-works">How it works</a>
+  <a href="/docs/install">Try it</a>
+  <a href="/docs">Docs</a>
+  <a href="/faq">FAQ</a>
+  <a href="/roadmap">Roadmap</a>
   <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
 </nav>
 
 <div class="docs">
-<main>
+<main id="main" tabindex="-1">
 <p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
 <h1>Publish and fetch files</h1>
 <p class="lead">silt turns a file into encrypted pieces and gives you a link. The link is both the file's address and its
@@ -71,7 +71,7 @@ silt:v1:<span class="o">ROOT</span>:<span class="g">KEY</span>:NETWORK-TAG
 
 <span class="c"># repair and check, but not decrypt</span>
 siltcare:v1:<span class="o">ROOT</span>:<span class="g">LAYOUT-KEY</span></pre>
-<p>The <b>root</b> is the file's public name: a hash that reveals nothing about it. The <b>network tag</b> is the first 12
+<p>The <b>root</b> is the file's public name: a hash of its encrypted pieces. The <b>network tag</b> is the first 12
 characters of the network's genesis hash. Another network refuses the link and names both networks. A link with no
 tag, like the ones above, works anywhere.</p>
 
@@ -113,7 +113,9 @@ confirm that it is there. Use it only for data that isn't secret.</p>
 <h2 id="sees">Who can see what</h2>
 <ul>
   <li><b>Nodes that hold pieces</b> can't read them, because the pieces are encrypted.</li>
-  <li><b>The chain</b> records the file's root, never who published it.</li>
+  <li><b>The chain</b> records the file's root and its padded size, so anyone who reads it can tell roughly how big a file is. By
+    default it doesn't record who published the file. A network and a publisher can both turn that on
+    (<span class="mono">-allow-publisher</span>), and then the publisher's node ID stays there for good.</li>
   <li><b>Nodes you talk to</b> see your IP address. silt doesn't hide it. If that matters, publish from a
     different network location than the node you run.</li>
 </ul>
@@ -137,7 +139,7 @@ confirm that it is there. Use it only for data that isn't secret.</p>
   </ul>
   <p>Understand</p>
   <ul>
-    <li><a href="/docs/how-it-works">How silt works</a></li>
+    <li><a href="/docs/inside">Inside a network</a></li>
     <li><a href="/docs/aslan">Aslan: the human layer</a></li>
     <li><a href="/docs/small-and-large">Small and large networks</a></li>
     <li><a href="/docs/consensus">Consensus</a></li>

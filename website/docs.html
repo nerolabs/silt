@@ -12,20 +12,20 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 <nav>
-  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <a href="/" class="wordmark" aria-label="Silt home">Sil<b>t</b></a>
   <span class="spacer"></span>
-  <a href="/#how" class="hide-sm">How it works</a>
-  <a href='/node'>Run a node</a>
-  <a href='/network'>New network</a>
-  <a href='/docs'>Docs</a>
-  <a href='/faq'>FAQ</a>
-  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="/how-it-works">How it works</a>
+  <a href="/docs/install">Try it</a>
+  <a href="/docs">Docs</a>
+  <a href="/faq">FAQ</a>
+  <a href="/roadmap">Roadmap</a>
   <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
 </nav>
 
 <div class="docs">
-<main>
+<main id="main" tabindex="-1">
 <p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
 <h1>Documentation</h1>
 <p class="lead">silt is peer-to-peer storage. It encrypts a file on your computer, splits it into pieces, and spreads them over
@@ -46,7 +46,8 @@ Don't use it for the only copy of anything.</p>
 
 <h2 id="more">Look something up</h2>
 <ul class="look">
-  <li><a href="/docs/how-it-works">How silt works</a>: the life of a file, and what each kind of node does.</li>
+  <li><a href="/how-it-works">How silt works</a>: follow one file across a network and back.</li>
+  <li><a href="/docs/inside">Inside a network</a>: what each kind of node does, how pieces are found, and what the chain is for.</li>
   <li><a href="/docs/aslan">Aslan: the human layer</a>: how names, catalogs and applications sit on top of silt. flixz.com is the first.</li>
   <li><a href="/docs/small-and-large">Small and large networks</a>: six nodes today, and what thousands would look like.</li>
   <li id="caretaking"><a href="/docs/caretaking">Look after someone's file</a>: keep it alive without being able to read it.</li>
@@ -86,7 +87,7 @@ Don't use it for the only copy of anything.</p>
   </ul>
   <p>Understand</p>
   <ul>
-    <li><a href="/docs/how-it-works">How silt works</a></li>
+    <li><a href="/docs/inside">Inside a network</a></li>
     <li><a href="/docs/aslan">Aslan: the human layer</a></li>
     <li><a href="/docs/small-and-large">Small and large networks</a></li>
     <li><a href="/docs/consensus">Consensus</a></li>

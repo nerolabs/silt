@@ -58,9 +58,14 @@ h1, h2, h3 { font-family: var(--display); font-weight: 400; line-height: 1.05; l
 .dim { color: var(--drab); }
 
 /* ---- shell ---- */
+.skip { position: fixed; top: 0.5rem; left: var(--edge); z-index: 60; padding: 0.5rem 0.8rem; background: var(--ink); border: 1px solid var(--ochre); }
+.skip:not(:focus) { transform: translateY(-200%); }
+[tabindex="-1"]:focus { outline: none; }
+[id] { scroll-margin-top: 5.5rem; }
+@media (max-width: 700px) { [id] { scroll-margin-top: 10rem; } }
 nav {
   position: sticky; top: 0; z-index: 50;
-  display: flex; align-items: center; gap: 2rem;
+  display: flex; align-items: center; gap: clamp(1rem, 2.6vw, 2rem);
   padding: 1.1rem var(--edge);
   background: color-mix(in srgb, var(--ink) 82%, transparent);
   backdrop-filter: blur(10px);
@@ -71,13 +76,15 @@ nav {
   letter-spacing: -0.02em; color: var(--bone);
 }
 .wordmark b { color: var(--ochre); font-weight: 500; }
+a.wordmark { text-decoration: none; }
+nav a.wordmark:hover { color: var(--ochre); }
 nav .spacer { flex: 1; }
-nav a { color: var(--drab); font-size: 0.92rem; }
+nav a { color: var(--drab); font-size: 0.92rem; white-space: nowrap; }
 nav a:hover { color: var(--bone); }
 nav .ghost { border: 1px solid var(--stratum); border-radius: 2px; padding: 0.4rem 0.9rem; }
-@media (max-width: 720px) { nav .hide-sm { display: none; } }
-/* On a phone the links take a second row, under the name and the GitHub button. */
-@media (max-width: 600px) {
+/* When the links do not fit on one row they move under the name and the GitHub button. Every page
+   shows the same links at every width. */
+@media (max-width: 700px) {
   body > nav { flex-wrap: wrap; gap: 0.5rem 1.2rem; }
   body > nav::after { content: ""; order: 1; flex-basis: 100%; }
   body > nav a:not(.wordmark) { order: 2; white-space: nowrap; }
@@ -240,6 +247,8 @@ footer .meta { font-family: var(--mono); font-size: 0.72rem; color: var(--drab);
 .toc-jump { display: none; }
 .docs main h1 { font-size: clamp(2.1rem, 4.6vw, 3rem); margin-bottom: 1rem; }
 .docs main h1, .docs main h2, .docs main h3, .docs main dt, .docs main li[id] { scroll-margin-top: 5.5rem; }
+/* The menu takes more rows here, and it stays on screen. */
+@media (max-width: 700px) { .docs main h1, .docs main h2, .docs main h3, .docs main dt, .docs main li[id] { scroll-margin-top: 10rem; } }
 .docs main ol { color: var(--drab); margin: 0.8rem 0 0.8rem 1.4rem; }
 .docs main ol li { margin: 0.6rem 0; }
 .docs main ol p { margin: 0.6rem 0; }
@@ -297,7 +306,7 @@ pre.code.wrap { max-width: none; white-space: pre-wrap; overflow-wrap: anywhere;
 
 @media (max-width: 860px) {
   .docs { display: block; }
-  .docs .toc { position: static; max-height: none; border-right: 0; border-top: 1px solid var(--stratum); margin-top: 3rem; padding-top: 1rem; scroll-margin-top: 6rem; }
+  .docs .toc { position: static; max-height: none; border-right: 0; border-top: 1px solid var(--stratum); margin-top: 3rem; padding-top: 1rem; scroll-margin-top: 10rem; }
   .toc a { padding: 0.5rem 0.6rem; }
   .toc-jump { display: block; font-size: 0.92rem; }
 }

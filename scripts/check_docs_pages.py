@@ -19,7 +19,7 @@ SITE = ROOT / "website"
 PAGES = [
     ("Start", [("", "Overview"), ("install", "Install and first network"), ("files", "Publish and fetch files"),
                ("create", "Create a network"), ("join", "Join a network"), ("ai", "Run silt with AI")]),
-    ("Understand", [("how-it-works", "How silt works"), ("aslan", "Aslan: the human layer"),
+    ("Understand", [("inside", "Inside a network"), ("aslan", "Aslan: the human layer"),
                     ("small-and-large", "Small and large networks"),
                     ("consensus", "Consensus"), ("cryptography", "Cryptography")]),
     ("Run", [("operate", "Run a node well"), ("caretaking", "Look after someone's file"),
@@ -106,6 +106,15 @@ def main():
             elif "#" in url and url.split("#")[1] and not re.search(
                     r"""id=["']%s["']""" % re.escape(url.split("#")[1]), file.read_text()):
                 problems.append(f"{where}: {url} has no such place on the page")
+    # The top menu is the same on every page, so a visitor never loses a link by following one.
+    menus = {}
+    for page in sorted(SITE.rglob("*.html")):
+        menu = re.search(r"(?s)<nav>.*?</nav>", page.read_text())
+        menus.setdefault(menu.group(0) if menu else "", []).append(page)
+    usual = max(menus, key=lambda menu: len(menus[menu]))
+    for menu, pages in menus.items():
+        if menu != usual:
+            problems += [f"{page.relative_to(ROOT)}: its top menu differs from the other pages" for page in pages]
     # Links from the site to a file in this repository.
     for page in sorted(SITE.rglob("*.html")):
         for name in re.findall(r"nerolabs/silt/(?:blob/)?main/([^\"'#\s<]+)", page.read_text()):

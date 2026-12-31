@@ -12,19 +12,19 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 <nav>
-  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <a href="/" class="wordmark" aria-label="Silt home">Sil<b>t</b></a>
   <span class="spacer"></span>
-  <a href="/#how" class="hide-sm">How it works</a>
-  <a href='/node'>Run a node</a>
-  <a href='/network'>New network</a>
-  <a href='/docs'>Docs</a>
-  <a href='/faq'>FAQ</a>
-  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="/how-it-works">How it works</a>
+  <a href="/docs/install">Try it</a>
+  <a href="/docs">Docs</a>
+  <a href="/faq">FAQ</a>
+  <a href="/roadmap">Roadmap</a>
   <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
 </nav>
 
-<div class="doc">
+<div class="doc" id="main" role="main" tabindex="-1">
   <p class="eyebrow">Build log</p>
   <h1>How silt was built</h1>
   <p class="lead">The design choices, the mistakes, and what we learned, newest first. The <a href="/changelog">changelog</a> says what changed; this says why.</p>

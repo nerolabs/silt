@@ -12,20 +12,20 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 <nav>
-  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <a href="/" class="wordmark" aria-label="Silt home">Sil<b>t</b></a>
   <span class="spacer"></span>
-  <a href="/#how" class="hide-sm">How it works</a>
-  <a href='/node'>Run a node</a>
-  <a href='/network'>New network</a>
-  <a href='/docs'>Docs</a>
-  <a href='/faq'>FAQ</a>
-  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="/how-it-works">How it works</a>
+  <a href="/docs/install">Try it</a>
+  <a href="/docs">Docs</a>
+  <a href="/faq">FAQ</a>
+  <a href="/roadmap">Roadmap</a>
   <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
 </nav>
 
 <div class="docs">
-<main>
+<main id="main" tabindex="-1">
 <p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
 <h1>Troubleshooting</h1>
 <p class="lead">Find the message you see, then what it means and what to do. If yours isn't here,
@@ -86,7 +86,7 @@ or the node's output, remove any address that contains <span class="mono">token=
   </ul>
   <p>Understand</p>
   <ul>
-    <li><a href="/docs/how-it-works">How silt works</a></li>
+    <li><a href="/docs/inside">Inside a network</a></li>
     <li><a href="/docs/aslan">Aslan: the human layer</a></li>
     <li><a href="/docs/small-and-large">Small and large networks</a></li>
     <li><a href="/docs/consensus">Consensus</a></li>

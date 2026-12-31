@@ -12,20 +12,20 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 <nav>
-  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <a href="/" class="wordmark" aria-label="Silt home">Sil<b>t</b></a>
   <span class="spacer"></span>
-  <a href="/#how" class="hide-sm">How it works</a>
-  <a href='/node'>Run a node</a>
-  <a href='/network'>New network</a>
-  <a href='/docs'>Docs</a>
-  <a href='/faq'>FAQ</a>
-  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="/how-it-works">How it works</a>
+  <a href="/docs/install">Try it</a>
+  <a href="/docs">Docs</a>
+  <a href="/faq">FAQ</a>
+  <a href="/roadmap">Roadmap</a>
   <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
 </nav>
 
 <div class="docs faq">
-<main>
+<main id="main" tabindex="-1">
 <p class="toc-jump"><a href="#contents">All questions ↓</a></p>
 <h1>Questions</h1>
 <p class="lead">Short answers to what people ask first. If yours isn't here, <a href="https://github.com/nerolabs/silt/issues">ask it</a>.</p>
@@ -34,7 +34,7 @@
 <h3 id="what">What is silt, in one paragraph?</h3>
 <p>silt stores files on other people's computers without letting them read the files. It encrypts a file on your
 computer, splits it into pieces with spares, and spreads the pieces over a network of nodes. You get a link. Whoever has the link can
-fetch the file and read it. Any 10 of every 16 pieces are enough to rebuild it. <a href="/docs/how-it-works">How silt works</a>.</p>
+fetch the file and read it. Any 10 of every 16 pieces are enough to rebuild it. <a href="/how-it-works">How silt works</a>.</p>
 <h3 id="why">Why does the world need this?</h3>
 <p>Most files online depend on one account at one company. When the bill goes unpaid, the account is closed or the company
 changes its mind, the file is gone and its links are dead. Sharing over BitTorrent avoids the company, but a file disappears when the
@@ -106,7 +106,7 @@ spreads spare pieces. Filecoin and Storj are storage that you pay for. silt has 
 on top of the machine. By default a node has no limit, so <a href="/docs/operate#limits">set one before you start</a>.</p>
 <h3 id="publish-cost">What does it cost to store a file?</h3>
 <p>No money. There is nothing to pay with. The network carries the cost: by default it uses about 4.8&nbsp;GB of disk for each
-gigabyte that you publish, spread over many nodes. Each network decides who may publish on it.</p>
+gigabyte that you publish, spread over many nodes. By default you don't have to earn <a href="#earn">credit</a> before you publish. Each network decides who may publish on it.</p>
 <h3 id="earn">Can I earn money by running a node?</h3>
 <p>No. Nodes earn <i>credit</i> for serving pieces. Credit is a number that each node keeps. It can't be bought, sold or
 taken out of silt.</p>
@@ -132,8 +132,10 @@ keep no record of who fetched one. That isn't anonymity. Don't use silt where be
 link may already have a copy. Publish only what you are willing to leave out there.</p>
 <h3 id="illegal">What about illegal files?</h3>
 <p>Every operator can delete a file from their node by its hash, and refuse it from then on. Operators can also follow
-<i>curators</i>, who publish lists of takedowns on the chain. There is no switch that removes a file everywhere, and we can't add one for a government, a
-company or ourselves. Report abuse to <a href="mailto:abuse@silthq.com">abuse@silthq.com</a>.</p>
+<i>curators</i>, who publish lists of takedowns on the chain. An abuse hotline can be a curator. There is no switch that removes a file everywhere, and we can't add one for a government, a
+company or ourselves. Report abuse to <a href="mailto:abuse@silthq.com">abuse@silthq.com</a>. The
+<a href="https://github.com/nerolabs/silt/blob/main/docs/OPERATING.md#reporting-abuse">reporting guide</a> says what happens next, and where to report
+child sexual abuse material.</p>
 <h3 id="liable">Could I get into trouble for running a node?</h3>
 <p>It depends on where you live. In many countries, a node that strangers can reach makes you a hosting provider, with duties when you're told
 about unlawful content. You can't read what you hold, but you can remove it. Read <a href="/docs/operate">Run a node well</a>
@@ -171,6 +173,8 @@ encryption enthusiast, not an expert in everything silt is built from, and is
 <p>Don't take it on trust. The code, its tests and the results of three attack reviews are public, including the times they broke
 something. Those reviewers were also AI, and no human audit has been done. <a href="https://github.com/nerolabs/silt/blob/main/ADVERSARY.md">Our claims are written so
 that you can attack them</a>.</p>
+<p>The December 2026 review tested four earlier fixes again: two held and two were beaten. We fixed what it found. Nobody else has tested
+those latest fixes yet, or the parts added since. <a href="https://github.com/nerolabs/silt#break-it">The results, and what is still untested</a>.</p>
 <h3 id="disappear">What if you stop working on it?</h3>
 <p>The code is free to use, change and share under the Apache 2.0 licence. A network belongs to the people who run its nodes, and it doesn't need our servers or
 our permission.</p>
