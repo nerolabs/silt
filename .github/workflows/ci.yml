@@ -5,15 +5,50 @@ name: CI
 # variant, the reachability gate, the multi-process e2e tests, the cross-NAT
 # suites, the repo lints, the container image and the local-network demo.
 #
-# No job here builds or checks website/. Netlify deploys it from this repository.
+# A change to text only (the website, docs/, Markdown) skips the jobs that text cannot affect;
+# scripts/ci_scope.py decides, and calls anything it is unsure of code. The tests that read the
+# text run in the `text` job instead. Netlify deploys website/ from this repository.
 on:
   push:
     branches: [main, staging]
   pull_request:
 
 jobs:
+  scope:
+    name: Scope — code, or text only
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.scope.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # compares with the commit before the push, or the pull request's base
+      - run: python3 scripts/ci_scope.py --self-test
+      - id: scope
+        env:
+          # A pull request is checked out as a merge commit, whose first parent is the base.
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: python3 scripts/ci_scope.py "$BASE" HEAD | tee -a "$GITHUB_OUTPUT"
+
+  text:
+    name: Text — the tests that read the website and the docs
+    needs: scope
+    if: needs.scope.outputs.code == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      # These are the packages with a test that fails when website/, docs/ and every .md are removed.
+      # A new test that reads the text in another package belongs in this list.
+      - run: go test -short ./cmd/silt ./core/chain ./integration/shippeddefault ./internal/depcheck
+
   go:
     name: Go — vet, fmt, test
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -167,6 +202,8 @@ jobs:
 
   race:
     name: Go — race detector
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -189,6 +226,8 @@ jobs:
 
   bbootstrap:
     name: Go — the `bbootstrap` build tag
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -274,6 +313,8 @@ jobs:
 
   reachability:
     name: Go — every claimed lane is IN the linked binary
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -298,6 +339,8 @@ jobs:
 
   e2e-long:
     name: Go — multi-process e2e, long drills (real TCP)
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -327,6 +370,8 @@ jobs:
 
   e2e-eras:
     name: Go — era rehearsals (multi-process, real TCP)
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -341,6 +386,8 @@ jobs:
 
   e2e-handoff:
     name: Go — hand-off drills (multi-process, real TCP)
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -356,6 +403,8 @@ jobs:
 
   e2e:
     name: Go — multi-process e2e (real TCP)
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -406,6 +455,8 @@ jobs:
 
   nat-integration:
     name: Integration — cross-NAT over a real relay (docker)
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -426,6 +477,8 @@ jobs:
 
   nat-holepunch:
     name: Integration — NAT hole-punch (cone punches, symmetric falls back)
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -502,6 +555,8 @@ jobs:
 
   container-image:
     name: Container image — the demo and a node, from the image a newcomer builds
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -510,6 +565,8 @@ jobs:
 
   try-local-network:
     name: Try silt — the local network a newcomer runs
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
