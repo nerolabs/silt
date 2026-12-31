@@ -384,7 +384,7 @@ func cmdDaemon(args []string) error {
 		}
 		bound, shutdown, err := httpregistry.ServeTLS(*serveRegistry, ident, freg, httpregistry.WithClientRate(*registryRate), httpregistry.WithPublishers(writers))
 		if err != nil {
-			return startupBind(err)
+			return startupBind(err, "-serve-registry", *serveRegistry)
 		}
 		defer shutdown()
 		fmt.Printf("registry-only: %s serving a file-backed registry at https://%s (no storage node)\n", id, bound)
@@ -395,7 +395,7 @@ func cmdDaemon(args []string) error {
 	loop := eventloop.New()
 	tr, err := tcpnet.New(loop, ident, *listen)
 	if err != nil {
-		return startupBind(err)
+		return startupBind(err, "-listen", *listen)
 	}
 	// Bound the inbound working set so a fast/adversarial sender can't OOM the
 	// single loop (the MATURING crash-loop root cause). The documented "0 =
@@ -2195,7 +2195,7 @@ func cmdDaemon(args []string) error {
 			Attesters: attesterIDs, Broadcast: attesterIDs, Quorum: *quorum}
 		bound, _, err := httpregistry.ServeTLS(*serveRegistry, ident, host, httpregistry.WithClientRate(*registryRate), httpregistry.WithPublishers(writers))
 		if err != nil {
-			return startupBind(err)
+			return startupBind(err, "-serve-registry", *serveRegistry)
 		}
 		reg = host
 		fmt.Printf("registry: chain-backed, serving %s@https://%s (quorum %d)\n", id, bound, *quorum)
@@ -2206,7 +2206,7 @@ func cmdDaemon(args []string) error {
 		}
 		bound, _, err := httpregistry.ServeTLS(*serveRegistry, ident, freg, httpregistry.WithClientRate(*registryRate), httpregistry.WithPublishers(writers))
 		if err != nil {
-			return startupBind(err)
+			return startupBind(err, "-serve-registry", *serveRegistry)
 		}
 		reg = freg
 		fmt.Printf("registry: serving %s@https://%s (persisted in %s)\n", id, bound, *storeDir)
@@ -2324,7 +2324,7 @@ func cmdDaemon(args []string) error {
 		bbootstrapWireUI(ui, bbootstrapOn())
 		bound, err := ui.serve(*uiAddr)
 		if err != nil {
-			return startupBind(err)
+			return startupBind(err, "-ui", *uiAddr)
 		}
 		// The token rides the URL query so the operator's browser is
 		// authorized in one click; state-changing calls need it, reads don't.
@@ -2980,17 +2980,32 @@ func dialableRelayAddr(bound, advertise string) string {
 // is safe; a supervisor (or the e2e harness) may retry on this status and on no other.
 const exitStartupBind = 4
 
-// startupBindError marks a listen failure, before the event loop, whose address was in use.
-type startupBindError struct{ err error }
+// startupBindError marks a listen failure, before the event loop, whose address was in use. flag and
+// addr are the option that asked for the address and its value.
+type startupBindError struct {
+	err        error
+	flag, addr string
+}
 
-func (e startupBindError) Error() string { return e.err.Error() }
+func (e startupBindError) Error() string {
+	msg := fmt.Sprintf("%s %s is already in use by another program, or by another silt node", e.flag, e.addr)
+	host, port, err := net.SplitHostPort(e.addr)
+	if n, perr := strconv.Atoi(port); err == nil && perr == nil && n > 0 && n+10 <= 65535 {
+		msg += fmt.Sprintf(". Stop that program, or choose another port, such as %s %s", e.flag, net.JoinHostPort(host, strconv.Itoa(n+10)))
+		if e.flag == "-listen" {
+			msg += " (and the same port in -advertise, if you use it)"
+		}
+	}
+	return msg + ": " + e.err.Error()
+}
 func (e startupBindError) Unwrap() error { return e.err }
 
-// startupBind marks err as a startup-bind failure when its address was in use, and returns any
-// other error unchanged. Only the listeners bound before loop.Run go through it.
-func startupBind(err error) error {
+// startupBind marks err as a startup-bind failure when its address was in use, naming the option
+// that asked for it, and returns any other error unchanged. Only the listeners bound before
+// loop.Run go through it.
+func startupBind(err error, flag, addr string) error {
 	if err != nil && errors.Is(err, syscall.EADDRINUSE) {
-		return startupBindError{err}
+		return startupBindError{err, flag, addr}
 	}
 	return err
 }

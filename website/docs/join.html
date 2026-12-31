@@ -61,6 +61,8 @@ serving; Ctrl-C to stop
 bootstrapped (3 table entries)</pre>
   The number in <span class="mono">bootstrapped</span> is how many nodes yours knows. Zero means that it found nobody.</li>
 </ol>
+<p>If the node says that an address is already in use, another program has that port, often another silt node. Use a different one, such as
+<span class="mono">-listen 0.0.0.0:4011</span>, with the same port in <span class="mono">-advertise</span>.</p>
 <p>With <span class="mono">-expect-network</span>, your node refuses any other network. Without it, you trust whichever network the peer
 serves.</p>
 
