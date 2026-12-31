@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 <nav>
   <a href="/" class="wordmark" aria-label="Silt home">Sil<b>t</b></a>
   <span class="spacer"></span>
@@ -24,7 +25,7 @@
 </nav>
 
 <div class="docs">
-<main>
+<main id="main" tabindex="-1">
 <p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
 <h1>Commands and options</h1>
 <p class="lead">silt is one program. This page lists its commands and the options that you are most likely to need. For
@@ -89,6 +90,7 @@ everything else, add <span class="mono">-h</span> to a command.</p>
   <tr><th>Option</th><th>Meaning</th></tr>
   <tr><td class="mono">-join</td><td>Read the network's rules from a peer and follow them.</td></tr>
   <tr><td class="mono">-bootstrap ID@HOST:PORT</td><td>Peers to start from, separated by commas.</td></tr>
+  <tr><td class="mono">-dns-seed DOMAIN</td><td>Find more peers in the DNS TXT records of a domain. The first <span class="mono">-join</span> still needs <span class="mono">-bootstrap</span>.</td></tr>
   <tr><td class="mono">-expect-network TAG</td><td>Refuse any other network.</td></tr>
   <tr><td class="mono">-listen ADDRESS:PORT</td><td>Where to accept connections. <span class="mono">0.0.0.0:4001</span> means every address of this machine.</td></tr>
   <tr><td class="mono">-advertise HOST:PORT</td><td>The public address that others should use.</td></tr>

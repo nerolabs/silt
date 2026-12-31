@@ -4,15 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Silt: the infrastructure is not the content</title>
-<meta name="description" content="Silt is open-source, experimental peer-to-peer storage for files, videos, documents, data sets and more. The computers that store a file can’t read it. Try it on your own machine.">
+<meta name="description" content="Silt is open-source, experimental peer-to-peer storage for files, videos, documents, data sets and more. Storing a file doesn’t let a computer read it. Try it on your own machine.">
 <link rel="canonical" href="https://silthq.com/">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/style.css">
 <style>
-  .skip { position: absolute; top: .5rem; left: var(--edge); z-index: 51; padding: .5rem; background: var(--ink); }
-  .skip:not(:focus) { transform: translateY(-160%); }
   main a:not(.btn), footer a { text-decoration: underline; text-underline-offset: .22em; text-decoration-thickness: 1px; }
   section, footer { padding-block: clamp(2.4rem, 5vw, 4.5rem); }
   .duo { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: 6%; align-items: center; }
@@ -78,13 +76,13 @@
   <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
 </nav>
 
-<main id="main">
+<main id="main" tabindex="-1">
   <section aria-labelledby="title">
     <div class="wrap duo">
       <div>
         <p class="eyebrow">Open-source peer-to-peer storage · Experimental</p>
         <h1 id="title">The infrastructure is <em>not</em> the content.</h1>
-        <p class="intro">silt stores files, videos, documents, data sets and more on other people’s computers. Your file is encrypted before it leaves yours, and the computers that hold the pieces don’t have the key. You get a link that does. Anyone you give it to can open the file.</p>
+        <p class="intro">silt stores files, videos, documents, data sets and more on other people’s computers. Your file is encrypted before it leaves yours, and holding a piece of it gives nobody the key. You get a link that contains the key. Anyone with the link who can reach the network can open the file.</p>
         <p class="method">No coin. Nothing to buy. <a href="/docs/cryptography#summary">Post-quantum signatures, connections and file encryption</a></p>
       </div>
       <figure>
@@ -148,16 +146,16 @@
             </g>
           </g>
         </svg>
-        <figcaption>A file is stored in groups of 16 pieces. Here six are lost. <strong>Any ten are enough</strong> to rebuild the rest. <a href="/docs/caretaking">How repair works</a></figcaption>
+        <figcaption>One full group is 16 pieces. Here six are lost. <strong>Any ten are enough</strong> to rebuild the group. <a href="/docs/caretaking">How repair works</a></figcaption>
       </figure>
     </div>
   </section>
 
   <section class="trial plane" id="download" aria-label="Local trial">
     <div class="wrap duo">
-      <p class="limit"><strong>We know of no <a href="/faq#public-network">public network</a> that accepts your files yet.</strong> No human has <a href="/faq#ai-code">audited silt’s security</a>. silt <a href="/faq#anonymous">doesn’t hide your IP address</a>. Don’t keep your only copy of anything in it.</p>
+      <p class="limit"><strong>We know of no <a href="/faq#public-network">public silt network</a> you can publish to yet.</strong> No human has <a href="/faq#ai-code">audited silt’s security</a>. silt <a href="/faq#anonymous">doesn’t hide your IP address</a>. Don’t keep your only copy of anything in it.</p>
       <div>
-        <p>Run a test network with Go or Docker. Publish a file, get it back and compare it byte for byte.</p>
+        <p>Run a test network with Go or Docker. Publish a file, get it back and compare it byte for byte. All of it runs on your computer, and you don’t need an account.</p>
         <a class="btn" href="/docs/install">Try silt on your computer <span aria-hidden="true">→</span></a>
       </div>
     </div>
@@ -166,8 +164,8 @@
   <section class="plane example" id="how" aria-labelledby="bytes">
     <div class="wrap duo">
       <div>
-        <h2 id="bytes">silt doesn’t know <em>what it’s storing</em></h2>
-        <p>To silt, a home video, a contract and a climate data set are all the same thing: encrypted pieces, each named by a fingerprint of its bytes.</p>
+        <h2 id="bytes">The network doesn’t know <em>what it’s storing</em></h2>
+        <p>To the network, a home video, a contract and a climate data set are all the same thing: encrypted pieces, each named by a fingerprint of its bytes.</p>
         <p>Titles, search and meaning are left to whatever people build on top.</p>
       </div>
       <ul class="more">
@@ -189,7 +187,7 @@
     </div>
     <details>
       <summary>Check the founding charter</summary>
-      <p>Every network starts with this file. Compare the output of <a href="/docs/commands#chain"><code>silt genesis</code></a> with its root and shortened link.</p>
+      <p>Every silt network starts with the same founding document. Run <a href="/docs/commands#chain"><code>silt genesis</code></a> to check its fingerprint and link:</p>
       <p><code>f175832cfc9c3166dfcc4bf64071a54c2c3a620753ed4c11cfc265e96f9bc032</code></p>
       <p><code>silt:v1:8XWDLPycMWbf…:_3gEODxpJCT9…</code></p>
     </details>

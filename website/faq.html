@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 <nav>
   <a href="/" class="wordmark" aria-label="Silt home">Sil<b>t</b></a>
   <span class="spacer"></span>
@@ -24,7 +25,7 @@
 </nav>
 
 <div class="docs faq">
-<main>
+<main id="main" tabindex="-1">
 <p class="toc-jump"><a href="#contents">All questions ↓</a></p>
 <h1>Questions</h1>
 <p class="lead">Short answers to what people ask first. If yours isn't here, <a href="https://github.com/nerolabs/silt/issues">ask it</a>.</p>
@@ -172,8 +173,8 @@ encryption enthusiast, not an expert in everything silt is built from, and is
 <p>Don't take it on trust. The code, its tests and the results of three attack reviews are public, including the times they broke
 something. Those reviewers were also AI, and no human audit has been done. <a href="https://github.com/nerolabs/silt/blob/main/ADVERSARY.md">Our claims are written so
 that you can attack them</a>.</p>
-<p>We fixed everything they reported. As of December 2026, nobody else has tested those fixes again, and several newer parts haven't been
-attacked at all. <a href="https://github.com/nerolabs/silt#break-it">The results, and what is still untested</a>.</p>
+<p>The December 2026 review tested four earlier fixes again: two held and two were beaten. We fixed what it found. Nobody else has tested
+those latest fixes yet, or the parts added since. <a href="https://github.com/nerolabs/silt#break-it">The results, and what is still untested</a>.</p>
 <h3 id="disappear">What if you stop working on it?</h3>
 <p>The code is free to use, change and share under the Apache 2.0 licence. A network belongs to the people who run its nodes, and it doesn't need our servers or
 our permission.</p>

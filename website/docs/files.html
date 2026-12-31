@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 <nav>
   <a href="/" class="wordmark" aria-label="Silt home">Sil<b>t</b></a>
   <span class="spacer"></span>
@@ -24,7 +25,7 @@
 </nav>
 
 <div class="docs">
-<main>
+<main id="main" tabindex="-1">
 <p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
 <h1>Publish and fetch files</h1>
 <p class="lead">silt turns a file into encrypted pieces and gives you a link. The link is both the file's address and its
@@ -112,8 +113,9 @@ confirm that it is there. Use it only for data that isn't secret.</p>
 <h2 id="sees">Who can see what</h2>
 <ul>
   <li><b>Nodes that hold pieces</b> can't read them, because the pieces are encrypted.</li>
-  <li><b>The chain</b> records the file's root and its padded size, never who published it. So anyone who reads the chain can tell
-    roughly how big a file is.</li>
+  <li><b>The chain</b> records the file's root and its padded size, so anyone who reads it can tell roughly how big a file is. By
+    default it doesn't record who published the file. A network and a publisher can both turn that on
+    (<span class="mono">-allow-publisher</span>), and then the publisher's node ID stays there for good.</li>
   <li><b>Nodes you talk to</b> see your IP address. silt doesn't hide it. If that matters, publish from a
     different network location than the node you run.</li>
 </ul>

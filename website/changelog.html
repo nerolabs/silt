@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 <nav>
   <a href="/" class="wordmark" aria-label="Silt home">Sil<b>t</b></a>
   <span class="spacer"></span>
@@ -23,7 +24,7 @@
   <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
 </nav>
 
-<div class="doc">
+<div class="doc" id="main" role="main" tabindex="-1">
   <p class="eyebrow">Changelog</p>
   <h1>Changelog</h1>
   <p class="lead">What changed, newest first. There is no binary release; every entry is on the
@@ -34,8 +35,8 @@
     <li><b>A new home page.</b> It says what silt is and what it can't do yet, and sends you to the docs and the FAQ for the rest.</li>
     <li><b>How silt works has its own page.</b> <a href="/how-it-works">Follow one file</a> across a network and back.</li>
     <li><b>One menu on every page.</b> The logo always leads home. "Run a node" and "New network" are now part of the docs.</li>
-    <li><b>Corrected: where pieces go.</b> The docs said that each piece goes to the nodes closest to its own name. silt places a whole
-      <a href="/docs/inside#life">column</a> of pieces together.</li>
+    <li><b>Corrected: where pieces go.</b> The docs said that each piece goes to the nodes closest to its own name. silt groups a file's data
+      and spare pieces into <a href="/docs/inside#life">columns</a>, and places each column together.</li>
   </ul>
 
   <h2>30 December 2026</h2>

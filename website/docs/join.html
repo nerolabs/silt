@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 <nav>
   <a href="/" class="wordmark" aria-label="Silt home">Sil<b>t</b></a>
   <span class="spacer"></span>
@@ -24,7 +25,7 @@
 </nav>
 
 <div class="docs">
-<main>
+<main id="main" tabindex="-1">
 <p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
 <h1>Join a network</h1>
 <p class="lead">Joining takes one command. You need the address of one node on the network and, to be sure that you reach the
@@ -46,8 +47,8 @@ operator's own website. We know of one public network:</p>
 <h2 id="join">Join in one step</h2>
 <ol>
   <li><b><a href="/docs/install">Build silt</a></b> on the machine that will run the node.</li>
-  <li><b>Decide how much disk to offer.</b> <span class="mono">-capacity 20G</span> is a limit, not a reservation. When your
-    node is full, new pieces go to other nodes.</li>
+  <li><b>Decide how much disk to offer.</b> <span class="mono">-capacity 20G</span> limits the pieces your node stores. Keep that much free, plus room for the chain and
+    the storage bond if you validate. When your node is full, new pieces go to other nodes.</li>
   <li><b>Start the node.</b> Replace the capitals:
 <pre class="code">./silt daemon -join \
   -bootstrap <span class="g">PEER-ID@HOST:4001</span> \
@@ -67,8 +68,8 @@ serves.</p>
 <p>Leave out <span class="mono">-advertise</span>. Your node finds out whether others can reach it, and uses a relay where it
 can't, if the network has one. It says what it found on the line that starts with
 <span class="mono">reachability:</span>. Fetching works either way.</p>
-<p>With a relay, two nodes behind home routers can exchange pieces without opening a port at either home. The relay first helps them try a direct
-connection, which is called hole punching. If that fails, the traffic goes through the relay.</p>
+<p>With a relay, two nodes behind home routers can exchange pieces without opening a port at either home. They first connect through the relay, then
+try to connect directly, which is called hole punching. If that fails, they keep using the relay.</p>
 
 <p>Your node also announces itself on your local network, so that silt nodes there find each other. Add
 <span class="mono">-mdns=false</span> to turn that off.</p>
@@ -76,7 +77,8 @@ connection, which is called hole punching. If that fails, the traffic goes throu
 <h3>To publish and fetch in a browser</h3>
 <p>Add a registry of that network and a local web address:</p>
 <pre class="code">  -registry <span class="g">REGISTRY-ID@https://HOST:4100</span> -ui 127.0.0.1:8081</pre>
-<p>The node prints an address that starts with <span class="mono">ui:</span>. It carries your access token, so keep it to yourself.</p>
+<p>The node prints an address that starts with <span class="mono">ui:</span>. It carries your access token, so keep it to yourself. The page shows
+how much storage you use, how many pieces you hold and what you have served.</p>
 
 <h2 id="hold">What your node will hold</h2>
 <p>Your node stores encrypted pieces of files that other people publish. You can't read them, and you don't choose them.
@@ -88,8 +90,9 @@ one.</p>
 <h2 id="restart">Stop, restart and leave</h2>
 <ul>
   <li><b>Stop:</b> Ctrl-C, or <span class="mono">kill</span> the process.</li>
-  <li><b>Restart:</b> run the same command again with the same <span class="mono">-store</span>. Your node keeps its identity, its pieces and the
-    addresses of the nodes it has met.</li>
+  <li><b>Restart:</b> run the same command again with the same <span class="mono">-store</span>. Your node keeps its identity, its pieces, the
+    network's rules and the addresses of the nodes it has met. While one of those can still be reached, you can leave out
+    <span class="mono">-bootstrap</span>.</li>
   <li><b>Leave for good:</b> stop the node, then delete its store directory. You don't need to tell anyone. Other nodes notice
     that yours is gone, and caretakers replace the pieces that it held. If your node is a validator,
     <a href="/docs/operate#leaving">tell the network's operators first</a>.</li>
@@ -99,13 +102,15 @@ one.</p>
 <p>A validator keeps the chain and votes on what it records. Add <span class="mono">-validator</span> to the join command. Your node seals a
 storage bond, 256 MiB unless the network asks for more, and proves it in four steps. With default rules that takes up to
 about two days. Storing and serving start at once.</p>
-<p>On a network older than 30 days, a validator also needs a recent checkpoint from people you trust. Ask several of its
+<p>A validator that is new to a network more than about 30 days old, or has been away that long, also needs a recent checkpoint from people
+you trust. silt counts this in blocks: 56,470. Ask several of its
 validators to run <span class="mono">silt chain-status -store DIR</span>. Compare their <span class="mono">checkpoint:</span> lines, and add the value to your
 command as <span class="mono">-ws-checkpoint HEIGHT:HASH</span>.</p>
 <p>To let publishers and other clients use your node as a registry, add <span class="mono">-serve-registry 0.0.0.0:4100</span>.</p>
-<p>A vote counts once your bond is proved. It comes from the bond, and can't be bought or moved to another node:
-<a href="/docs/consensus#weight">what gives a vote its weight</a>. Keep your store: if you lose the bond data, your node has to fill a new bond and
-prove it again.</p>
+<p>While your node is joining, the other validators put the steps of its proof in their blocks. Once the bond is proved, your node can vote. After
+a network's hand-off, new votes start at the next epoch. A vote comes from the bond, and can't be bought or moved to another node:
+<a href="/docs/consensus#weight">what gives a vote its weight</a>. Back up your store: it holds
+your node's identity, and the bond belongs to that identity.</p>
 
 <h2 id="flixz">Join the flixz network</h2>
 <p>Your node helps to store and serve the films in the <a href="https://flixz.com">flixz.com</a> catalog. It holds encrypted

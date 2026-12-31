@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 <nav>
   <a href="/" class="wordmark" aria-label="Silt home">Sil<b>t</b></a>
   <span class="spacer"></span>
@@ -24,7 +25,7 @@
 </nav>
 
 <div class="docs">
-<main>
+<main id="main" tabindex="-1">
 <p class="toc-jump"><a href="#contents">All documentation pages ↓</a></p>
 <h1>Inside a network</h1>
 <p class="lead">silt has two parts. One stores files. The other keeps a shared record of which files exist and who may
@@ -34,13 +35,14 @@ vote on that record. This page is about the parts. For the story of one file, st
 <ul>
   <li><b>Chunks.</b> silt splits a file into chunks of 256&nbsp;KiB by default and encrypts each one. By default the key is random
     and new for every publish.</li>
-  <li><b>Spares.</b> silt uses Reed–Solomon coding. For every 10 chunks it adds 6 spare pieces, and any 10 of those 16 rebuild the group.
+  <li><b>Spares.</b> silt uses Reed–Solomon coding. By default it adds 6 spare pieces to each group of up to 10 encrypted chunks. Any 10 pieces of a full group rebuild it.
     In general, with the settings <i>k</i> and <i>n</i>, any <i>k</i> of the <i>n</i> pieces are enough.</li>
   <li><b>Names.</b> A piece's name is the SHA-256 hash of its bytes. silt checks it whenever a piece arrives.</li>
   <li><b>The manifest.</b> The instructions for putting the file back together are encrypted, cut and given spares too.</li>
-  <li><b>Placement.</b> The pieces at the same position in every group form a <i>column</i>, and a column is placed as one unit. By
-    default silt puts it on the three nodes whose IDs are closest to the column's key. So one lost node costs a
-    group only the columns that it held. On a small network, one node can hold several.</li>
+  <li><b>Placement.</b> The pieces at the same position in every group form a <i>column</i>, and a column is placed as one unit. silt
+    looks for nodes whose IDs are close to the column's key and, by default, tries to put it on three of them. It prefers nodes in
+    different failure domains, such as separate data centers, when nodes declare one, and tries others when a node is full. On a
+    small network, one node can hold several columns. Pieces of the manifest are placed one by one, by their own names.</li>
   <li><b>The entry.</b> The file's <i>root</i>, a 32-byte hash that stands for the whole file, goes on the chain with the file's
     padded size.</li>
 </ul>
@@ -61,8 +63,8 @@ vote on that record. This page is about the parts. For the story of one file, st
 
 <h2 id="find">How a node finds a piece</h2>
 <p>No node has a list of everything. Each one remembers a few nodes near it and a few in every direction further away.
-To find a piece, a node asks the nodes it knows that are closest to its column's key. They answer with
-nodes that are closer still. Each step cuts the remaining distance by about half or more, so doubling the size of a network adds
+To find a column of pieces, a node asks the nodes it knows that are closest to the column's key who holds it. They name the holders
+they know of, or nodes that are closer still. Each step cuts the remaining distance by about half or more, so doubling the size of a network adds
 at most about one step.</p>
 
 <h2 id="chain">What the chain is for</h2>
