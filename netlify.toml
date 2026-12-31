@@ -24,6 +24,22 @@
   status = 301
   force = true
 
+# Pages that moved. Old links still work.
+[[redirects]]
+  from = "/network"
+  to = "/docs/create"
+  status = 301
+
+[[redirects]]
+  from = "/node"
+  to = "/docs/join"
+  status = 301
+
+[[redirects]]
+  from = "/docs/how-it-works"
+  to = "/docs/inside"
+  status = 301
+
 [[headers]]
   for = "/*"
   [headers.values]

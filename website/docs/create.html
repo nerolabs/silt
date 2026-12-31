@@ -13,14 +13,13 @@
 </head>
 <body>
 <nav>
-  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <a href="/" class="wordmark" aria-label="Silt home">Sil<b>t</b></a>
   <span class="spacer"></span>
-  <a href="/#how" class="hide-sm">How it works</a>
-  <a href='/node'>Run a node</a>
-  <a href='/network'>New network</a>
-  <a href='/docs'>Docs</a>
-  <a href='/faq'>FAQ</a>
-  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="/how-it-works">How it works</a>
+  <a href="/docs/install">Try it</a>
+  <a href="/docs">Docs</a>
+  <a href="/faq">FAQ</a>
+  <a href="/roadmap">Roadmap</a>
   <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
 </nav>
 
@@ -32,6 +31,17 @@
 same commands on real machines.</p>
 <p>The <a href="/docs/install">demo script</a> hides these steps. Here you do each one yourself, with silt's default rules,
 so what you learn holds for a real network.</p>
+
+<h2 id="genesis">What a network is</h2>
+<p>silt is not one network. Anyone can create one, with its own name and rules: a family archive, a research group, a
+community library. The first block of a network, its <b>genesis</b>, fixes three things for good:</p>
+<ul>
+  <li><b>Its name.</b></li>
+  <li><b>Its rules:</b> the founding validators, how many votes commit a block, the smallest storage bond, and more. To change
+    a rule, you create a new network.</li>
+  <li><b>Its identity:</b> the hash of that block. Two networks can share a name but not a hash, so silt shows the name with a
+    <b>tag</b>, the first 12 characters of the hash. Links to files carry the tag too, and another network refuses them.</li>
+</ul>
 
 <h2 id="plan">Before you start</h2>
 <ul>
@@ -126,18 +136,35 @@ is the missing one's turn, the others wait before they move on.</p>
 network can't be started again.</p>
 
 <h2 id="real">From practice to real machines</h2>
-<p>The commands are the same. What changes:</p>
-<ul>
-  <li><b>One machine for each anchor</b>, each with a public address, 2&nbsp;GB of memory and 2&nbsp;GB of free disk. If one
-    machine runs them all, whoever controls it controls the network.</li>
-  <li><b>Listen on every address:</b> <span class="mono">-listen 0.0.0.0:4001</span>, and give <span class="mono">-advertise</span> the machine's
-    public address. Open that port in the firewall, and the registry's port on the machine that has one.</li>
+<p>silt is experimental, so treat a network that you create today as a test. Expect changes that need a new network.</p>
+<ol>
+  <li><b>Get one machine for each anchor,</b> with a public address, 2&nbsp;GB of memory and 2&nbsp;GB of free disk. If one
+    machine runs them all, whoever controls it controls the network. silt refuses to start a network like this with fewer than two
+    anchors. Use at least four, so that one can be away.</li>
   <li><b>Choose the name with care.</b> It can't be changed, and neither can any other rule.</li>
+  <li><b>Collect the IDs.</b> Run <span class="mono">./silt id -store ./silt-data</span> on each machine.</li>
+  <li><b>Start every anchor with the same rules.</b> This is the command for anchor A of four. On the others, name the other
+    three and give that machine's own address:
+<pre class="code">./silt daemon -store ./silt-data \
+  -network-name <span class="g">"Example: The Harbour Archive"</span> \
+  -validator -anchors <span class="g">ID_A,ID_B,ID_C,ID_D</span> \
+  -attesters <span class="g">ID_B,ID_C,ID_D</span> \
+  -persistent-peers <span class="g">ID_B@HOST_B:4001,ID_C@HOST_C:4001,ID_D@HOST_D:4001</span> \
+  -listen 0.0.0.0:4001 -advertise <span class="g">HOST_A:4001</span></pre>
+    Add <span class="mono">-serve-registry 0.0.0.0:4100</span> on at least one anchor, because publishers need it. Open both ports in the
+    firewall.</li>
+  <li><b>Check that every anchor prints the same tag.</b> Rules are the options marked
+    <span class="mono">GENESIS CONFIG</span> in <span class="mono">silt daemon -h</span>. One difference creates a different network.</li>
+  <li><b>Tell people how to join.</b> Give them the tag and an anchor's ID and address. <a href="/docs/join#join">Join in one step</a>
+    has the command. A joiner reads every rule from the network, and refuses to start if it was given a different one.</li>
   <li><b>Copy each validator's store somewhere safe</b> while the validator is stopped. If you lose the identities of too many
     anchors, the network stops for good.</li>
-  <li><b>Read <a href="/docs/operate">Run a node well</a></b> first. Other people's data will be on your machines.</li>
-</ul>
-<p>The full guide, with every rule you can choose, is <a href="/network">Create a new silt network</a>.</p>
+</ol>
+<p>Each anchor fills its storage bond before the first block, then proves it on the chain in four steps. The proof takes up to about
+two days. Storing, publishing and fetching don't wait for it.</p>
+<p>Other people's data will be on your machines, so read <a href="/docs/operate">Run a node well</a> first. The defaults suit an open
+network of strangers. To change them, read
+<a href="https://github.com/nerolabs/silt/blob/main/docs/NETWORKS.md">the guide to a network's rules</a>.</p>
 
 <h2 id="who">Who may publish</h2>
 <p>On a network with the default rules, anyone who can reach it may publish. Two settings change that:</p>
@@ -167,7 +194,7 @@ network can't be started again.</p>
   </ul>
   <p>Understand</p>
   <ul>
-    <li><a href="/docs/how-it-works">How silt works</a></li>
+    <li><a href="/docs/inside">Inside a network</a></li>
     <li><a href="/docs/aslan">Aslan: the human layer</a></li>
     <li><a href="/docs/small-and-large">Small and large networks</a></li>
     <li><a href="/docs/consensus">Consensus</a></li>

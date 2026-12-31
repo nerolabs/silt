@@ -13,14 +13,13 @@
 </head>
 <body>
 <nav>
-  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <a href="/" class="wordmark" aria-label="Silt home">Sil<b>t</b></a>
   <span class="spacer"></span>
-  <a href="/#how" class="hide-sm">How it works</a>
-  <a href='/node'>Run a node</a>
-  <a href='/network'>New network</a>
-  <a href='/docs'>Docs</a>
-  <a href='/faq'>FAQ</a>
-  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="/how-it-works">How it works</a>
+  <a href="/docs/install">Try it</a>
+  <a href="/docs">Docs</a>
+  <a href="/faq">FAQ</a>
+  <a href="/roadmap">Roadmap</a>
   <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
 </nav>
 
@@ -85,8 +84,10 @@ next.</p>
 <h2 id="docker">Without Go: use Docker</h2>
 <pre class="code">docker build -t silt https://github.com/nerolabs/silt.git
 docker run --rm -it -p 127.0.0.1:8080:8080 silt</pre>
-<p>Keep the <span class="mono">127.0.0.1:</span> in that command. It keeps the web pages off your local network. If port 8080 is
-taken, see <a href="https://github.com/nerolabs/silt#try-it">more about the Docker way</a>.</p>
+<p>Keep the <span class="mono">127.0.0.1:</span> in that command. It keeps the web pages off your local network, except on Docker Engine
+versions before 28, where another machine on the same network can still reach them. If port 8080 is
+taken, see <a href="https://github.com/nerolabs/silt#try-it">more about the Docker way</a>. When you stop it with Ctrl-C, Docker
+deletes the container and its test data.</p>
 
 <h2 id="bigger">See a busier network</h2>
 <p>This runs three validators, four storage nodes, three floor boxes and four simulated people who publish and fetch
@@ -98,6 +99,7 @@ files. It prints one address that shows all of them at work:</p>
   <li><a href="/docs/files">Learn what links and care links do</a>, with commands you can run without any network.</li>
   <li><a href="/docs/create">Create a network of your own</a>, by hand this time.</li>
   <li><a href="/docs/ai">Let your command-line AI do this for you</a>, and send us what it finds.</li>
+  <li><a href="https://github.com/nerolabs/silt/blob/main/examples/README.md">Run more examples</a> on your own computer.</li>
 </ul>
 <!-- around -->
 <div class="around">
@@ -119,7 +121,7 @@ files. It prints one address that shows all of them at work:</p>
   </ul>
   <p>Understand</p>
   <ul>
-    <li><a href="/docs/how-it-works">How silt works</a></li>
+    <li><a href="/docs/inside">Inside a network</a></li>
     <li><a href="/docs/aslan">Aslan: the human layer</a></li>
     <li><a href="/docs/small-and-large">Small and large networks</a></li>
     <li><a href="/docs/consensus">Consensus</a></li>

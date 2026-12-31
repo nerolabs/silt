@@ -13,14 +13,13 @@
 </head>
 <body>
 <nav>
-  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <a href="/" class="wordmark" aria-label="Silt home">Sil<b>t</b></a>
   <span class="spacer"></span>
-  <a href="/#how" class="hide-sm">How it works</a>
-  <a href='/node'>Run a node</a>
-  <a href='/network'>New network</a>
-  <a href='/docs'>Docs</a>
-  <a href='/faq'>FAQ</a>
-  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="/how-it-works">How it works</a>
+  <a href="/docs/install">Try it</a>
+  <a href="/docs">Docs</a>
+  <a href="/faq">FAQ</a>
+  <a href="/roadmap">Roadmap</a>
   <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
 </nav>
 
@@ -47,7 +46,8 @@ operator's own website. We know of one public network:</p>
 <h2 id="join">Join in one step</h2>
 <ol>
   <li><b><a href="/docs/install">Build silt</a></b> on the machine that will run the node.</li>
-  <li><b>Decide how much disk to offer.</b> <span class="mono">-capacity 20G</span> is a limit, not a reservation.</li>
+  <li><b>Decide how much disk to offer.</b> <span class="mono">-capacity 20G</span> is a limit, not a reservation. When your
+    node is full, new pieces go to other nodes.</li>
   <li><b>Start the node.</b> Replace the capitals:
 <pre class="code">./silt daemon -join \
   -bootstrap <span class="g">PEER-ID@HOST:4001</span> \
@@ -67,6 +67,8 @@ serves.</p>
 <p>Leave out <span class="mono">-advertise</span>. Your node finds out whether others can reach it, and uses a relay where it
 can't, if the network has one. It says what it found on the line that starts with
 <span class="mono">reachability:</span>. Fetching works either way.</p>
+<p>With a relay, two nodes behind home routers can exchange pieces without opening a port at either home. The relay first helps them try a direct
+connection, which is called hole punching. If that fails, the traffic goes through the relay.</p>
 
 <p>Your node also announces itself on your local network, so that silt nodes there find each other. Add
 <span class="mono">-mdns=false</span> to turn that off.</p>
@@ -86,7 +88,8 @@ one.</p>
 <h2 id="restart">Stop, restart and leave</h2>
 <ul>
   <li><b>Stop:</b> Ctrl-C, or <span class="mono">kill</span> the process.</li>
-  <li><b>Restart:</b> run the same command again with the same <span class="mono">-store</span>. Your node keeps its identity and its pieces.</li>
+  <li><b>Restart:</b> run the same command again with the same <span class="mono">-store</span>. Your node keeps its identity, its pieces and the
+    addresses of the nodes it has met.</li>
   <li><b>Leave for good:</b> stop the node, then delete its store directory. You don't need to tell anyone. Other nodes notice
     that yours is gone, and caretakers replace the pieces that it held. If your node is a validator,
     <a href="/docs/operate#leaving">tell the network's operators first</a>.</li>
@@ -96,13 +99,19 @@ one.</p>
 <p>A validator keeps the chain and votes on what it records. Add <span class="mono">-validator</span> to the join command. Your node seals a
 storage bond, 256 MiB unless the network asks for more, and proves it in four steps. With default rules that takes up to
 about two days. Storing and serving start at once.</p>
-<p>On a network older than 30 days, a validator also needs a recent checkpoint from people you trust:
-<a href="/node">Run a public node</a> explains how to get one.</p>
+<p>On a network older than 30 days, a validator also needs a recent checkpoint from people you trust. Ask several of its
+validators to run <span class="mono">silt chain-status -store DIR</span>. Compare their <span class="mono">checkpoint:</span> lines, and add the value to your
+command as <span class="mono">-ws-checkpoint HEIGHT:HASH</span>.</p>
+<p>To let publishers and other clients use your node as a registry, add <span class="mono">-serve-registry 0.0.0.0:4100</span>.</p>
+<p>A vote counts once your bond is proved. It comes from the bond, and can't be bought or moved to another node:
+<a href="/docs/consensus#weight">what gives a vote its weight</a>. Keep your store: if you lose the bond data, your node has to fill a new bond and
+prove it again.</p>
 
 <h2 id="flixz">Join the flixz network</h2>
 <p>Your node helps to store and serve the films in the <a href="https://flixz.com">flixz.com</a> catalog. It holds encrypted
 pieces, not the catalog. Only AE Laboratories publishes
-there, so it holds no one else's files. Its nodes keep logs that include your IP address for 30 days.</p>
+there, so it holds no one else's files. That also means everyone knows who published each film, so this network can't show whether
+silt hides a publisher among many. Its nodes keep logs that include your IP address for 30 days.</p>
 <p>This network was created before silt's current storage bonds, so it needs an older build. Go 1.26.5 or newer builds it. Keep it in its own
 directory:</p>
 <pre class="code">git clone https://github.com/nerolabs/silt silt-flixz && cd silt-flixz
@@ -139,7 +148,7 @@ will change when we do.</p>
   </ul>
   <p>Understand</p>
   <ul>
-    <li><a href="/docs/how-it-works">How silt works</a></li>
+    <li><a href="/docs/inside">Inside a network</a></li>
     <li><a href="/docs/aslan">Aslan: the human layer</a></li>
     <li><a href="/docs/small-and-large">Small and large networks</a></li>
     <li><a href="/docs/consensus">Consensus</a></li>

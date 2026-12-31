@@ -13,14 +13,13 @@
 </head>
 <body>
 <nav>
-  <a href="/" class="wordmark" style="text-decoration:none">Sil<b>t</b></a>
+  <a href="/" class="wordmark" aria-label="Silt home">Sil<b>t</b></a>
   <span class="spacer"></span>
-  <a href="/#how" class="hide-sm">How it works</a>
-  <a href='/node'>Run a node</a>
-  <a href='/network'>New network</a>
-  <a href='/docs'>Docs</a>
-  <a href='/faq'>FAQ</a>
-  <a class='hide-sm' href='/roadmap'>Roadmap</a>
+  <a href="/how-it-works">How it works</a>
+  <a href="/docs/install">Try it</a>
+  <a href="/docs">Docs</a>
+  <a href="/faq">FAQ</a>
+  <a href="/roadmap">Roadmap</a>
   <a href="https://github.com/nerolabs/silt" class="ghost">GitHub</a>
 </nav>
 
@@ -29,6 +28,15 @@
   <h1>Changelog</h1>
   <p class="lead">What changed, newest first. There is no binary release; every entry is on the
   <code>main</code> branch, and you build it from source.</p>
+
+  <h2>31 December 2026</h2>
+  <ul>
+    <li><b>A new home page.</b> It says what silt is and what it can't do yet, and sends you to the docs and the FAQ for the rest.</li>
+    <li><b>How silt works has its own page.</b> <a href="/how-it-works">Follow one file</a> across a network and back.</li>
+    <li><b>One menu on every page.</b> The logo always leads home. "Run a node" and "New network" are now part of the docs.</li>
+    <li><b>Corrected: where pieces go.</b> The docs said that each piece goes to the nodes closest to its own name. silt places a whole
+      <a href="/docs/inside#life">column</a> of pieces together.</li>
+  </ul>
 
   <h2>30 December 2026</h2>
   <ul>
@@ -200,7 +208,7 @@
     Daemon and Library pages, show which network they are on, as its name with a short tag from its
     genesis hash. New file links carry the tag. A link from one
     network is refused on another, and the message names both.
-    <a href="/network">Create a new silt network</a>.</li>
+    <a href="/docs/create">Create a new silt network</a>.</li>
     <li><b>One-step join.</b> <code>silt daemon -join</code> reads a network's name and rules
     from the network itself, so joining needs only a peer's ID and address.</li>
     <li>A new network's validators need only 2 GB of RAM: the default bond is 256 MiB, and its
@@ -234,7 +242,7 @@
   <ul>
     <li>The flixz test network is open to read-only joiners: anyone may join to fetch and serve
     its films, and only AE Laboratories publishes to it.
-    <a href="/node">How to join</a>.</li>
+    <a href="/docs/join">How to join</a>.</li>
   </ul>
 
   <h2>29 November 2026</h2>
