@@ -28,7 +28,7 @@ is about that network, not about the catalog.
   the validators' weight, however much they bond: they help keep the chain running but cannot
   commit or block alone. It can't see other identities anyone runs, AE Laboratories included; that
   AE Laboratories runs no others is a promise.
-- **The hand-off also needs 3 of AE Laboratories' 5 launch validators bonded.** Until the hand-off,
+- **The hand-off also needs 3 of AE Laboratories' 4 launch validators bonded.** Until the hand-off,
   the founders' anchors decide what enters the chain; a network hands off when its founders let it.
   silt makes that visible on chain; it can't force it.
 

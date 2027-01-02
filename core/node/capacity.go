@@ -9,9 +9,13 @@ import (
 	"github.com/nerolabs/silt/ports"
 )
 
+// heardRecentlyWindow is how long after a peer's last message it still counts as heard recently.
+const heardRecentlyWindow = 15 * 60 * ports.Second
+
 // NetEstimate is one node's view of the whole network.
 type NetEstimate struct {
-	KnownPeers     int     // peers whose capacity we've heard
+	KnownPeers     int     // peers whose capacity we've heard, ever; a peer that left still counts
+	HeardRecently  int     // of those, the peers heard from in the last heardRecentlyWindow
 	EstimatedNodes float64 // density-based network size estimate
 	EstimatedTotal int64   // network-wide pledged bytes (estimate)
 	EstimatedUsed  int64   // network-wide used bytes (estimate)
@@ -33,7 +37,11 @@ func (n *Node) EstimateNetwork() NetEstimate {
 	// Mean pledge over our sample (self included when pledging).
 	var sumUsed, sumTotal int64
 	samples := 0
+	now := n.clock.Now()
 	for _, c := range n.peerCaps {
+		if now-c.at <= ports.Time(heardRecentlyWindow) {
+			est.HeardRecently++
+		}
 		sumUsed += c.used
 		sumTotal += c.total
 		samples++

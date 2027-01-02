@@ -1360,7 +1360,10 @@ type Node struct {
 // since, its two work counters. All four are SELF-REPORTED and advisory — the
 // sample they feed estimates the crowd's shape for a dashboard, never a consensus,
 // standing or disbursement decision.
-type capInfo struct{ used, total, served, repairs int64 }
+type capInfo struct {
+	used, total, served, repairs int64
+	at                           ports.Time // when the peer last reported
+}
 
 // SetLedger wires credit accounting; nil disables it.
 // SetLedger wires the credit ledger. It ALSO resolves the optional work-counter reader
@@ -2334,7 +2337,7 @@ func (n *Node) handle(from ports.NodeID, msg ports.Message) {
 		// eviction, so they add no new unbounded peer-keyed state: the bound is
 		// maxPeerInfo, proved by peerinfo_bound_test.go, and two int64s per entry is
 		// the whole cost.
-		n.peerCaps[from] = capInfo{used: msg.CapUsed, total: msg.CapTotal, served: msg.ServedBytes, repairs: msg.RepairsDone}
+		n.peerCaps[from] = capInfo{used: msg.CapUsed, total: msg.CapTotal, served: msg.ServedBytes, repairs: msg.RepairsDone, at: n.clock.Now()}
 	}
 	if msg.BondRoot != (ports.Hash{}) && !msg.Ephemeral {
 		evictPeerInfoIfFull(n.peerBonds, from)
