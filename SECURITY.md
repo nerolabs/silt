@@ -41,8 +41,8 @@ upstream).
 
 ## Safe harbour
 
-Research done in good faith — on your own nodes or a local test network, without harming other
-people's data, nodes or privacy — is welcome, and we will not pursue it. If in doubt, ask first
+Research done in good faith — on your own nodes, on a local test network, or on AE Laboratories'
+test networks within the rules below, without harming other people's data, nodes or privacy — is welcome, and we will not pursue it. If in doubt, ask first
 through the private report.
 
 A network you start yourself is the place to attack silt: you control every node, so you can
