@@ -34,6 +34,7 @@ services:
       - daemon
       - -draw-window=5   # a 5-second draw window: this harness's stacked bonds initialize in minutes
       - -id-seed=6001
+      - -id-seed-insecure
       - -listen=0.0.0.0:4001
       - -advertise=10.60.0.11:4001
       - -serve-registry=0.0.0.0:4003
@@ -62,6 +63,7 @@ services:
       - daemon
       - -draw-window=5   # a 5-second draw window: this harness's stacked bonds initialize in minutes
       - -id-seed=6002
+      - -id-seed-insecure
       - -listen=0.0.0.0:4001
       - -advertise=10.60.0.12:4001
       - -store=/data

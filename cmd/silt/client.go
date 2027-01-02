@@ -65,8 +65,15 @@ func cmdClient(args []string) error {
 	open := fs.Bool("open", true, "open the library in your browser on start")
 	debug := fs.Bool("debug", false, "shorthand for -log debug (the full firehose)")
 	logLevel := fs.String("log", "", "write events at or above this level to <store>/debug.log (error|warn|info|debug); info narrates the normal path without the debug firehose")
+	serveRate := fs.String("serve-rate", "", "most bytes per second this client serves each peer (e.g. 2M); empty = no limit")
+	serveDaily := fs.String("serve-daily", "", "most bytes per UTC day this client serves in all (e.g. 20G); empty = no limit")
+	writersFlag := fs.String("writers", "", "comma-separated IP addresses that may store pieces on this client; empty = any peer may, up to -capacity")
 	fs.Parse(args)
 	if err := noStrayArgs(fs); err != nil {
+		return err
+	}
+	writers, err := parseWriters(*writersFlag)
+	if err != nil {
 		return err
 	}
 
@@ -124,6 +131,17 @@ func cmdClient(args []string) error {
 	// unsigned records that strict peers reject, leaving its held content
 	// undiscoverable. Same key whose hash is the NodeID.
 	nd.SetSigner(ident.Signer())
+	if !consumeOnly {
+		if err := applyServeLimits(nd, *storeDir, *serveRate, *serveDaily, *writersFlag); err != nil {
+			return err
+		}
+	}
+	if writers != nil {
+		open, _ := writerKinds(false)
+		tr.SetWriters(writers, open)
+		nd.SetWriterOracle(tr)
+		fmt.Printf("writers: only %s may write to this node\n", *writersFlag)
+	}
 
 	level, logOn, err := resolveLogLevel(*logLevel, *debug, false) // a client is never a validator
 	if err != nil {

@@ -17,18 +17,24 @@ AE Laboratories, the maintainer, writes and publishes source code. Andrew
 Edmond leads the project for it. There are
 no binary releases. For every network but one, that is all it does. It:
 
-- **runs no nodes** on any network but its own closed test network (below),
+- **runs no nodes** on any network but its own test network (below),
 - **maintains no denylist** for anyone else's nodes and holds no takedown authority,
 - ships **no built-in list, no phone-home, no hidden override, no backdoor**,
 - has, at most, a designated DMCA agent for the *project's own* website —
   not for the network, which it does not operate.
 
-**The one exception is a closed test network.** AE Laboratories runs one
+**The one exception is a test network.** AE Laboratories runs one
 small test network to host the [flixz.com](https://flixz.com) demo. It
 stores only the maintainer's own files. Anyone may join it to fetch and
-serve those files, but only AE Laboratories publishes to it: its nodes
-refuse to store a piece, mint a publish token or register a bond for
-anyone else.
+serve those files, but only AE Laboratories publishes to it.
+
+- **Today's network** is closed to outside validators as well: its nodes
+  refuse to store a piece, mint a publish token or register a bond for
+  anyone else.
+- **The network that will replace it** lets anyone become a validator.
+  Publishing stays closed. [`docs/FLIXZ-NETWORK.md`](docs/FLIXZ-NETWORK.md)
+  has its rules.
+
 Abuse reports about it go to abuse@silthq.com and follow the rules in the
 [operator guide](docs/OPERATING.md#reporting-abuse).
 

@@ -38,6 +38,7 @@ services:
       - silt
       - daemon
       - -id-seed=1                    # deterministic NodeID across runs (int seed)
+      - -id-seed-insecure
       - -listen=0.0.0.0:4001
       - -relay=0.0.0.0:4002
       - -serve-registry=0.0.0.0:4003

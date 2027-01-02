@@ -18,7 +18,7 @@ is about that network, not about the catalog.
 - **Anyone can join.** A joiner fetches and serves the films. With the published join command
   (it lists AE Laboratories' addresses in `-writers`), a joiner stores only pieces AE Laboratories
   places. A node run without that flag can be sent anyone's pieces; that is its operator's choice.
-- **Anyone can become a validator.** Bond storage and your node takes part in consensus. The network
+- **Anyone can become a validator.** (On today's network, nobody outside AE Laboratories can.) Bond storage and your node takes part in consensus. The network
   seats at most 32 validators besides AE Laboratories' launch validators. When the seats are full,
   a bigger bond takes the smallest one's seat.
 - **AE Laboratories' launch validators are required until the hand-off.** They stop being required

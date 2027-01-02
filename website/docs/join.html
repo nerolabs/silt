@@ -118,7 +118,19 @@ your node's identity, and the bond belongs to that identity.</p>
 <p>Your node helps to store and serve the films in the <a href="https://flixz.com">flixz.com</a> catalog. It holds encrypted
 pieces, not the catalog. Only AE Laboratories publishes
 there, and <span class="mono">-writers</span> in the command below names its two addresses, the only ones that may store pieces on your node. That also means everyone knows who published each film, so this network can't show whether
-silt hides a publisher among many. Its nodes keep logs that include your IP address for 30 days.</p>
+silt hides a publisher among many. It takes no outside validators.</p>
+<p><b>Others can see which films your node holds.</b> The pieces are encrypted, but every film's link is public, so anyone
+can work out which films they belong to. They can connect that to your IP address. We treat these films as public domain in the United States, or they have a Creative
+Commons license. Some are still under copyright in other countries, including in the EU. Check the rules where your node runs.</p>
+<h3 id="your-data">What we record about you</h3>
+<p>When your node talks to ours, our logs can record its IP address, its node ID, the pieces it asks for or holds, and when.
+AE Laboratories (Andrew Edmond, sole proprietor) is responsible for that record. We use it to run the network, find faults and stop abuse, which is
+our legitimate interest. We keep the logs for 30 days and give them to nobody else unless the law requires it.</p>
+<p>The logs are in the United States, on servers that we rent from Google and Oracle. Both companies are certified under the
+<a href="https://www.dataprivacyframework.gov/list">EU-US Data Privacy Framework</a> and its UK extension.</p>
+<p>You can ask for a copy, a correction, deletion or a limit on its use, or object: write to <a href="mailto:andrew@silthq.com">andrew@silthq.com</a>. In the EU or
+the UK you can also complain to your data protection authority. Other people's nodes see your IP address too, and we don't control what they keep.</p>
+<h3 id="flixz-command">The command</h3>
 <p>This network was created before silt's current storage bonds, so it needs an older build. Go 1.26.5 or newer builds it. Keep it in its own
 directory:</p>
 <pre class="code">git clone https://github.com/nerolabs/silt silt-flixz && cd silt-flixz

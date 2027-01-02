@@ -34,6 +34,7 @@ services:
     entrypoint: ["entry.sh", "4001"]
     command:
       - -id-seed=1
+      - -id-seed-insecure
       - -listen=0.0.0.0:4001
       - -serve-registry=0.0.0.0:4003
       - -store=/data
@@ -50,6 +51,7 @@ services:
     entrypoint: ["entry.sh", "4001"]
     command: &holder_cmd
       - -id-seed=21
+      - -id-seed-insecure
       - -listen=0.0.0.0:4001
       - -store=/data
       - -capacity=2G
@@ -67,6 +69,7 @@ services:
     entrypoint: ["entry.sh", "4001"]
     command:
       - -id-seed=22
+      - -id-seed-insecure
       - -listen=0.0.0.0:4001
       - -store=/data
       - -capacity=2G
@@ -84,6 +87,7 @@ services:
     entrypoint: ["entry.sh", "4001"]
     command:
       - -id-seed=23
+      - -id-seed-insecure
       - -listen=0.0.0.0:4001
       - -store=/data
       - -capacity=2G
@@ -107,6 +111,7 @@ services:
     entrypoint: ["entry.sh", "4001"]
     command:
       - -id-seed=24
+      - -id-seed-insecure
       - -listen=0.0.0.0:4001
       - -store=/data
       - -capacity=2G
@@ -130,6 +135,7 @@ services:
     entrypoint: ["entry.sh", "4001"]
     command:
       - -id-seed=25
+      - -id-seed-insecure
       - -listen=0.0.0.0:4001
       - -store=/data
       - -capacity=2G
@@ -150,6 +156,7 @@ services:
     entrypoint: ["entry.sh", "4001"]
     command:
       - -id-seed=30
+      - -id-seed-insecure
       - -listen=0.0.0.0:4001
       - -store=/data
       - -capacity=2G
