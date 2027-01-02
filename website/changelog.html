@@ -32,6 +32,11 @@
 
   <h2>2 January 2027</h2>
   <ul>
+    <li><b>Large downloads finish.</b> <code>silt swarm get</code> and the library page used to gather a whole file first. A 1 GB film
+      needed more than 1.5 GB of memory, and the download stopped after about six minutes even while pieces were arriving. Both now fetch, check and
+      write a slice at a time. On a 2 GB machine, a 1 GB film used 154 MB of memory.</li>
+    <li><b>Playing a large file waits less.</b> A node now remembers for five minutes who holds a file's pieces, instead of asking again for every
+      slice. On the flixz network, a typical 1 MB read went from 0.89 to 0.34 seconds.</li>
     <li><b>A new founding charter.</b> Every silt network starts with <a href="https://github.com/nerolabs/silt/blob/main/core/genesis/manifesto.txt">the same
       file</a>. The old text called pieces anonymous, said that files last forever, and called the network audited. The new one says what silt does and what is
       still unproved. Networks that already exist keep the old text, so a build from this version on can't join them.</li>

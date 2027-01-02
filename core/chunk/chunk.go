@@ -80,8 +80,24 @@ func SplitEach(r io.Reader, chunkSize int, fn func(frame []byte) error) error {
 // writes nothing for it. A full or partial frame after a short one is an error rather
 // than a silent truncation, as is any other inconsistency.
 func Join(w io.Writer, frames [][]byte) error {
-	ended := false // a frame shorter than its room has been seen: only empty frames may follow
-	for i, frame := range frames {
+	return NewJoiner(w).Add(frames)
+}
+
+// Joiner is Join for a stream that arrives in runs of frames, so a large file is never whole in
+// memory. It holds the run to the same rules across calls as Join does across one list.
+type Joiner struct {
+	w     io.Writer
+	next  int  // the index of the next frame, for errors
+	ended bool // a frame shorter than its room has been seen: only empty frames may follow
+}
+
+func NewJoiner(w io.Writer) *Joiner { return &Joiner{w: w} }
+
+// Add writes the next frames' content.
+func (j *Joiner) Add(frames [][]byte) error {
+	for _, frame := range frames {
+		i := j.next
+		j.next++
 		if len(frame) < MinChunkSize {
 			return fmt.Errorf("%w: frame %d is %d bytes", ErrBadFrame, i, len(frame))
 		}
@@ -90,13 +106,13 @@ func Join(w io.Writer, frames [][]byte) error {
 		if n > payloadSize {
 			return fmt.Errorf("%w: frame %d claims %d payload bytes, has room for %d", ErrBadFrame, i, n, payloadSize)
 		}
-		if ended && n != 0 {
+		if j.ended && n != 0 {
 			return fmt.Errorf("%w: frame %d carries %d bytes after the content ended", ErrBadFrame, i, n)
 		}
 		if n < payloadSize {
-			ended = true
+			j.ended = true
 		}
-		if _, err := w.Write(frame[HeaderSize : HeaderSize+n]); err != nil {
+		if _, err := j.w.Write(frame[HeaderSize : HeaderSize+n]); err != nil {
 			return err
 		}
 	}

@@ -204,3 +204,66 @@ func TestTheManifestCacheIsBoundedByBytes(t *testing.T) {
 		t.Fatal("a manifest larger than the whole budget was cached")
 	}
 }
+
+// TestALaterRangeAsksNobodyWhoHoldsIt: a second read in a column already looked up goes straight to
+// its holder, and once the remembered answer has expired the column is looked up again.
+func TestALaterRangeAsksNobodyWhoHoldsIt(t *testing.T) {
+	r := newNetgetRig(t)
+	nd, _ := rangeConsumer(r, 3995)
+	payload := r.m.ChunkSize - chunk.HeaderSize
+	read := func(frame int) int {
+		before := nd.Stats.RangeHolderLookups
+		off := int64(frame)*payload + 5
+		if got := r.getRange(t, nd, off, 50); !bytes.Equal(got, r.data[off:off+50]) {
+			t.Fatalf("the range in frame %d came back wrong", frame)
+		}
+		return nd.Stats.RangeHolderLookups - before
+	}
+	if n := read(3); n != 1 {
+		t.Fatalf("CONTROL: the first read of a column made %d lookups, want 1", n)
+	}
+	if n := read(3 + r.m.K); n != 0 { // the same column, the next stripe
+		t.Fatalf("a second read of the same column made %d lookups, want 0", n)
+	}
+	r.sched.AfterFunc(holderCacheTTL+ports.Second, func() {})
+	r.sched.Run()
+	if n := read(3); n != 1 {
+		t.Fatalf("a read after the remembered holders expired made %d lookups, want 1", n)
+	}
+}
+
+// TestARangeLooksAgainWhenTheRememberedHolderIsGone: the piece moved to another node. The holder
+// this reader remembers no longer has it, so the read looks the column up again and is exact,
+// without falling back to parity.
+func TestARangeLooksAgainWhenTheRememberedHolderIsGone(t *testing.T) {
+	r := newNetgetRig(t)
+	nd, _ := rangeConsumer(r, 3996)
+	payload := r.m.ChunkSize - chunk.HeaderSize
+	off := 3*payload + 5
+	r.getRange(t, nd, off, 50)
+	key := colKey(r.h.Root, 3)
+	if len(nd.holders.get(key, nd.clock.Now())) == 0 {
+		t.Fatal("CONTROL: the first read remembered no holder")
+	}
+	nd.holders.put(key, []ports.NodeID{r.nodes[2].ID()}, nd.clock.Now())
+	if ok, _ := r.nodes[2].Store().Has(bg(), r.m.ChunkIDs()[3]); ok {
+		t.Fatal("CONTROL: the stand-in holder has the piece after all")
+	}
+	lookups, parity := nd.Stats.RangeHolderLookups, nd.Stats.ParityColumnLookups
+	if got := r.getRange(t, nd, off, 50); !bytes.Equal(got, r.data[off:off+50]) {
+		t.Fatal("the range came back wrong")
+	}
+	if nd.Stats.RangeHolderLookups != lookups+1 || nd.Stats.ParityColumnLookups != parity {
+		t.Fatalf("lookups +%d, parity +%d; want one new lookup and no parity", nd.Stats.RangeHolderLookups-lookups, nd.Stats.ParityColumnLookups-parity)
+	}
+}
+
+func TestTheHolderCacheIsBounded(t *testing.T) {
+	var c holderCache
+	for i := 0; i < holderCacheEntries+10; i++ {
+		c.put(ports.HashBytes([]byte{byte(i), byte(i >> 8)}), []ports.NodeID{{1}}, 0)
+	}
+	if len(c.byKey) != holderCacheEntries || len(c.order) != holderCacheEntries {
+		t.Fatalf("the cache holds %d keys (%d in order), want %d", len(c.byKey), len(c.order), holderCacheEntries)
+	}
+}

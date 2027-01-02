@@ -69,6 +69,77 @@ func (c *manifestCache) put(h link.Handle, m *manifest.Manifest) {
 	c.bytes += size
 }
 
+// holderCache remembers who holds each column a ranged read asked about. A file has a fixed, small
+// number of columns, and a player reads it a megabyte at a time, so every read asked all of a
+// column's nearest nodes again who holds it, and each answer carries several signed records of
+// about 4 KB. Measured on a seven-node network 57 ms away: 0.5-0.9 s of a 1 MB read went on those
+// questions, before any of the file moved.
+//
+// It is a shortcut, never an authority: a piece none of the remembered holders sends is looked up
+// again (fetchColumnRemembered), and every piece is checked against its hash as before.
+const (
+	holderCacheEntries = 4096
+	holderCacheTTL     = 5 * 60 * ports.Second
+)
+
+type holderCache struct {
+	byKey map[ports.Hash]holderEntry
+	order []ports.Hash // oldest first, one per key in byKey
+}
+
+type holderEntry struct {
+	holders []ports.NodeID
+	until   ports.Time
+}
+
+func (c *holderCache) get(key ports.Hash, now ports.Time) []ports.NodeID {
+	e, ok := c.byKey[key]
+	if !ok || now >= e.until {
+		return nil
+	}
+	return e.holders
+}
+
+func (c *holderCache) put(key ports.Hash, holders []ports.NodeID, now ports.Time) {
+	if c.byKey == nil {
+		c.byKey = map[ports.Hash]holderEntry{}
+	}
+	if _, ok := c.byKey[key]; !ok {
+		for len(c.order) >= holderCacheEntries {
+			delete(c.byKey, c.order[0])
+			c.order = c.order[1:]
+		}
+		c.order = append(c.order, key)
+	}
+	// An empty answer is stored as already expired: it replaces a stale one and is never used.
+	c.byKey[key] = holderEntry{holders: holders, until: now.Add(holderCacheTTL)}
+}
+
+// fetchColumnRemembered is fetchColumn for a ranged read: it tries the holders the last lookup of
+// this column found, and looks the column up only when there are none or they don't send a piece.
+func (n *Node) fetchColumnRemembered(root ports.Hash, col int, ids []ports.ChunkID, done func()) {
+	key := colKey(root, col)
+	lookup := func(ids []ports.ChunkID) {
+		n.Stats.RangeHolderLookups++
+		n.resolveProviders(key, func(provs []ports.NodeID) {
+			n.holders.put(key, provs, n.clock.Now())
+			n.fetchEach(ids, provs, func([]ports.ChunkID) { done() })
+		})
+	}
+	known := n.holders.get(key, n.clock.Now())
+	if len(known) == 0 {
+		lookup(ids)
+		return
+	}
+	n.fetchEach(ids, known, func(missing []ports.ChunkID) {
+		if len(missing) == 0 {
+			done()
+			return
+		}
+		lookup(missing)
+	})
+}
+
 // NetGetRange writes bytes [off, off+length) of the file h names to w, length clamped to the
 // file's end, pulling from the network only the chunks that range covers (pipeline.ReadRange
 // judges and decrypts them). A covered chunk that cannot be fetched is rebuilt from its own
@@ -187,7 +258,8 @@ func (n *Node) netGetRange(m *manifest.Manifest, h link.Handle, off, length int6
 		return
 	}
 
-	// fetchByColumn pulls leaves grouped by their column — one provider lookup per column.
+	// fetchByColumn pulls leaves grouped by their column — at most one provider lookup per column,
+	// and none while the holders found by an earlier read still answer.
 	fetchByColumn := func(leaves []int, after func()) {
 		byCol := map[int][]ports.ChunkID{}
 		leafIDs := m.Leaves()
@@ -212,7 +284,7 @@ func (n *Node) netGetRange(m *manifest.Manifest, h link.Handle, off, length int6
 		// waits for its slowest column, not for the sum of them.
 		pending := len(cols)
 		for _, c := range cols {
-			n.fetchColumn(h.Root, c, byCol[c], func([]ports.ChunkID) {
+			n.fetchColumnRemembered(h.Root, c, byCol[c], func() {
 				if pending--; pending == 0 {
 					after()
 				}

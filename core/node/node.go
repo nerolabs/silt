@@ -413,6 +413,8 @@ type Stats struct {
 	// ShardsPlaced counts every placement a Distribute landed: a publish's progress, which a
 	// client watches so a large upload is bounded by stalling, not by its size.
 	ShardsPlaced int64
+	// PiecesPulled counts every piece fetched from another node and kept: a download's progress.
+	PiecesPulled int64
 	// WorkingSetOverflow counts fetched pieces held in memory because the pledge was full
 	// (workingset.go). A node that counts these is fetching with no room in its pledge.
 	WorkingSetOverflow int
@@ -447,6 +449,9 @@ type Stats struct {
 	// not the object; gates assert them.
 	ParityColumnLookups int
 	ParityShardsPulled  int
+	// RangeHolderLookups counts the provider lookups ranged reads made: one per column while its
+	// remembered holders answer, not one per read.
+	RangeHolderLookups int
 	// BountyBaseZero: repair releases whose bounty base was ZERO for
 	// the object's geometry — below one credit of fetch, on whichever byte quantity
 	// credit.RepairBountyBase prices — a bounty silently OFF, named loudly here and in
@@ -1074,6 +1079,8 @@ type Node struct {
 	heldKeysLen int
 	// manifests holds recently opened manifests for ranged reads (NetGetRange).
 	manifests manifestCache
+	// holders remembers the holders ranged reads found, per column.
+	holders holderCache
 	// Prepaid publish credits (M0 privacy D3 / F4). A token request may
 	// carry a prepaid credit this issuer verifies and marks spent INSTEAD OF
 	// charging the requester's durable identity — so the per-publish fee no
