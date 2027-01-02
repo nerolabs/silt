@@ -197,6 +197,10 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	//	 representativeParams sets it. The paramless genesis, and every genesis that names no
 	//	 validator (every objective network's), are unchanged: key 34 is omitted.
 	//
+	//	7111dcf3…4858 -> 358b11c6…303a, and the paramless c4d38e6d…9dc6 -> 365696e5…9289, 2027-01-02:
+	//	 the founding charter's text was rewritten, so its root, link and manifest chunk all move.
+	//	 BOTH literals move: an ENTRY change, not a params change.
+	//
 	// WHY IT IS PAID ONCE PER MOVE. Block.Hash covers Params and (*Chain).ChainID is
 	// blocks[0].Hash, so every field added here — and every byte of every Entry — re-mints
 	// every genesis and re-runs the graded set. Era 4 is open, no live network exists, and the
@@ -208,8 +212,8 @@ func TestTheParamsCarryingGenesisHashIsPinned(t *testing.T) {
 	// commitment are inside a sealed blob that no block field describes. A genesis-hash change
 	// and a block-format change have different prices; all three of these are the first kind.
 	const (
-		wantParamless  = "c4d38e6d35a294c0f11479a6b02ecb0d6cd4c4ce65f34d2a611b045784789dc6"
-		wantWithParams = "7111dcf329812da5c27641201abb76e0b106ea53d5a6e6c5407a45eefd554858"
+		wantParamless  = "365696e5092d5a8e6723af6a7f5859a211fd64dd82d1399bb44badce60819289"
+		wantWithParams = "358b11c6d9c6c9e20c4025f43ef72432a238b7655ca9b0a82301aad50183303a"
 	)
 	p := representativeParams()
 	withParams, _, _, err := genesis.Build(memstore.New(), &p)
