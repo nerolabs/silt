@@ -52,8 +52,9 @@ branch is protected to enforce both.
 
 ## Releasing
 
-A release is a tag `v…` on `main`. Pushing the tag builds the binaries and
-publishes them as a GitHub release. The release commit does three things:
+A release is a tag `v…` on `main`. Pushing the tag runs the whole test suite
+and checks that the binaries build. It publishes none: silt is built from source. The
+release commit does three things:
 
 1. **Raise `Number`** in `core/release/release.go` by one. Nodes compare it with a
    network's minimum-version notice.
