@@ -155,10 +155,12 @@ fetch and serve them. Only AE Laboratories publishes to it, and it takes no outs
 replaces it [will](FLIXZ-NETWORK.md).
 
 **What AE Laboratories records about you.** When your node talks to ours, our logs can record its IP address, its node
-ID, the pieces it asks for or holds, and when. AE Laboratories is responsible for that record. We use it to run the
-network, find faults and stop abuse, which is our legitimate interest. We keep the logs for 30 days. They are on servers
-we rent from Google and Oracle, and we give them to nobody else unless the law requires it. You can ask for a copy, ask us to
-delete it, or object: write to andrew@silthq.com. In the EU or the UK you can also complain to your data protection
+ID, the pieces it asks for or holds, and when. AE Laboratories (Andrew Edmond, sole proprietor) is
+responsible for that record. We use it to run the network, find faults and stop abuse, which is our legitimate interest.
+We keep the logs for 30 days and give them to nobody else unless the law requires it. They are in the United States, on
+servers we rent from Google and Oracle. Both companies are certified under the
+[EU-US Data Privacy Framework](https://www.dataprivacyframework.gov/list) and its UK extension. You can ask for a copy, a
+correction, deletion or a limit on its use, or object: write to andrew@silthq.com. In the EU or the UK you can also complain to your data protection
 authority. Other people's nodes see your IP address too, and we don't control what they keep.
 
 Its genesis predates stacked bonds, so join it with silt built at commit
