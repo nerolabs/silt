@@ -32,8 +32,7 @@ There is no bug bounty.
 - The three claims in `ADVERSARY.md`, attacked any way you can construct.
 - The `silt` node, daemon, CLI and web UI in this repository.
 
-Supported versions: the latest release, and `main`. The test network that stores the films of
-flixz.com runs an older build; report a problem you find there too.
+Supported versions: the latest release, and `main`.
 
 Out of scope: denial of service by volume alone, attacks that need control of the victim's
 machine, and findings in third-party dependencies without a path through silt (report those
@@ -42,7 +41,7 @@ upstream).
 ## Safe harbour
 
 If you act in good faith and follow this policy, we consider your research authorised, and we will not take or support legal
-action against you for it. That covers your own nodes, a local test network, and AE Laboratories' test networks within
+action against you for it. That covers your own nodes, a local test network, and AE Laboratories' flixz network within
 the rules below. It can't cover other people's nodes: only their operators can give you permission. If in doubt, ask first through the
 private report.
 
@@ -50,14 +49,14 @@ A network you start yourself is the place to attack silt: you control every node
 attack consensus, bonds and takedowns as hard as you like. See
 [`docs/NETWORKS.md`](docs/NETWORKS.md).
 
-AE Laboratories runs a public test network for flixz.com, and plans to replace it with the one in
-[`docs/FLIXZ-NETWORK.md`](docs/FLIXZ-NETWORK.md). The same rules cover both. This testing is welcome:
+AE Laboratories runs a public network for flixz.com, described in
+[`docs/FLIXZ-NETWORK.md`](docs/FLIXZ-NETWORK.md). This testing is welcome on it:
 
 - joining it, fetching from it and serving what you fetched;
 - reading its chain and checking every claim you can from what it sends you;
 - sending malformed or unexpected messages to AE Laboratories' nodes, at no more than 10 a second in all.
 
-On these networks, do not:
+On that network, do not:
 
 - flood it or degrade it for other people (denial of service);
 - try to store, publish or link illegal or harmful content;
