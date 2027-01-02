@@ -68,7 +68,8 @@ surveillance itself.
 - show that some field silt commits or transmits carries a durable identifier of the publisher;
 - show that the blind-token construction admits forgery, double-spend, or de-blinding by the issuer.
   It is RSA full-domain-hash blind signing (Chaum, 1982) with the input checks of RFC 9474,
-  implemented in this repository on Go's `math/big` rather than taken from an audited library. It
+  implemented in this repository on Go's `math/big`, with the private-key exponentiation on the
+  constant-time `filippo.io/bigmod`, rather than taken from an audited library. It
   has not been audited. Forging a token means breaking RSA, which a large quantum computer could do.
 
 **Where the mechanism lives.** `core/blindtoken/` (the blind signature and its domain separation),

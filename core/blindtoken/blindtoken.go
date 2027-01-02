@@ -29,6 +29,8 @@ import (
 	"io"
 	"math/big"
 	"sync/atomic"
+
+	"filippo.io/bigmod"
 )
 
 // v2 BINDS THE NETWORK: the signed message is chainID ‖ serial (chainBoundMsg). A v1 token named
@@ -353,11 +355,13 @@ func blindD(rng io.Reader, pub *rsa.PublicKey, msg []byte, domain string) (blind
 // (core/node/demandkeys.go demandDedupKey), so that was a dedup bypass: a
 // requester could re-present a re-encoded blind and be charged again for an
 // issuance the issuer had already settled.
-// 2. RANDOM BLINDING of the private operation. Go's math/big documents that Exp "is
-// Not a cryptographically constant-time operation", and Go's own crypto/rsa blinds
-// every private-key op for this reason. CLIENT-side blinding does not help the
-// ISSUER: the client chose r and knows m, so it knows the exact modexp input. rng
-// is injected — core touches no ambient randomness (internal/depcheck).
+// 2. CONSTANT-TIME, AND BLINDED. The private exponentiation runs on filippo.io/bigmod, the
+// re-exported arithmetic behind Go's own crypto/rsa: its timing and its memory accesses do not
+// depend on the exponent or the primes. math/big would leak both (an exponent-indexed power
+// table, and a data-dependent final subtraction). The input is blinded as well, so the value
+// the exponentiation consumes is unknown to the caller. CLIENT-side blinding does not help the
+// ISSUER: the client chose r and knows m. rng is injected — core touches no ambient randomness
+// (internal/depcheck).
 // 3. VERIFY-AFTER-SIGN. s^e == b mod N before the signature is released, the
 // Boneh-DeMillo-Lipton fault-attack countermeasure Go pairs with CRT in
 // decryptAndCheck. It is also a free correctness check on our own signer.
@@ -373,24 +377,8 @@ func blindD(rng io.Reader, pub *rsa.PublicKey, msg []byte, domain string) (blind
 //
 // The WIRE FORMAT is unchanged: the returned bytes are s.Bytes, exactly as before.
 //
-// DECLARED RESIDUAL — A LOCAL CACHE CHANNEL, WITH A DEPLOYMENT ASSUMPTION (crypto
-// Blinding closes the REMOTE channel: Go's expNNMontgomery
-// ends in a data-dependent conditional subtraction (math/big nat.go), which is
-// Schindler's extra-reduction oracle and the one Brumley-Boneh exploited over a network.
-// It does NOT close the other one. expNNMontgomery uses a fixed 4-bit window and indexes
-// its power table at powers[yi>>(_W-n)] — an EXPONENT-dependent memory access. D is
-// constant across calls, so blinding cannot hide it, and a local attacker sharing the
-// L1/L2 cache can recover D bits (Percival 2005; Yarom-Falkner FLUSH+RELOAD).
-//
-// THIS IS UNFIXABLE IN GO AND IT IS NOT SILT-SPECIFIC. Go 1.26's crypto/rsa moved
-// private-key operations off math/big onto the constant-time fips140/bigmod, but the
-// stdlib exports NO raw RSA private operation, so every blind-signature implementation
-// in Go must use math/big — including Cloudflare's CIRCL blindrsa, the reference Go
-// implementation of RFC 9474, which carries the identical residual.
-//
-// So it is carried as a DEPLOYMENT ASSUMPTION rather than a code fix: DO NOT RUN A
-// DEMAND ISSUER ON A HOST WITH UNTRUSTED CO-TENANTS SHARING ITS CPU CACHE. Recorded for
-// operators and for auditors
+// WHAT STAYS ON math/big: the blinding factor, its inverse, and the final unblinding. They touch
+// a fresh random u for each signature, and never D, P or Q.
 func SignBlinded(rng io.Reader, priv *rsa.PrivateKey, blinded []byte) ([]byte, error) {
 	if priv == nil || priv.N == nil {
 		return nil, fmt.Errorf("%w: nil private key", ErrBadPubKey)
@@ -419,7 +407,10 @@ func SignBlinded(rng io.Reader, priv *rsa.PrivateKey, blinded []byte) ([]byte, e
 	}
 	bb := new(big.Int).Mul(b, new(big.Int).Exp(u, e, priv.N))
 	bb.Mod(bb, priv.N)
-	s := privateExp(priv, bb)
+	s, err := privateExp(priv, bb)
+	if err != nil {
+		return nil, err
+	}
 	s.Mul(s, uInv)
 	s.Mod(s, priv.N)
 	// Verify-after-sign. A fault in the modexp (or a corrupt key) must not leave the
@@ -430,22 +421,79 @@ func SignBlinded(rng io.Reader, priv *rsa.PrivateKey, blinded []byte) ([]byte, e
 	return s.Bytes(), nil
 }
 
-// privateExp returns c^D mod N for c in [0, N). With the key's CRT values it
-// computes c^Dp mod P and c^Dq mod Q and recombines them by Garner's formula,
-// m2 + Q·((m1 − m2)·Qinv mod P); without them it falls back to one full-size Exp.
-func privateExp(priv *rsa.PrivateKey, c *big.Int) *big.Int {
+// privateExp returns c^D mod N for c in [0, N), in constant time with respect to the key.
+// With the key's CRT values it computes m1 = c^Dp mod P and m2 = c^Dq mod Q and recombines
+// them by Garner's formula, m2 + Q·((m1 − m2)·Qinv mod P); without them it falls back to one
+// full-size exponentiation.
+func privateExp(priv *rsa.PrivateKey, c *big.Int) (*big.Int, error) {
+	n, err := oddModulus(priv.N)
+	if err != nil {
+		return nil, err
+	}
+	cN, err := bigmod.NewNat().SetBytes(c.FillBytes(make([]byte, n.Size())), n)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrSignFault, err)
+	}
 	pc := priv.Precomputed
 	if len(priv.Primes) != 2 || pc.Dp == nil || pc.Dq == nil || pc.Qinv == nil {
-		return new(big.Int).Exp(c, priv.D, priv.N)
+		d, err := fixedBytes(priv.D, n.Size())
+		if err != nil {
+			return nil, err
+		}
+		return new(big.Int).SetBytes(bigmod.NewNat().Exp(cN, d, n).Bytes(n)), nil
 	}
-	p, q := priv.Primes[0], priv.Primes[1]
-	m1 := new(big.Int).Exp(new(big.Int).Mod(c, p), pc.Dp, p)
-	m2 := new(big.Int).Exp(new(big.Int).Mod(c, q), pc.Dq, q)
-	h := m1.Sub(m1, m2)
-	h.Mul(h, pc.Qinv)
-	h.Mod(h, p) // Euclidean: in [0, P) even when m1 < m2
-	h.Mul(h, q)
-	return h.Add(h, m2)
+	p, err := oddModulus(priv.Primes[0])
+	if err != nil {
+		return nil, err
+	}
+	q, err := oddModulus(priv.Primes[1])
+	if err != nil {
+		return nil, err
+	}
+	dp, err := fixedBytes(pc.Dp, p.Size())
+	if err != nil {
+		return nil, err
+	}
+	dq, err := fixedBytes(pc.Dq, q.Size())
+	if err != nil {
+		return nil, err
+	}
+	qinvBytes, err := fixedBytes(pc.Qinv, p.Size())
+	if err != nil {
+		return nil, err
+	}
+	qinv, err := bigmod.NewNat().SetBytes(qinvBytes, p)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrSignFault, err)
+	}
+	m1 := bigmod.NewNat().Exp(bigmod.NewNat().Mod(cN, p), dp, p)
+	m2 := bigmod.NewNat().Exp(bigmod.NewNat().Mod(cN, q), dq, q)
+	h := m1.Sub(bigmod.NewNat().Mod(m2, p), p).Mul(qinv, p)
+	// h < P and m2 < Q, so h·Q + m2 < N: the sums mod N below never wrap.
+	out := h.ExpandFor(n).Mul(q.Nat().ExpandFor(n), n).Add(m2.ExpandFor(n), n)
+	return new(big.Int).SetBytes(out.Bytes(n)), nil
+}
+
+// oddModulus prepares m for constant-time arithmetic. An even or missing modulus is no RSA key's,
+// and the exponentiation would panic on it.
+func oddModulus(m *big.Int) (*bigmod.Modulus, error) {
+	if m == nil || m.Sign() <= 0 || m.Bit(0) == 0 {
+		return nil, fmt.Errorf("%w: private key modulus", ErrBadPubKey)
+	}
+	mod, err := bigmod.NewModulus(m.Bytes())
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrBadPubKey, err)
+	}
+	return mod, nil
+}
+
+// fixedBytes encodes a secret value at a width that depends only on its modulus, so the number of
+// exponentiation steps does not reveal the value's length.
+func fixedBytes(v *big.Int, size int) ([]byte, error) {
+	if v == nil || v.Sign() < 0 || v.BitLen() > size*8 {
+		return nil, fmt.Errorf("%w: private key value", ErrBadPubKey)
+	}
+	return v.FillBytes(make([]byte, size)), nil
 }
 
 // canonicalRep decodes a big-endian RSA representative and requires it to be in

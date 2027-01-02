@@ -27,10 +27,10 @@ func TestPrivateExpIsTheFullExponentiation(t *testing.T) {
 				c.SetInt64(0)
 			}
 			want := new(big.Int).Exp(c, priv.D, priv.N)
-			if got := privateExp(priv, c); got.Cmp(want) != 0 {
+			if got, err := privateExp(priv, c); err != nil || got.Cmp(want) != 0 {
 				t.Fatalf("key %d input %d: CRT result differs from c^D mod N", k, i)
 			}
-			if got := privateExp(&bare, c); got.Cmp(want) != 0 {
+			if got, err := privateExp(&bare, c); err != nil || got.Cmp(want) != 0 {
 				t.Fatalf("key %d input %d: the full-size fallback differs from c^D mod N", k, i)
 			}
 			if c.Sign() == 0 {
@@ -43,6 +43,33 @@ func TestPrivateExpIsTheFullExponentiation(t *testing.T) {
 			if new(big.Int).SetBytes(sig).Cmp(want) != 0 {
 				t.Fatalf("key %d input %d: SignBlinded returned a different signature", k, i)
 			}
+		}
+	}
+}
+
+// A malformed key is an error, never a panic: the constant-time exponentiation panics on an even
+// modulus, and a key file is outside input.
+func TestPrivateExpRefusesAMalformedKey(t *testing.T) {
+	good, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := big.NewInt(12345)
+	for name, spoil := range map[string]func(*rsa.PrivateKey){
+		"even N":       func(k *rsa.PrivateKey) { k.N = new(big.Int).Sub(k.N, big.NewInt(1)) },
+		"even P":       func(k *rsa.PrivateKey) { k.Primes[0] = new(big.Int).Sub(k.Primes[0], big.NewInt(1)) },
+		"nil Q":        func(k *rsa.PrivateKey) { k.Primes[1] = nil },
+		"oversized Dp": func(k *rsa.PrivateKey) { k.Precomputed.Dp = new(big.Int).Lsh(k.N, 1) },
+		"nil D": func(k *rsa.PrivateKey) {
+			k.D = nil
+			k.Precomputed = rsa.PrecomputedValues{}
+		},
+	} {
+		bad := *good
+		bad.Primes = append([]*big.Int(nil), good.Primes...)
+		spoil(&bad)
+		if _, err := privateExp(&bad, c); err == nil {
+			t.Errorf("%s: accepted", name)
 		}
 	}
 }
