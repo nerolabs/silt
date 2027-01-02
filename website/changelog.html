@@ -37,7 +37,19 @@
       new command.</li>
     <li><b>How a file's keys are made</b> is now on the <a href="/docs/cryptography#keys">Cryptography</a> page, with which code is silt's own.</li>
     <li><b>Corrected: what silt promises.</b> The README stated goals as results. It now says what silt is trying to do.</li>
-    <li><b>Security testing rules</b> now cover today's test network.</li>
+    <li><b>Security testing rules</b> now cover today's test network. They give a message rate, say what is off limits, and say that research
+      within the rules is authorised.</li>
+    <li><b>What we record about people who join</b> the flixz network is on the <a href="/docs/join#your-data">join page</a>, with what others can
+      see about your node.</li>
+    <li><b>Validators sign tokens in constant time.</b> The step that uses the signing key now takes the same time and touches the same
+      memory whatever the key is, so another program on the machine can't learn the key by watching. Signatures are unchanged.</li>
+    <li><b>The log has a limit, and is private.</b> <code>debug.log</code> keeps at most four files of 64 MiB, which only the account that runs
+      the node can read.</li>
+    <li><b>Limits for the personal node.</b> <code>silt client</code> now takes <code>-serve-rate</code>, <code>-serve-daily</code> and
+      <code>-writers</code>. Every node says at the start if it has no limit.</li>
+    <li><b>Changed: <code>-id-seed</code> stays on your own computer.</b> A node with a seeded identity refuses an address that others can reach,
+      because anyone can guess the seed. Throwaway test networks can add <code>-id-seed-insecure</code>.</li>
+    <li><b>Removed: a speed claim.</b> The FAQ gave publishing times without a report to check them against.</li>
   </ul>
 
   <h2>31 December 2026</h2>

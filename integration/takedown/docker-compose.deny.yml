@@ -9,6 +9,7 @@ services:
       - silt
       - daemon
       - -id-seed=1
+      - -id-seed-insecure
       - -listen=0.0.0.0:4001
       - -serve-registry=0.0.0.0:4003
       - -store=/data

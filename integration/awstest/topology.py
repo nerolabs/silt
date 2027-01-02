@@ -141,7 +141,7 @@ def main():
             # form at genesis without depending on address discovery over a fresh WAN mesh.
             persistent = ",".join(f'{nodes[v]["nodeid"]}@{nodes[v]["ip"]}:{SWARM_PORT}'
                                   for v in validators if v != name)
-            a = (f"daemon -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -validator -objective "
+            a = (f"daemon -id-seed-insecure -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -validator -objective "
                  f"-min-bond {min_bond} -min-bond-floor {min_floor} -mature-validators {n_val} "
                  f"-anchors {anchors} -attesters {attesters} -quorum {quorum} "
                  f"-persistent-peers {persistent} "
@@ -149,26 +149,26 @@ def main():
             a += f" -serve-registry 0.0.0.0:{REGISTRY_PORT}" if name == boot else f" -bootstrap {bootstrap}"
             return a
         if role == "storage":
-            return f"daemon -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} -capacity 5G"
+            return f"daemon -id-seed-insecure -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} -capacity 5G"
         if role == "registry":
-            return f"daemon -id-seed {n['seed']} -store {STORE} -log info -registry-only -serve-registry 0.0.0.0:{REGISTRY_PORT}"
+            return f"daemon -id-seed-insecure -id-seed {n['seed']} -store {STORE} -log info -registry-only -serve-registry 0.0.0.0:{REGISTRY_PORT}"
         if role == "relay":
-            return (f"daemon -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} "
+            return (f"daemon -id-seed-insecure -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} "
                     f"-relay 0.0.0.0:{RELAY_PORT} -capacity 5G")
         if role == "fetcher":
-            return f"daemon -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} -capacity 2G"
+            return f"daemon -id-seed-insecure -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} -capacity 2G"
         if role == "natted":
-            return f"daemon -id-seed {n['seed']} {common} -bootstrap {bootstrap} -relay-via {relay_ref} -capacity 2G"
+            return f"daemon -id-seed-insecure -id-seed {n['seed']} {common} -bootstrap {bootstrap} -relay-via {relay_ref} -capacity 2G"
         if role == "adversary":
             adv_attesters = ",".join(nodes[v]["nodeid"] for v in validators)
-            return (f"daemon -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} "
+            return (f"daemon -id-seed-insecure -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} "
                     f"-validator -objective -min-bond {min_bond} -min-bond-floor {min_floor} "
                     f"-mature-validators {n_val} -anchors {anchors} -attesters {adv_attesters} "
                     f"-quorum {quorum} -bond {bond} -bond-audit 30s -capacity 2G")
         if role == "sybil":
             syb_attesters = ",".join(nodes[s]["nodeid"] for s in sybils if s != name)
             att = f" -attesters {syb_attesters}" if syb_attesters else ""
-            return (f"daemon -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} "
+            return (f"daemon -id-seed-insecure -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} "
                     f"-validator -objective -min-bond {min_bond} -min-bond-floor {min_floor} "
                     f"-mature-validators {n_val} -anchors {anchors}{att} "
                     f"-quorum {syb_quorum} -bond {bond} -bond-audit 30s -capacity 2G -domain sybilnet")

@@ -47,7 +47,6 @@ import (
 	"github.com/nerolabs/silt/adapters/nodestore"
 	"github.com/nerolabs/silt/adapters/proofcache"
 	"github.com/nerolabs/silt/adapters/relay"
-	"github.com/nerolabs/silt/adapters/servestore"
 	"github.com/nerolabs/silt/adapters/tcpnet"
 	"github.com/nerolabs/silt/adapters/walltime"
 	"github.com/nerolabs/silt/core/blindtoken"
@@ -93,6 +92,7 @@ func cmdDaemon(args []string) error {
 	writersFlag := fs.String("writers", "", "comma-separated addresses or CIDRs (e.g. 203.0.113.7,10.0.0.0/8) that may WRITE to this node: store a piece, get a publish token, register a bond or issuer key, submit an entry, POST to its registry. Where the network's genesis names its token issuers, anyone may still register a bond, because a bond gives no way to publish there. Everyone else can still join, look up, fetch, sync the chain and serve what they hold — they cannot write. Empty (the default) lets every peer write. For a network that lets anyone read but only its operator publish")
 	registryRate := fs.Float64("registry-rate", 20, "requests per second the registry serves to one client IP, with a burst of twice that. Raise it when many publishers share an address (a carrier or office NAT), or for a load test whose few machines stand in for many publishers")
 	idSeed := fs.Int64("id-seed", 0, "derive the identity from a seed (default: persistent keyfile) — for scripted demos")
+	idSeedInsecure := fs.Bool("id-seed-insecure", false, "allow -id-seed on an address other computers can reach: anyone who guesses the seed has this node's private key. For throwaway test networks only")
 	care := fs.String("care", "", "comma-separated care links (siltcare:...) to repair — no decryption possible or needed")
 	repairInterval := fs.Duration("repair-interval", 60*time.Second, "how often a caretaker sweeps each -care'd root for lost shards (probe → reconstruct past the slack). A liveness cadence, not a security parameter — the repair-bounty legs stay structural at any setting. Lower it on a small/local swarm so repair (and the e2e proof) fires in seconds")
 	capacity := fs.String("capacity", "5G", "storage pledge, e.g. 2G, 500M (matches the client's default so the node contributes measurable, countable storage; \"\" = unlimited but doesn't count toward network storage)")
@@ -346,6 +346,11 @@ func cmdDaemon(args []string) error {
 
 	// Identity is a keypair: NodeID = SHA-256(public key), persisted so
 	// a daemon's reputation survives restarts.
+	if err := refuseSeededIdentity(*idSeed, *idSeedInsecure, map[string]string{
+		"-listen": *listen, "-advertise": *advertise, "-serve-registry": *serveRegistry, "-relay": *relayServe,
+	}); err != nil {
+		return err
+	}
 	var ident *identity.Identity
 	if *idSeed != 0 {
 		ident = identity.FromSeed(*idSeed)
@@ -798,31 +803,8 @@ func cmdDaemon(args []string) error {
 		return fmt.Errorf("-dht-address-reserve %d must be in [K/2, K] = [%d, %d] (research-verified floor; below K/2 the adversary owns a bucket majority for free via honest relays)", *dhtAddressReserve, (cfg.K+1)/2, cfg.K)
 	}
 	tr.SetAddressWidth(*dhtAddressWidth, 32)
-	if *serveRate != "" || *serveDaily != "" {
-		var rate, daily int64
-		var serr error
-		if *serveRate != "" {
-			if rate, serr = parseSize(*serveRate); serr != nil {
-				return fmt.Errorf("-serve-rate: %w", serr)
-			}
-		}
-		if *serveDaily != "" {
-			if daily, serr = parseSize(*serveDaily); serr != nil {
-				return fmt.Errorf("-serve-daily: %w", serr)
-			}
-		}
-		nd.SetServeLimits(rate, daily)
-		if daily > 0 {
-			// The day's served total is saved in the store, so a restart does not reset it.
-			if err := nd.SetServeDayStore(servestore.New(filepath.Join(*storeDir, "serve-day.json"))); err != nil {
-				return fmt.Errorf("-serve-daily: %w", err)
-			}
-		}
-		who := "every peer"
-		if *writersFlag != "" {
-			who = "peers outside -writers"
-		}
-		fmt.Printf("serve limits: %s per peer per second, %s per UTC day, for %s\n", orNone(*serveRate), orNone(*serveDaily), who)
+	if err := applyServeLimits(nd, *storeDir, *serveRate, *serveDaily, *writersFlag); err != nil {
+		return err
 	}
 	if ipRate, ierr := serveAddressRate(*serveIPRate, *serveRate); ierr != nil {
 		return ierr

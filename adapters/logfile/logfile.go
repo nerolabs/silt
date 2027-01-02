@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +31,11 @@ type Sink struct {
 	mu sync.Mutex
 	w  io.Writer
 	c  io.Closer
+
+	// Set by Open only: the file rotates when a line would take it past max.
+	path string
+	size int64
+	max  int64
 }
 
 var _ ports.Logger = (*Sink)(nil)
@@ -39,15 +45,62 @@ func New(w io.Writer, min ports.LogLevel) *Sink {
 	return &Sink{w: w, min: min, now: time.Now}
 }
 
-// Open appends to the file at path, creating it if needed.
+// MaxFileBytes and KeptFiles bound the disk a log can take: the live file plus KeptFiles older ones
+// (debug.log.1 is the newest), each at most MaxFileBytes. Older lines are deleted.
+const (
+	MaxFileBytes = 64 << 20
+	KeptFiles    = 3
+)
+
+// Open appends to the file at path, creating it if needed. Only the owner can read it: its lines
+// name the addresses of other people's nodes.
 func Open(path string, min ports.LogLevel) (*Sink, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
-		return nil, fmt.Errorf("logfile: %w", err)
+	s := &Sink{min: min, now: time.Now, path: path, max: MaxFileBytes}
+	if err := s.open(); err != nil {
+		return nil, err
 	}
-	s := New(f, min)
-	s.c = f
+	for i := 1; i <= KeptFiles; i++ {
+		_ = os.Chmod(s.old(i), 0o600) // absent is fine
+	}
 	return s, nil
+}
+
+func (s *Sink) old(i int) string { return fmt.Sprintf("%s.%d", s.path, i) }
+
+func (s *Sink) open() error {
+	f, err := os.OpenFile(s.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return fmt.Errorf("logfile: %w", err)
+	}
+	if err := f.Chmod(0o600); err != nil && runtime.GOOS != "windows" { // a file from an older build
+		f.Close()
+		return fmt.Errorf("logfile: %w", err)
+	}
+	st, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return fmt.Errorf("logfile: %w", err)
+	}
+	s.w, s.c, s.size = f, f, st.Size()
+	return nil
+}
+
+// rotate moves each file up one number, dropping the oldest, and starts a new one. Called with mu
+// held. If the move fails the log goes on in the same file: a log line never stops a node.
+func (s *Sink) rotate() {
+	s.c.Close()
+	for i := KeptFiles - 1; i >= 1; i-- {
+		_ = os.Rename(s.old(i), s.old(i+1))
+	}
+	_ = os.Rename(s.path, s.old(1))
+	if err := s.open(); err != nil {
+		s.w, s.c = io.Discard, nil
+		fmt.Fprintf(os.Stderr, "log: stopped, could not reopen %s: %v\n", s.path, err)
+		return
+	}
+	if s.size >= s.max { // the move failed: try again only after another full file's worth
+		s.size = 0
+	}
 }
 
 func (s *Sink) Enabled(l ports.LogLevel) bool { return l <= s.min }
@@ -74,8 +127,12 @@ func (s *Sink) Log(lvl ports.LogLevel, event string, kv ...any) {
 	}
 	b.WriteByte('\n')
 	s.mu.Lock()
-	s.w.Write([]byte(b.String()))
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	if s.max > 0 && s.c != nil && s.size > 0 && s.size+int64(b.Len()) > s.max {
+		s.rotate()
+	}
+	n, _ := s.w.Write([]byte(b.String()))
+	s.size += int64(n)
 }
 
 // Close flushes nothing (writes are unbuffered) but releases the file.

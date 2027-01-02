@@ -84,7 +84,8 @@ then on. It reads the file only at startup, so restart it after a change. Use th
 receive directly.
 
 A line that is not a root hash stops the node from starting, and the message names the line. If you
-paste a file's link, the message gives the root hash to write instead.
+paste a file's link, the message gives the root hash to write instead. The older build that today's flixz network needs
+doesn't do this: it skips a bad line without stopping, so check your list by hand there.
 
 ### Following curators
 
@@ -150,8 +151,15 @@ To report a security problem in the software itself, see [`SECURITY.md`](../SECU
 ## Joining the test network
 
 AE Laboratories' test network stores the films in the [flixz.com](https://flixz.com) catalog. Anyone may join it to
-fetch and serve them; only AE Laboratories publishes to it. Its nodes keep logs that include peers'
-IP addresses for 30 days.
+fetch and serve them. Only AE Laboratories publishes to it, and it takes no outside validators; the network that
+replaces it [will](FLIXZ-NETWORK.md).
+
+**What AE Laboratories records about you.** When your node talks to ours, our logs can record its IP address, its node
+ID, the pieces it asks for or holds, and when. AE Laboratories is responsible for that record. We use it to run the
+network, find faults and stop abuse, which is our legitimate interest. We keep the logs for 30 days. They are on servers
+we rent from Google and Oracle, and we give them to nobody else unless the law requires it. You can ask for a copy, ask us to
+delete it, or object: write to andrew@silthq.com. In the EU or the UK you can also complain to your data protection
+authority. Other people's nodes see your IP address too, and we don't control what they keep.
 
 Its genesis predates stacked bonds, so join it with silt built at commit
 `2ae72212169570070fb1c93dad64a9e50f965303`, which is known to join it. Current releases use
@@ -261,7 +269,8 @@ time it refuses it.
 
 ## Limiting what you serve
 
-Serving costs you bandwidth, and many cloud hosts bill for it. Three flags put a bound on
+**A node has no serving limit unless you set one.** Serving costs you bandwidth, and many cloud hosts bill for it. `silt daemon`
+prints its limits when it starts. Three flags put a bound on
 it. Each covers everything your node sends in bulk: pieces, chain sync and witnesses.
 
 - `-serve-rate 2M` limits how many bytes a second one peer identity can be served, averaged over a
@@ -283,6 +292,14 @@ allowance still finishes, a window at a time, as its allowance refills.
 With `-writers` set, the limits apply only to peers outside your writer list. Your own nodes, such
 as a website's gateway node, are never throttled. Without `-writers`, they apply to every peer.
 The node's status counts refusals (`stats.ServeRefusedRate`, `stats.ServeRefusedDaily`).
+
+`silt client` takes `-serve-rate`, `-serve-daily` and `-writers` too. It has no `-serve-ip-rate`.
+
+## The log
+
+`-log` writes to `debug.log` in the store. It names other people's nodes and their addresses, so only the account that
+runs the node can read it. At 64 MiB the file becomes `debug.log.1` and a new one starts. silt keeps three older files and
+deletes the rest. If you need a takedown's record for longer, copy its lines somewhere else.
 
 ## Updates
 

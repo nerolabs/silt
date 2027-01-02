@@ -41,9 +41,10 @@ upstream).
 
 ## Safe harbour
 
-Research done in good faith — on your own nodes, on a local test network, or on AE Laboratories'
-test networks within the rules below, without harming other people's data, nodes or privacy — is welcome, and we will not pursue it. If in doubt, ask first
-through the private report.
+If you act in good faith and follow this policy, we consider your research authorised, and we will not take or support legal
+action against you for it. That covers your own nodes, a local test network, and AE Laboratories' test networks within
+the rules below. It can't cover other people's nodes: only their operators can give you permission. If in doubt, ask first through the
+private report.
 
 A network you start yourself is the place to attack silt: you control every node, so you can
 attack consensus, bonds and takedowns as hard as you like. See
@@ -54,10 +55,15 @@ AE Laboratories runs a public test network for flixz.com, and plans to replace i
 
 - joining it, fetching from it and serving what you fetched;
 - reading its chain and checking every claim you can from what it sends you;
-- sending malformed or unexpected messages at a modest rate.
+- sending malformed or unexpected messages to AE Laboratories' nodes, at no more than 10 a second in all.
 
 On these networks, do not:
 
 - flood it or degrade it for other people (denial of service);
 - try to store, publish or link illegal or harmful content;
-- try to identify or track other people who join it.
+- try to identify or track other people who join it;
+- test a node that someone else runs.
+
+These are off limits everywhere: the websites silthq.com and flixz.com, AE Laboratories' cloud, email and
+GitHub accounts, logging in to its servers (SSH included), and tricking or pressuring people. If you come across a way in, stop
+and report it.

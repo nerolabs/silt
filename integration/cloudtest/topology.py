@@ -547,7 +547,7 @@ def main():
         if MEM_LIMIT:
             c = c.replace(MEM_LIMIT, f" -mem-limit {CAP_INSTANCE_MEM}", 1)
         peers = persistent or ",".join(f'{nodes[v]["nodeid"]}@{nodes[v]["ip"]}:{SWARM_PORT}' for v in validators)
-        return (f"daemon -id-seed {seed} {c} -advertise {ip}:{port} -bootstrap {bootstrap} "
+        return (f"daemon -id-seed-insecure -id-seed {seed} {c} -advertise {ip}:{port} -bootstrap {bootstrap} "
                 f"-validator -objective -min-bond {min_bond} -min-bond-floor {min_floor} "
                 f"-mature-validators {mature_bar}{margin_flag} -anchors {anchors} "
                 f"-attesters {','.join(cap_val_ids)} -persistent-peers {peers} "
@@ -573,7 +573,7 @@ def main():
             # proposer-initiated quorum can form on a fresh multi-region net.
             persistent = ",".join(f'{nodes[v]["nodeid"]}@{nodes[v]["ip"]}:{SWARM_PORT}'
                                   for v in validators if v != name)
-            a = (f"daemon -id-seed {n['seed']} {common_validator} -advertise {ip}:{SWARM_PORT} -validator -objective "
+            a = (f"daemon -id-seed-insecure -id-seed {n['seed']} {common_validator} -advertise {ip}:{SWARM_PORT} -validator -objective "
                  f"-min-bond {min_bond} -min-bond-floor {min_floor} -mature-validators {mature_bar}{margin_flag} "
                  f"-anchors {anchors} -attesters {attesters} -quorum {quorum} "
                  f"-persistent-peers {persistent} "
@@ -623,29 +623,29 @@ def main():
                 a += f" -ui 127.0.0.1:{FLOOR_UI_PORT}"   # the maintainers submit through val-a's API
             return a
         if role == "storage":
-            return f"daemon -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} -capacity 5G"
+            return f"daemon -id-seed-insecure -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} -capacity 5G"
         if role == "registry":
-            return f"daemon -id-seed {n['seed']} -store {STORE} -log {LOG_LEVEL} -registry-only -serve-registry 0.0.0.0:{REGISTRY_PORT}{DIAG}"
+            return f"daemon -id-seed-insecure -id-seed {n['seed']} -store {STORE} -log {LOG_LEVEL} -registry-only -serve-registry 0.0.0.0:{REGISTRY_PORT}{DIAG}"
         if role == "relay":
             # Under ECONOMY the relay is the repair JUDGE, a chain follower. It follows from boot: a
             # follower started mid-run is behind the retention horizon on a deep sheet, and validators
             # have pruned the gap, so it could never catch up without a checkpoint (field sheet
             # 5fc094d2-59498: judge stuck at h10, "behind the weak-subjectivity window").
             judge = f" -economy {follow_args}" if ECONOMY else ""
-            return (f"daemon -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} "
+            return (f"daemon -id-seed-insecure -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} "
                     f"-relay 0.0.0.0:{RELAY_PORT} -capacity 5G{judge}")
         if role == "fetcher":
-            return f"daemon -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} -capacity 2G"
+            return f"daemon -id-seed-insecure -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} -capacity 2G"
         if role == "natted":
             # un-dialable (no -advertise): must reach the swarm THROUGH the relay
-            return f"daemon -id-seed {n['seed']} {common} -bootstrap {bootstrap} -relay-via {relay_ref} -capacity 2G"
+            return f"daemon -id-seed-insecure -id-seed {n['seed']} {common} -bootstrap {bootstrap} -relay-via {relay_ref} -capacity 2G"
         if role == "adversary":
             # honest by default scenarios relaunch it with -equivocate/-forge-block/etc.
             # Same maturity/attester baseline as the honest validators so its only
             # difference is the injected red-team flag — otherwise the mismatched
             # config can perturb objective quorum math on a fresh network.
             adv_attesters = ",".join(nodes[v]["nodeid"] for v in validators)
-            return (f"daemon -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} "
+            return (f"daemon -id-seed-insecure -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} "
                     f"-validator -objective -min-bond {min_bond} -min-bond-floor {min_floor} "
                     f"-mature-validators {mature_bar}{margin_flag} -anchors {anchors} -attesters {adv_attesters} "
                     f"-quorum {quorum} -bond {bond} -bond-audit 30s -capacity 2G")
@@ -665,7 +665,7 @@ def main():
             mat_attesters = ",".join(nodes[v]["nodeid"] for v in validators)
             mat_persistent = ",".join(f'{nodes[v]["nodeid"]}@{nodes[v]["ip"]}:{SWARM_PORT}'
                                       for v in validators)
-            return (f"daemon -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} "
+            return (f"daemon -id-seed-insecure -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} "
                     f"-validator -objective -min-bond {min_bond} -min-bond-floor {min_floor} "
                     f"-mature-validators {mature_bar}{margin_flag} -anchors {anchors} -attesters {mat_attesters} "
                     f"-persistent-peers {mat_persistent} "
@@ -694,7 +694,7 @@ def main():
             att = f" -attesters {syb_attesters}" if syb_attesters else ""
             syb_persistent = ",".join(f'{nodes[v]["nodeid"]}@{nodes[v]["ip"]}:{SWARM_PORT}'
                                       for v in validators)
-            return (f"daemon -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} "
+            return (f"daemon -id-seed-insecure -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} "
                     f"-validator -objective -min-bond {min_bond} -min-bond-floor {min_floor} "
                     f"-mature-validators {mature_bar}{margin_flag} -anchors {anchors}{att} "
                     f"-persistent-peers {syb_persistent} "
@@ -709,7 +709,7 @@ def main():
             isl_attesters = ",".join(nodes[i]["nodeid"] for i in isl_others)
             isl_persistent = ",".join(f'{nodes[i]["nodeid"]}@{nodes[i]["ip"]}:{SWARM_PORT}'
                                       for i in isl_others)
-            a = (f"daemon -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} "
+            a = (f"daemon -id-seed-insecure -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} "
                  f"-validator -objective -min-bond {min_bond} -min-bond-floor {min_floor} "
                  f"-mature-validators 4 -anchors {island_anchors} -attesters {isl_attesters} "
                  f"-persistent-peers {isl_persistent} -quorum 1 "
@@ -734,7 +734,7 @@ def main():
         if role == "capnew":
             # An ordinary node at boot: the outbid row and the flood start their own
             # processes beside it, from the meta's cap_* argv.
-            return f"daemon -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} -capacity 1G{capgen}"
+            return f"daemon -id-seed-insecure -id-seed {n['seed']} {common} -advertise {ip}:{SWARM_PORT} -bootstrap {bootstrap} -capacity 1G{capgen}"
         if role == "natgw":
             return "NATGW"   # not a silt node — runs integration/nat/natgw.sh instead
         sys.exit(f"topology: unknown role {role} for {name}")

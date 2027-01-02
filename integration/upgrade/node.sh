@@ -48,6 +48,10 @@ fi
 # persisted chain to reload across the upgrade. -min-rep=0 = trusted (self-sign).
 [ "${VALIDATOR:-0}" = 1 ] && set -- "$@" -validator -quorum=0 -min-rep=0
 [ -n "$EXTRA" ]      && set -- "$@" $EXTRA
+# A seeded identity on a reachable address takes an explicit flag, in builds that have it.
+case "$EXTRA" in *-id-seed=*)
+  if "$BIN" daemon -h 2>&1 | grep -q -- '-id-seed-insecure'; then set -- "$@" -id-seed-insecure; fi ;;
+esac
 
 echo "[node] SILT_VERSION=$SILT_VERSION ROLE=${ROLE:-?} IP=$NODE_IP exec: $*"
 exec "$@"
