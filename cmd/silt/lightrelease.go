@@ -14,7 +14,7 @@ import (
 // releaseDate is the date of this release's commit. It is a source constant, never the build time:
 // building old source later must not extend the trust the release grants. The release commit sets
 // it (see the release checklist in CONTRIBUTING.md).
-var releaseDate = time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+var releaseDate = time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
 
 // launchTrustWindow is how long after releaseDate a light client of this release accepts heads
 // certified by a network's launch validators. Blocks carry no time, so a network's retired launch

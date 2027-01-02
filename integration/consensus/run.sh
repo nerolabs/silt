@@ -88,6 +88,9 @@ await_log() { # service pattern [timeout_s]
 # head height / head hash from `silt chain-status` read inside a container's store.
 head_height() { dc exec -T "$1" silt chain-status -store /data 2>/dev/null | awk '/head height/{print $3}'; }
 head_hash()   { dc exec -T "$1" silt chain-status -store /data 2>/dev/null | awk '/head hash/{print $3}'; }
+# Both from ONE chain-status call, as "height hash". Two calls can straddle a commit and
+# pair one block's hash with the next block's height.
+head_pair()   { dc exec -T "$1" silt chain-status -store /data 2>/dev/null | awk '/head height/{h=$3} /head hash/{x=$3} END{if (h!="" && x!="") print h, x}'; }
 
 echo "== build the silt binary on the host (linux/$(go env GOARCH)) and the image =="
 ( cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH="$(go env GOARCH)" go build -trimpath -o integration/consensus/silt ./cmd/silt ) \
@@ -305,8 +308,8 @@ if [ -n "$REORG_LINE" ]; then
 fi
 HC=""; hC=""
 for _ in $(seq 1 30); do
-  HC=$(head_hash valD); hC=$(head_height valD)
-  HAf=$(head_hash valA); hAf=$(head_height valA)
+  read -r hC HC <<<"$(head_pair valD)" || true
+  read -r hAf HAf <<<"$(head_pair valA)" || true
   [ -n "$HAf" ] && [ "$HAf" = "$HC" ] && break
   sleep 2
 done

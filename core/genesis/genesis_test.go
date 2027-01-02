@@ -66,14 +66,16 @@ func TestGenesisIsDeterministic(t *testing.T) {
 // room (2,168 B) instead of the exact 2,042. The 2026-12-05 move is the hybrid signatures: the
 // fixed public genesis key became an Ed25519 + ML-DSA-44 key, so the block's Proposer and
 // ProposerSig grew; the root and the manifest chunk ID stand, and only the block hash moves.
+// The 2027-01-02 move is the charter's text: the manifesto was rewritten (2,042 to 1,596 bytes), so all
+// three literals move. Networks minted before it keep the old text and its hashes.
 // From here the genesis hash moves ONLY by an
 // explicit, recorded decision; any drift turns this RED. ABLATION: set ManifestFrameBytes: 64 << 10 in
 // genesis.Options → RED on the manifest chunk ID and on the block hash, GREEN on the root.
 func TestGenesisBlockHashIsPinned(t *testing.T) {
 	const (
-		wantHash  = "c4d38e6d35a294c0f11479a6b02ecb0d6cd4c4ce65f34d2a611b045784789dc6"
-		wantRoot  = "f175832cfc9c3166dfcc4bf64071a54c2c3a620753ed4c11cfc265e96f9bc032"
-		wantChunk = "97c7f266460df3e34b8f1247a1c801c5aab6231525ba530577e1e73e24534726"
+		wantHash  = "365696e5092d5a8e6723af6a7f5859a211fd64dd82d1399bb44badce60819289"
+		wantRoot  = "e3f125d5606376febec8ae6791a71b6a6ec42491618e7b13bc07dbbf09acd024"
+		wantChunk = "a4620d2fce514403c82c9f88356a0a0943b341cd7d9b7ad2418cdf384aa964bf"
 	)
 	b, h, entry, err := genesis.Build(memstore.New(), nil)
 	if err != nil {

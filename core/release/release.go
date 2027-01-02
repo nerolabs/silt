@@ -7,4 +7,4 @@
 package release
 
 // Number is this build's release. It is raised by one in the commit that cuts a release.
-const Number uint32 = 2
+const Number uint32 = 3
