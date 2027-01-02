@@ -84,7 +84,8 @@ More messages and what they mean: <https://silthq.com/docs/troubleshooting>.
 ## Join flixz
 
 This is the test network that stores the films in the catalog at [flixz.com](https://flixz.com), run by AE Laboratories. Only AE Laboratories publishes to
-it, so a node there holds only its films. Tell the person that **its nodes keep logs with peers' IP addresses for 30 days.**
+it, and `-writers` names its two addresses, the only ones that may store pieces on the node. Keep that option: without it, this
+build lets any peer store there. Tell the person that **its nodes keep logs with peers' IP addresses for 30 days.**
 
 It predates silt's current storage bonds, so it needs an older build, in its own directory. Go 1.26.5 or newer builds it. Its
 tag is `98ba145dca81`. Ask the person about disk and daily data first, as in step 2, and change `2G` and `50G` to their answers:
@@ -96,12 +97,14 @@ go build -o silt ./cmd/silt
 nohup ./silt daemon -join -expect-network 98ba145dca81 \
   -store ./flixz-node -capacity 2G -serve-daily 50G \
   -listen 0.0.0.0:4001 -ui 127.0.0.1:8081 \
+  -writers 34.83.79.67,141.148.59.66 \
   -registry 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@https://34.83.79.67:4100 \
   -bootstrap 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@34.83.79.67:4001,8c40460b988f10ded0c3e99c32981d2cb8fc1b4bb4cea59f785b753a5f006951@34.83.79.67:4004 \
   > flixz.log 2>&1 &
 ```
 
-Check it as in step 3, with `flixz.log` as the log. The `join:` line must name `silt-experiment [98ba145dca81]`. The network's own nodes are at
+Check it as in step 3, with `flixz.log` as the log. The `join:` line must name `silt-experiment [98ba145dca81]`, and a
+`writers: only` line must name the two addresses. The network's own nodes are at
 <https://flixz.com/network>. Don't try to publish: this network refuses it.
 
 When you're done, follow [FEEDBACK.md](FEEDBACK.md).

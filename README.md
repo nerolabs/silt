@@ -211,34 +211,29 @@ Three properties shape everything else:
 
 silt is use-agnostic. Core carries zero meaning and takes zero position on use.
 
-## What silt promises
+## What silt is trying to do
 
-silt exists to **hold the privacy × accountability × Sybil trilemma** — to refuse to
-trade any corner away. We know of no deployed system in this space that holds all
-three; the ones we have studied give up one corner to keep the other two.
+silt tries to give **privacy, accountability and Sybil resistance together**, without giving up one to
+get the other two. That is the goal, not a result. Each of the three was broken once in testing, and the
+fixes have not been re-tested by anyone else; the table above has the details.
 
 - **Privacy.** silt is designed so a publish cannot be linked to the durable identity
-  that made it, and so no node keeps a record of who fetched what. It pursues
-  access-privacy to the metadata-layer limit the anonymity trilemma allows — not an
-  absolute guarantee: a serving node necessarily sees what it serves and to whom, while
-  serving, and nothing hides a node's IP address from its peers. These are claims under
-  test; their last results are in the table above.
+  that made it, and so no node keeps a record of who fetched what. silt is not an
+  anonymity network: it does no anonymous routing. A serving node sees what it serves and
+  to whom, while serving, and nothing hides a node's IP address from its peers.
 - **Accountability.** Genuinely harmful content can be removed by acting on a
   **hash**, never on an identity and never through a global switch. Takedown is
   pluralistic, curators are named, and every on-chain takedown is
   committed to an append-only transparency log with inclusion and consistency
   proofs. An operator's own local denylist is private to that node and is not logged.
-- **Sybil-resistance.** Standing cannot be cheaply forged. Identity is free and
-  pseudonymous; *influence* costs sustained, challenged, real work — and the
+- **Sybil-resistance.** silt is designed so that standing is expensive to forge. Identity is free and
+  pseudonymous; *influence* is meant to cost sustained, challenged, real work — and the
   publishing act is designed to stay cryptographically unlinkable from the bonded identity
   that did the work (a claim under test; see the red-team table above).
 
-This is **hold**, not **resolve**. It is not a claim to have solved a research
-problem all at once. It is a refusal to trade a corner away, and a design in which
-the corners co-mature: privacy is architectural from day one, accountability is
-content-level and reactive from day one, and Sybil-resistance is the corner that
-bootstraps — weakest on a young network, strengthening as real, sustained work
-accrues.
+The three don't start out equally strong. Privacy and accountability are built into the design from a
+network's first day. Sybil resistance is weakest on a young network, and is meant to strengthen as real,
+sustained work accrues.
 
 ### The bet, stated plainly
 

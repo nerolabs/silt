@@ -32,28 +32,31 @@ There is no bug bounty.
 - The three claims in `ADVERSARY.md`, attacked any way you can construct.
 - The `silt` node, daemon, CLI and web UI in this repository.
 
-Out of scope: denial of service by volume alone, attacks that need control of the reporter's own
+Supported versions: the latest release, and `main`. The test network that stores the films of
+flixz.com runs an older build; report a problem you find there too.
+
+Out of scope: denial of service by volume alone, attacks that need control of the victim's
 machine, and findings in third-party dependencies without a path through silt (report those
 upstream).
 
 ## Safe harbour
 
-Research done in good faith — on your own nodes or a local test network, without harming other
-people's data, nodes or privacy — is welcome, and we will not pursue it. If in doubt, ask first
+Research done in good faith — on your own nodes, on a local test network, or on AE Laboratories'
+test networks within the rules below, without harming other people's data, nodes or privacy — is welcome, and we will not pursue it. If in doubt, ask first
 through the private report.
 
 A network you start yourself is the place to attack silt: you control every node, so you can
 attack consensus, bonds and takedowns as hard as you like. See
 [`docs/NETWORKS.md`](docs/NETWORKS.md).
 
-AE Laboratories plans a new public demo network under flixz.com, described in
-[`docs/FLIXZ-NETWORK.md`](docs/FLIXZ-NETWORK.md). Once it runs, this testing is welcome on it:
+AE Laboratories runs a public test network for flixz.com, and plans to replace it with the one in
+[`docs/FLIXZ-NETWORK.md`](docs/FLIXZ-NETWORK.md). The same rules cover both. This testing is welcome:
 
 - joining it, fetching from it and serving what you fetched;
 - reading its chain and checking every claim you can from what it sends you;
 - sending malformed or unexpected messages at a modest rate.
 
-On the demo network, do not:
+On these networks, do not:
 
 - flood it or degrade it for other people (denial of service);
 - try to store, publish or link illegal or harmful content;

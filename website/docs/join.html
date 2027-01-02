@@ -117,7 +117,7 @@ your node's identity, and the bond belongs to that identity.</p>
 <h2 id="flixz">Join the flixz network</h2>
 <p>Your node helps to store and serve the films in the <a href="https://flixz.com">flixz.com</a> catalog. It holds encrypted
 pieces, not the catalog. Only AE Laboratories publishes
-there, so it holds no one else's files. That also means everyone knows who published each film, so this network can't show whether
+there, and <span class="mono">-writers</span> in the command below names its two addresses, the only ones that may store pieces on your node. That also means everyone knows who published each film, so this network can't show whether
 silt hides a publisher among many. Its nodes keep logs that include your IP address for 30 days.</p>
 <p>This network was created before silt's current storage bonds, so it needs an older build. Go 1.26.5 or newer builds it. Keep it in its own
 directory:</p>
@@ -126,10 +126,11 @@ git checkout 2ae72212169570070fb1c93dad64a9e50f965303
 go build -o silt ./cmd/silt
 ./silt daemon -join -expect-network 98ba145dca81 \
   -store ./flixz-node -capacity 2G -serve-daily 50G -listen 0.0.0.0:4001 \
+  -writers 34.83.79.67,141.148.59.66 \
   -registry 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@https://34.83.79.67:4100 \
   -bootstrap 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@34.83.79.67:4001,8c40460b988f10ded0c3e99c32981d2cb8fc1b4bb4cea59f785b753a5f006951@34.83.79.67:4004</pre>
 <p>The network's tag is <span class="mono">98ba145dca81</span>, and your node refuses any other network. When it prints
-<span class="mono">bootstrapped</span> with a number above zero, you're in. Within a minute or two
+<span class="mono">writers: only 34.83.79.67,141.148.59.66 may write to this node</span>, and <span class="mono">bootstrapped</span> with a number above zero, you're in. Within a minute or two
 <a href="https://flixz.com/network">flixz.com/network</a> should count you among the outside nodes that it knows about. That page
 also shows the network's own six nodes.</p>
 <p>This older build can't join newer networks, and newer builds can't join this one. We plan to
