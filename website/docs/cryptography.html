@@ -59,7 +59,8 @@ that exposes. No outside expert has audited any of it yet.</p>
 <h2 id="code">Whose code it is</h2>
   <ul>
     <li><b>Go's standard library:</b> AES-GCM, SHA-256, HKDF, Ed25519, ML-DSA-44 and TLS 1.3.</li>
-    <li><b>silt's own, and where we most want your eyes:</b> the RSA blind signatures, written on Go's <span class="mono">math/big</span>
+    <li><b>silt's own, and where we most want your eyes:</b> the RSA blind signatures, written on Go's <span class="mono">math/big</span>,
+    with the private-key step on the constant-time <span class="mono">filippo.io/bigmod</span>
     (<a href="https://github.com/nerolabs/silt/blob/main/core/blindtoken/blindtoken.go">core/blindtoken</a>); the way the two signatures are
     combined (<a href="https://github.com/nerolabs/silt/blob/main/core/hybridsig/hybridsig.go">core/hybridsig</a>); the storage bonds; and the
     checks that a node still holds a piece.</li>

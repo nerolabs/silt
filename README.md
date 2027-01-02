@@ -145,7 +145,8 @@ are RSA, and the section below says exactly what that does and doesn't expose.
   genesis pins. No node judges a token by a key it fetched.
 - **Blind tokens are RSA.** Publish tokens, and the credit, demand and relay tokens, are RSA
   full-domain-hash blind signatures (Chaum, 1982) with the input checks of RFC 9474. They are
-  implemented in this repository on Go's `math/big`, not taken from an audited library. Their two
+  implemented in this repository on Go's `math/big`, with the private-key exponentiation on the
+  constant-time `filippo.io/bigmod`, not taken from an audited library. Their two
   properties rest on different things:
   - **Unlinkability is information-theoretic.** For an issuer key generated as silt generates it,
     the blinding factor is uniformly random, so what the issuer sees when it signs is independent

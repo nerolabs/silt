@@ -150,6 +150,11 @@ var transitiveEffectAllowed = map[string]string{
 	"golang.org/x/sys/unix time": "syscall wrappers pulled in by cpuid's capability " +
 		"detection; the same host-capability path as above, not a consensus input.",
 	"golang.org/x/sys/cpu time": "as above — CPU feature detection.",
+	"golang.org/x/sys/cpu os": "CPU feature detection at init (GODEBUG, and /proc/self/auxv and " +
+		"/proc/cpuinfo on Linux), used by filippo.io/bigmod to select a multiplication routine on " +
+		"amd64. It reads host capability, never consensus state, and blindtoken.SignBlinded " +
+		"verifies every signature before releasing it, so a faulty routine yields an error, not " +
+		"a different signature.",
 }
 
 // TestNoThirdPartyEffectsReachableFromCore closes the transitive gap the
