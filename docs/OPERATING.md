@@ -164,12 +164,18 @@ A trusted network (one validator, `-quorum 0 -min-rep 0`) minted before this rel
 genesis: this release refuses a trusted chain whose genesis doesn't name its validator.
 
 ```
-git checkout 2ae72212169570070fb1c93dad64a9e50f965303 && go build -o silt ./cmd/silt
+git clone https://github.com/nerolabs/silt silt-flixz && cd silt-flixz
+git checkout 2ae72212169570070fb1c93dad64a9e50f965303
+go build -o silt ./cmd/silt
 ./silt daemon -join -expect-network 98ba145dca81 \
-  -capacity 2G -listen 0.0.0.0:4001 \
+  -store ./flixz-node -capacity 2G -serve-daily 50G -listen 0.0.0.0:4001 \
+  -writers 34.83.79.67,141.148.59.66 \
   -registry 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@https://34.83.79.67:4100 \
   -bootstrap 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@34.83.79.67:4001,8c40460b988f10ded0c3e99c32981d2cb8fc1b4bb4cea59f785b753a5f006951@34.83.79.67:4004
 ```
+
+`-writers` names AE Laboratories' two addresses, the only ones that may store pieces on your node. Without it, this
+build lets any peer store on your node.
 
 `98ba145dca81` is this network's tag. `-join` reads the network's rules from the peer, and refuses a network with another
 tag. To create a network of your own, see
@@ -178,7 +184,9 @@ tag. To create a network of your own, see
 A storage node, as above, needs no checkpoint. A node that keeps the chain does:
 see [How joining works](NETWORKS.md#how-joining-works).
 
-Each of the test network's six nodes serves a peer at most 2 MB a second, and 3 GB a day in all. A node started with
+Each of the test network's six nodes serves a peer at most 2 MB a second, and 3 GB of
+stored pieces a day in all. They run an older build, whose daily limit doesn't count chain sync and witnesses; current
+builds count both, except a bonded validator's sync. A node started with
 `-serve-fetched` keeps the films it fetches and serves them to other viewers. It then announces
 itself as a holder of those films, so other nodes can see which films it has fetched.
 
