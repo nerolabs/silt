@@ -1,16 +1,14 @@
 # The flixz network
 
-[flixz.com](https://flixz.com) is a catalog of public-domain and Creative Commons films, and silt's
+[flixz.com](https://flixz.com) is a catalog of free films, and silt's
 demonstration [Aslan](ASLAN.md). Its films are stored on a silt network that AE Laboratories runs. This page
 is about that network, not about the catalog.
 
-- **Today** flixz runs on a small test network of six nodes. To join it, see
-  [OPERATING.md](OPERATING.md#joining-the-test-network).
-- **Next** AE Laboratories plans to replace it with a new network on silt's current build. **That
-  network has not started yet.** The rest of this page says what it will be, what you can test on it, and what
-  you can't. The join command is published when it starts.
+It started on 2 January 2027, and its tag is `d3aa079f5abc`. AE Laboratories runs four validators, three storage nodes and the
+node behind flixz.com. To join it, see [OPERATING.md](OPERATING.md#joining-the-flixz-network). It replaces a smaller test network that took no outside
+validators.
 
-## What the next network is
+## What it is
 
 - **AE Laboratories is the only publisher.** Its genesis names AE Laboratories' nodes as its
   only token issuers, so no one else can publish to it, whoever proposes the blocks. Its nodes
@@ -18,7 +16,7 @@ is about that network, not about the catalog.
 - **Anyone can join.** A joiner fetches and serves the films. With the published join command
   (it lists AE Laboratories' addresses in `-writers`), a joiner stores only pieces AE Laboratories
   places. A node run without that flag can be sent anyone's pieces; that is its operator's choice.
-- **Anyone can become a validator.** (On today's network, nobody outside AE Laboratories can.) Bond storage and your node takes part in consensus. The network
+- **Anyone can become a validator.** Bond storage and your node takes part in consensus. The network
   seats at most 32 validators besides AE Laboratories' launch validators. When the seats are full,
   a bigger bond takes the smallest one's seat.
 - **AE Laboratories' launch validators are required until the hand-off.** They stop being required
@@ -47,7 +45,8 @@ it, where it would otherwise need two-thirds of them. Censoring means leaving AE
 publishes out of the blocks they commit: each publish is an entry carrying AE Laboratories' token
 and issuer endorsements, and a group holding more than two-thirds can commit blocks without it.
 There is no key registration to hold back: the genesis pins AE Laboratories' publish keys, and
-they do not expire. Censors cannot publish, change a file, or change the network's rules: the genesis
+they do not expire. They can't be replaced or revoked either. Whoever stole two of the four could sign publishes as AE Laboratories
+for as long as this network lasts. Censors cannot publish, change a file, or change the network's rules: the genesis
 fixes those.
 Because a bigger bond takes the smallest seat, holding the validator set costs about 32 times
 the largest honest bond, and at least the bar.
@@ -63,6 +62,11 @@ This network has one publisher, so it cannot show that a publish can't be linked
 every publish on it is AE Laboratories'. To test claim 1, or anything that needs strangers
 publishing, run your own network: [Create a new silt network](NETWORKS.md). See
 [SECURITY.md](../SECURITY.md) for what testing is welcome on it.
+
+## Security updates
+
+Its genesis names no maintainer keys, so the network can't carry a [version warning](OPERATING.md#updates). Watch the
+[releases](https://github.com/nerolabs/silt/releases) instead.
 
 ## If AE Laboratories' nodes stop
 

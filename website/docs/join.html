@@ -37,9 +37,9 @@ What identifies a network is its <b>tag</b>. Get the tag and a peer's address fr
 operator's own website. We know of one public network:</p>
 <table>
   <tr><th>Name</th><th>What it is</th><th>Can you join?</th><th>Can you publish?</th></tr>
-  <tr><td><b>The flixz network</b><br><span class="dim">its name on the network is <span class="mono">silt-experiment</span></span></td><td>AE
-    Laboratories' test network. It stores the films in the <a href="https://flixz.com">flixz.com</a> catalog</td><td>Yes, with an older
-    build. <a href="#flixz">See below</a></td><td>No</td></tr>
+  <tr><td><b>The flixz network</b><br><span class="dim">tag <span class="mono">d3aa079f5abc</span></span></td><td>AE
+    Laboratories' demonstration network. It stores the films in the <a href="https://flixz.com">flixz.com</a> catalog</td><td>Yes, as a storage
+    node or a validator. <a href="#flixz">See below</a></td><td>No</td></tr>
 </table>
 <p>flixz itself is not a network. It is a catalog that sits on top of one: <a href="/docs/aslan">an Aslan</a>.</p>
 <p>We know of no public network that takes files from anyone yet. To publish, <a href="/docs/create">create your own</a>.</p>
@@ -117,8 +117,11 @@ your node's identity, and the bond belongs to that identity.</p>
 <h2 id="flixz">Join the flixz network</h2>
 <p>Your node helps to store and serve the films in the <a href="https://flixz.com">flixz.com</a> catalog. It holds encrypted
 pieces, not the catalog. Only AE Laboratories publishes
-there, and <span class="mono">-writers</span> in the command below names its two addresses, the only ones that may store pieces on your node. That also means everyone knows who published each film, so this network can't show whether
-silt hides a publisher among many. It takes no outside validators.</p>
+there, and <span class="mono">-writers</span> in the command below names its eight addresses, the only ones that may store pieces on your node. That also means everyone knows who published each film, so this network can't show whether
+silt hides a publisher among many.</p>
+<p><b>Anyone can become a validator on it.</b> Add <span class="mono">-validator</span> to the command, and read <a href="#validator">what that takes</a>. There
+are 32 places for validators besides ours. Every block needs at least three of our four validators until
+<a href="https://github.com/nerolabs/silt/blob/main/docs/FLIXZ-NETWORK.md">the hand-off</a>, which we don't expect while this network is a demonstration.</p>
 <p><b>Others can see which films your node holds.</b> The pieces are encrypted, but every film's link is public, so anyone
 can work out which films they belong to. They can connect that to your IP address. We treat these films as public domain in the United States, or they have a Creative
 Commons license. Some are still under copyright in other countries, including in the EU. Check the rules where your node runs.</p>
@@ -131,23 +134,21 @@ our legitimate interest. We keep the logs for 30 days and give them to nobody el
 <p>You can ask for a copy, a correction, deletion or a limit on its use, or object: write to <a href="mailto:andrew@silthq.com">andrew@silthq.com</a>. In the EU or
 the UK you can also complain to your data protection authority. Other people's nodes see your IP address too, and we don't control what they keep.</p>
 <h3 id="flixz-command">The command</h3>
-<p>This network was created before silt's current storage bonds, so it needs an older build. Go 1.26.5 or newer builds it. Keep it in its own
-directory:</p>
+<p>It needs silt v0.3.0 or newer, and Go 1.27.5 or newer to build it:</p>
 <pre class="code">git clone https://github.com/nerolabs/silt silt-flixz && cd silt-flixz
-git checkout 2ae72212169570070fb1c93dad64a9e50f965303
+git checkout v0.3.0
 go build -o silt ./cmd/silt
-./silt daemon -join -expect-network 98ba145dca81 \
+./silt daemon -join -expect-network d3aa079f5abc \
   -store ./flixz-node -capacity 2G -serve-daily 50G -listen 0.0.0.0:4001 \
-  -writers 34.83.79.67,141.148.59.66 \
-  -registry 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@https://34.83.79.67:4100 \
-  -bootstrap 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@34.83.79.67:4001,8c40460b988f10ded0c3e99c32981d2cb8fc1b4bb4cea59f785b753a5f006951@34.83.79.67:4004</pre>
-<p>The network's tag is <span class="mono">98ba145dca81</span>, and your node refuses any other network. When it prints
-<span class="mono">writers: only 34.83.79.67,141.148.59.66 may write to this node</span>, and <span class="mono">bootstrapped</span> with a number above zero, you're in. Within a minute or two
-<a href="https://flixz.com/network">flixz.com/network</a> should count you among the outside nodes that it knows about. That page
-also shows the network's own six nodes.</p>
-<p>This older build can't join newer networks, and newer builds can't join this one. We plan to
-<a href="https://github.com/nerolabs/silt/blob/main/docs/FLIXZ-NETWORK.md">replace it with a new network</a> on the current build. This page
-will change when we do.</p>
+  -writers 35.252.84.86,136.67.134.106,34.168.77.212,136.111.31.119,34.83.103.51,136.66.122.154,8.229.236.108,141.148.59.66 \
+  -registry 95d4b9bf9db1b67da94971c109b648bde0e23bf3513cd468f15e0d33ee5324ff@https://35.252.84.86:4100 \
+  -bootstrap 95d4b9bf9db1b67da94971c109b648bde0e23bf3513cd468f15e0d33ee5324ff@35.252.84.86:4001,f2882eb0dbb6aeefbea553684da93c85093db7a6886ba299aff70676ac521ddf@136.111.31.119:4001,a6136cdda2e12c40d56dbffb6623b8d76c1545b59b675a4e5db5e6efd9082428@34.83.103.51:4001</pre>
+<p>The network's tag is <span class="mono">d3aa079f5abc</span>, and your node refuses any other network. You're in when it prints
+<span class="mono">join: adopting the rules committed in the genesis of The flixz network [d3aa079f5abc]</span>, and <span class="mono">bootstrapped</span> with a
+number above zero. If others can reach your machine, add <span class="mono">-advertise YOUR-PUBLIC-ADDRESS:4001</span>.</p>
+<p>Each of our seven storage and validator nodes sends a peer at most 2 MB a second, and sends 3 GB a day in all to nodes that aren't ours or validators.</p>
+<p><b>If you joined before 2 January 2027,</b> you're on the network that this one replaces. Stop that node, delete its store and run the
+command above. We plan to turn the old network off.</p>
 <!-- around -->
 <div class="around">
   <a href="/docs/create">← Create a network</a>

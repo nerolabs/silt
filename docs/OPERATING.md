@@ -84,8 +84,7 @@ then on. It reads the file only at startup, so restart it after a change. Use th
 receive directly.
 
 A line that is not a root hash stops the node from starting, and the message names the line. If you
-paste a file's link, the message gives the root hash to write instead. The older build that today's flixz network needs
-doesn't do this: it skips a bad line without stopping, so check your list by hand there.
+paste a file's link, the message gives the root hash to write instead.
 
 ### Following curators
 
@@ -130,29 +129,28 @@ Report a file to the operators and curators who can act on it, with its link or 
 
 To report abuse of silt to the project, write to **abuse@silthq.com** with the link or root hash.
 
-The project provides software only. On every network but its own test network, it hosts no files,
+The project provides software only. On every network but the flixz network, it hosts no files,
 runs no nodes, keeps no denylist and has no takedown authority, so it cannot remove a file from
 anyone's node. It will point you to the operators and curators who can act.
 
-The exception is one test network that AE Laboratories runs for the
+The exception is [the flixz network](FLIXZ-NETWORK.md), which AE Laboratories runs for the
 [flixz.com](https://flixz.com) demo. Anyone may join it to fetch and serve its content; only AE
 Laboratories publishes to it, so it holds only the maintainer's own files. Its nodes keep logs that
 include peers' IP addresses for 30 days, then delete them. Reports about it follow three rules:
 
 - Nobody at the project opens or downloads a reported link, and no automated tool fetches it.
 - Reports of child sexual abuse material go to the NCMEC CyberTipline the same day.
-- A reported file's root hash goes on the test network's own denylist.
+- A reported file's root hash goes on that network's own denylist.
 
 Report child sexual abuse material to your national hotline as well, such as NCMEC in the US or the
 IWF in the UK.
 
 To report a security problem in the software itself, see [`SECURITY.md`](../SECURITY.md).
 
-## Joining the test network
+## Joining the flixz network
 
-AE Laboratories' test network stores the films in the [flixz.com](https://flixz.com) catalog. Anyone may join it to
-fetch and serve them. Only AE Laboratories publishes to it, and it takes no outside validators; the network that
-replaces it [will](FLIXZ-NETWORK.md).
+The flixz network stores the films in the [flixz.com](https://flixz.com) catalog. Anyone may join it to
+fetch and serve them, and to [become a validator](FLIXZ-NETWORK.md). Only AE Laboratories publishes to it.
 
 **What AE Laboratories records about you.** When your node talks to ours, our logs can record its IP address, its node
 ID, the pieces it asks for or holds, and when. AE Laboratories (Andrew Edmond, sole proprietor) is
@@ -163,40 +161,36 @@ servers we rent from Google and Oracle. Both companies are certified under the
 correction, deletion or a limit on its use, or object: write to andrew@silthq.com. In the EU or the UK you can also complain to your data protection
 authority. Other people's nodes see your IP address too, and we don't control what they keep.
 
-Its genesis predates stacked bonds, so join it with silt built at commit
-`2ae72212169570070fb1c93dad64a9e50f965303`, which is known to join it. Current releases use
-stacked bonds from height 1 and can't. They also give every node a new
-identity: from the post-quantum release on, a node's ID is derived from a hybrid (Ed25519 +
-ML-DSA-44) key, so the same seed or stored key yields a different node ID than it did on earlier
-builds. A node can't be upgraded in place from such a build; it comes back as a different node.
-
-A trusted network (one validator, `-quorum 0 -min-rep 0`) minted before this release needs a new
-genesis: this release refuses a trusted chain whose genesis doesn't name its validator.
+It needs silt v0.3.0 or newer:
 
 ```
 git clone https://github.com/nerolabs/silt silt-flixz && cd silt-flixz
-git checkout 2ae72212169570070fb1c93dad64a9e50f965303
+git checkout v0.3.0
 go build -o silt ./cmd/silt
-./silt daemon -join -expect-network 98ba145dca81 \
+./silt daemon -join -expect-network d3aa079f5abc \
   -store ./flixz-node -capacity 2G -serve-daily 50G -listen 0.0.0.0:4001 \
-  -writers 34.83.79.67,141.148.59.66 \
-  -registry 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@https://34.83.79.67:4100 \
-  -bootstrap 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@34.83.79.67:4001,8c40460b988f10ded0c3e99c32981d2cb8fc1b4bb4cea59f785b753a5f006951@34.83.79.67:4004
+  -writers 35.252.84.86,136.67.134.106,34.168.77.212,136.111.31.119,34.83.103.51,136.66.122.154,8.229.236.108,141.148.59.66 \
+  -registry 95d4b9bf9db1b67da94971c109b648bde0e23bf3513cd468f15e0d33ee5324ff@https://35.252.84.86:4100 \
+  -bootstrap 95d4b9bf9db1b67da94971c109b648bde0e23bf3513cd468f15e0d33ee5324ff@35.252.84.86:4001,f2882eb0dbb6aeefbea553684da93c85093db7a6886ba299aff70676ac521ddf@136.111.31.119:4001,a6136cdda2e12c40d56dbffb6623b8d76c1545b59b675a4e5db5e6efd9082428@34.83.103.51:4001
 ```
 
-`-writers` names AE Laboratories' two addresses, the only ones that may store pieces on your node. Without it, this
-build lets any peer store on your node.
+`-writers` names AE Laboratories' eight addresses, the only ones that may store pieces on your node. Without it, any peer
+may store there.
 
-`98ba145dca81` is this network's tag. `-join` reads the network's rules from the peer, and refuses a network with another
+`d3aa079f5abc` is this network's tag. `-join` reads the network's rules from the peer, and refuses a network with another
 tag. To create a network of your own, see
 [Create a new silt network](NETWORKS.md).
+
+If you joined before 2 January 2027, you are on the network this one replaces. Stop that node, delete its store and run the command above.
+
+A trusted network (one validator, `-quorum 0 -min-rep 0`) minted before release 2 needs a new
+genesis: later releases refuse a trusted chain whose genesis doesn't name its validator.
 
 A storage node, as above, needs no checkpoint. A node that keeps the chain does:
 see [How joining works](NETWORKS.md#how-joining-works).
 
-Each of the test network's six nodes serves a peer at most 2 MB a second, and 3 GB of
-stored pieces a day in all. They run an older build, whose daily limit doesn't count chain sync and witnesses; current
-builds count both, except a bonded validator's sync. A node started with
+Each of AE Laboratories' seven storage and validator nodes serves a peer at most 2 MB a second, and 3 GB a day in all to nodes that
+are neither its own nor bonded validators. A node started with
 `-serve-fetched` keeps the films it fetches and serves them to other viewers. It then announces
 itself as a holder of those films, so other nodes can see which films it has fetched.
 
@@ -255,7 +249,7 @@ they hold. They cannot:
 - register a bond or an issuer key with it, or take part in consensus through it.
 
 The last one has an exception. On a network whose genesis names its token issuers, such as the
-[next flixz network](FLIXZ-NETWORK.md), anyone may bond and take part in consensus, because a bond there gives no way to
+[flixz network](FLIXZ-NETWORK.md), anyone may bond and take part in consensus, because a bond there gives no way to
 publish.
 
 Add the list to your daemon's command:

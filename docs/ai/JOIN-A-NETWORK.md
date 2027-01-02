@@ -22,7 +22,7 @@ If the person gave a name, look here:
 
 | Name | Status | Section |
 |---|---|---|
-| The flixz network (`silt-experiment`) | Running. Anyone may join. Only AE Laboratories publishes | [Join flixz](#join-flixz) |
+| The flixz network (`d3aa079f5abc`) | Running. Anyone may join, also as a validator. Only AE Laboratories publishes | [Join flixz](#join-flixz) |
 
 flixz.com is a catalog of films, and this is the silt network underneath it. If the person says "Aslan", explain that it isn't
 a network: it is the name for any catalog or application on top of silt, and flixz is the first ([ASLAN.md](../ASLAN.md)). Offer the
@@ -83,28 +83,28 @@ More messages and what they mean: <https://silthq.com/docs/troubleshooting>.
 
 ## Join flixz
 
-This is the test network that stores the films in the catalog at [flixz.com](https://flixz.com), run by AE Laboratories. Only AE Laboratories publishes to
-it, and `-writers` names its two addresses, the only ones that may store pieces on the node. Keep that option: without it, this
-build lets any peer store there. Tell the person that **its nodes keep logs with peers' IP addresses for 30 days.**
+This network stores the films in the catalog at [flixz.com](https://flixz.com), and AE Laboratories runs it. Only AE Laboratories publishes to
+it, and `-writers` names its eight addresses, the only ones that may store pieces on the node. Keep that option: without it, any peer may
+store there. Tell the person that **AE Laboratories' nodes keep logs with peers' IP addresses for 30 days**
+([what they record](https://silthq.com/docs/join#your-data)), and that anyone can work out which films a node holds, because every film's link is public.
 
-It predates silt's current storage bonds, so it needs an older build, in its own directory. Go 1.26.5 or newer builds it. Its
-tag is `98ba145dca81`. Ask the person about disk and daily data first, as in step 2, and change `2G` and `50G` to their answers:
+Its tag is `d3aa079f5abc`. It needs silt v0.3.0 or newer. Ask the person about disk and daily data first, as in step 2, and change `2G` and `50G` to their answers:
 
 ```sh
 git clone https://github.com/nerolabs/silt silt-flixz && cd silt-flixz
-git checkout 2ae72212169570070fb1c93dad64a9e50f965303
+git checkout v0.3.0
 go build -o silt ./cmd/silt
-nohup ./silt daemon -join -expect-network 98ba145dca81 \
+nohup ./silt daemon -join -expect-network d3aa079f5abc \
   -store ./flixz-node -capacity 2G -serve-daily 50G \
   -listen 0.0.0.0:4001 -ui 127.0.0.1:8081 \
-  -writers 34.83.79.67,141.148.59.66 \
-  -registry 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@https://34.83.79.67:4100 \
-  -bootstrap 0fd8d95e7af608af7f5885ec3b95c9c1c9a8a925d2be2816237d09c0770a0d38@34.83.79.67:4001,8c40460b988f10ded0c3e99c32981d2cb8fc1b4bb4cea59f785b753a5f006951@34.83.79.67:4004 \
+  -writers 35.252.84.86,136.67.134.106,34.168.77.212,136.111.31.119,34.83.103.51,136.66.122.154,8.229.236.108,141.148.59.66 \
+  -registry 95d4b9bf9db1b67da94971c109b648bde0e23bf3513cd468f15e0d33ee5324ff@https://35.252.84.86:4100 \
+  -bootstrap 95d4b9bf9db1b67da94971c109b648bde0e23bf3513cd468f15e0d33ee5324ff@35.252.84.86:4001,f2882eb0dbb6aeefbea553684da93c85093db7a6886ba299aff70676ac521ddf@136.111.31.119:4001,a6136cdda2e12c40d56dbffb6623b8d76c1545b59b675a4e5db5e6efd9082428@34.83.103.51:4001 \
   > flixz.log 2>&1 &
 ```
 
-Check it as in step 3, with `flixz.log` as the log. The `join:` line must name `silt-experiment [98ba145dca81]`, and a
-`writers: only` line must name the two addresses. The network's own nodes are at
+Check it as in step 3, with `flixz.log` as the log. The `join:` line must name `The flixz network [d3aa079f5abc]`, and a
+`writers: only` line must name the eight addresses. AE Laboratories' own nodes are at
 <https://flixz.com/network>. Don't try to publish: this network refuses it.
 
 When you're done, follow [FEEDBACK.md](FEEDBACK.md).
