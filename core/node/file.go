@@ -594,6 +594,7 @@ func (n *Node) fetchFromPolicy(id ports.ChunkID, provs []ports.NodeID, sole sole
 					if err == nil && resp.Found {
 						c := ports.Chunk{ID: id, Data: resp.Data}
 						if c.Verify() && n.putPulled(c) == nil { // a node that trusts is a bug
+							n.Stats.PiecesPulled++
 							// Debug narration: fetch-pulls write bytes with NO
 							// provider record — name them so a disk census can tell a
 							// pulled copy from a placed one.
@@ -640,22 +641,27 @@ func (n *Node) FetchChunk(id ports.ChunkID, done func(error)) {
 // one lookup per shard. Reports which ids couldn't be fetched.
 func (n *Node) fetchColumn(root ports.Hash, col int, ids []ports.ChunkID, done func(missing []ports.ChunkID)) {
 	n.resolveProviders(colKey(root, col), func(provs []ports.NodeID) {
-		var missing []ports.ChunkID
-		var next func(i int)
-		next = func(i int) {
-			if i == len(ids) {
-				done(missing)
-				return
-			}
-			n.fetchFrom(ids[i], provs, func(ok bool) {
-				if !ok {
-					missing = append(missing, ids[i])
-				}
-				next(i + 1)
-			})
-		}
-		next(0)
+		n.fetchEach(ids, provs, done)
 	})
+}
+
+// fetchEach pulls ids one after another from a known provider set, reporting the ones it couldn't.
+func (n *Node) fetchEach(ids []ports.ChunkID, provs []ports.NodeID, done func(missing []ports.ChunkID)) {
+	var missing []ports.ChunkID
+	var next func(i int)
+	next = func(i int) {
+		if i == len(ids) {
+			done(missing)
+			return
+		}
+		n.fetchFrom(ids[i], provs, func(ok bool) {
+			if !ok {
+				missing = append(missing, ids[i])
+			}
+			next(i + 1)
+		})
+	}
+	next(0)
 }
 
 // fetchStripeByColumn pulls each shard of one stripe from its own

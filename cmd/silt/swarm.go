@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -760,13 +762,7 @@ func swarmGet(args []string) error {
 
 	started := time.Now()
 	if err := writeOut(*out, func(f *os.File) error {
-		var getErr error
-		if rerr := run(func(done func()) {
-			e.nd.NetGet(reg, h, f, func(err error) { getErr = err; done() })
-		}); rerr != nil {
-			return rerr
-		}
-		return getErr
+		return downloadTo(e, run, reg, h, f)
 	}); err != nil {
 		return err
 	}
@@ -775,6 +771,46 @@ func swarmGet(args []string) error {
 	// nothing, and a bound with no measurement beside it is a claim.
 	fmt.Fprintf(os.Stderr, "fetch elapsed: %.3fs of a %.3fs operation ceiling\n",
 		time.Since(started).Seconds(), swarmClientOperationCeiling().Seconds())
+	return nil
+}
+
+// downloadWindow is how much of a file downloadTo has in hand at once.
+const downloadWindow = 16 << 20
+
+// downloadTo writes the file h names to f, a window at a time: each window's pieces are pulled,
+// checked against the file's root, written out and dropped before the next is asked for. Pulling the
+// whole file first and assembling it afterwards needed a second copy of it on disk, and read that
+// copy back twice with nothing to show for it: on a 2 GB machine with a slow disk, a 1 GB film was
+// given up as hung with every piece already there.
+func downloadTo(e *ephemeral, run func(func(done func())) error, reg ports.Registry, h link.Handle, f io.Writer) error {
+	var size int64
+	var err error
+	if rerr := run(func(done func()) {
+		e.nd.NetFileSize(reg, h, func(n int64, serr error) { size, err = n, serr; done() })
+	}); rerr != nil {
+		return rerr
+	}
+	if err != nil {
+		return err
+	}
+	for off := int64(0); off < size; off += downloadWindow {
+		want := min(downloadWindow, size-off)
+		var buf bytes.Buffer
+		if rerr := run(func(done func()) {
+			e.nd.NetGetRange(reg, h, off, want, &buf, func(gerr error) { err = gerr; done() })
+		}); rerr != nil {
+			return rerr
+		}
+		if err != nil {
+			return err
+		}
+		if int64(buf.Len()) != want {
+			return fmt.Errorf("the network gave %d bytes of %d at offset %d", buf.Len(), want, off)
+		}
+		if _, err := f.Write(buf.Bytes()); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

@@ -1974,38 +1974,20 @@ func (s *uiServer) apiFetch(w http.ResponseWriter, r *http.Request) {
 		spec = fmt.Sprintf("bytes=%d-%d", off, off+n-1)
 	}
 	if spec != "" {
-		s.apiFetchRange(w, h, spec)
+		s.streamFile(w, r, h, spec)
 		return
 	}
 
-	// Local-store fast path: if this node already holds the content,
-	// reconstruct it straight from the local store — no ephemeral swarm node,
-	// no network round-trip. A node should never cross the swarm to read bytes
-	// it already has, and it *can't* if provider resolution is degraded
-	// (dead-peer pollution, lookup timeouts) — which is exactly when a node that
-	// holds the data must still be able to serve it. This lets a daemon serve
-	// its own published content, and lets a client re-serve films it has already
-	// pulled (the consumer==provider path). pipeline.Get reads and verifies
-	// against the root; on a complete store it never writes, and diskstore.Get is
-	// a plain os.ReadFile, so this is safe to run off the event loop. If any
-	// chunk is missing locally, pipeline.Get errors and we fall through to the
-	// swarm fetch below unchanged.
-	{
-		var local bytes.Buffer
-		if err := pipeline.Get(context.Background(), s.nd.Store(), s.reg, h, &local); err == nil {
-			w.Header().Set("Content-Type", "application/octet-stream")
-			w.Header().Set("Content-Disposition",
-				fmt.Sprintf("attachment; filename=%q", h.Root.String()[:16]+".bin"))
-			io.Copy(w, &local)
-			return
-		}
+	if !s.serveFetched {
+		s.streamFile(w, r, h, "")
+		return
 	}
 
 	// Swarm fetch on the MAIN node — not a throwaway ephemeral node, which kept
 	// nothing and leaked a 127.0.0.1 address-book entry on every fetch.
 	//
-	// By default this is plain NetGet: the pulled shards are a working set,
-	// dropped once the file is assembled, so the fetch leaves no record on this
+	// By default a fetch is streamFile: the pulled shards are a working set,
+	// dropped as the file goes out, so the fetch leaves no record on this
 	// node's disk and announces nothing. With -serve-fetched it is the
 	// consumer==provider path, NetGetRetain: the shards are kept as real hosting
 	// with storage proofs minted from the link's layout key, registered under
@@ -2019,16 +2001,10 @@ func (s *uiServer) apiFetch(w http.ResponseWriter, r *http.Request) {
 	var opErr error
 	fetchDone := make(chan struct{})
 	s.loop.Post("api-fetch", func() {
-		get := s.nd.NetGet
-		if s.serveFetched {
-			get = s.nd.NetGetRetain
-		}
-		get(s.reg, h, &buf, func(err error) { opErr = err; close(fetchDone) })
+		s.nd.NetGetRetain(s.reg, h, &buf, func(err error) { opErr = err; close(fetchDone) })
 	})
-	select {
-	case <-fetchDone:
-	case <-time.After(5 * time.Minute):
-		httpError(w, 504, fmt.Errorf("swarm fetch timed out"))
+	if err := awaitWithProgress(fetchDone, 5*time.Minute, progressPoll, s.piecesPulled); err != nil {
+		httpError(w, 504, err)
 		return
 	}
 	if opErr != nil {
@@ -2041,21 +2017,39 @@ func (s *uiServer) apiFetch(w http.ResponseWriter, r *http.Request) {
 	io.Copy(w, &buf)
 }
 
-// apiFetchRange serves one HTTP byte range of the file h names (RFC 9110 §14): 206 with
-// Content-Range, or 416 when the range is unsatisfiable. It pulls only the chunks the range
-// covers (NetGetRange), so a video player can read a large file a few seconds at a time.
-// Only a single range is served; a multi-range or malformed header is answered 416 rather
-// than ignored, because ignoring it means sending, and holding in memory, the whole file.
-func (s *uiServer) apiFetchRange(w http.ResponseWriter, h link.Handle, spec string) {
+// streamWindow is how much of a file streamFile holds at once.
+const streamWindow = 4 << 20
+
+// piecesPulled is the node's download progress, read on its loop; -1 when the loop is busy.
+func (s *uiServer) piecesPulled() int64 {
+	got := make(chan int64, 1)
+	s.loop.Post("api-progress", func() { got <- s.nd.Stats.PiecesPulled })
+	select {
+	case v := <-got:
+		return v
+	case <-time.After(progressPoll):
+		return -1
+	}
+}
+
+// streamFile sends the file h names, or with spec one HTTP byte range of it (RFC 9110 §14): 200 with
+// the whole file, 206 with Content-Range, or 416 when the range is unsatisfiable. It reads a window
+// at a time (NetGetRange: pieces this node holds come from its own store, the rest from the
+// network) and sends each as it arrives, so a file of any size costs one window of memory and no
+// deadline covers the whole of it. Only a single range is served; a multi-range or malformed header
+// is answered 416 rather than ignored, because ignoring it means sending the whole file.
+//
+// The first window is read before the status goes out, so a file the network can't supply is an
+// error response. A later failure cuts the connection: the length is already promised, and a reader
+// must see a broken transfer, never a short file that looks complete.
+func (s *uiServer) streamFile(w http.ResponseWriter, r *http.Request, h link.Handle, spec string) {
 	onLoop := func(name string, fn func(done func())) error {
 		fin := make(chan struct{})
 		s.loop.Post(name, func() { fn(func() { close(fin) }) })
-		select {
-		case <-fin:
-			return nil
-		case <-time.After(2 * time.Minute):
+		if err := awaitWithProgress(fin, 2*time.Minute, progressPoll, s.piecesPulled); err != nil {
 			return fmt.Errorf("swarm fetch timed out")
 		}
+		return nil
 	}
 	var size int64
 	var serr error
@@ -2069,29 +2063,64 @@ func (s *uiServer) apiFetchRange(w http.ResponseWriter, h link.Handle, spec stri
 		httpError(w, 502, serr)
 		return
 	}
-	off, n, err := parseByteRange(spec, size)
-	if err != nil {
-		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
-		httpError(w, http.StatusRequestedRangeNotSatisfiable, err)
-		return
+	off, n, status := int64(0), size, http.StatusOK
+	if spec != "" {
+		var err error
+		if off, n, err = parseByteRange(spec, size); err != nil {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+			httpError(w, http.StatusRequestedRangeNotSatisfiable, err)
+			return
+		}
+		status = http.StatusPartialContent
 	}
-	var buf bytes.Buffer
-	var gerr error
-	if err := onLoop("api-fetch-range", func(done func()) {
-		s.nd.NetGetRange(s.reg, h, off, n, &buf, func(err error) { gerr = err; done() })
-	}); err != nil {
-		httpError(w, 504, err)
-		return
+	started := false
+	start := func() {
+		started = true
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", strconv.FormatInt(n, 10))
+		if status == http.StatusPartialContent {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", off, off+n-1, size))
+		} else {
+			w.Header().Set("Content-Disposition",
+				fmt.Sprintf("attachment; filename=%q", h.Root.String()[:16]+".bin"))
+		}
+		w.WriteHeader(status)
 	}
-	if gerr != nil {
-		httpError(w, 502, gerr)
-		return
+	for at, end := off, off+n; at < end; {
+		if r.Context().Err() != nil {
+			return // the reader left
+		}
+		step := min(streamWindow, end-at)
+		var buf bytes.Buffer
+		var gerr error
+		err := onLoop("api-fetch-range", func(done func()) {
+			s.nd.NetGetRange(s.reg, h, at, step, &buf, func(err error) { gerr = err; done() })
+		})
+		code := 504
+		if err == nil && gerr == nil && int64(buf.Len()) != step {
+			gerr = fmt.Errorf("the network gave %d bytes of %d", buf.Len(), step)
+		}
+		if err == nil && gerr != nil {
+			err, code = gerr, 502
+		}
+		if err != nil {
+			if started {
+				panic(http.ErrAbortHandler)
+			}
+			httpError(w, code, err)
+			return
+		}
+		if !started {
+			start()
+		}
+		if _, err := w.Write(buf.Bytes()); err != nil {
+			return // the reader left
+		}
+		at += step
 	}
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", off, off+n-1, size))
-	w.Header().Set("Content-Length", strconv.FormatInt(n, 10))
-	w.WriteHeader(http.StatusPartialContent)
-	io.Copy(w, &buf)
+	if !started {
+		start() // an empty file
+	}
 }
 
 // parseByteRange resolves one RFC 9110 byte range ("bytes=a-b", "bytes=a-", "bytes=-n")

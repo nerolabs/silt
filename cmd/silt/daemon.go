@@ -3134,6 +3134,16 @@ func joinSwarm(peers string, replication int) (*ephemeral, func(fn func(done fun
 		return nil, nil, err
 	}
 	nd := node.New(ident.NodeID(), cfg, walltime.New(loop), tr, stage)
+	// A download's pieces wait on disk too, beside the staging store: unset, the node keeps them in
+	// memory, and a 1 GB film then needed more than a 2 GB machine has.
+	scratch, err := diskstore.Open(filepath.Join(stageDir, "fetch"))
+	if err != nil {
+		os.RemoveAll(stageDir)
+		tr.Close()
+		loop.Stop()
+		return nil, nil, err
+	}
+	nd.SetScratchStore(scratch)
 	nd.SetSigner(ident.Signer()) // sign self-certifying provider records (H5)
 	nd.SetEphemeral(true)        // a publish/fetch client that keeps nothing — peers must not route to it
 	if os.Getenv("SILT_SWARM_DEBUG") != "" {
@@ -3161,7 +3171,7 @@ func joinSwarm(peers string, replication int) (*ephemeral, func(fn func(done fun
 		loop.Post("api", func() { fn(func() { close(ch) }) })
 		return awaitWithProgress(ch, swarmClientOperationCeiling(), progressPoll, func() int64 {
 			got := make(chan int64, 1)
-			loop.Post("api-progress", func() { got <- nd.Stats.ShardsPlaced })
+			loop.Post("api-progress", func() { got <- nd.Stats.ShardsPlaced + nd.Stats.PiecesPulled })
 			select {
 			case v := <-got:
 				return v
@@ -3828,7 +3838,8 @@ func useStoreTempDir(storeDir string) error {
 const progressPoll = 15 * time.Second
 
 // awaitWithProgress waits for done. It gives up only when ceiling passes with no progress —
-// progress() reports a count that rises while work lands (a publish's placed shards). The
+// progress() reports a count that rises while work lands (a publish's placed shards, a
+// download's pulled pieces). The
 // ceiling is the derived backstop against a HANG (swarmClientOperationCeiling); a fixed
 // deadline instead capped how LARGE a publish could be: a 2.5 GB film needs ~4 GB of pieces
 // placed, half an hour at a couple of MB/s, and was killed at 6m39s every time.

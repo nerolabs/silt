@@ -62,6 +62,9 @@ import (
 // explicit, recorded decision.
 const DefaultChunkSize = 256 << 10
 
+// getWindowChunks is about how many data chunks Get holds at once: 16 MB at the default size.
+const getWindowChunks = 64
+
 type Options struct {
 	ChunkSize int
 	Mode      crypto.Mode
@@ -351,6 +354,10 @@ func RegisterAfterDistribute(ctx context.Context, reg ports.Registry, entry port
 // is hash-verified on receipt, and the manifest's chunk list is verified
 // against the root before any data is fetched — the registry entry
 // itself is treated as untrusted routing metadata.
+//
+// The file is read, decrypted and written a window at a time, so a large one is never whole in
+// memory. Each window is verified before it is written, and an error can therefore leave a correct
+// prefix in w: a caller must not present w as the file unless Get returns nil.
 func Get(ctx context.Context, store ports.ChunkStore, reg ports.Registry, h link.Handle, w io.Writer) error {
 	entry, ok, err := reg.Lookup(ctx, h.Root)
 	if err != nil {
@@ -380,30 +387,37 @@ func Get(ctx context.Context, store ports.ChunkStore, reg ports.Registry, h link
 		copy(fileKey[:], m.FileKey)
 	}
 
-	ctChunks, err := fetchDataChunks(ctx, store, m)
-	if err != nil {
-		return fmt.Errorf("get: %w", err)
-	}
-
-	frames := make([][]byte, 0, len(ctChunks))
-	for i, ct := range ctChunks {
-		var pt []byte
-		switch mode {
-		case crypto.Convergent:
-			var secret [crypto.SecretSize]byte
-			copy(secret[:], m.ChunkSecrets[i])
-			pt, err = crypto.ConvergentDecrypt(ct, secret)
-		case crypto.Private:
-			pt, err = crypto.PrivateDecrypt(fileKey, uint64(i), ct)
-		}
-		if err != nil {
-			return fmt.Errorf("get: chunk %d: %w", i, err)
-		}
-		frames = append(frames, pt)
-	}
 	counter := &countingWriter{w: w}
-	if err := chunk.Join(counter, frames); err != nil {
-		return fmt.Errorf("get: %w", err)
+	joiner := chunk.NewJoiner(counter)
+	window := getWindowChunks
+	if m.K > 0 {
+		window = max(1, getWindowChunks/m.K) * m.K // whole stripes, so none is rebuilt twice
+	}
+	for first := 0; first < len(m.ChunkIDs()); first += window {
+		ctChunks, err := fetchDataRange(ctx, store, m, first, min(first+window, len(m.ChunkIDs()))-1)
+		if err != nil {
+			return fmt.Errorf("get: %w", err)
+		}
+		frames := make([][]byte, 0, len(ctChunks))
+		for k, ct := range ctChunks {
+			i := first + k
+			var pt []byte
+			switch mode {
+			case crypto.Convergent:
+				var secret [crypto.SecretSize]byte
+				copy(secret[:], m.ChunkSecrets[i])
+				pt, err = crypto.ConvergentDecrypt(ct, secret)
+			case crypto.Private:
+				pt, err = crypto.PrivateDecrypt(fileKey, uint64(i), ct)
+			}
+			if err != nil {
+				return fmt.Errorf("get: chunk %d: %w", i, err)
+			}
+			frames = append(frames, pt)
+		}
+		if err := joiner.Add(frames); err != nil {
+			return fmt.Errorf("get: %w", err)
+		}
 	}
 	if counter.n != m.FileSize {
 		return fmt.Errorf("get: reassembled %d bytes, manifest says %d", counter.n, m.FileSize)
@@ -642,16 +656,6 @@ func LoadLayout(ctx context.Context, store ports.ChunkStore, entry ports.Entry, 
 		return nil, fmt.Errorf("layout root %s does not match care link root %s", l.Root(), ch.Root)
 	}
 	return l, nil
-}
-
-// fetchDataChunks returns every ciphertext data chunk of the file, in
-// order, reconstructing missing or corrupt ones from parity when the
-// manifest is erasure-coded. A shard that fails its hash check is
-// treated exactly like a lost shard — to the decoder, corruption IS
-// loss. Every reconstructed chunk is re-verified against the manifest's
-// (root-committed) hash before use.
-func fetchDataChunks(ctx context.Context, store ports.ChunkStore, m *manifest.Manifest) ([][]byte, error) {
-	return fetchDataRange(ctx, store, m, 0, len(m.ChunkIDs())-1)
 }
 
 // fetchDataRange returns the ciphertext data chunks first..last (inclusive), in order. It
